@@ -1,6 +1,6 @@
 # AgentFletch
 
-A lightweight, C#-first framework for building AI agents. The [streaming runner with explicit typed tools](docs/streaming.md) works with a caller-supplied IChatClient and an in-memory conversation store.
+A lightweight, C#-first framework for building AI agents. The [streaming runner with explicit typed tools](docs/streaming.md) works with a caller-supplied IChatClient and either an in-memory store or a [local SQLite store](docs/sqlite-store.md).
 
 ## V1 design
 
@@ -53,6 +53,6 @@ dotnet test --no-build
 dotnet format AgentFletch.slnx --verify-no-changes --no-restore
 ```
 
-The .NET 10 test runner uses Microsoft.Testing.Platform and xUnit. Unit tests load the core library, contract tests inspect its resolved dependencies, and integration tests use the SQLite provider through the storage project. The SQLite smoke test writes to a temporary file, reopens it, reads the value and removes the database. Run it alone with `dotnet test --project tests/AgentFletch.IntegrationTests --no-build`.
+The .NET 10 test runner uses Microsoft.Testing.Platform and xUnit. Unit tests load the core library, contract tests inspect its resolved dependencies, and integration tests use the SQLite provider through the storage project. The SQLite smoke test writes to a temporary file, reopens it, reads the value and removes the database. Run the storage suite, including migration, concurrency, rollback and child-process recovery tests, with `dotnet test --project tests/AgentFletch.IntegrationTests --no-build`.
 
 To verify the Dev Container, reopen the checkout in VS Code, confirm the post-create bootstrap succeeds as `vscode`, then run `dotnet --info` and the checks above inside the container. Host checks alone do not verify the container.

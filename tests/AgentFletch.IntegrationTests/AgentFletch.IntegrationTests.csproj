@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <Compile Include="../AgentFletch.UnitTests/TestSupport/ScriptedChatClient.cs" Link="ScriptedChatClient.cs" />
     <ProjectReference Include="../../src/AgentFletch.Storage.Sqlite/AgentFletch.Storage.Sqlite.csproj" />
   </ItemGroup>
 </Project>
