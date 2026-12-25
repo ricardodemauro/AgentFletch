@@ -117,4 +117,78 @@ public class RunnerAdapterTests
         Assert.Equal("call_fixture", history[2].GetProperty("tool_call_id").GetString());
         Assert.Equal("\"Peru\"", history[2].GetProperty("content").GetString());
     }
+
+    [Fact(Timeout = 15000)]
+    public async Task RoutesToSeparateEndpointAndDeniesToolOnWire()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var unused = await ChatServer.StartAsync([new(Reply.Text)], token);
+        await using var selected = await ChatServer.StartAsync([new(Reply.Tool), new(Reply.Text)], token);
+        using var firstHttp = Loopback.Connect(unused.Endpoint);
+        using var secondHttp = Loopback.Connect(selected.Endpoint);
+        using var first = Loopback.Adapt(firstHttp);
+        using var second = Loopback.Adapt(secondHttp);
+        var lookup = new Lookup();
+        var runner = new AgentRunner(new InMemoryAgentStore());
+        var agent = new AgentDefinition("test", "", first, [lookup], middleware: new(
+            model: [(_, next, _) => { next(second); return default; }],
+            tool: [(_, _, _) => default]));
+        var thread = await runner.CreateThreadAsync(agent.Id, token);
+        var result = await runner.RunAsync(agent, thread.Id, "city", token);
+
+        Assert.Equal(RunStatus.Completed, result.Run.Status);
+        Assert.Empty(unused.Requests);
+        Assert.Equal(2, selected.Requests.Length);
+        Assert.Empty(lookup.Calls);
+        var reply = selected.Requests[1].GetProperty("messages")[2];
+        Assert.Equal("call_fixture", reply.GetProperty("tool_call_id").GetString());
+        Assert.Equal("Tool request rejected.", reply.GetProperty("content").GetString());
+    }
+
+    [Fact(Timeout = 15000)]
+    public async Task InputGuardsKeepRejectedTurnsInAuditOnlyAcrossRoutes()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var primary = await ChatServer.StartAsync([new(Reply.Text)], token);
+        await using var alternate = await ChatServer.StartAsync([new(Reply.Text)], token);
+        using var firstHttp = Loopback.Connect(primary.Endpoint);
+        using var secondHttp = Loopback.Connect(alternate.Endpoint);
+        using var first = Loopback.Adapt(firstHttp);
+        using var second = Loopback.Adapt(secondHttp);
+        var store = new InMemoryAgentStore();
+        var runner = new AgentRunner(store);
+        var agent = new AgentDefinition("test", "", first, middleware: new(
+            run: [(ctx, next, _) =>
+            {
+                if (ctx.Input != "run denied")
+                    next();
+                return default;
+            }],
+            model: [(ctx, next, _) =>
+            {
+                if (ctx.Run.Input != "model denied")
+                    next(client: ctx.Run.Input == "alternate" ? second : first);
+                return default;
+            }]));
+        var thread = await runner.CreateThreadAsync(agent.Id, token);
+        foreach (var input in new[] { "run denied", "model denied" })
+        {
+            var denied = await runner.RunAsync(agent, thread.Id, input, token);
+            Assert.Equal(RunFailure.Rejected, denied.Run.Failure);
+            Assert.Equal(0, denied.Run.ModelCalls);
+        }
+        Assert.Empty(primary.Requests);
+        Assert.Empty(alternate.Requests);
+        Assert.Equal(RunStatus.Completed, (await runner.RunAsync(agent, thread.Id, "alternate", token)).Run.Status);
+        Assert.Equal(RunStatus.Completed, (await runner.RunAsync(agent, thread.Id, "primary", token)).Run.Status);
+
+        var snapshot = await store.ReadAsync(thread.Id, token);
+        Assert.Equal(["run denied", "model denied", "alternate", "primary"],
+            snapshot.Messages.Where(m => m.Role == MessageRole.User)
+                .Select(m => Assert.IsType<TextBlock>(Assert.Single(m.Content)).Text));
+        Assert.Equal(["alternate"], Assert.Single(alternate.Requests).GetProperty("messages")
+            .EnumerateArray().Select(m => m.GetProperty("content").GetString()));
+        Assert.Equal(["alternate", "Hello world", "primary"], Assert.Single(primary.Requests).GetProperty("messages")
+            .EnumerateArray().Select(m => m.GetProperty("content").GetString()));
+    }
 }

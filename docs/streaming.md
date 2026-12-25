@@ -102,3 +102,78 @@ read before disposal.
 The thread stays busy until the provider finishes, including async disposal.
 If a provider ignores cancellation indefinitely, the pending read or disposal
 can wait indefinitely and the lease remains held. Other threads can continue.
+
+## Typed middleware
+
+Supply reusable, concurrency-safe callbacks on the agent. This example takes
+two caller-owned streaming clients and a registered tool. Use clients without
+automatic tool invocation or provider retries. The application controls which
+clients may receive conversation history.
+
+```csharp
+static AgentDefinition Create(IChatClient primary, IChatClient alternate, ITool lookup)
+{
+    var middleware = new AgentMiddleware(
+        run: [(context, next, token) =>
+        {
+            next((outcome, _) =>
+            {
+                Console.Error.WriteLine($"Run {context.RunId} {outcome}");
+                return default;
+            });
+            return default;
+        }],
+        model: [(context, next, token) =>
+        {
+            next(client: context.Run.Input.StartsWith("/geo ", StringComparison.Ordinal) ? alternate : primary,
+                temperature: 0.2f);
+            return default;
+        }],
+        tool: [(context, next, token) =>
+        {
+            if (context.Call.Name == "lookup" &&
+                context.Call.Arguments.TryGetProperty("city", out var city) &&
+                city.ValueKind == System.Text.Json.JsonValueKind.String &&
+                city.GetString() == "Lima")
+                next();
+            return default;
+        }]);
+
+    return new AgentDefinition("assistant", "Help with geography.", primary,
+        [lookup], middleware: middleware);
+}
+```
+
+- Call `next` once to authorize the next layer after the callback returns.
+  A second or expired call throws. Omission denies the action. Run and model
+  denial fail the accepted run with `Rejected`. Tool denial consumes one call
+  and returns a paired error to the model. Before callbacks run in registration
+  order. Registered after callbacks unwind in reverse for each boundary,
+  including on denial, failure and cancellation. They see the execution
+  outcome before terminal storage commit. Only `RunEnded` confirms settlement.
+- Callbacks share the run deadline and cancellation token. Await all work
+  inside them. Exceptions stop dispatch or further rounds and are sanitized.
+  A tool callback failure preserves any committed result, rejects outstanding
+  calls and fails the run. An uncertain tool still interrupts execution.
+  Log IDs and outcomes only. Treat accepted input and tool arguments as sensitive.
+- Run callbacks receive the immutable accepted text in `context.Input`. Model
+  callbacks can read the same text in `context.Run.Input`. The runner enforces
+  `MaxInputChars` before acceptance. Neither context exposes provider metadata
+  or the full conversation.
+- Failed, cancelled or interrupted runs with zero model calls and zero tool
+  calls remain in audit history only. Later model requests exclude each such
+  turn in full, even when cancellation or timeout interrupted an input guard.
+  Retain dispatched turns and complete tool call/result pairs. Context selection
+  and budgeting in #12 must preserve this rule.
+- Model layers may select a client and set a finite temperature from 0 to 2.
+  Tool declarations always come from the registry. An explicit
+  `next(retryOnce: true)` permits one retry for a non-cancellation provider
+  exception before the first update of the first round. Every attempt runs
+  model middleware and consumes a model call. The retry shares the original
+  message lifecycle. No tool effect is retried.
+- Use `next(arguments: jsonElement)` to replace a complete arguments object.
+  The runner checks registry, schema, size and policy before tool middleware,
+  after each rewrite and at dispatch. Keep `allowTool` free of side effects.
+  All before callbacks in a batch finish before the assistant checkpoint so
+  it records effective arguments with original IDs and names. Each tool's
+  after callbacks run after its paired result checkpoint, in call order.

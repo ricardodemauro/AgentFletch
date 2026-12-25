@@ -104,86 +104,106 @@ public sealed class AgentRunner(IAgentStore store)
         AssistantResponse? response = null;
         List<ToolRejected> rejected = [];
         AgentMessage? final = null;
+        var identity = new RunContext(run.ThreadId, run.Id, run.Input);
+        var scope = new MiddlewareScope(stop);
+        bool retrying = false;
         try
         {
-            while (!stop.IsCancellationRequested)
+            foreach (var layer in agent.Middleware.Run)
+            {
+                if (!await scope.EnterAsync(next => layer(identity, after => next(after, null), stop)))
+                {
+                    Fail(RunFailure.Rejected);
+                    break;
+                }
+            }
+
+            while (run.Status == RunStatus.Running && !stop.IsCancellationRequested)
             {
                 if (run.ModelCalls == agent.Limits.MaxModelCalls)
                 {
-                    run = run with { Status = RunStatus.Failed, Failure = RunFailure.Limit };
+                    Fail(RunFailure.Limit);
                     break;
                 }
-                if (run.ModelCalls > 0)
+                if (run.ModelCalls > 0 && !retrying)
                     await EmitAsync(new MessageStarted(run.Id, MessageRole.Assistant));
                 if (stop.IsCancellationRequested)
                     break;
 
+                var attempt = new ModelAttempt(agent, stop);
+                if (!await attempt.ConfigureAsync(identity, run.ModelCalls + 1))
+                {
+                    await attempt.Scope.ExitAsync(attempt.Scope.Outcome == MiddlewareOutcome.Failed
+                        ? MiddlewareOutcome.Failed : MiddlewareOutcome.Rejected);
+                    Fail(RunFailure.Rejected);
+                    break;
+                }
+
                 response = new(remaining, agent.Limits.MaxToolCalls - run.ToolCalls, seen);
-                IReadOnlyList<MessageBlock> blocks;
+                IReadOnlyList<MessageBlock>? blocks = null;
+                bool awaitingFirstUpdate = false;
+                bool retry = false;
                 try
                 {
                     var context = Context(agent, snapshot, run.Input, output);
-                    ChatOptions? options = agent.ToolRegistry.Count == 0 ? null : new()
-                    {
-                        Tools = [.. agent.ToolRegistry.Values.Select(tool => tool.Declaration)]
-                    };
                     stop.ThrowIfCancellationRequested();
                     run = run with { ModelCalls = run.ModelCalls + 1 };
-                    await foreach (var update in agent.Model.GetStreamingResponseAsync(context, options, stop))
+                    awaitingFirstUpdate = true;
+                    await foreach (var update in attempt.Client.GetStreamingResponseAsync(context, attempt.Options, stop))
                     {
+                        awaitingFirstUpdate = false;
                         stop.ThrowIfCancellationRequested();
                         await response.AppendAsync(update, run.Id, events, stop);
                     }
+                    awaitingFirstUpdate = false;
                     stop.ThrowIfCancellationRequested();
                     blocks = response.Finish();
                 }
-                catch (Exception)
+                catch (Exception error)
                 {
-                    // No raw provider errors, invented arguments or partial batches.
+                    retry = awaitingFirstUpdate && attempt.RetryOnce && !retrying &&
+                        run.ToolCalls == 0 && error is not OperationCanceledException;
+                }
+
+                var outcome = await attempt.Scope.ExitAsync(blocks == null
+                    ? MiddlewareOutcome.Failed : MiddlewareOutcome.Succeeded);
+                if (retry && !attempt.Scope.CallbackFailed && !stop.IsCancellationRequested)
+                {
+                    retrying = true;
+                    continue;
+                }
+                retrying = false;
+                if (blocks == null || outcome != MiddlewareOutcome.Succeeded)
+                {
                     foreach (var id in response.ProposedIds)
                         rejected.Add(new(run.Id, id, "Tool request rejected."));
-                    run = run with { Status = RunStatus.Failed, Failure = response.Failure };
+                    Fail(response.Failure);
                     break;
                 }
 
                 remaining -= response.Characters;
-                var assistant = Message(MessageRole.Assistant, blocks);
                 if (response.ProposedIds.Count == 0)
                 {
-                    final = assistant;
+                    final = Message(MessageRole.Assistant, blocks);
                     run = run with { Status = RunStatus.Completed };
                     break;
                 }
 
-                run = run with { ToolCalls = run.ToolCalls + response.ProposedIds.Count };
-                await CheckpointAsync(assistant);
-                bool uncertain = false;
-                foreach (var call in blocks.OfType<ToolCallBlock>())
-                {
-                    var context = new ToolContext(run.ThreadId, run.Id, call.CallId);
-                    var prepared = uncertain ? null : Prepare(agent, call, context, stop);
-                    if (prepared is null || stop.IsCancellationRequested)
-                    {
-                        var rejection = new ToolResultBlock(call.CallId, call.Name, "Tool request rejected.", true);
-                        await CheckpointAsync(Message(MessageRole.Tool, [rejection]));
-                        continue;
-                    }
-
-                    var result = await InvokeAsync(call, context, prepared);
-                    uncertain = result.IsError;
-                    var ended = new ToolEnded(run.Id, call.CallId, result.Text, result.IsError);
-                    await CheckpointAsync(Message(MessageRole.Tool, [result]), ended);
-                }
-
-                if (uncertain)
-                {
-                    run = run with { Status = RunStatus.Interrupted };
-                    break;
-                }
+                await DispatchBatchAsync(blocks);
             }
         }
         finally
         {
+            var outcome = run.Status switch
+            {
+                RunStatus.Completed => MiddlewareOutcome.Succeeded,
+                RunStatus.Interrupted => MiddlewareOutcome.Interrupted,
+                _ when scope.Outcome == MiddlewareOutcome.Failed => MiddlewareOutcome.Failed,
+                _ when run.Failure == RunFailure.Rejected => MiddlewareOutcome.Rejected,
+                _ => MiddlewareOutcome.Failed
+            };
+            if (await scope.ExitAsync(outcome) == MiddlewareOutcome.Failed && run.Status == RunStatus.Completed)
+                Fail(RunFailure.Rejected);
             events.Complete();
         }
 
@@ -198,6 +218,63 @@ public sealed class AgentRunner(IAgentStore store)
         if (final != null)
             output.Add(final);
         return new(run, [.. output]) { Usage = response?.Usage, Rejections = [.. rejected] };
+
+        void Fail(RunFailure failure) => run = run with { Status = RunStatus.Failed, Failure = failure };
+
+        async ValueTask DispatchBatchAsync(IReadOnlyList<MessageBlock> blocks)
+        {
+            var effective = blocks.ToArray();
+            List<ToolPlan> plans = [];
+            bool uncertain = false, failed = false;
+            try
+            {
+                for (int i = 0; i < effective.Length; i++)
+                {
+                    if (effective[i] is not ToolCallBlock call)
+                        continue;
+                    var plan = new ToolPlan(call, new(run.ThreadId, run.Id, call.CallId), stop);
+                    plans.Add(plan);
+                    if (!agent.Middleware.Tool.IsEmpty)
+                        await plan.PrepareAsync(agent);
+                    effective[i] = plan.Call;
+                }
+                run = run with { ToolCalls = run.ToolCalls + plans.Count };
+                await CheckpointAsync(Message(MessageRole.Assistant, effective));
+                foreach (var plan in plans)
+                {
+                    var call = plan.Call;
+                    var outcome = plan.Scope.Outcome;
+                    if (!failed && !uncertain && !stop.IsCancellationRequested &&
+                        plan.BindForDispatch(agent) is { } prepared)
+                    {
+                        var result = await InvokeAsync(call, plan.Context, prepared);
+                        uncertain = result.IsError;
+                        var ended = new ToolEnded(run.Id, call.CallId, result.Text, result.IsError);
+                        await CheckpointAsync(Message(MessageRole.Tool, [result]), ended);
+                        outcome = uncertain ? MiddlewareOutcome.Interrupted : MiddlewareOutcome.Succeeded;
+                    }
+                    else
+                    {
+                        var rejection = new ToolResultBlock(call.CallId, call.Name, "Tool request rejected.", true);
+                        await CheckpointAsync(Message(MessageRole.Tool, [rejection]));
+                        if (outcome == MiddlewareOutcome.Succeeded)
+                            outcome = MiddlewareOutcome.Rejected;
+                    }
+                    failed |= await plan.Scope.ExitAsync(outcome) == MiddlewareOutcome.Failed;
+                }
+            }
+            catch
+            {
+                // Storage failures propagate. Unwind any scopes still open.
+                foreach (var plan in plans)
+                    await plan.Scope.ExitAsync(MiddlewareOutcome.Failed);
+                throw;
+            }
+            if (uncertain)
+                run = run with { Status = RunStatus.Interrupted };
+            else if (failed)
+                Fail(RunFailure.Tool);
+        }
 
         async ValueTask<ToolResultBlock> InvokeAsync(ToolCallBlock call, ToolContext context,
             ToolDescriptor.PreparedCall prepared)
@@ -246,29 +323,19 @@ public sealed class AgentRunner(IAgentStore store)
         }
     }
 
-    private static ToolDescriptor.PreparedCall? Prepare(AgentDefinition agent, ToolCallBlock call,
-        ToolContext context, CancellationToken stop)
-    {
-        try
-        {
-            if (stop.IsCancellationRequested || !agent.ToolRegistry.TryGetValue(call.Name, out var descriptor))
-                return null;
-            var prepared = descriptor.Prepare(call.Arguments.GetRawText());
-            return agent.AllowTool?.Invoke(context, call) == false ? null : prepared;
-        }
-        catch (Exception)
-        {
-            return null;
-        }
-    }
-
     private static List<ChatMessage> Context(AgentDefinition agent, ThreadSnapshot snapshot, string input,
         List<AgentMessage> output)
     {
         List<ChatMessage> messages = [];
         if (agent.Instructions.Length != 0)
             messages.Add(new(ChatRole.System, agent.Instructions));
-        messages.AddRange(snapshot.Messages.Select(Project));
+        // Cancellation or timeout can interrupt a guard before it decides.
+        // Exclude the entire undispatched turn and retain committed tool pairs.
+        var auditOnly = snapshot.Runs
+            .Where(run => run.ModelCalls == 0 && run.ToolCalls == 0 &&
+                run.Status is RunStatus.Failed or RunStatus.Cancelled or RunStatus.Interrupted)
+            .Select(run => run.Id).ToHashSet();
+        messages.AddRange(snapshot.Messages.Where(message => !auditOnly.Contains(message.RunId)).Select(Project));
         messages.Add(new(ChatRole.User, input));
         messages.AddRange(output.Select(Project));
         return messages;
