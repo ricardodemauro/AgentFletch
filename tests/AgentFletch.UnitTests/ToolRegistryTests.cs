@@ -1,0 +1,237 @@
+using System.ComponentModel.DataAnnotations;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using AgentFletch.UnitTests.TestSupport;
+using Microsoft.Extensions.AI;
+
+namespace AgentFletch.UnitTests;
+
+public class ToolRegistryTests
+{
+    private static readonly ToolContext Context = new(Guid.NewGuid(), Guid.NewGuid(), "call-8");
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    private sealed record Order([property: JsonPropertyName("item_id"), Required, StringLength(8)] string Id,
+        [Range(1, 5)] int Count, int? Discount = null);
+
+    private sealed class Request
+    {
+        public required Order Item { get; init; }
+        public string? Note { get; init; }
+        [JsonIgnore] public string Ignored { get; init; } = "";
+        public string Computed => Item.Id;
+    }
+
+    private sealed record Reply(string ItemId, int Count);
+
+    private sealed class Probe<T, TResult>(Func<T, TResult> run, string name = "order") : ITool<T, TResult>
+    {
+        public string Name => name;
+        public string Description => "Record an order.";
+        public int Calls { get; private set; }
+        public ToolContext? Received { get; private set; }
+        public CancellationToken Cancellation { get; private set; }
+
+        public ValueTask<TResult> ExecuteAsync(T input, ToolContext context, CancellationToken cancellationToken)
+        {
+            Calls++;
+            Received = context;
+            Cancellation = cancellationToken;
+            return ValueTask.FromResult(run(input));
+        }
+    }
+
+    [Fact]
+    public async Task SendsOnlyCachedDeclarationInExplicitModelOptions()
+    {
+        var tool = new Probe<Request, int>(r => r.Item.Count);
+        using var model = new ScriptedChatClient(new ChatScript([new(ChatRole.Assistant, "ok")]));
+        var agent = new AgentDefinition("test", "", model, [tool]);
+        var descriptor = agent.ToolRegistry["order"];
+        var options = new ChatOptions { Tools = [descriptor.Declaration] };
+        await agent.Model.GetResponseAsync([new(ChatRole.User, "list")], options, Token);
+        var sent = Assert.Single(Assert.Single(model.Requests).Options!.Tools!);
+        Assert.Same(agent.ToolRegistry["order"].Declaration, sent);
+        Assert.False(sent is AIFunction);
+        Assert.Equal(tool.Name, sent.Name);
+        Assert.Equal(tool.Description, sent.Description);
+        var expected = JsonElement.Parse("""
+            {"type":"object","properties":{
+              "item":{"type":"object","properties":{
+                "item_id":{"type":"string","pattern":"\\S","minLength":0,"maxLength":8},
+                "count":{"type":"integer","minimum":1,"maximum":5},
+                "discount":{"type":["integer","null"]}},
+                "required":["item_id","count"],"additionalProperties":false},
+              "note":{"type":["string","null"]}},
+              "required":["item"],"additionalProperties":false}
+            """);
+        var schema = Assert.IsAssignableFrom<AIFunctionDeclaration>(sent).JsonSchema;
+        Assert.True(JsonElement.DeepEquals(expected, schema), schema.GetRawText());
+        Assert.Equal(0, tool.Calls);
+    }
+
+    [Fact]
+    public async Task ValidatesDeserializesAndCallsOriginalInstanceWithContext()
+    {
+        var tool = new Probe<Request, Reply>(r => new Reply(r.Item.Id, r.Item.Count));
+        using var model = new ScriptedChatClient();
+        var agent = new AgentDefinition("test", "", model, [tool]);
+        var result = await agent.ToolRegistry["order"].InvokeAsync(
+            """{"item":{"item_id":"abc","count":2,"discount":null},"note":null}""", Context, Token);
+        Assert.Equal("""{"itemId":"abc","count":2}""", result.GetRawText());
+        Assert.Same(Context, tool.Received);
+        Assert.Equal(Token, tool.Cancellation);
+        Assert.Equal(1, tool.Calls);
+    }
+
+    [Theory]
+    [InlineData(65534, true)]
+    [InlineData(65535, false)]
+    [InlineData(1000000, false)]
+    public async Task OutputLimitIncludesJsonQuotesAndNeverRetries(int length, bool accepted)
+    {
+        var text = new string('x', length);
+        var tool = new Probe<int, string>(_ => text);
+        using var model = new ScriptedChatClient();
+        var descriptor = new AgentDefinition("test", "", model, [tool]).ToolRegistry["order"];
+        const string args = """{"input":1}""";
+        if (accepted)
+        {
+            var result = await descriptor.InvokeAsync(args, Context, Token);
+            Assert.Equal(text, result.GetString());
+            Assert.Equal(65536, result.GetRawText().Length);
+        }
+        else
+        {
+            await Assert.ThrowsAnyAsync<JsonException>(() => descriptor.InvokeAsync(args, Context, Token).AsTask());
+        }
+        Assert.Equal(1, tool.Calls);
+    }
+
+    [Fact]
+    public async Task OutputLimitCountsEscapedBytes()
+    {
+        var tool = new Probe<int, string>(_ => new string('\n', 32768));
+        using var model = new ScriptedChatClient();
+        var descriptor = new AgentDefinition("test", "", model, [tool]).ToolRegistry["order"];
+        await Assert.ThrowsAnyAsync<JsonException>(() =>
+            descriptor.InvokeAsync("""{"input":1}""", Context, Token).AsTask());
+        Assert.Equal(1, tool.Calls);
+    }
+
+    [Fact]
+    public async Task CancellationDuringExecutionSkipsOutputAndDoesNotRetry()
+    {
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        var tool = new Probe<int, LargeReply>(_ =>
+        {
+            cancellation.Cancel();
+            return new LargeReply();
+        });
+        using var model = new ScriptedChatClient();
+        var descriptor = new AgentDefinition("test", "", model, [tool]).ToolRegistry["order"];
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            descriptor.InvokeAsync("""{"input":1}""", Context, cancellation.Token).AsTask());
+        Assert.Equal(1, tool.Calls);
+    }
+
+    private sealed class LargeReply
+    {
+        public int[] Values { get; } = new int[40000];
+        [JsonPropertyOrder(1)]
+        public int Tail => throw new InvalidOperationException("Serialization should have stopped.");
+    }
+
+    [Fact]
+    public async Task OversizedOutputStopsBeforeReadingRemainingFields()
+    {
+        var tool = new Probe<int, LargeReply>(_ => new LargeReply());
+        using var model = new ScriptedChatClient();
+        var descriptor = new AgentDefinition("test", "", model, [tool]).ToolRegistry["order"];
+        await Assert.ThrowsAnyAsync<JsonException>(() =>
+            descriptor.InvokeAsync("""{"input":1}""", Context, Token).AsTask());
+        Assert.Equal(1, tool.Calls);
+    }
+
+    [Fact]
+    public async Task InvalidArgumentsNeverReachTheTool()
+    {
+        var tool = new Probe<Request, int>(r => r.Item.Count);
+        using var model = new ScriptedChatClient();
+        var descriptor = new AgentDefinition("test", "", model, [tool]).ToolRegistry["order"];
+        string[] invalid = [
+            "", "{", "null", "[]", "{}", """{"item":null}""", """{"item":{}}""",
+            """{"item":{"item_id":"a"}}""", """{"item":{"count":1}}""",
+            """{"item":{"item_id":" ","count":1}}""", """{"item":{"item_id":"123456789","count":1}}""",
+            """{"item":{"item_id":"a","count":0}}""", """{"item":{"item_id":"a","count":6}}""",
+            """{"item":{"item_id":"a","count":"2"}}""", """{"item":{"item_id":"a","count":2.5}}""",
+            """{"item":{"item_id":"a","count":1,"count":2}}""",
+            """{"item":{"item_id":"a","count":2,"extra":true}}""",
+            """{"item":{"item_id":"a","count":2},"computed":"b"}""",
+            """{"item":{"item_id":"a","count":2}} {}""",
+            """{"item":{"item_id":"a","count":2},"note":"text"}""".Replace("text", new string('界', 22000)),
+            new string('[', 33) + new string(']', 33)
+        ];
+        foreach (var json in invalid)
+            await Assert.ThrowsAnyAsync<JsonException>(() => descriptor.InvokeAsync(json, Context, Token).AsTask());
+        Assert.Equal(0, tool.Calls);
+    }
+
+    [Fact]
+    public async Task PrimitiveWrapperRequiresInputEvenWhenNullable()
+    {
+        var tool = new Probe<int?, int?>(n => n);
+        using var model = new ScriptedChatClient();
+        var descriptor = new AgentDefinition("test", "", model, [tool]).ToolRegistry["order"];
+        Assert.True(JsonElement.DeepEquals(JsonElement.Parse("""
+            {"type":"object","properties":{"input":{"type":["integer","null"]}},
+             "required":["input"],"additionalProperties":false}
+            """), descriptor.Declaration.JsonSchema));
+        foreach (var json in new[] { "2", "{}", """{"input":"2"}""", """{"input":2147483648}""" })
+            await Assert.ThrowsAnyAsync<JsonException>(() => descriptor.InvokeAsync(json, Context, Token).AsTask());
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            descriptor.InvokeAsync("""{"input":1}""", Context, new CancellationToken(true)).AsTask());
+        Assert.Equal(0, tool.Calls);
+        Assert.Equal(JsonValueKind.Null, (await descriptor.InvokeAsync("""{"input":null}""", Context, Token)).ValueKind);
+        Assert.Equal(2, (await descriptor.InvokeAsync("""{"input":2}""", Context, Token)).GetInt32());
+        Assert.Equal(2, tool.Calls);
+    }
+
+    [Fact]
+    public async Task ValidatesEveryArrayEntry()
+    {
+        var tool = new Probe<Order[], int>(orders => orders.Length);
+        using var model = new ScriptedChatClient();
+        var descriptor = new AgentDefinition("test", "", model, [tool]).ToolRegistry["order"];
+        await Assert.ThrowsAnyAsync<JsonException>(() => descriptor.InvokeAsync(
+            """{"input":[{"item_id":"a","count":1},{"item_id":"b","count":9}]}""", Context, Token).AsTask());
+        Assert.Equal(0, tool.Calls);
+        Assert.Equal(1, (await descriptor.InvokeAsync("""{"input":[{"item_id":"a","count":1}]}""", Context, Token)).GetInt32());
+    }
+
+    private sealed record Fraction([Range(1, 2)] decimal Price);
+
+    [Fact]
+    public async Task RejectsFractionOutsideIntegerBoundsWithoutRounding()
+    {
+        var tool = new Probe<Fraction, decimal>(x => x.Price);
+        using var model = new ScriptedChatClient();
+        var descriptor = new AgentDefinition("test", "", model, [tool]).ToolRegistry["order"];
+        await Assert.ThrowsAnyAsync<JsonException>(() =>
+            descriptor.InvokeAsync("""{"price":2.1}""", Context, Token).AsTask());
+        Assert.Equal(0, tool.Calls);
+        Assert.Equal(1.5m, (await descriptor.InvokeAsync("""{"price":1.5}""", Context, Token)).GetDecimal());
+    }
+
+    [Fact]
+    public void RejectsInvalidNamesDuplicatesAndUnsupportedContractsAtRegistration()
+    {
+        using var model = new ScriptedChatClient();
+        foreach (var name in new[] { "", "bad name", "tool.", new string('a', 65) })
+            Assert.Throws<ArgumentException>(() => new AgentDefinition("test", "", model, [new Probe<int, int>(i => i, name)]));
+        var tool = new Probe<int, int>(i => i);
+        Assert.Throws<ArgumentException>(() => new AgentDefinition("test", "", model, [tool, tool]));
+        Assert.Throws<ArgumentException>(() => new AgentDefinition("test", "", model, [new Probe<object, int>(_ => 1)]));
+        Assert.Throws<ArgumentException>(() => new AgentDefinition("test", "", model, [new Probe<int, Type>(_ => typeof(int))]));
+    }
+}
