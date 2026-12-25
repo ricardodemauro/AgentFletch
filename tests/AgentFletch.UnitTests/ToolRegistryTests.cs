@@ -84,6 +84,75 @@ public class ToolRegistryTests
         Assert.Equal(1, tool.Calls);
     }
 
+    [Theory]
+    [InlineData(65534, true)]
+    [InlineData(65535, false)]
+    [InlineData(1000000, false)]
+    public async Task OutputLimitIncludesJsonQuotesAndNeverRetries(int length, bool accepted)
+    {
+        var text = new string('x', length);
+        var tool = new Probe<int, string>(_ => text);
+        using var model = new ScriptedChatClient();
+        var descriptor = new AgentDefinition("test", "", model, [tool]).ToolRegistry["order"];
+        const string args = """{"input":1}""";
+        if (accepted)
+        {
+            var result = await descriptor.InvokeAsync(args, Context, Token);
+            Assert.Equal(text, result.GetString());
+            Assert.Equal(65536, result.GetRawText().Length);
+        }
+        else
+        {
+            await Assert.ThrowsAnyAsync<JsonException>(() => descriptor.InvokeAsync(args, Context, Token).AsTask());
+        }
+        Assert.Equal(1, tool.Calls);
+    }
+
+    [Fact]
+    public async Task OutputLimitCountsEscapedBytes()
+    {
+        var tool = new Probe<int, string>(_ => new string('\n', 32768));
+        using var model = new ScriptedChatClient();
+        var descriptor = new AgentDefinition("test", "", model, [tool]).ToolRegistry["order"];
+        await Assert.ThrowsAnyAsync<JsonException>(() =>
+            descriptor.InvokeAsync("""{"input":1}""", Context, Token).AsTask());
+        Assert.Equal(1, tool.Calls);
+    }
+
+    [Fact]
+    public async Task CancellationDuringExecutionSkipsOutputAndDoesNotRetry()
+    {
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        var tool = new Probe<int, LargeReply>(_ =>
+        {
+            cancellation.Cancel();
+            return new LargeReply();
+        });
+        using var model = new ScriptedChatClient();
+        var descriptor = new AgentDefinition("test", "", model, [tool]).ToolRegistry["order"];
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            descriptor.InvokeAsync("""{"input":1}""", Context, cancellation.Token).AsTask());
+        Assert.Equal(1, tool.Calls);
+    }
+
+    private sealed class LargeReply
+    {
+        public int[] Values { get; } = new int[40000];
+        [JsonPropertyOrder(1)]
+        public int Tail => throw new InvalidOperationException("Serialization should have stopped.");
+    }
+
+    [Fact]
+    public async Task OversizedOutputStopsBeforeReadingRemainingFields()
+    {
+        var tool = new Probe<int, LargeReply>(_ => new LargeReply());
+        using var model = new ScriptedChatClient();
+        var descriptor = new AgentDefinition("test", "", model, [tool]).ToolRegistry["order"];
+        await Assert.ThrowsAnyAsync<JsonException>(() =>
+            descriptor.InvokeAsync("""{"input":1}""", Context, Token).AsTask());
+        Assert.Equal(1, tool.Calls);
+    }
+
     [Fact]
     public async Task InvalidArgumentsNeverReachTheTool()
     {

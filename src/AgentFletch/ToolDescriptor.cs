@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Frozen;
 using System.Reflection;
 using System.Text;
@@ -20,7 +21,8 @@ public sealed class ToolDescriptor
         RespectRequiredConstructorParameters = true,
         AllowDuplicateProperties = false,
         MaxDepth = 32,
-        TypeInfoResolver = new DefaultJsonTypeInfoResolver()
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
+        Converters = { new ToolStringConverter() }
     };
 
     private sealed class Function(string name, string description, JsonElement schema) : AIFunctionDeclaration
@@ -103,10 +105,54 @@ public sealed class ToolDescriptor
             var value = contract.Read(root).Deserialize(input);
             token.ThrowIfCancellationRequested();
             var result = await tool.ExecuteAsync(value!, context, token).ConfigureAwait(false);
-            var bytes = JsonSerializer.SerializeToUtf8Bytes(result, output);
-            if (bytes.Length > MaxBytes)
-                throw new JsonException("Tool result exceeds the byte limit.");
-            return JsonElement.Parse(bytes);
+            token.ThrowIfCancellationRequested();
+            var buffer = new ResultBuffer(token);
+            using var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { MaxDepth = Json.MaxDepth });
+            JsonSerializer.Serialize(writer, result, output);
+            writer.Flush();
+            return JsonElement.Parse(buffer.Written);
         }
+    }
+
+    // Reject oversized individual strings before the writer allocates escaping scratch space.
+    private sealed class ToolStringConverter : JsonConverter<string>
+    {
+        public override string? Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+            reader.GetString();
+
+        public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options)
+        {
+            if (value.Length > MaxBytes - 2)
+                throw new JsonException("Tool result exceeds the byte limit.");
+            writer.WriteStringValue(value);
+        }
+    }
+
+    private sealed class ResultBuffer(CancellationToken token) : IBufferWriter<byte>
+    {
+        private readonly ArrayBufferWriter<byte> _bytes = new();
+        public ReadOnlySpan<byte> Written => _bytes.WrittenSpan;
+
+        public void Advance(int count)
+        {
+            token.ThrowIfCancellationRequested();
+            if (count > MaxBytes - _bytes.WrittenCount)
+                throw new JsonException("Tool result exceeds the byte limit.");
+            _bytes.Advance(count);
+        }
+
+        public Memory<byte> GetMemory(int sizeHint = 0)
+        {
+            token.ThrowIfCancellationRequested();
+            // Utf8JsonWriter reserves worst-case space for a token, including up to
+            // six bytes per escaped character. Bound reservations separately from
+            // actual bytes so a valid 64 KiB ASCII string still fits.
+            if (sizeHint > 6 * MaxBytes + 4096)
+                throw new JsonException("Tool result exceeds the byte limit.");
+            var size = Math.Max(1, sizeHint);
+            return _bytes.GetMemory(size)[..size];
+        }
+
+        public Span<byte> GetSpan(int sizeHint = 0) => GetMemory(sizeHint).Span;
     }
 }
