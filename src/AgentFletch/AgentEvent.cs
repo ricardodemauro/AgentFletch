@@ -15,3 +15,7 @@ public sealed record QueueChanged(Guid RunId, ImmutableArray<string> Steering,
 public sealed record RunError(Guid RunId, RunFailure Failure) : AgentEvent(RunId);
 /// <summary>The sole terminal event, emitted after commit for any terminal status.</summary>
 public sealed record RunEnded(RunResult Result) : AgentEvent(Result.Run.Id);
+
+/// <summary>A proposal without a usable transcript pair, e.g. malformed provider
+/// arguments. No invocation took place and no substitute arguments were created.</summary>
+public sealed record ToolRejected(Guid RunId, string CallId, string Error) : AgentEvent(RunId);

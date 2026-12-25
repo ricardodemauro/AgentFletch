@@ -1,4 +1,4 @@
-# Text-only runs
+# Streaming runs
 
 Supply a streaming `IChatClient` and reuse a store across turns. The caller owns
 the client and must support concurrent calls when sharing it across threads.
@@ -18,12 +18,12 @@ var next = await runner.RunAsync(agent, thread.Id, "Continue", token);
 
 Each enumeration accepts a new run on first read. The store commits the input
 and acquires the thread lease before `RunStarted`. A busy thread or mismatched
-agent fails before dispatch. After `MessageStarted`, one streaming call receives
-the optional system instructions, stored text history and new input once.
+agent fails before dispatch. Each model round receives the optional system instructions, stored history,
+new input and committed output of the current run once.
 There are no retries, automatic tools or extra calls in `RunAsync`.
 
-`TextDelta` is provisional. Only nonempty assistant text with an explicit
-`ChatFinishReason.Stop` and clean stream completion can become `MessageEnded`.
+`TextDelta` is provisional. A final reply requires nonempty assistant text with an explicit
+`ChatFinishReason.Stop` and clean stream completion.
 Replace displayed deltas with that committed message. Missing or invalid finish,
 unsupported content and provider errors produce `RunError` with a sanitized
 failure kind. Reasoning blocks are ignored. The sole terminal event is
@@ -32,8 +32,39 @@ throws because the runner cannot claim a committed outcome.
 
 `RunAsync` consumes the same stream and returns the terminal result. Its
 `Messages` contain only this run's committed output. Optional `Usage` keeps the
-last provider-reported cumulative value for each token count in the call.
+last provider-reported cumulative value for each token count in the most recent model call.
 Missing counts remain null. Usage is returned to the caller only.
+
+## Explicit tool rounds
+
+Pass caller-owned `ITool<TInput,TOutput>` instances in `AgentDefinition.tools`.
+The optional `allowTool` predicate receives the validated proposal and its
+thread, run and call IDs. Returning false or throwing denies that invocation.
+Only cached declarations go into model options. Supply a client without
+automatic invocation. There are no built-in tools.
+
+The runner waits for complete `FunctionCallContent`, a tool finish and clean
+stream disposal. It records the assistant message with ordered text and call
+blocks before processing calls sequentially. IDs are case-sensitive and unique
+within the run. Blank IDs, control characters, IDs over 1,024 UTF-16 units and
+repeated IDs fail the response. A malformed or unfinished batch executes
+nothing. For usable unique IDs observed before failure, `ToolRejected` events
+and `RunResult.Rejections` identify the rejected proposals without inventing
+arguments or adding incomplete messages to history.
+
+Each accepted proposal consumes one of `MaxToolCalls` (default 12), even if
+unknown, invalid or denied. These receive a matched error message without
+execution events. An over-budget batch fails as a unit. A real invocation
+emits `ToolStarted` and, after the result checkpoint, `ToolEnded`. Each
+committed tool message appears in `MessageEnded`. The next model request
+includes the original IDs and JSON results or sanitized errors. `MaxModelCalls`
+(default 8) counts every request including the final reply.
+
+If an invocation or output conversion throws, effects may have occurred.
+The runner records an uncertain error, rejects remaining calls and stops
+with `Interrupted`. Caller cancellation and deadline retain their respective
+terminal statuses. Neither implies rollback. The lease stays held until
+the tool settles, including during early disposal. No call is retried.
 
 ## Text limits
 
@@ -44,7 +75,7 @@ character such as 😀 uses two units even across split deltas. Both limits
 must be positive and include the exact boundary.
 
 An oversized user input throws `ArgumentOutOfRangeException` before store
-access or model dispatch. The response budget applies cumulatively. A delta
+access or model dispatch. The response budget applies cumulatively across model rounds. A delta
 that would exceed it is neither appended nor emitted. The runner awaits
 provider disposal and fails with `RunFailure.Limit` without retrying or
 committing provisional text. These per-turn limits exclude system instructions
@@ -55,7 +86,7 @@ and stored history. Full context selection is deferred.
 Before acceptance cancellation throws. After acceptance keep reading to see
 `Cancelled` or, on deadline, `Failed` with `Timeout`. The deadline starts at
 acceptance. Cancellation requests shutdown and cannot undo a settled result.
-The runner buffers one delta with backpressure while assembling the final text.
+The runner buffers one event with backpressure while assembling the final text.
 Breaking out of `await foreach` disposes the enumerator, requests cancellation
 of outstanding work and awaits settlement. Manual consumers must also dispose
 the enumerator. To interrupt a pending read, cancel its token and await the

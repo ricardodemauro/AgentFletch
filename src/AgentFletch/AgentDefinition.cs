@@ -9,7 +9,8 @@ namespace AgentFletch;
 public sealed class AgentDefinition
 {
     public AgentDefinition(string id, string instructions, IChatClient model,
-        IEnumerable<ITool>? tools = null, RunLimits? limits = null)
+        IEnumerable<ITool>? tools = null, RunLimits? limits = null,
+        Func<ToolContext, ToolCallBlock, bool>? allowTool = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         ArgumentNullException.ThrowIfNull(instructions);
@@ -20,6 +21,7 @@ public sealed class AgentDefinition
         Limits = limits ?? new RunLimits();
         Tools = tools?.ToImmutableArray() ?? [];
 
+        AllowTool = allowTool;
         ToolRegistry = ToolDescriptor.Register(Tools);
     }
 
@@ -28,6 +30,7 @@ public sealed class AgentDefinition
     public IChatClient Model { get; }
     public ImmutableArray<ITool> Tools { get; }
     public FrozenDictionary<string, ToolDescriptor> ToolRegistry { get; }
+    public Func<ToolContext, ToolCallBlock, bool>? AllowTool { get; }
     public RunLimits Limits { get; }
 }
 
@@ -54,7 +57,7 @@ public sealed class RunLimits
     public int MaxToolCalls { get; }
     /// <summary>Maximum UTF-16 code units in a single user input.</summary>
     public int MaxInputChars { get; }
-    /// <summary>Maximum UTF-16 code units across all text deltas of a response.</summary>
+    /// <summary>Maximum UTF-16 code units across all text deltas of a run.</summary>
     public int MaxResponseChars { get; }
     public TimeSpan Timeout { get; }
 }

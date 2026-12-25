@@ -100,6 +100,9 @@ public class ConsumerTests
         public ValueTask<AgentThread> StartRunAsync(Run run, long expectedRevision, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
+        public ValueTask<AgentThread> BeginToolAsync(Guid threadId, Guid runId, long expectedRevision,
+            string callId, CancellationToken cancellationToken) => throw new NotSupportedException();
+
         public ValueTask<AgentThread> CommitAsync(Run run, long expectedRevision,
             ImmutableArray<AgentMessage> messages, CancellationToken cancellationToken) => throw new NotSupportedException();
     }

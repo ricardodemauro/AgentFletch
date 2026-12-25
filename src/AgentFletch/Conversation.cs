@@ -18,11 +18,20 @@ public sealed record TokenUsage(long? InputTokens, long? OutputTokens, long? Tot
 public sealed record RunResult(Run Run, ImmutableArray<AgentMessage> Messages)
 {
     public TokenUsage? Usage { get; init; }
+    public ImmutableArray<ToolRejected> Rejections { get; init; } = [];
 }
+
+public enum InvocationStatus { Pending, Executing, Rejected, Succeeded, Uncertain }
+
+public sealed record ToolInvocation(Guid RunId, ToolCallBlock Call, InvocationStatus Status,
+    DateTimeOffset RequestedUtc, DateTimeOffset? StartedUtc = null,
+    DateTimeOffset? EndedUtc = null, ToolResultBlock? Result = null);
 
 public sealed record ThreadSnapshot(AgentThread Thread, ImmutableArray<AgentMessage> Messages,
     ImmutableArray<Run> Runs)
 {
+    public ImmutableArray<ToolInvocation> Invocations { get; init; } = [];
+
     /// <summary>Pending inputs in FIFO order. Queue mutations are reserved for a later milestone.</summary>
     public ImmutableArray<QueuedInput> PendingInputs { get; init; } = [];
 }
@@ -43,7 +52,14 @@ public interface IAgentStore
     /// and appending the run and user input together.</summary>
     ValueTask<AgentThread> StartRunAsync(Run run, long expectedRevision, CancellationToken cancellationToken);
 
-    /// <summary>Only the lease owner may update its run and append ordered messages.
+    /// <summary>Advance only the first outstanding pending call to Executing,
+    /// checking the active lease and revision before any external effect.</summary>
+    ValueTask<AgentThread> BeginToolAsync(Guid threadId, Guid runId, long expectedRevision,
+        string callId, CancellationToken cancellationToken);
+
+    /// <summary>Assistant calls create ordered pending invocations. Each tool message
+    /// settles the next invocation in the same transaction as the transcript update.
+    /// Only the lease owner may update its run and append ordered messages.
     /// Commit a terminal status and release together only once outstanding work is safe.</summary>
     ValueTask<AgentThread> CommitAsync(Run run, long expectedRevision,
         ImmutableArray<AgentMessage> messages, CancellationToken cancellationToken);

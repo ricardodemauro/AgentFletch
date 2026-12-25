@@ -1,11 +1,11 @@
 using System.Runtime.CompilerServices;
-using System.Text;
+using System.Text.Json;
 using System.Threading.Channels;
 using Microsoft.Extensions.AI;
 
 namespace AgentFletch;
 
-/// <summary>Runs one text response at a time per conversation.</summary>
+/// <summary>Runs one bounded turn at a time per conversation.</summary>
 public sealed class AgentRunner(IAgentStore store)
 {
     private readonly IAgentStore _store = store ?? throw new ArgumentNullException(nameof(store));
@@ -45,7 +45,8 @@ public sealed class AgentRunner(IAgentStore store)
         var run = created with { Status = RunStatus.Running };
         using var deadline = new CancellationTokenSource(agent.Limits.Timeout);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token, deadline.Token);
-        var deltas = Channel.CreateBounded<TextDelta>(1);
+        var events = Channel.CreateBounded<AgentEvent>(1);
+        List<AgentEvent> settlement = [];
         Task<RunResult>? execution = null;
         bool drained = false;
         try
@@ -54,10 +55,10 @@ public sealed class AgentRunner(IAgentStore store)
             if (!stop.IsCancellationRequested)
                 yield return new MessageStarted(run.Id, MessageRole.Assistant);
 
-            execution = ExecuteAsync(agent, snapshot, lease, run, deltas.Writer, stop.Token, deadline.Token);
+            execution = ExecuteAsync(agent, snapshot, lease, run, events.Writer, settlement, stop.Token, deadline.Token);
             // Keep draining after caller cancellation so the committed outcome is observable.
-            await foreach (var delta in deltas.Reader.ReadAllAsync())
-                yield return delta;
+            await foreach (var item in events.Reader.ReadAllAsync())
+                yield return item;
 
             drained = true;
         }
@@ -82,128 +83,213 @@ public sealed class AgentRunner(IAgentStore store)
         }
 
         var result = await execution;
-        foreach (var message in result.Messages)
-            yield return new MessageEnded(message);
+        foreach (var item in settlement)
+            yield return item;
+        foreach (var rejection in result.Rejections)
+            yield return rejection;
+        if (result.Run.Status == RunStatus.Completed)
+            yield return new MessageEnded(result.Messages[^1]);
         if (result.Run.Failure is { } failure)
             yield return new RunError(run.Id, failure);
         yield return new RunEnded(result);
     }
 
     private async Task<RunResult> ExecuteAsync(AgentDefinition agent, ThreadSnapshot snapshot, AgentThread lease,
-        Run run, ChannelWriter<TextDelta> deltas, CancellationToken stop, CancellationToken deadline)
+        Run run, ChannelWriter<AgentEvent> events, List<AgentEvent> settlement,
+        CancellationToken stop, CancellationToken deadline)
     {
-        var response = new TextResponse(agent.Limits.MaxResponseChars);
+        List<AgentMessage> output = [];
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        var remaining = agent.Limits.MaxResponseChars;
+        AssistantResponse? response = null;
+        List<ToolRejected> rejected = [];
+        AgentMessage? final = null;
         try
         {
-            var context = Context(agent, snapshot, run.Input);
-            stop.ThrowIfCancellationRequested();
-            if (run.ModelCalls >= agent.Limits.MaxModelCalls)
-                run = run with { Status = RunStatus.Failed, Failure = RunFailure.Limit };
-            else
+            while (!stop.IsCancellationRequested)
             {
-                run = run with { ModelCalls = run.ModelCalls + 1 };
-                await foreach (var update in agent.Model.GetStreamingResponseAsync(context, cancellationToken: stop))
+                if (run.ModelCalls == agent.Limits.MaxModelCalls)
                 {
-                    stop.ThrowIfCancellationRequested();
-                    await response.AppendAsync(update, run.Id, deltas, stop);
+                    run = run with { Status = RunStatus.Failed, Failure = RunFailure.Limit };
+                    break;
                 }
-                if (!response.Complete)
-                    throw new InvalidDataException();
+                if (run.ModelCalls > 0)
+                    await EmitAsync(new MessageStarted(run.Id, MessageRole.Assistant));
+                if (stop.IsCancellationRequested)
+                    break;
 
-                run = run with { Status = RunStatus.Completed };
+                response = new(remaining, agent.Limits.MaxToolCalls - run.ToolCalls, seen);
+                IReadOnlyList<MessageBlock> blocks;
+                try
+                {
+                    var context = Context(agent, snapshot, run.Input, output);
+                    ChatOptions? options = agent.ToolRegistry.Count == 0 ? null : new()
+                    {
+                        Tools = [.. agent.ToolRegistry.Values.Select(tool => tool.Declaration)]
+                    };
+                    stop.ThrowIfCancellationRequested();
+                    run = run with { ModelCalls = run.ModelCalls + 1 };
+                    await foreach (var update in agent.Model.GetStreamingResponseAsync(context, options, stop))
+                    {
+                        stop.ThrowIfCancellationRequested();
+                        await response.AppendAsync(update, run.Id, events, stop);
+                    }
+                    stop.ThrowIfCancellationRequested();
+                    blocks = response.Finish();
+                }
+                catch (Exception)
+                {
+                    // No raw provider errors, invented arguments or partial batches.
+                    foreach (var id in response.ProposedIds)
+                        rejected.Add(new(run.Id, id, "Tool request rejected."));
+                    run = run with { Status = RunStatus.Failed, Failure = response.Failure };
+                    break;
+                }
+
+                remaining -= response.Characters;
+                var assistant = Message(MessageRole.Assistant, blocks);
+                if (response.ProposedIds.Count == 0)
+                {
+                    final = assistant;
+                    run = run with { Status = RunStatus.Completed };
+                    break;
+                }
+
+                run = run with { ToolCalls = run.ToolCalls + response.ProposedIds.Count };
+                await CheckpointAsync(assistant);
+                bool uncertain = false;
+                foreach (var call in blocks.OfType<ToolCallBlock>())
+                {
+                    var context = new ToolContext(run.ThreadId, run.Id, call.CallId);
+                    var prepared = uncertain ? null : Prepare(agent, call, context, stop);
+                    if (prepared is null || stop.IsCancellationRequested)
+                    {
+                        var rejection = new ToolResultBlock(call.CallId, call.Name, "Tool request rejected.", true);
+                        await CheckpointAsync(Message(MessageRole.Tool, [rejection]));
+                        continue;
+                    }
+
+                    var result = await InvokeAsync(call, context, prepared);
+                    uncertain = result.IsError;
+                    var ended = new ToolEnded(run.Id, call.CallId, result.Text, result.IsError);
+                    await CheckpointAsync(Message(MessageRole.Tool, [result]), ended);
+                }
+
+                if (uncertain)
+                {
+                    run = run with { Status = RunStatus.Interrupted };
+                    break;
+                }
             }
-        }
-        catch (Exception)
-        {
-            // Never expose provider exception messages or raw content.
-            run = run with
-            {
-                Status = RunStatus.Failed,
-                Failure = response.LimitExceeded ? RunFailure.Limit : RunFailure.Model
-            };
         }
         finally
         {
-            deltas.Complete();
+            events.Complete();
         }
 
-        // Enumeration (including provider disposal) has settled. Commit even on cancellation.
         if (stop.IsCancellationRequested)
             run = deadline.IsCancellationRequested
                 ? run with { Status = RunStatus.Failed, Failure = RunFailure.Timeout }
                 : run with { Status = RunStatus.Cancelled, Failure = null };
 
-        RunResult result = new(run, run.Status == RunStatus.Completed
-            ? [new AgentMessage(run.ThreadId, run.Id, snapshot.Messages.Length + 1L, DateTimeOffset.UtcNow,
-                MessageRole.Assistant, [new TextBlock(response.Text.ToString())])]
-            : [])
-        { Usage = response.Usage };
-        await _store.CommitAsync(run, lease.Revision, result.Messages, CancellationToken.None);
-        return result;
-    }
+        if (run.Status != RunStatus.Completed)
+            final = null;
+        await _store.CommitAsync(run, lease.Revision, final is null ? [] : [final], CancellationToken.None);
+        if (final != null)
+            output.Add(final);
+        return new(run, [.. output]) { Usage = response?.Usage, Rejections = [.. rejected] };
 
-    private sealed class TextResponse(int maxChars)
-    {
-        private bool _finished;
-        public StringBuilder Text { get; } = new();
-        public TokenUsage? Usage { get; private set; }
-        public bool LimitExceeded { get; private set; }
-        public bool Complete => _finished && Text.Length > 0;
-
-        public async ValueTask AppendAsync(ChatResponseUpdate update, Guid runId,
-            ChannelWriter<TextDelta> deltas, CancellationToken stop)
+        async ValueTask<ToolResultBlock> InvokeAsync(ToolCallBlock call, ToolContext context,
+            ToolDescriptor.PreparedCall prepared)
         {
-            if (update.Role is { } role && role != ChatRole.Assistant)
-                throw new InvalidDataException();
-
-            foreach (var content in update.Contents)
+            lease = await _store.BeginToolAsync(run.ThreadId, run.Id, lease.Revision,
+                call.CallId, CancellationToken.None);
+            try
             {
-                switch (content)
-                {
-                    case TextContent part when part.Text.Length == 0:
-                    case TextReasoningContent:
-                        break;
-                    case TextContent part when !_finished:
-                        if (part.Text.Length > maxChars - Text.Length)
-                        {
-                            LimitExceeded = true;
-                            throw new InvalidDataException();
-                        }
-                        Text.Append(part.Text);
-                        await deltas.WriteAsync(new TextDelta(runId, part.Text), stop);
-                        break;
-                    case UsageContent counts:
-                        var details = counts.Details;
-                        Usage = new(details.InputTokenCount ?? Usage?.InputTokens,
-                            details.OutputTokenCount ?? Usage?.OutputTokens,
-                            details.TotalTokenCount ?? Usage?.TotalTokens);
-                        break;
-                    default:
-                        throw new InvalidDataException();
-                }
+                var pending = prepared(context, stop);
+                await EmitAsync(new ToolStarted(run.Id, call.CallId, call.Name));
+                var value = await pending;
+                stop.ThrowIfCancellationRequested();
+                return new(call.CallId, call.Name, value.GetRawText(), false, value);
             }
-
-            if (update.FinishReason is { } reason)
+            catch (Exception)
             {
-                if (reason != ChatFinishReason.Stop)
-                    throw new InvalidDataException();
-                _finished = true;
+                // A fault in the tool or its output serializer can follow a side effect.
+                return new(call.CallId, call.Name, "Tool outcome uncertain. Do not retry.", true);
+            }
+        }
+
+        AgentMessage Message(MessageRole role, IEnumerable<MessageBlock> content) =>
+            new(run.ThreadId, run.Id, snapshot.Messages.Length + 1L + output.Count, DateTimeOffset.UtcNow, role, content);
+
+        async ValueTask CheckpointAsync(AgentMessage message, ToolEnded? ended = null)
+        {
+            lease = await _store.CommitAsync(run, lease.Revision, [message], CancellationToken.None);
+            output.Add(message);
+            if (ended != null)
+                await EmitAsync(ended);
+            await EmitAsync(new MessageEnded(message));
+        }
+
+        async ValueTask EmitAsync(AgentEvent item)
+        {
+            try { await events.WriteAsync(item, stop); }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested)
+            {
+                // The reader may have gone away. Finish committing without blocking
+                // and retain only the current bounded batch's lifecycle events.
+                settlement.Add(item);
             }
         }
     }
 
-    private static List<ChatMessage> Context(AgentDefinition agent, ThreadSnapshot snapshot, string input)
+    private static ToolDescriptor.PreparedCall? Prepare(AgentDefinition agent, ToolCallBlock call,
+        ToolContext context, CancellationToken stop)
+    {
+        try
+        {
+            if (stop.IsCancellationRequested || !agent.ToolRegistry.TryGetValue(call.Name, out var descriptor))
+                return null;
+            var prepared = descriptor.Prepare(call.Arguments.GetRawText());
+            return agent.AllowTool?.Invoke(context, call) == false ? null : prepared;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static List<ChatMessage> Context(AgentDefinition agent, ThreadSnapshot snapshot, string input,
+        List<AgentMessage> output)
     {
         List<ChatMessage> messages = [];
         if (agent.Instructions.Length != 0)
             messages.Add(new(ChatRole.System, agent.Instructions));
-        foreach (var message in snapshot.Messages)
-        {
-            var role = message.Role == MessageRole.User ? ChatRole.User : ChatRole.Assistant;
-            messages.Add(new(role, string.Concat(message.Content.Cast<TextBlock>().Select(block => block.Text))));
-        }
+        messages.AddRange(snapshot.Messages.Select(Project));
         messages.Add(new(ChatRole.User, input));
+        messages.AddRange(output.Select(Project));
         return messages;
+
+        static ChatMessage Project(AgentMessage message)
+        {
+            var role = message.Role switch
+            {
+                MessageRole.User => ChatRole.User,
+                MessageRole.Tool => ChatRole.Tool,
+                _ => ChatRole.Assistant
+            };
+            List<AIContent> contents = [];
+            foreach (var block in message.Content)
+                contents.Add(block switch
+                {
+                    TextBlock text => new TextContent(text.Text),
+                    ToolCallBlock call => new FunctionCallContent(call.CallId, call.Name,
+                        call.Arguments.Deserialize<Dictionary<string, object?>>()),
+                    ToolResultBlock result => new FunctionResultContent(result.CallId, result.Text),
+                    _ => throw new InvalidDataException()
+                });
+            return new(role, contents);
+        }
     }
 
     public async Task<RunResult> RunAsync(AgentDefinition agent, Guid threadId,

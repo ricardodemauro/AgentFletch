@@ -45,3 +45,19 @@ transactions, revision and owner predicates, unique run IDs and unique
 thread-local FIFO position and optional command correlation. The snapshot
 reserves this empty collection for future atomic acceptance and claim operations.
 Queue processing and durable recovery are outside this implementation.
+
+## Tool checkpoints
+
+A running assistant commit appends each complete call as a pending
+`ToolInvocation` in `ThreadSnapshot.Invocations` and advances the run's tool
+counter by the number of calls. The store rejects duplicate IDs within a run.
+`BeginToolAsync` checks the lease and revision and moves only the first
+outstanding pending call to executing. Await this write before invoking a tool.
+No store lock spans external work.
+
+Each tool message must match the next outstanding call by ID and name.
+The same commit records the result, timestamp and status. A pending call can
+only receive a rejection. An executing call becomes succeeded or, on error,
+uncertain. A new assistant message or terminal commit requires every previous
+call to be paired. A failed checkpoint write propagates to the caller. Never
+assume an outstanding executing record is safe to replay.
