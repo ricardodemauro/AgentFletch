@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <ProjectReference Include="../../src/AgentFletch/AgentFletch.csproj" />
+    <None Include="../../src/AgentFletch/obj/project.assets.json" Link="core.assets.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

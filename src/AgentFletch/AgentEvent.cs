@@ -1,0 +1,17 @@
+using System.Collections.Immutable;
+
+namespace AgentFletch;
+
+public abstract record AgentEvent(Guid RunId);
+public sealed record RunStarted(Run Run) : AgentEvent(Run.Id);
+public sealed record MessageStarted(Guid RunId, MessageRole Role) : AgentEvent(RunId);
+public sealed record TextDelta(Guid RunId, string Text) : AgentEvent(RunId);
+/// <summary>The complete message replaces any provisional deltas.</summary>
+public sealed record MessageEnded(AgentMessage Message) : AgentEvent(Message.RunId);
+public sealed record ToolStarted(Guid RunId, string CallId, string Name) : AgentEvent(RunId);
+public sealed record ToolEnded(Guid RunId, string CallId, string Result, bool IsError) : AgentEvent(RunId);
+public sealed record QueueChanged(Guid RunId, ImmutableArray<string> Steering,
+    ImmutableArray<string> FollowUp) : AgentEvent(RunId);
+public sealed record RunError(Guid RunId, RunFailure Failure) : AgentEvent(RunId);
+/// <summary>The sole terminal event, emitted after commit for any terminal status.</summary>
+public sealed record RunEnded(RunResult Result) : AgentEvent(Result.Run.Id);
