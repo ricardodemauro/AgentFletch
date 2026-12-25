@@ -60,7 +60,7 @@ The actual host also emits the required message, queue and terminal records. Req
 | tool_execution_start, tool_execution_end | Actual registered tool call lifecycle correlated by toolCallId. Return compatible content/details and isError; duration only for real execution. |
 | tool_execution_update | Emit only if a tool supplies real partial results; no fabricated progress. |
 | queue_update | Full current steering/follow-up queues when changed, using existing field names. |
-| agent_end | A low-level run ended. Queued work may still continue. |
+| agent_end | A low-level run ended. The session emits messages and willRetry=false. Model retries finish inside the run. Queued work may still continue. |
 | agent_settled | Authoritative session-level idle signal, no pending automatic continuation; aborted reflects the actual terminal outcome. |
 
 Use the pinned message and usage structures. Preserve text deltas without cumulative message duplication, consistent contentIndex, complete tool call IDs and final messages with correct stop reason. Do not expose private reasoning or hallucinate provider-reported counts; verify how the wire schema represents unavailable usage and omit optional metadata, use documented defaults only, and never assert an estimate is actual usage. For tool calls, distinguish a proposed model call and actual invocation; an invalid or rejected call returns a correlated error result but must not imply the tool executed. Test interpretation against Pi's types rather than relying on a diagram alone.
@@ -69,7 +69,9 @@ Important: agent_end is not always the final observable completion. Follow-up or
 
 ## Host entry point
 
-Create one dispatcher per store and agent and share it across all connections and transports. Authorize the thread and permission to create sessions in the host before attaching. Use a stable agent identity and the actual public model identifiers for that history. Only expose tools, arguments, results and conversation text that are safe for these clients. The adapter excludes system instructions, provider objects, exception text and reasoning blocks. It cannot identify credentials embedded in public conversation text or tool data.
+Create one dispatcher per store and agent and share it across all connections and transports. Authorize the thread and permission to create sessions in the host before attaching. Only expose tools, arguments, results and conversation text that are safe for these clients. The adapter excludes system instructions, provider objects, exception text and reasoning blocks. It cannot identify credentials embedded in public conversation text or tool data.
+
+PiModel supplies one public API, provider and model identity for every assistant event and history entry. For a fixed backend use its actual public identifiers and keep the binding stable across reattachments. If middleware routes requests, use the real public identity and model alias of the routing service only when they describe every route and the existing history. These labels identify the service. They do not establish which backend served an individual request. If no common identity exists, keep those histories separate or decline attachment. Core does not persist per-request model provenance. The adapter never infers it from raw responses or exposes provider configuration.
 
 ```csharp
 // store implements IQueuedAgentStore. agent is the host's AgentDefinition.
@@ -100,9 +102,11 @@ In addition to the references above, the [MIT-licensed upstream tree](https://gi
 | coding-agent/src/modes/json-event.ts and agent/src/types.ts | Wire projection drops partial snapshots and adds toolcall_start id and toolName |
 | ai/src/types.ts and coding-agent/docs/message-types.md | Required usage, timestamps, pending and terminal stop reasons, text, calls and results |
 
-[PiTests](../tests/AgentFletch.IntegrationTests/PiTests.cs) compares synthetic records structurally. GoldenText normalizes timestamps and covers acceptance through settlement, usage and hidden metadata. ToolProjection checks mixed text and call indices, full IDs, native results and denial. SharedSessionAndQueueBoundaries covers both mode setters, concurrent prompts, queues, state, duplicate IDs and rebinding. ClearThenArrivalThenAbort and QueueCapStopsWithDurableRecoveryAndIdleClear exercise durable recovery. The remaining cases cover malformed and unsupported input, provider failure, uncertain cancellation, backpressure and event size failure.
+[PiTests](../tests/AgentFletch.IntegrationTests/PiTests.cs) compares synthetic records structurally. GoldenText normalizes timestamps and covers acceptance through settlement, routed model labels, usage and hidden metadata. ToolProjection checks mixed text and call indices, full IDs, native results and denial. SharedSessionAndQueueBoundaries covers both mode setters, concurrent prompts, queues, state, duplicate IDs and rebinding. ClearThenArrivalThenAbort and QueueCapStopsWithDurableRecoveryAndIdleClear exercise durable recovery. The remaining cases cover malformed and unsupported input, provider failure, uncertain cancellation, backpressure and event size failure.
 
 Live updates and completed assistant messages use available cumulative input, output and total counters. Required unavailable fields use Pi's zero initialization, including cost and cache counters. Core history has no persisted usage and uses these defaults and the stored message time. Zero defaults provide no billing information. No model catalog, optional provider identifiers beyond the required public labels, duration estimate or tool progress is generated. Mixed text following a call is held until the committed arguments are known. Error and abort messages close the provisional stream. get_messages projects committed history only.
+
+[RestartTests](../tests/AgentFletch.IntegrationTests/RestartTests.cs) kills a file-backed runner before dispatch, during execution and after a result commit. It reopens SQLite, recovers the interrupted run and queries the dispatcher. Each recovered tool result becomes a separate toolResult in call order even when storage groups multiple results in one row. The get_state messageCount counts the messages returned by get_messages.
 
 A Python reader following the pinned rpc.md minimal-client example reconstructed the two synthetic text deltas through agent_settled from a captured trace. No Pi CLI or TypeScript RpcClient was installed or executed. The subprocess example and transport parity remain unverified.
 

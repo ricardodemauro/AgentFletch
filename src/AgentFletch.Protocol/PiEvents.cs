@@ -25,7 +25,7 @@ internal sealed class PiEvents(PiModel model, Action<object> emit)
                 emit(new { type = "agent_start" });
                 BeginTurn();
                 if (initial != null)
-                    Complete(PiMessages.Map(model, initial));
+                    Complete(PiMessages.Map(model, initial).Single());
                 break;
             case MessageStarted:
                 BeginAssistant();
@@ -39,15 +39,17 @@ internal sealed class PiEvents(PiModel model, Action<object> emit)
                     Text(delta);
                 break;
             case MessageEnded ended:
-                var message = PiMessages.Map(model, ended.Message, ended.Usage);
-                if (message is Assistant assistant)
-                    FinishAssistant(assistant with { Timestamp = _partial!.Timestamp }, ended.Message);
-                else if (message is ToolResult result)
-                    FinishTool(result);
-                else
+                foreach (var message in PiMessages.Map(model, ended.Message, ended.Usage))
                 {
-                    BeginTurn();
-                    Complete(message);
+                    if (message is Assistant assistant)
+                        FinishAssistant(assistant with { Timestamp = _partial!.Timestamp }, ended.Message);
+                    else if (message is ToolResult result)
+                        FinishTool(result);
+                    else
+                    {
+                        BeginTurn();
+                        Complete(message);
+                    }
                 }
                 break;
             case ToolStarted start when dispatched:
@@ -72,7 +74,7 @@ internal sealed class PiEvents(PiModel model, Action<object> emit)
                     };
                     FinishAssistant(failed, null);
                 }
-                emit(new { type = "agent_end", messages = _messages });
+                emit(new { type = "agent_end", messages = _messages, willRetry = false });
                 break;
         }
     }

@@ -2,7 +2,9 @@ using System.Text.Json;
 
 namespace AgentFletch.Protocol;
 
-/// <summary>Public identifiers supplied by the host for this agent and its history.</summary>
+/// <summary>Public identity shared by all live and historical assistant messages.
+/// Supply either the fixed backend identity or the actual public router identity
+/// and model alias. The adapter cannot attribute individual requests to backends.</summary>
 public sealed record PiModel(string Api, string Provider, string Model);
 
 internal sealed record Usage(long Input, long Output, long TotalTokens)
@@ -39,17 +41,27 @@ internal static class PiMessages
         string reason, string? error = null) =>
         new(timestamp, model.Api, model.Provider, model.Model, content, usage, reason, error);
 
-    public static object Map(PiModel model, AgentMessage message, TokenUsage? usage = null)
+    // Recovery can commit several results in one row. Each wire result
+    // has exactly one toolCallId, including interrupted and rejected calls.
+    public static int MessageCount(AgentMessage message) =>
+        message.Role == MessageRole.Tool ? message.Content.Length : 1;
+
+    public static IEnumerable<object> Map(PiModel model, AgentMessage message, TokenUsage? usage = null)
     {
         var timestamp = message.CreatedUtc.ToUnixTimeMilliseconds();
-        return message.Role switch
+        if (message.Role == MessageRole.Tool)
+        {
+            foreach (ToolResultBlock result in message.Content)
+                yield return new ToolResult(timestamp, result.CallId, result.Name,
+                    [new { type = "text", result.Text }], result.Details, result.IsError);
+            yield break;
+        }
+
+        yield return message.Role switch
         {
             MessageRole.User => new { role = "user", timestamp, content = message.Content.Select(Block) },
             MessageRole.Assistant => Create(model, timestamp, [.. message.Content.Select(Block)],
                 Usage.From(usage), message.Content.Any(b => b is ToolCallBlock) ? "toolUse" : "stop"),
-            MessageRole.Tool when message.Content is [ToolResultBlock result] =>
-                new ToolResult(timestamp, result.CallId, result.Name, [new { type = "text", result.Text }],
-                    result.Details, result.IsError),
             _ => throw new InvalidDataException()
         };
     }

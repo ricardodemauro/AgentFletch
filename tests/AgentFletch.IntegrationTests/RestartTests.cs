@@ -1,5 +1,7 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
+using System.Text.Json;
+using AgentFletch.Protocol;
 using AgentFletch.Storage.Sqlite;
 using AgentFletch.UnitTests.TestSupport;
 using Microsoft.Extensions.AI;
@@ -223,6 +225,8 @@ public class RestartTests
         using var model = new ScriptedChatClient(new ChatScript([new ChatResponseUpdate(ChatRole.Assistant,
             "done") { FinishReason = ChatFinishReason.Stop }]));
         var agent = new AgentDefinition("id", "rules", model, [new Probe(directory, "next")]);
+        Assert.Equal(phase == "result" ? 1 : 2, after.Messages[^1].Content.Length);
+        await CheckRecoveredHistoryAsync(reopened, agent, after);
         Assert.Equal("continue", Assert.Single(after.PendingInputs).Text);
         Assert.Empty(model.Requests);
         var resumed = await new AgentRunner(reopened).DrainAsync(agent, thread.Id, Token).ToListAsync(Token);
@@ -232,5 +236,36 @@ public class RestartTests
         Assert.Single(model.Requests);
         var effects = Path.Combine(directory, "effects");
         Assert.Equal(phase == "pending" ? "" : "once", File.Exists(effects) ? File.ReadAllText(effects) : "");
+    }
+
+    private static async Task CheckRecoveredHistoryAsync(SqliteAgentStore store, AgentDefinition agent, ThreadSnapshot snapshot)
+    {
+        var host = new PiDispatcher(store, agent, new("openai-responses", "fixture", "script"));
+        await using var client = await host.AttachAsync(snapshot.Thread.Id, Token);
+        await client.DispatchAsync("""{"type":"get_messages"}"""u8.ToArray(), Token);
+        var response = JsonElement.Parse((await client.ReadAllAsync(Token).FirstAsync(Token)).Span);
+        Assert.True(response.GetProperty("success").GetBoolean());
+        var history = response.GetProperty("data").GetProperty("messages");
+        Assert.Equal(4, history.GetArrayLength());
+        Assert.Equal("user", history[0].GetProperty("role").GetString());
+        Assert.Equal("assistant", history[1].GetProperty("role").GetString());
+        for (int i = 0; i < 2; i++)
+        {
+            var expected = snapshot.Invocations[i].Result!;
+            var actual = history[i + 2];
+            Assert.Equal("toolResult", actual.GetProperty("role").GetString());
+            Assert.Equal(expected.CallId, actual.GetProperty("toolCallId").GetString());
+            Assert.Equal(expected.Name, actual.GetProperty("toolName").GetString());
+            Assert.Equal(expected.IsError, actual.GetProperty("isError").GetBoolean());
+            Assert.Equal(expected.Text, actual.GetProperty("content")[0].GetProperty("text").GetString());
+            Assert.Equal(expected.Details.HasValue, actual.TryGetProperty("details", out var details));
+            if (expected.Details is { } value)
+                Assert.True(JsonElement.DeepEquals(value, details));
+        }
+        await client.DispatchAsync("""{"type":"get_state"}"""u8.ToArray(), Token);
+        var state = JsonElement.Parse((await client.ReadAllAsync(Token).FirstAsync(Token)).Span).GetProperty("data");
+        Assert.Equal(history.GetArrayLength(), state.GetProperty("messageCount").GetInt32());
+        Assert.False(state.GetProperty("isStreaming").GetBoolean());
+        Assert.Equal(1, state.GetProperty("pendingMessageCount").GetInt32());
     }
 }

@@ -94,7 +94,11 @@ public class PiTests : IDisposable
                 { InputTokenCount = 2, OutputTokenCount = 1, TotalTokenCount = 3 })]) { FinishReason = ChatFinishReason.Stop }
         ]));
         var store = await OpenAsync();
-        await using var client = await Connect(store, new("id", "private", model));
+        using var unused = new ScriptedChatClient();
+        var agent = new AgentDefinition("id", "private", unused, middleware: new(model: [
+            (_, next, _) => { next(model); return default; }
+        ]));
+        await using var client = await Connect(store, agent);
         await Send(client, """{"id":"prompt-1","type":"prompt","message":"Hello","images":[]}""");
         var records = await Until(client).WaitAsync(TestContext.Current.CancellationToken);
         foreach (var record in records)
@@ -118,7 +122,7 @@ public class PiTests : IDisposable
             $$$"""{"type":"message_update","usage":{{{used}}},"assistantMessageEvent":{"type":"text_end","contentIndex":0,"content":"héllo"}}""",
             $$"""{"type":"message_end","message":{{final}}}""",
             $$"""{"type":"turn_end","message":{{final}},"toolResults":[]}""",
-            $$"""{"type":"agent_end","messages":[{{user}},{{final}}]}""",
+            $$"""{"type":"agent_end","willRetry":false,"messages":[{{user}},{{final}}]}""",
             """{"type":"agent_settled","aborted":false}"""
         ];
         Assert.Equal(expected.Length, records.Count);
@@ -128,7 +132,13 @@ public class PiTests : IDisposable
         var history = await Read(client);
         Assert.DoesNotContain("private", history.ToJsonString());
         Assert.DoesNotContain("credential", history.ToJsonString());
-        Assert.Equal(2, history["data"]!["messages"]!.AsArray().Count);
+        Assert.Empty(unused.Requests);
+        Assert.Single(model.Requests);
+        var messages = history["data"]!["messages"]!.AsArray();
+        Assert.Equal(2, messages.Count);
+        Assert.Equal(Model.Api, messages[1]!["api"]!.ToString());
+        Assert.Equal(Model.Provider, messages[1]!["provider"]!.ToString());
+        Assert.Equal(Model.Model, messages[1]!["model"]!.ToString());
     }
 
     [Fact(Timeout = 30000)]
@@ -254,6 +264,7 @@ public class PiTests : IDisposable
         gate.Release();
         await next.Entered.WaitAsync(Token);
         var before = await Until(b, "agent_end");
+        Assert.False(before[^1]["willRetry"]!.GetValue<bool>());
         Assert.DoesNotContain(before, n => n["type"]!.ToString() == "agent_settled");
         Match(Assert.Single(before, n => n["type"]!.ToString() == "queue_update"),
             """{"type":"queue_update","steering":[],"followUp":["f","f2"]}""");
@@ -309,6 +320,7 @@ public class PiTests : IDisposable
         }
         await Send(a, """{"type":"abort"}""");
         var trace = await Until(a, "response");
+        Assert.False(trace[^3]["willRetry"]!.GetValue<bool>());
         Match(trace[^2], """{"type":"agent_settled","aborted":true}""");
         Match(trace[^1], """{"type":"response","command":"abort","success":true}""");
         var snapshot = await (await OpenAsync()).ReadAsync(id, Token);

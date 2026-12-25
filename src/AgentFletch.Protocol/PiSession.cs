@@ -83,12 +83,12 @@ internal sealed class PiSession
                         autoCompactionEnabled = false,
                         steeringMode = Mode(Modes.Steering),
                         followUpMode = Mode(Modes.FollowUp),
-                        messageCount = state.Messages.Length,
+                        messageCount = state.Messages.Sum(PiMessages.MessageCount),
                         pendingMessageCount = state.PendingInputs.Length
                     }));
                     break;
                 case "get_messages":
-                    client.Respond(command.Reply(new { messages = state.Messages.Select(m => PiMessages.Map(_host.Model, m)) }));
+                    client.Respond(command.Reply(new { messages = state.Messages.SelectMany(m => PiMessages.Map(_host.Model, m)) }));
                     break;
                 case "set_steering_mode":
                 case "set_follow_up_mode":
