@@ -37,7 +37,7 @@ internal sealed class AssistantResponse(int remainingChars, int remainingCalls, 
                     }
                     Characters += part.Text.Length;
                     _text.Append(part.Text);
-                    await events.WriteAsync(new TextDelta(runId, part.Text), stop);
+                    await events.WriteAsync(new TextDelta(runId, part.Text) { ContentIndex = _blocks.Count, Usage = Usage }, stop);
                     break;
                 // Some adapters emit assembled calls after a tool finish and usage,
                 // repeating the same finish reason on the assembled update.

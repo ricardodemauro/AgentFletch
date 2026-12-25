@@ -171,7 +171,7 @@ public sealed class AgentRunner(IAgentStore store)
         foreach (var rejection in result.Rejections)
             yield return rejection;
         if (result.Run.Status == RunStatus.Completed)
-            yield return new MessageEnded(result.Messages[^1]);
+            yield return new MessageEnded(result.Messages[^1]) { Usage = result.Usage };
         if (result.Run.Failure is { } failure)
             yield return new RunError(run.Id, failure);
         yield return new RunEnded(result);
@@ -283,7 +283,7 @@ public sealed class AgentRunner(IAgentStore store)
                     {
                         current.Add(final);
                         output.Add(final);
-                        await EmitAsync(new MessageEnded(final));
+                        await EmitAsync(new MessageEnded(final) { Usage = response.Usage });
                         final = null;
                     }
                     current.AddRange(steering.Inputs);
@@ -408,19 +408,21 @@ public sealed class AgentRunner(IAgentStore store)
         {
             lease = await _store.BeginToolAsync(run.ThreadId, run.Id, lease.Revision,
                 call.CallId, CancellationToken.None);
-            await EmitAsync(new ToolStarted(run.Id, call.CallId, call.Name));
+            var dispatch = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            await EmitAsync(new ToolStarted(run.Id, call.CallId, call.Name) { Dispatched = dispatch.Task });
             // Let the stream reader drain the start event even if native code
             // blocks synchronously before returning its ValueTask.
             await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
             try
             {
                 stop.ThrowIfCancellationRequested();
-                var value = await prepared(context, stop);
+                var value = await prepared(context, stop, dispatch);
                 stop.ThrowIfCancellationRequested();
                 return new(call.CallId, call.Name, value.GetRawText(), false, value);
             }
             catch (Exception)
             {
+                dispatch.TrySetResult(false);
                 // A fault in the tool or its output serializer can follow a side effect.
                 return new(call.CallId, call.Name, "Tool outcome uncertain. Do not retry.", true);
             }
@@ -436,7 +438,7 @@ public sealed class AgentRunner(IAgentStore store)
             output.Add(message);
             if (ended != null)
                 await EmitAsync(ended);
-            await EmitAsync(new MessageEnded(message));
+            await EmitAsync(new MessageEnded(message) { Usage = message.Role == MessageRole.Assistant ? response?.Usage : null });
         }
 
         async ValueTask EmitAsync(AgentEvent item)

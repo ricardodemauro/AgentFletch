@@ -1,41 +1,41 @@
 # Pi-compatible client/server protocol (v1)
 
-Status: proposed compatibility target, no wire implementation or compatibility claim yet.
+AgentFletch.Protocol implements a transport-neutral text subset. Stdio (#14), WebSocket (#15) and full client validation are outstanding.
 
 Use Pi's existing wire names, command/response shapes and event payloads for the supported subset. Do not create a parallel AgentFletch JSON event vocabulary, wrap these records in JSON-RPC 2.0, or add AgentFletch-specific required fields. Internal C# domain objects may differ; protocol mapping is isolated in AgentFletch.Protocol. Pi is not a runtime dependency.
 
 ## Reference pin
 
-Target [Pi v1.11.0](https://github.com/earendil-works/pi/releases/tag/v1.11.0), released December 21, 2026, commit [968e93846beaa5c881d32ed95dd8b7be072e323f](https://github.com/earendil-works/pi/commit/968e93846beaa5c881d32ed95dd8b7be072e323f). Use the pinned definitions rather than mutable main:
+Target [Pi v1.11.0](https://github.com/earendil-works/pi/releases/tag/v1.11.0), released December 21, 2026, commit [968e93846beaa5c881d32ed95dd8b7be072e323f](https://github.com/earendil-works/pi/commit/968e93846beaa5c881d32ed95dd8b7be072e323f). The following definitions were inspected at that SHA.
 
-- [RPC reference](https://github.com/earendil-works/pi/blob/v1.11.0/packages/coding-agent/docs/rpc.md)
-- [Command reference](https://github.com/earendil-works/pi/blob/v1.11.0/packages/coding-agent/docs/rpc-commands.md)
-- [Event reference](https://github.com/earendil-works/pi/blob/v1.11.0/packages/coding-agent/docs/json.md)
-- [RPC TypeScript types](https://github.com/earendil-works/pi/blob/v1.11.0/packages/coding-agent/src/modes/rpc/rpc-types.ts)
+- [RPC reference](https://github.com/earendil-works/pi/blob/968e93846beaa5c881d32ed95dd8b7be072e323f/packages/coding-agent/docs/rpc.md)
+- [Command reference](https://github.com/earendil-works/pi/blob/968e93846beaa5c881d32ed95dd8b7be072e323f/packages/coding-agent/docs/rpc-commands.md)
+- [Event reference](https://github.com/earendil-works/pi/blob/968e93846beaa5c881d32ed95dd8b7be072e323f/packages/coding-agent/docs/json.md)
+- [RPC TypeScript types](https://github.com/earendil-works/pi/blob/968e93846beaa5c881d32ed95dd8b7be072e323f/packages/coding-agent/src/modes/rpc/rpc-types.ts)
 
 Pi uses JSONL records: commands, responses, and asynchronous session events; its extension UI protocol is outside our subset. The reference documents also define the shared message and content-block types. Verify the exact schemas against those sources at implementation and use original C# DTOs. If copying any third-party code or fixtures, first verify license and retain required notices. Avoid copying undocumented internals. No claim of complete Pi client compatibility; tests must specify the commands, fields and client build exercised.
 
 ## Command compatibility matrix
 
-All rows are planned, unimplemented. Client-supplied command IDs are optional strings, but clients should use unique IDs for concurrent requests. Correlate responses by the same ID rather than ordering. Only one response per command; a successful command response is not a successful agent run.
+Required rows and both mode setters are implemented. Client-supplied command IDs are optional strings, but clients should use unique IDs for concurrent requests. Correlate responses by the same ID rather than ordering. Only one response per command; a successful command response is not a successful agent run.
 
 | Existing Pi command | v1 treatment | Behavior |
 |---|---|---|
 | prompt | Required, text | Accept idle input; during activity require an explicit streamingBehavior of steer or followUp; reject ambiguous busy prompt. Reply with started/queued disposition when accepted. |
 | steer | Required, text | Queue during an active run; insert at the completed assistant-turn/tool boundary before the next model call. Never cancel or undo already invoked tools by implication. |
 | follow_up | Required, text | Queue work after current turns and steering drain. Process the queue serially in the same session; internal runs may be distinct. |
-| abort | Required | Request cancellation, await safe idle, acknowledge when settled; queued input has Pi-defined continuation behavior. |
+| abort | Required | Request cancellation, await safe idle, acknowledge when settled; pending inputs remain recoverable in this implementation. See the safety difference below. |
 | clear_queue | Required | Atomically remove pending steering and follow-up input and return the removed texts; cancellation of the active run is separate. |
 | get_state | Required | Project sessionId, streaming state, supported queue modes, counts, and other required fields. Optional model/session file/name omitted if unavailable, no fictional model capabilities or filesystem paths. |
 | get_messages | Required | Return authorized active conversation as the existing AgentMessage shape. No raw provider objects, credentials, checkpoint internals or hidden instructions. |
 | new_session | Required, no parentSession | On idle, create a new thread and bind it. Preserve previous history. Reject parentSession branch semantics, not silently ignore. |
-| set_steering_mode, set_follow_up_mode | Proposed supporting commands | Support the existing all/one-at-a-time values and report actual settings in get_state. Default one-at-a-time unless compatibility tests establish otherwise. |
+| set_steering_mode, set_follow_up_mode | Required supporting commands | Support the existing all/one-at-a-time values and report actual settings in get_state. Default one-at-a-time unless compatibility tests establish otherwise. |
 | get_last_assistant_text | Optional after required commands | Exact existing response shape; no additional protocol type. |
 | set_model, cycle_model, get_available_models, thinking configuration | Deferred | Provider chosen in the host's AgentDefinition. Do not claim control unavailable through configured IChatClient. |
 | switch_session, fork, clone, get_entries, get_tree, export_html | Deferred | SQLite-backed state does not expose Pi filesystem session paths/branch tree. Authorized host attachment handles opening an existing thread. |
 | compact, auto retry controls, extension UI, bash, arbitrary slash commands, skill/template expansion, other Pi commands | Deferred | Return an explicit failure with the existing response format, rather than inventing new events or silently executing. |
 
-Image inputs are valid Pi wire content, but v1 text-only hosts may explicitly reject nonempty images with the existing failure response. Images and extensions are not silently accepted; adding support is a scope decision. A host with a multimodal IChatClient is not sufficient evidence of compatible image serialization.
+This adapter accepts omitted images or an empty array. Nonempty images, nulls in optional fields, unknown properties and slash commands fail explicitly. Standalone steer and follow_up require an active run. Images and extensions are not silently accepted; adding support is a scope decision. A host with a multimodal IChatClient is not sufficient evidence of compatible image serialization.
 
 An illustrative exchange (synthetic payload, not a full trace):
 
@@ -60,12 +60,55 @@ The actual host also emits the required message, queue and terminal records. Req
 | tool_execution_start, tool_execution_end | Actual registered tool call lifecycle correlated by toolCallId. Return compatible content/details and isError; duration only for real execution. |
 | tool_execution_update | Emit only if a tool supplies real partial results; no fabricated progress. |
 | queue_update | Full current steering/follow-up queues when changed, using existing field names. |
-| agent_end | A low-level run ended. Queued work may still continue. |
+| agent_end | A low-level run ended. The session emits messages and willRetry=false. Model retries finish inside the run. Queued work may still continue. |
 | agent_settled | Authoritative session-level idle signal, no pending automatic continuation; aborted reflects the actual terminal outcome. |
 
 Use the pinned message and usage structures. Preserve text deltas without cumulative message duplication, consistent contentIndex, complete tool call IDs and final messages with correct stop reason. Do not expose private reasoning or hallucinate provider-reported counts; verify how the wire schema represents unavailable usage and omit optional metadata, use documented defaults only, and never assert an estimate is actual usage. For tool calls, distinguish a proposed model call and actual invocation; an invalid or rejected call returns a correlated error result but must not imply the tool executed. Test interpretation against Pi's types rather than relying on a diagram alone.
 
 Important: agent_end is not always the final observable completion. Follow-up or other continuation can still run. Clients waiting for all accepted work must listen until agent_settled. Pi distinguishes clearing pending work from aborting executing work. Await clear_queue acknowledgement before sending abort. The pair is non-atomic. Another client can enqueue input or the runner can claim it between commands. Reconcile pending and active work after settlement. An aborted or timed-out tool may have performed an external side effect; report uncertainty and do not replay it. Safe boundaries and the durable run state control recovery independently of the wire protocol.
+
+## Host entry point
+
+Create one dispatcher per store and agent and share it across all connections and transports. Authorize the thread and permission to create sessions in the host before attaching. Only expose tools, arguments, results and conversation text that are safe for these clients. The adapter excludes system instructions, provider objects, exception text and reasoning blocks. It cannot identify credentials embedded in public conversation text or tool data.
+
+PiModel supplies one public API, provider and model identity for every assistant event and history entry. For a fixed backend use its actual public identifiers and keep the binding stable across reattachments. If middleware routes requests, use the real public identity and model alias of the routing service only when they describe every route and the existing history. These labels identify the service. They do not establish which backend served an individual request. If no common identity exists, keep those histories separate or decline attachment. Core does not persist per-request model provenance. The adapter never infers it from raw responses or exposes provider configuration.
+
+```csharp
+// store implements IQueuedAgentStore. agent is the host's AgentDefinition.
+var host = new PiDispatcher(store, agent, new PiModel(api, provider, modelId));
+await using var client = await host.AttachAsync(authorizedThreadId, token);
+await client.DispatchAsync("""{"type":"get_state","id":"s"}"""u8.ToArray(), token);
+var stateResponse = await client.ReadAllAsync(token).FirstAsync(token);
+```
+
+For an ongoing session, concurrently drain one reader per connection and await DispatchAsync for each complete UTF-8 object. The transport supplies framing. Check SessionId for the current host binding after new_session. Other attached connections retain their old thread. A session owns its runner, queue modes and serialization gate for the dispatcher lifetime. Modes reset on host restart. Limit new sessions and connection lifetime in the host. Do not run another dispatcher or writer on a live session. The store still enforces the durable lease. An observed foreign lease permits inspection only.
+
+The decoder accepts at most 512 KiB per command, depth 16, unique properties, and at most 256 UTF-16 units per command name or ID. It rejects malformed JSON or unusable correlation with command `parse` and no ID. Empty string IDs remain distinct from omitted IDs. Each connection remembers up to 4,096 different IDs and refuses further identified commands once full. Reconnect to reset the correlation scope. Each outbound record is capped at 8 MiB and the output channel at 256 records and 16 MiB. An oversized history returns a failure. Slow readers and failed event serialization close output. Dispose the binding when the transport closes. Host-owned accepted work continues even after all readers leave. Reconcile with get_state and get_messages after authorized reattachment. No event replay.
+
+## Abort and recovery
+
+**Safety difference under review.** [Pi abort](https://github.com/earendil-works/pi/blob/968e93846beaa5c881d32ed95dd8b7be072e323f/packages/coding-agent/docs/rpc-commands.md#abort) continues remaining queued messages. The adapter retains the core's recovery boundary. Cancellation requests cooperative shutdown, waits for settlement and preserves unclaimed work. Failure, interruption and the queued-run cap also stop automatic draining. A blocked tool can delay acknowledgement. If terminal storage fails, output closes without claiming idle.
+
+After agent_settled, inspect pendingMessageCount even if aborted is false. A fresh prompt and new_session cannot bypass retained input. Use clear_queue to retrieve and remove the pending texts, or take the session offline, reconcile tool outcomes and explicitly use AgentRunner.DrainAsync with the intended modes. Never resubmit an uncertain effect automatically. A queue claim can win between clear_queue and abort, so inspect history as well. These semantics differ from Pi when pending work survives cancellation.
+
+## Source and fixture inventory
+
+In addition to the references above, the [MIT-licensed upstream tree](https://github.com/earendil-works/pi/blob/968e93846beaa5c881d32ed95dd8b7be072e323f/LICENSE) was checked at the same pin. All C# code and fixtures are original. No Pi runtime or copied fixtures are included.
+
+| Pinned path under packages/ | Contract checked |
+|---|---|
+| coding-agent/src/modes/rpc/rpc-mode.ts and rpc-types.ts | Response data, omitted IDs, parse failure, state and queue modes |
+| coding-agent/src/core/agent-session.ts and agent/src/agent-loop.ts | Dispositions, abort, queue snapshots, initial user messages, turns and settlement |
+| coding-agent/src/modes/json-event.ts and agent/src/types.ts | Wire projection drops partial snapshots and adds toolcall_start id and toolName |
+| ai/src/types.ts and coding-agent/docs/message-types.md | Required usage, timestamps, pending and terminal stop reasons, text, calls and results |
+
+[PiTests](../tests/AgentFletch.IntegrationTests/PiTests.cs) compares synthetic records structurally. GoldenText normalizes timestamps and covers acceptance through settlement, routed model labels, usage and hidden metadata. ToolProjection checks mixed text and call indices, full IDs, native results and denial. SharedSessionAndQueueBoundaries covers both mode setters, concurrent prompts, queues, state, duplicate IDs and rebinding. ClearThenArrivalThenAbort and QueueCapStopsWithDurableRecoveryAndIdleClear exercise durable recovery. The remaining cases cover malformed and unsupported input, provider failure, uncertain cancellation, backpressure and event size failure.
+
+Live updates and completed assistant messages use available cumulative input, output and total counters. Required unavailable fields use Pi's zero initialization, including cost and cache counters. Core history has no persisted usage and uses these defaults and the stored message time. Zero defaults provide no billing information. No model catalog, optional provider identifiers beyond the required public labels, duration estimate or tool progress is generated. Mixed text following a call is held until the committed arguments are known. Error and abort messages close the provisional stream. get_messages projects committed history only.
+
+[RestartTests](../tests/AgentFletch.IntegrationTests/RestartTests.cs) kills a file-backed runner before dispatch, during execution and after a result commit. It reopens SQLite, recovers the interrupted run and queries the dispatcher. Each recovered tool result becomes a separate toolResult in call order even when storage groups multiple results in one row. The get_state messageCount counts the messages returned by get_messages.
+
+A Python reader following the pinned rpc.md minimal-client example reconstructed the two synthetic text deltas through agent_settled from a captured trace. No Pi CLI or TypeScript RpcClient was installed or executed. The subprocess example and transport parity remain unverified.
 
 ## Transport design
 
