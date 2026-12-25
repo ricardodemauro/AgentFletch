@@ -41,6 +41,67 @@ public class ToolRegistryTests
         }
     }
 
+    private sealed record ValidDefaults([StringLength(3, MinimumLength = 2)] string Label = "ok")
+    {
+        [StringLength(3)] public string? Alias { get; init; } = "abc";
+        [Range(1, 5)] public int? Rank { get; init; }
+        public List<string?>? OptionalItems { get; init; } = [null];
+    }
+
+    private sealed class Transformed
+    {
+        private string? _name;
+        [Required]
+        public string? Name
+        {
+            get => _name;
+            init => _name = value switch { "erase" => null, "blank" => " ", _ => value };
+        }
+
+        [Required(AllowEmptyStrings = true)]
+        public string? Note { get; init; }
+
+        [Range(1, 5), Required]
+        public int? Rank { get; init; }
+
+        public string[]? Items { get; init; } = [null!];
+    }
+
+    [Fact]
+    public async Task RequiredAndNullabilityApplyToBoundMembersAndCollectionEntries()
+    {
+        using var model = new ScriptedChatClient();
+        var tool = new Probe<Transformed, int>(_ => 1);
+        var descriptor = new AgentDefinition("test", "", model, [tool]).ToolRegistry["order"];
+        foreach (var json in new[]
+        {
+            """{"name":"ok","note":"","rank":1}""",
+            """{"name":"erase","note":"","rank":1,"items":[]}""",
+            """{"name":"blank","note":"","rank":1,"items":[]}""",
+            """{"name":" ","note":"","rank":1,"items":[]}""",
+            """{"name":"ok","note":null,"rank":1,"items":[]}""",
+            """{"name":"ok","note":"","rank":null,"items":[]}""",
+            """{"name":"ok","note":"","items":[]}""",
+            """{"name":"ok","note":"","rank":1,"items":[null]}"""
+        })
+            await Assert.ThrowsAnyAsync<JsonException>(() => descriptor.InvokeAsync(json, Context, Token).AsTask());
+        Assert.Equal(0, tool.Calls);
+        await descriptor.InvokeAsync("""{"name":"ok","note":"","rank":1,"items":null}""", Context, Token);
+        Assert.Equal(1, tool.Calls);
+    }
+
+    [Fact]
+    public async Task ValidDefaultsAndNullableMembersRemainUsable()
+    {
+        using var model = new ScriptedChatClient();
+        var tool = new Probe<ValidDefaults[], int>(values => values.Length);
+        var descriptor = new AgentDefinition("test", "", model, [tool]).ToolRegistry["order"];
+        var result = await descriptor.InvokeAsync(
+            """{"input":[{},{"label":"abc","alias":null,"rank":null,"optionalItems":[null]}]}""", Context, Token);
+        Assert.Equal(2, result.GetInt32());
+        Assert.Equal(1, tool.Calls);
+    }
+
     [Fact]
     public async Task SendsOnlyCachedDeclarationInExplicitModelOptions()
     {

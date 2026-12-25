@@ -43,6 +43,91 @@ public class ToolPreflightTests : IDisposable
     private static ChatScript Answer(ChatBarrier? gate = null) =>
         new([new ChatResponseUpdate(ChatRole.Assistant, "ok") { FinishReason = ChatFinishReason.Stop }], gate);
 
+    private sealed record Label([StringLength(3, MinimumLength = 2)] string LabelText = "invalid");
+
+    private sealed record Nested(List<Label>? Labels = null)
+    {
+        [StringLength(3, MinimumLength = 2)]
+        public string? Alias { get; init; } = "x";
+    }
+
+    private sealed class DefaultsProbe<T>(string name) : ITool<T, string>
+    {
+        public string Name => name;
+        public string Description => "Record a bound input.";
+        public List<string> Calls { get; } = [];
+        public ValueTask<string> ExecuteAsync(T input, ToolContext context, CancellationToken cancellationToken)
+        {
+            Calls.Add(context.CallId);
+            return ValueTask.FromResult("done");
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EffectiveStringLengthsBeforeAndAfterRewrite(bool durable)
+    {
+        var store = await StoreAsync(durable);
+        var runner = new AgentRunner(store);
+        var id = (await runner.CreateThreadAsync("id", Token)).Id;
+        var label = new DefaultsProbe<Label>("label");
+        var nested = new DefaultsProbe<Nested>("nested");
+        using var model = new ScriptedChatClient(Batch(
+            new("explicit", "label", new Dictionary<string, object?> { ["labelText"] = "invalid" }),
+            new("default", "label", new Dictionary<string, object?>()),
+            new("rewrite", "label", new Dictionary<string, object?> { ["labelText"] = "ok" }),
+            new("initializer", "nested", new Dictionary<string, object?>()),
+            new("list", "nested", new Dictionary<string, object?> { ["labels"] = new[] { new { } }, ["alias"] = null })),
+            Answer());
+        List<string> entered = [];
+        var agent = new AgentDefinition("id", "", model, [label, nested], middleware: new(tool: [(ctx, next, _) =>
+        {
+            entered.Add(ctx.Call.CallId);
+            next(ctx.Call.CallId == "rewrite" ? JsonElement.Parse("{}") : null);
+            return default;
+        }]));
+        var events = await runner.StreamAsync(agent, id, "ask", Token).ToListAsync(Token);
+        Assert.Empty(label.Calls);
+        Assert.Empty(nested.Calls);
+        Assert.Equal(["rewrite"], entered);
+        Assert.Empty(events.OfType<ToolStarted>());
+        Assert.Empty(events.OfType<ToolEnded>());
+        var state = await store.ReadAsync(id, Token);
+        Assert.Equal(["explicit", "default", "rewrite", "initializer", "list"], state.Invocations.Select(i => i.Result!.CallId));
+        Assert.All(state.Invocations, i => Assert.Equal(InvocationStatus.Rejected, i.Status));
+        Assert.Equal(RunStatus.Completed, Assert.Single(state.Runs).Status);
+    }
+
+    private sealed record ValidLabel([StringLength(3, MinimumLength = 2)] string LabelText = "ok");
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ValidStringDefaultsExecuteOncePerCall(bool durable)
+    {
+        var store = await StoreAsync(durable);
+        var runner = new AgentRunner(store);
+        var id = (await runner.CreateThreadAsync("id", Token)).Id;
+        var tool = new DefaultsProbe<ValidLabel>("label");
+        using var model = new ScriptedChatClient(Batch(
+            new("default", "label", new Dictionary<string, object?>()),
+            new("rewrite", "label", new Dictionary<string, object?> { ["labelText"] = "abc" })), Answer());
+        var agent = new AgentDefinition("id", "", model, [tool], middleware: new(tool: [(ctx, next, _) =>
+        {
+            next(ctx.Call.CallId == "rewrite" ? JsonElement.Parse("{}") : null);
+            return default;
+        }]));
+        var events = await runner.StreamAsync(agent, id, "ask", Token).ToListAsync(Token);
+        Assert.Equal(["default", "rewrite"], tool.Calls);
+        Assert.Equal(2, events.OfType<ToolStarted>().Count());
+        Assert.Equal(2, events.OfType<ToolEnded>().Count());
+        var state = await store.ReadAsync(id, Token);
+        Assert.Equal(2, state.Invocations.Length);
+        Assert.All(state.Invocations, i => Assert.Equal(InvocationStatus.Succeeded, i.Status));
+        Assert.Equal(RunStatus.Completed, Assert.Single(state.Runs).Status);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

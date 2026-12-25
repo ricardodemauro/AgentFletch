@@ -68,9 +68,21 @@ uncertain. A new assistant message or terminal commit requires every previous
 call to be paired. A failed checkpoint write propagates to the caller. Never
 assume an outstanding executing record is safe to replay.
 
-Protocol hosts use the conditional overloads of EnqueueAsync and ClearQueueAsync.
-Compare QueueCondition against the stored thread and FIFO under the same lock
+## Custom queue stores
+
+The pre-release `IQueuedAgentStore` interface requires implementations of both
+conditional overloads, `EnqueueAsync` and `ClearQueueAsync`, in addition to the
+original methods. Existing custom stores must implement these before upgrading.
+Pi uses these overloads to bind mutations to the observed owner and queue.
+Call `condition.Check(currentThread, pending)` under the same lock
 or transaction as the write. A different active run, changed idle revision or
 different queue (including positions) rejects the operation without mutation.
+Use the complete ordered pending inputs, including command IDs and positions.
+The same active run can advance its revision during normal checkpointing.
+When idle, compare the revision as well to detect a run starting and finishing
+between reads. Check before mutating, and return exactly the removed inputs on
+clear. Pi pre-encodes that response before discarding recoverable input.
+A separate read followed by an unconditional write leaves a race.
+
 Trusted application callers can still use the original unconditional overloads
 for authorized cross-store operations.

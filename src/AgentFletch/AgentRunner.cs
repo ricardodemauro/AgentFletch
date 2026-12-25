@@ -221,6 +221,8 @@ public sealed class AgentRunner(IAgentStore store)
                     Fail(RunFailure.Limit);
                     break;
                 }
+                // A provisional assistant can be rejected before dispatch. It has no prior turn usage.
+                response = null;
                 if (run.ModelCalls > 0 && !retrying)
                     await EmitAsync(new MessageStarted(run.Id, MessageRole.Assistant));
                 if (stop.IsCancellationRequested)

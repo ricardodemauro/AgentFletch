@@ -6,9 +6,17 @@ using AgentFletch.Stdio;
 using AgentFletch.Storage.Sqlite;
 
 using var http = Loopback.Connect(new Uri(args[0]));
-using var model = args.Length > 2 && args[2] == "split" ? new SplitClient(Loopback.Adapt(http)) : Loopback.Adapt(http);
+var mode = args.ElementAtOrDefault(2);
+using var model = mode == "split" ? new SplitClient(Loopback.Adapt(http)) : Loopback.Adapt(http);
 var store = await SqliteAgentStore.OpenAsync(args[1]);
-var agent = new AgentDefinition("fixture", "", model, [new Lookup(args[1], args.Length > 2)]);
+if (mode is not (null or "split" or "block" or "cap"))
+{
+    var host = BoundaryFixture.Create(store, model, args[1], mode);
+    var session = await store.CreateThreadAsync("fixture", CancellationToken.None);
+    return await StdioHost.RunAsync(host, session.Id);
+}
+var agent = new AgentDefinition("fixture", "", model, [new Lookup(args[1], mode == "block")],
+    limits: mode == "cap" ? new(maxModelCalls: 1) : null);
 var thread = await new AgentRunner(store).CreateThreadAsync(agent.Id);
 return await StdioHost.RunAsync(new PiDispatcher(store, agent,
     new("openai-completions", "fixture", ChatServer.Model)), thread.Id);
