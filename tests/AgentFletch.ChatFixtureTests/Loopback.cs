@@ -1,0 +1,51 @@
+using System.ClientModel;
+using System.ClientModel.Primitives;
+using AgentFletch.ChatFixture;
+using Microsoft.Extensions.AI;
+using OpenAI;
+using OpenAI.Chat;
+
+namespace AgentFletch.ChatFixtureTests;
+
+internal static class Loopback
+{
+    private static void Validate(Uri endpoint)
+    {
+        if (endpoint.Scheme != Uri.UriSchemeHttp || endpoint.Host != "127.0.0.1" ||
+            endpoint.Port <= 0 || endpoint.UserInfo != "" || endpoint.PathAndQuery != "/v1" || endpoint.Fragment != "")
+            throw new ArgumentException("Expected the fixture endpoint.", nameof(endpoint));
+    }
+
+    private sealed class LocalOnly(Uri endpoint) : DelegatingHandler(
+        new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            if (request.RequestUri != new Uri(endpoint, "/v1/chat/completions"))
+                throw new InvalidOperationException("Unexpected destination.");
+            return base.SendAsync(request, token);
+        }
+    }
+
+    public static HttpClient Connect(Uri endpoint)
+    {
+        Validate(endpoint);
+        return new HttpClient(new LocalOnly(endpoint))
+        {
+            BaseAddress = endpoint,
+            Timeout = TimeSpan.FromSeconds(20)
+        };
+    }
+
+    public static IChatClient Adapt(HttpClient http)
+    {
+        Validate(http.BaseAddress!);
+        var options = new OpenAIClientOptions
+        {
+            Endpoint = http.BaseAddress,
+            Transport = new HttpClientPipelineTransport(http),
+            RetryPolicy = new ClientRetryPolicy(0)
+        };
+        return new ChatClient(ChatServer.Model, new ApiKeyCredential("fixture-only"), options).AsIChatClient();
+    }
+}
