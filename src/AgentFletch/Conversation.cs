@@ -13,7 +13,12 @@ public sealed record Run(Guid Id, Guid ThreadId, string Input, RunStatus Status,
 
 public enum MessageRole { User, Assistant, Tool }
 
-public sealed record RunResult(Run Run, ImmutableArray<AgentMessage> Messages);
+public sealed record TokenUsage(long? InputTokens, long? OutputTokens, long? TotalTokens);
+
+public sealed record RunResult(Run Run, ImmutableArray<AgentMessage> Messages)
+{
+    public TokenUsage? Usage { get; init; }
+}
 
 public sealed record ThreadSnapshot(AgentThread Thread, ImmutableArray<AgentMessage> Messages,
     ImmutableArray<Run> Runs)

@@ -33,19 +33,28 @@ public sealed class AgentDefinition
 
 public sealed class RunLimits
 {
-    public RunLimits(int maxModelCalls = 8, int maxToolCalls = 12, TimeSpan? timeout = null)
+    public RunLimits(int maxModelCalls = 8, int maxToolCalls = 12, TimeSpan? timeout = null,
+        int maxInputChars = 65_536, int maxResponseChars = 262_144)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxModelCalls);
         ArgumentOutOfRangeException.ThrowIfNegative(maxToolCalls);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxInputChars);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxResponseChars);
         Timeout = timeout ?? TimeSpan.FromMinutes(2);
         if (Timeout <= TimeSpan.Zero || Timeout.TotalMilliseconds > uint.MaxValue - 1)
             throw new ArgumentOutOfRangeException(nameof(timeout));
 
         MaxModelCalls = maxModelCalls;
         MaxToolCalls = maxToolCalls;
+        MaxInputChars = maxInputChars;
+        MaxResponseChars = maxResponseChars;
     }
 
     public int MaxModelCalls { get; }
     public int MaxToolCalls { get; }
+    /// <summary>Maximum UTF-16 code units in a single user input.</summary>
+    public int MaxInputChars { get; }
+    /// <summary>Maximum UTF-16 code units across all text deltas of a response.</summary>
+    public int MaxResponseChars { get; }
     public TimeSpan Timeout { get; }
 }

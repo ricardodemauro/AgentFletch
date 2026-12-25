@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <ProjectReference Include="../../src/AgentFletch/AgentFletch.csproj" />
     <ProjectReference Include="../AgentFletch.ChatFixture/AgentFletch.ChatFixture.csproj" />
     <PackageReference Include="Microsoft.Extensions.AI.OpenAI" />
     <PackageReference Include="OpenAI" />
