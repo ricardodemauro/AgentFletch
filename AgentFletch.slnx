@@ -1,0 +1,6 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AgentFletch/AgentFletch.csproj" />
+    <Project Path="src/AgentFletch.Storage.Sqlite/AgentFletch.Storage.Sqlite.csproj" />
+  </Folder>
+</Solution>
