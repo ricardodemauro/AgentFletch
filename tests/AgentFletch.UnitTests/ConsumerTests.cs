@@ -50,6 +50,23 @@ public class ConsumerTests
     }
 
     [Fact]
+    public async Task QueueValidatesAgentThenCapabilityAndDefersReadingUntilEnumeration()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var id = Guid.NewGuid();
+        using var model = new ScriptedChatClient();
+        var agent = new AgentDefinition("sample", "", model);
+        var runner = new AgentRunner(new CreationOnlyStore());
+        Assert.Throws<ArgumentNullException>("agent", () => runner.DrainAsync(null!, id, token));
+        await Assert.ThrowsAsync<ArgumentNullException>("agent", () =>
+            runner.EnqueueAsync(null!, id, QueuedInputKind.Steering, "ask", cancellationToken: token).AsTask());
+        Assert.Throws<NotSupportedException>(() => runner.DrainAsync(agent, id, token));
+        var drain = new AgentRunner(new InMemoryAgentStore()).DrainAsync(agent, id, token);
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => drain.ToListAsync(token).AsTask());
+        Assert.Empty(model.Requests);
+    }
+
+    [Fact]
     public void RejectsDuplicateAndAmbiguousRegistrations()
     {
         using var model = new ScriptedChatClient();

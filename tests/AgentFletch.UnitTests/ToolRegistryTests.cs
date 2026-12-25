@@ -209,6 +209,55 @@ public class ToolRegistryTests
         Assert.Equal(1, (await descriptor.InvokeAsync("""{"input":[{"item_id":"a","count":1}]}""", Context, Token)).GetInt32());
     }
 
+    private sealed record Numbers(
+        [Range(0d, double.MaxValue, MinimumIsExclusive = true)] double Large = double.Epsilon,
+        [Range(0, 5, MaximumIsExclusive = true)] float Small = 0,
+        [Range(0d, 1.0000000000000002d)] decimal Price = 1m,
+        [Range(0d, 9007199254740992d)] ulong Id = 0);
+
+    [Fact]
+    public async Task NumericRangesPreserveExactBoundariesAndValidateEffectiveValues()
+    {
+        using var model = new ScriptedChatClient();
+        var tool = new Probe<Numbers, Numbers>(value => value);
+        var descriptor = new AgentDefinition("test", "", model, [tool]).ToolRegistry["order"];
+        foreach (var args in new[]
+        {
+            """{"large":0}""", """{"large":1e309}""", """{"small":5}""", """{"small":4.99999999}""",
+            """{"small":-1e-40}""", """{"small":1e-100}""", """{"price":-1e-100}""", """{"price":1.0000000000000002000000000001}""",
+            """{"id":9007199254740993}"""
+        })
+            await Assert.ThrowsAnyAsync<JsonException>(() => descriptor.InvokeAsync(args, Context, Token).AsTask());
+        Assert.Equal(0, tool.Calls);
+        var defaults = await descriptor.InvokeAsync("{}", Context, Token);
+        Assert.Equal(double.Epsilon, defaults.GetProperty("large").GetDouble());
+        var result = await descriptor.InvokeAsync(
+            """{"large":1.7976931348623157e308,"small":0,"price":1.0000000000000002,"id":9007199254740992}""",
+            Context, Token);
+        Assert.Equal(double.MaxValue, result.GetProperty("large").GetDouble());
+        Assert.Equal(1.0000000000000002m, result.GetProperty("price").GetDecimal());
+        Assert.Equal(9007199254740992UL, result.GetProperty("id").GetUInt64());
+        Assert.Equal(2, tool.Calls);
+    }
+
+    private sealed record Defaults([Range(1, 5)] int Count = 0)
+    {
+        [Range(1, 5)] public int? Limit { get; init; } = 6;
+    }
+
+    [Fact]
+    public async Task ChecksNestedConstructorAndPropertyDefaultsOnTheBoundInstance()
+    {
+        using var model = new ScriptedChatClient();
+        var tool = new Probe<Defaults[], int>(values => values.Length);
+        var descriptor = new AgentDefinition("test", "", model, [tool]).ToolRegistry["order"];
+        foreach (var args in new[] { """{"input":[{"limit":1}]}""", """{"input":[{"count":1}]}""" })
+            await Assert.ThrowsAnyAsync<JsonException>(() => descriptor.InvokeAsync(args, Context, Token).AsTask());
+        Assert.Equal(0, tool.Calls);
+        await descriptor.InvokeAsync("""{"input":[{"count":5,"limit":null}]}""", Context, Token);
+        Assert.Equal(1, tool.Calls);
+    }
+
     private sealed record Fraction([Range(1, 2)] decimal Price);
 
     [Fact]

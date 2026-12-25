@@ -45,15 +45,23 @@ public sealed class AgentRunner(IAgentStore store)
     }
 
     public ValueTask<QueuedInput> EnqueueAsync(AgentDefinition agent, Guid threadId,
-        QueuedInputKind kind, string input, string? commandId = null, CancellationToken cancellationToken = default) =>
-        Queue.EnqueueAsync(threadId, agent.Id, kind, input, commandId, agent.Limits, cancellationToken);
+        QueuedInputKind kind, string input, string? commandId = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(agent);
+        return Queue.EnqueueAsync(threadId, agent.Id, kind, input, commandId, agent.Limits, cancellationToken);
+    }
 
     public ValueTask<ImmutableArray<QueuedInput>> ClearQueueAsync(Guid threadId,
         CancellationToken cancellationToken = default) => Queue.ClearQueueAsync(threadId, cancellationToken);
 
     /// <summary>Explicitly start pending work on an idle thread after reconciliation.</summary>
     public IAsyncEnumerable<AgentEvent> DrainAsync(AgentDefinition agent, Guid threadId,
-        CancellationToken cancellationToken = default) => EpisodeAsync(agent, threadId, null, cancellationToken);
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(agent);
+        _ = Queue;
+        return EpisodeAsync(agent, threadId, null, cancellationToken);
+    }
 
     private async IAsyncEnumerable<AgentEvent> EpisodeAsync(AgentDefinition agent, Guid threadId,
         string? input, [EnumeratorCancellation] CancellationToken token)
@@ -247,7 +255,7 @@ public sealed class AgentRunner(IAgentStore store)
                 catch (Exception error)
                 {
                     retry = awaitingFirstUpdate && attempt.RetryOnce && !retrying &&
-                        run.ToolCalls == 0 && error is not OperationCanceledException;
+                        run.ModelCalls == 1 && error is not OperationCanceledException;
                 }
 
                 var outcome = await attempt.Scope.ExitAsync(blocks == null
@@ -363,6 +371,7 @@ public sealed class AgentRunner(IAgentStore store)
                     plans.Add(plan);
                     if (!agent.Middleware.Tool.IsEmpty)
                         await plan.PrepareAsync(agent);
+                    failed |= plan.Scope.Outcome == MiddlewareOutcome.Failed;
                     effective[i] = plan.Call;
                 }
                 run = run with { ToolCalls = run.ToolCalls + plans.Count };
