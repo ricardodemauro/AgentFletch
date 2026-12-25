@@ -13,7 +13,8 @@ internal sealed class PiEvents(PiModel model, Action<object> emit)
     private Assistant? _assistant;
     private Assistant? _partial;
     private string? _executing;
-    private bool _turn;
+    private enum TurnPhase { Closed, AwaitingAssistant, Streaming, AwaitingResults }
+    private TurnPhase _turn;
     public bool Aborted { get; private set; }
 
     public void Handle(AgentEvent item, AgentMessage? initial, bool dispatched)
@@ -59,16 +60,21 @@ internal sealed class PiEvents(PiModel model, Action<object> emit)
                 break;
             case RunEnded end:
                 Aborted = end.Result.Run.Status == RunStatus.Cancelled;
-                // A failure after a completed tool turn has no open assistant
-                // message. Pi's agent_end carries the actual messages unchanged.
-                if (end.Result.Run.Status != RunStatus.Completed && _partial != null)
+                // A claimed input opens a turn before its guard runs. Close that
+                // turn even when dispatch never began. A completed tool turn stays
+                // closed and its committed messages pass through unchanged.
+                if (end.Result.Run.Status != RunStatus.Completed &&
+                    _turn is TurnPhase.AwaitingAssistant or TurnPhase.Streaming)
                 {
+                    var usage = _turn == TurnPhase.Streaming ? end.Result.Usage : null;
+                    if (_turn == TurnPhase.AwaitingAssistant)
+                        BeginAssistant();
                     var error = Aborted ? "Operation aborted." : "Run failed.";
-                    var failed = _partial with
+                    var failed = _partial! with
                     {
                         StopReason = Aborted ? "aborted" : "error",
                         ErrorMessage = error,
-                        Usage = Usage.From(end.Result.Usage),
+                        Usage = Usage.From(usage),
                         Content = _text.Length == 0 ? [] : [PiMessages.Block(new TextBlock(_text.ToString()))]
                     };
                     FinishAssistant(failed, null);
@@ -80,9 +86,9 @@ internal sealed class PiEvents(PiModel model, Action<object> emit)
 
     private void BeginTurn()
     {
-        if (_turn)
+        if (_turn != TurnPhase.Closed)
             return;
-        _turn = true;
+        _turn = TurnPhase.AwaitingAssistant;
         _results.Clear();
         _calls.Clear();
         emit(new { type = "turn_start" });
@@ -91,6 +97,7 @@ internal sealed class PiEvents(PiModel model, Action<object> emit)
     private void BeginAssistant()
     {
         BeginTurn();
+        _turn = TurnPhase.Streaming;
         _partial = PiMessages.Create(model, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), [], Usage.From(null), "pending");
         emit(new { type = "message_start", message = _partial });
     }
@@ -130,6 +137,7 @@ internal sealed class PiEvents(PiModel model, Action<object> emit)
         _deferred.Clear();
         _partial = null;
         _assistant = message;
+        _turn = TurnPhase.AwaitingResults;
         Complete(message);
         EndIfComplete();
     }
@@ -158,7 +166,7 @@ internal sealed class PiEvents(PiModel model, Action<object> emit)
         if (_results.Count != _calls.Count)
             return;
         emit(new { type = "turn_end", message = _assistant, toolResults = _results });
-        _turn = false;
+        _turn = TurnPhase.Closed;
     }
 
     private void Complete(object message)

@@ -23,7 +23,7 @@ public class StdioTests
         public Stream Output => _process.StandardOutput.BaseStream;
         public List<JsonElement> Trace { get; } = [];
 
-        public Child(ChatServer? server = null, bool block = false, bool split = false)
+        public Child(ChatServer? server = null, bool block = false, bool split = false, string? boundary = null)
         {
             // Launch from each project's own output. The ASP.NET test host
             // resolves shared assemblies differently from the standalone sample.
@@ -46,6 +46,8 @@ public class StdioTests
                 start.ArgumentList.Add("block");
             if (split)
                 start.ArgumentList.Add("split");
+            if (boundary != null)
+                start.ArgumentList.Add(boundary);
             _process = Process.Start(start)!;
             _errors = _process.StandardError.ReadToEndAsync(Token);
         }

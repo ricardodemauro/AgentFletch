@@ -18,7 +18,7 @@ internal interface ITraceClient
     Task<JsonElement> Command(string type, string id, string? message = null, bool success = true);
 }
 
-public class WebSocketTests
+public partial class WebSocketTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
     private static string Type(JsonElement item) => item.GetProperty("type").GetString()!;

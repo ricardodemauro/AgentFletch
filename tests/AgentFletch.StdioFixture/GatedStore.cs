@@ -2,10 +2,10 @@ using System.Collections.Immutable;
 
 namespace AgentFletch.ChatFixtureTests;
 
-internal sealed class GatedStore(IQueuedAgentStore inner) : IQueuedAgentStore
+public sealed class GatedStore(IQueuedAgentStore inner) : IQueuedAgentStore
 {
     public Func<CancellationToken, Task>? BeforeStart { get; init; }
-    public Func<CancellationToken, Task>? AfterStart { get; init; }
+    public Func<CancellationToken, Task>? AfterStart { get; set; }
     public bool RejectTerminal { get; init; }
     public Func<Task>? AfterClaim { get; init; }
     public Func<Task>? AfterRead { get; set; }

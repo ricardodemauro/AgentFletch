@@ -33,7 +33,8 @@ throws because the runner cannot claim a committed outcome.
 `RunAsync` consumes the same stream and returns the last run’s terminal result. Its
 `Messages` contain only this run's committed output. Optional `Usage` keeps the
 last provider-reported cumulative value for each token count in the most recent model call.
-Missing counts remain null. Usage is returned to the caller only.
+A new provisional assistant starts without usage, even if middleware denies
+dispatch. Missing counts remain null. Usage is returned to the caller only.
 
 ## Explicit tool rounds
 
@@ -51,6 +52,14 @@ repeated IDs fail the response. A malformed or unfinished batch executes
 nothing. For usable unique IDs observed before failure, `ToolRejected` events
 and `RunResult.Rejections` identify the rejected proposals without inventing
 arguments or adding incomplete messages to history.
+
+Tool validation checks both the supplied JSON and the effective typed values
+after binding, including constructor defaults, initializers and nested collection
+entries. The same checks apply after a middleware rewrite. `Required` rejects
+missing and null members, and rejects blank strings unless `AllowEmptyStrings`
+is set. `StringLength` checks UTF-16 units and numeric `Range` checks both
+bounds. Optional nullable members can remain null. Input members subject to
+bound checks need readable values.
 
 Each accepted proposal consumes one of `MaxToolCalls` (default 12), even if
 unknown, invalid or denied. These receive a matched error message without

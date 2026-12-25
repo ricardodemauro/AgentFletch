@@ -11,7 +11,23 @@ namespace AgentFletch;
 // System.Text.Json handles exact scalar types, overflow and full DTO construction.
 internal sealed record ToolSchema(JsonElement Schema, Func<JsonElement, JsonElement> Read, Action<object>? ValidateBound)
 {
-    private sealed record Shape(JsonObject Schema, Action<JsonElement> Validate, Action<object>? ValidateBound = null);
+    private sealed record Shape(JsonObject Schema, Action<JsonElement> Validate,
+        Action<object>? ValidateBound = null, bool AllowsNull = false)
+    {
+        // Apply the same null contract to constructed member values and collection
+        // entries. Constructors, setters and initializers can change supplied values.
+        public bool NeedsCheck(Type type) => ValidateBound != null ||
+            (!AllowsNull && (!type.IsValueType || Nullable.GetUnderlyingType(type) != null));
+
+        public void CheckBound(object? value)
+        {
+            if (value == null)
+                Require(AllowsNull);
+            else
+                ValidateBound?.Invoke(value);
+        }
+    }
+
     private sealed record Field(string Name, Shape Shape, bool Required);
     private static JsonSerializerOptions Json => ToolDescriptor.Json;
 
@@ -61,11 +77,10 @@ internal sealed record ToolSchema(JsonElement Schema, Func<JsonElement, JsonElem
                 Require(value.ValueKind == JsonValueKind.Array);
                 foreach (var entry in value.EnumerateArray())
                     item.Validate(entry);
-            }, item.ValidateBound == null ? null : values =>
+            }, outputOnly || !item.NeedsCheck(element) ? null : values =>
             {
                 foreach (var value in (System.Collections.IEnumerable)values)
-                    if (value != null)
-                        item.ValidateBound(value);
+                    item.CheckBound(value);
             });
         }
         else
@@ -104,14 +119,10 @@ internal sealed record ToolSchema(JsonElement Schema, Func<JsonElement, JsonElem
                 ? new NullabilityInfoContext().Create(member) : null;
             var child = Build(property.PropertyType, property.IsSetNullable, annotations, path, outputOnly, nulls);
             fields.Add(new Field(property.Name, child, required));
-            if (child.ValidateBound is { } validate)
+            if (!outputOnly && child.NeedsCheck(property.PropertyType))
             {
                 var get = property.Get ?? throw new ArgumentException($"Cannot validate unreadable member: {property.Name}.");
-                boundChecks.Add(instance =>
-                {
-                    if (get(instance) is { } value)
-                        validate(value);
-                });
+                boundChecks.Add(instance => child.CheckBound(get(instance)));
             }
         }
         return Object(fields) with
@@ -160,6 +171,7 @@ internal sealed record ToolSchema(JsonElement Schema, Func<JsonElement, JsonElem
                     {
                         schema["pattern"] = @"\S";
                         checks.Add(value => !string.IsNullOrWhiteSpace(value.GetString()));
+                        shape = shape with { ValidateBound = shape.ValidateBound + (value => Require(!string.IsNullOrWhiteSpace((string)value))) };
                     }
                     break;
                 case RangeAttribute range when jsonType is "number" or "integer" &&
@@ -172,6 +184,7 @@ internal sealed record ToolSchema(JsonElement Schema, Func<JsonElement, JsonElem
                     break;
                 case StringLengthAttribute length when type == typeof(string):
                     checks.Add(value => length.IsValid(value.GetString()));
+                    shape = shape with { ValidateBound = shape.ValidateBound + (value => Require(length.IsValid(value))) };
                     schema["minLength"] = length.MinimumLength;
                     schema["maxLength"] = length.MaximumLength;
                     break;
@@ -197,7 +210,7 @@ internal sealed record ToolSchema(JsonElement Schema, Func<JsonElement, JsonElem
             shape.Validate(value);
             foreach (var check in checks)
                 Require(check(value));
-        }, shape.ValidateBound);
+        }, shape.ValidateBound, nullable);
     }
 
     // Test both the supplied number and the constructed DTO (including omitted
