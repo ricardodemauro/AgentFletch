@@ -2,6 +2,14 @@
 
 A lightweight, C#-first framework for building AI agents. This repository is at the development-environment stage; no agent runtime has been implemented yet.
 
+## V1 design
+
+- [Architecture and proposed public API](docs/architecture.md)
+- [Pi-compatible wire protocol and transport compatibility matrix](docs/pi-protocol.md)
+- [Implementation milestones and acceptance gates](docs/milestones.md)
+
+These are planned capabilities, not implemented features.
+
 ## Development
 
 Use .NET 10. The SDK version selector permits stable .NET 10 feature and patch updates. EF Core SQLite and the local EF CLI tool are pinned to 10.0.16. The main library has no dependency on EF Core; persistence is isolated in AgentFletch.Storage.Sqlite.
