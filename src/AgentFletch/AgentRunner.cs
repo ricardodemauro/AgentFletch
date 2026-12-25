@@ -247,7 +247,7 @@ public sealed class AgentRunner(IAgentStore store)
                 catch (Exception error)
                 {
                     retry = awaitingFirstUpdate && attempt.RetryOnce && !retrying &&
-                        run.ToolCalls == 0 && error is not OperationCanceledException;
+                        run.ModelCalls == 1 && error is not OperationCanceledException;
                 }
 
                 var outcome = await attempt.Scope.ExitAsync(blocks == null
@@ -363,6 +363,7 @@ public sealed class AgentRunner(IAgentStore store)
                     plans.Add(plan);
                     if (!agent.Middleware.Tool.IsEmpty)
                         await plan.PrepareAsync(agent);
+                    failed |= plan.Scope.Outcome == MiddlewareOutcome.Failed;
                     effective[i] = plan.Call;
                 }
                 run = run with { ToolCalls = run.ToolCalls + plans.Count };

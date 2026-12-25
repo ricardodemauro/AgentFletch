@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Numerics;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -8,9 +9,9 @@ namespace AgentFletch;
 
 // Build the model schema and its validation plan together, once at registration.
 // System.Text.Json handles exact scalar types, overflow and full DTO construction.
-internal sealed record ToolSchema(JsonElement Schema, Func<JsonElement, JsonElement> Read)
+internal sealed record ToolSchema(JsonElement Schema, Func<JsonElement, JsonElement> Read, Action<object>? ValidateBound)
 {
-    private sealed record Shape(JsonObject Schema, Action<JsonElement> Validate);
+    private sealed record Shape(JsonObject Schema, Action<JsonElement> Validate, Action<object>? ValidateBound = null);
     private sealed record Field(string Name, Shape Shape, bool Required);
     private static JsonSerializerOptions Json => ToolDescriptor.Json;
 
@@ -18,6 +19,7 @@ internal sealed record ToolSchema(JsonElement Schema, Func<JsonElement, JsonElem
     {
         var wrapped = input.Kind != JsonTypeInfoKind.Object;
         var shape = Build(input.Type, false, [], []);
+        var validateBound = shape.ValidateBound;
         if (wrapped)
             shape = Object([new Field("input", shape, true)]);
 
@@ -25,7 +27,7 @@ internal sealed record ToolSchema(JsonElement Schema, Func<JsonElement, JsonElem
         {
             shape.Validate(root);
             return wrapped ? root.GetProperty("input") : root;
-        });
+        }, validateBound);
     }
 
     public static void CheckOutput(JsonTypeInfo output) => Build(output.Type, false, [], [], outputOnly: true);
@@ -59,6 +61,11 @@ internal sealed record ToolSchema(JsonElement Schema, Func<JsonElement, JsonElem
                 Require(value.ValueKind == JsonValueKind.Array);
                 foreach (var entry in value.EnumerateArray())
                     item.Validate(entry);
+            }, item.ValidateBound == null ? null : values =>
+            {
+                foreach (var value in (System.Collections.IEnumerable)values)
+                    if (value != null)
+                        item.ValidateBound(value);
             });
         }
         else
@@ -79,6 +86,7 @@ internal sealed record ToolSchema(JsonElement Schema, Func<JsonElement, JsonElem
             !info.Properties.Any(p => p.AssociatedParameter != null)))
             throw new ArgumentException($"Unsupported tool object: {type}.");
         List<Field> fields = [];
+        List<Action<object>> boundChecks = [];
         foreach (var property in info.Properties)
         {
             var parameter = property.AssociatedParameter;
@@ -96,8 +104,24 @@ internal sealed record ToolSchema(JsonElement Schema, Func<JsonElement, JsonElem
                 ? new NullabilityInfoContext().Create(member) : null;
             var child = Build(property.PropertyType, property.IsSetNullable, annotations, path, outputOnly, nulls);
             fields.Add(new Field(property.Name, child, required));
+            if (child.ValidateBound is { } validate)
+            {
+                var get = property.Get ?? throw new ArgumentException($"Cannot validate unreadable member: {property.Name}.");
+                boundChecks.Add(instance =>
+                {
+                    if (get(instance) is { } value)
+                        validate(value);
+                });
+            }
         }
-        return Object(fields);
+        return Object(fields) with
+        {
+            ValidateBound = boundChecks.Count == 0 ? null : instance =>
+            {
+                foreach (var check in boundChecks)
+                    check(instance);
+            }
+        };
     }
 
     private static Shape Scalar(Type type)
@@ -140,18 +164,9 @@ internal sealed record ToolSchema(JsonElement Schema, Func<JsonElement, JsonElem
                     break;
                 case RangeAttribute range when jsonType is "number" or "integer" &&
                     (range.Minimum is int or double && range.Maximum is int or double):
-                    // RangeAttribute(int, int) rounds fractional inputs to Int32.
-                    // Compare the original number with the published bounds instead.
-                    if (range.Minimum is double min && (!double.IsFinite(min) || Math.Abs(min) > (double)decimal.MaxValue) ||
-                        range.Maximum is double max && (!double.IsFinite(max) || Math.Abs(max) > (double)decimal.MaxValue))
-                        throw new ArgumentException("Unsupported tool range.");
-                    var minimum = Convert.ToDecimal(range.Minimum);
-                    var maximum = Convert.ToDecimal(range.Maximum);
-                    if (minimum > maximum || (minimum == maximum && (range.MinimumIsExclusive || range.MaximumIsExclusive)))
-                        throw new ArgumentException("Invalid tool range.");
-                    checks.Add(value => value.TryGetDecimal(out var number) &&
-                        (range.MinimumIsExclusive ? number > minimum : number >= minimum) &&
-                        (range.MaximumIsExclusive ? number < maximum : number <= maximum));
+                    var inRange = RangeCheck(type, range);
+                    checks.Add(value => inRange(ReadNumber(type, value)));
+                    shape = shape with { ValidateBound = shape.ValidateBound + (value => Require(inRange(value))) };
                     schema[range.MinimumIsExclusive ? "exclusiveMinimum" : "minimum"] = JsonSerializer.SerializeToNode(range.Minimum);
                     schema[range.MaximumIsExclusive ? "exclusiveMaximum" : "maximum"] = JsonSerializer.SerializeToNode(range.Maximum);
                     break;
@@ -182,8 +197,56 @@ internal sealed record ToolSchema(JsonElement Schema, Func<JsonElement, JsonElem
             shape.Validate(value);
             foreach (var check in checks)
                 Require(check(value));
-        });
+        }, shape.ValidateBound);
     }
+
+    // Test both the supplied number and the constructed DTO (including omitted
+    // defaults). Promote Single losslessly to Double, and integers to Decimal.
+    private static Func<object, bool> RangeCheck(Type type, RangeAttribute range)
+    {
+        if (range.Minimum is double min && !double.IsFinite(min) ||
+            range.Maximum is double max && !double.IsFinite(max))
+            throw new ArgumentException("Unsupported tool range.");
+
+        if (type == typeof(float) || type == typeof(double))
+            return Check(Convert.ToDouble(range.Minimum), Convert.ToDouble(range.Maximum), Convert.ToDouble);
+
+        return Check(Bound(range.Minimum), Bound(range.Maximum), Convert.ToDecimal);
+
+        static decimal Bound(object bound)
+        {
+            var json = JsonSerializer.SerializeToElement(bound);
+            return ExactDecimal(json, out var number) ? number : throw new ArgumentException("Unsupported tool range.");
+        }
+
+        Func<object, bool> Check<T>(T lower, T upper, Func<object, T> convert) where T : INumber<T>
+        {
+            if (lower > upper || lower == upper && (range.MinimumIsExclusive || range.MaximumIsExclusive))
+                throw new ArgumentException("Invalid tool range.");
+            return value =>
+            {
+                var number = convert(value);
+                return (range.MinimumIsExclusive ? number > lower : number >= lower) &&
+                    (range.MaximumIsExclusive ? number < upper : number <= upper);
+            };
+        }
+    }
+
+    private static object ReadNumber(Type type, JsonElement value)
+    {
+        if (type == typeof(float) || type == typeof(double))
+        {
+            var floating = value.GetDouble();
+            if (floating == 0 || type == typeof(float) && value.GetSingle() == 0)
+                Require(JsonElement.DeepEquals(value, JsonSerializer.SerializeToElement(0)));
+            return floating;
+        }
+        Require(ExactDecimal(value, out var number));
+        return number;
+    }
+
+    private static bool ExactDecimal(JsonElement value, out decimal number) =>
+        value.TryGetDecimal(out number) && JsonElement.DeepEquals(value, JsonSerializer.SerializeToElement(number));
 
     private static IEnumerable<ValidationAttribute> Attributes(ICustomAttributeProvider? provider) =>
         provider?.GetCustomAttributes(typeof(ValidationAttribute), true).Cast<ValidationAttribute>() ?? [];
