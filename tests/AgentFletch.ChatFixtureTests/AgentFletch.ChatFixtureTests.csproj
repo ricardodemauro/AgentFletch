@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <ProjectReference Include="../../samples/AgentFletch.WebSockets/AgentFletch.WebSockets.csproj" />
     <ProjectReference Include="../AgentFletch.StdioFixture/AgentFletch.StdioFixture.csproj" />
     <ProjectReference Include="../../src/AgentFletch/AgentFletch.csproj" />
     <ProjectReference Include="../AgentFletch.ChatFixture/AgentFletch.ChatFixture.csproj" />

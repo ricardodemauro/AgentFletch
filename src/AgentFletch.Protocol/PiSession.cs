@@ -97,7 +97,7 @@ internal sealed class PiSession
                         ? Modes with { Steering = mode } : Modes with { FollowUp = mode };
                     client.Respond(command.Reply());
                     break;
-                case "new_session" when !busy && state.PendingInputs.IsEmpty:
+                case "new_session" when client.AllowNewSession && !busy && state.PendingInputs.IsEmpty:
                     var thread = await _runner.CreateThreadAsync(_host.Agent.Id, token);
                     var next = _host.Session(thread.Id);
                     Detach(client);
@@ -151,8 +151,10 @@ internal sealed class PiSession
         }
         finally { Gate.Release(); }
 
+        // A disconnected caller can stop waiting. Cancellation of the episode
+        // and its lease settlement continue independently of this acknowledgement.
         if (wait != null)
-            client.Respond(await wait ? command.Reply() : command.Fail("Settlement failed."));
+            client.Respond(await wait.WaitAsync(token) ? command.Reply() : command.Fail("Settlement failed."));
     }
 
     internal async Task StopAsync()

@@ -8,7 +8,7 @@ A lightweight, C#-first framework for building AI agents. The [streaming runner 
 - [Pi-compatible wire protocol and transport compatibility matrix](docs/pi-protocol.md)
 - [Implementation milestones and acceptance gates](docs/milestones.md)
 
-The [optional protocol adapter](docs/pi-protocol.md#host-entry-point) accepts complete UTF-8 command records. Run the [offline stdio sample](docs/stdio.md) with .NET 10. WebSocket support is planned.
+The [optional protocol adapter](docs/pi-protocol.md#host-entry-point) accepts complete UTF-8 command records. Run the [offline stdio sample](docs/stdio.md) with .NET 10. Try the [loopback WebSocket sample](docs/websocket.md) with the same Pi records.
 
 ## Development
 
