@@ -329,10 +329,11 @@ public sealed class AgentRunner(IAgentStore store)
         List<ChatMessage> messages = [];
         if (agent.Instructions.Length != 0)
             messages.Add(new(ChatRole.System, agent.Instructions));
-        // Keep rejected inputs in the audit trail without forwarding them on
-        // a later turn. A denial after dispatch may have committed tool pairs.
+        // Cancellation or timeout can interrupt a guard before it decides.
+        // Exclude the entire undispatched turn and retain committed tool pairs.
         var auditOnly = snapshot.Runs
-            .Where(run => run is { Status: RunStatus.Failed, Failure: RunFailure.Rejected, ModelCalls: 0 })
+            .Where(run => run.ModelCalls == 0 && run.ToolCalls == 0 &&
+                run.Status is RunStatus.Failed or RunStatus.Cancelled or RunStatus.Interrupted)
             .Select(run => run.Id).ToHashSet();
         messages.AddRange(snapshot.Messages.Where(message => !auditOnly.Contains(message.RunId)).Select(Project));
         messages.Add(new(ChatRole.User, input));

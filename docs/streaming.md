@@ -160,9 +160,10 @@ static AgentDefinition Create(IChatClient primary, IChatClient alternate, ITool 
   callbacks can read the same text in `context.Run.Input`. The runner enforces
   `MaxInputChars` before acceptance. Neither context exposes provider metadata
   or the full conversation.
-- A failed run with `Rejected` and zero model calls remains in audit history.
-  Later model requests exclude that entire run. A rejection after dispatch
-  retains the turn, including complete tool call/result pairs. Context selection
+- Failed, cancelled or interrupted runs with zero model calls and zero tool
+  calls remain in audit history only. Later model requests exclude each such
+  turn in full, even when cancellation or timeout interrupted an input guard.
+  Retain dispatched turns and complete tool call/result pairs. Context selection
   and budgeting in #12 must preserve this rule.
 - Model layers may select a client and set a finite temperature from 0 to 2.
   Tool declarations always come from the registry. An explicit

@@ -277,4 +277,39 @@ public partial class ToolLoopTests
             message => Assert.Equal("A", Assert.IsType<FunctionResultContent>(Assert.Single(message.Contents)).CallId),
             message => Assert.Equal("second", message.Text));
     }
+
+    [Theory(Timeout = 10000)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnfinishedGuardCannotForwardInputOnFollowUp(bool timeout)
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
+        using var model = new ScriptedChatClient(Answer());
+        var guard = new ChatBarrier();
+        var agent = new AgentDefinition("id", "", model,
+            limits: new(timeout: timeout ? TimeSpan.FromSeconds(1) : null),
+            middleware: new(run: [async (ctx, next, stop) =>
+            {
+                if (ctx.Input == "unchecked")
+                    await guard.WaitAsync(stop);
+                next();
+            }]));
+        var runner = new AgentRunner(_store);
+        var thread = await runner.CreateThreadAsync(agent.Id, token);
+        var pending = runner.RunAsync(agent, thread.Id, "unchecked", cancel.Token);
+        await guard.Entered.WaitAsync(token);
+        if (!timeout)
+            await cancel.CancelAsync();
+        var run = (await pending).Run;
+        Assert.Equal(timeout ? RunStatus.Failed : RunStatus.Cancelled, run.Status);
+        Assert.Equal(timeout ? RunFailure.Timeout : null, run.Failure);
+        Assert.Equal(0, run.ModelCalls);
+        Assert.Equal(0, run.ToolCalls);
+        var result = await runner.RunAsync(agent, thread.Id, "allowed", token);
+        Assert.Equal(RunStatus.Completed, result.Run.Status);
+        var snapshot = await _store.ReadAsync(thread.Id, token);
+        Assert.Equal("unchecked", Assert.IsType<TextBlock>(Assert.Single(snapshot.Messages[0].Content)).Text);
+        Assert.Equal("allowed", Assert.Single(Assert.Single(model.Requests).Messages).Text);
+    }
 }
