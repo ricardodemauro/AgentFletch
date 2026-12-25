@@ -1,0 +1,299 @@
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+
+namespace AgentFletch.Storage.Sqlite;
+
+/// <summary>Local file store. Use the same instance for all writes of one run.</summary>
+public sealed class SqliteAgentStore : IAgentStore
+{
+    private readonly DbContextOptions<ConversationDb> _options;
+    private readonly string _directory;
+    private readonly ConcurrentDictionary<Guid, FileStream> _owners = new();
+
+    private SqliteAgentStore(string directory, string file)
+    {
+        _directory = directory;
+        var connection = new SqliteConnectionStringBuilder
+        {
+            DataSource = file, Pooling = false, ForeignKeys = true, Mode = SqliteOpenMode.ReadWrite
+        };
+        _options = new DbContextOptionsBuilder<ConversationDb>().UseSqlite(connection.ToString()).Options;
+    }
+
+    /// <summary>Open or migrate agentfletch.db in a private application-controlled local directory.</summary>
+    public static async Task<SqliteAgentStore> OpenAsync(string directory, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+        cancellationToken.ThrowIfCancellationRequested();
+        directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        const UnixFileMode fileMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        if (OperatingSystem.IsWindows())
+            Directory.CreateDirectory(directory);
+        else
+            Directory.CreateDirectory(directory, fileMode | UnixFileMode.UserExecute);
+        CheckPrivate(directory, fileMode | UnixFileMode.UserExecute);
+
+        var file = Path.Combine(directory, "agentfletch.db");
+        if (new FileInfo(file).LinkTarget != null)
+            throw new UnauthorizedAccessException("Database links are not supported.");
+        if (!File.Exists(file))
+        {
+            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+            if (!OperatingSystem.IsWindows())
+                options.UnixCreateMode = fileMode;
+            try { using var created = new FileStream(file, options); }
+            catch (IOException) when (File.Exists(file)) { } // Concurrent initialization.
+        }
+        CheckPrivate(file, fileMode);
+        var store = new SqliteAgentStore(directory, file);
+        using var db = new ConversationDb(store._options);
+        await db.Database.MigrateAsync(cancellationToken);
+        return store;
+    }
+
+    private static void CheckPrivate(string path, UnixFileMode allowed)
+    {
+        if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint) ||
+            (!OperatingSystem.IsWindows() && (File.GetUnixFileMode(path) & ~allowed) != 0))
+            throw new UnauthorizedAccessException("Use a private directory and database without links.");
+    }
+
+    public async ValueTask<AgentThread> CreateThreadAsync(string agentId, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(agentId);
+        using var db = new ConversationDb(_options);
+        var now = DateTimeOffset.UtcNow;
+        var row = new ThreadRow { Id = Guid.NewGuid(), AgentId = agentId, CreatedUtc = now, UpdatedUtc = now };
+        db.Threads.Add(row);
+        await db.SaveChangesAsync(cancellationToken);
+        return row.Snapshot();
+    }
+
+    private static async Task<ThreadRow> FindAsync(ConversationDb db, Guid id, CancellationToken token) =>
+        await db.Threads.SingleOrDefaultAsync(t => t.Id == id, token) ?? throw new KeyNotFoundException();
+
+    public async ValueTask<ThreadSnapshot> ReadAsync(Guid threadId, CancellationToken cancellationToken)
+    {
+        using var db = new ConversationDb(_options);
+        db.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.NoTracking;
+        await db.Database.OpenConnectionAsync(cancellationToken);
+        using var read = ((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: true);
+        db.Database.UseTransaction(read);
+        var thread = await FindAsync(db, threadId, cancellationToken);
+        var runs = db.Runs.Where(r => r.ThreadId == threadId);
+        var history = await runs.OrderBy(r => r.Position).ToListAsync(cancellationToken);
+        var messages = await db.Messages.Where(m => m.ThreadId == threadId)
+            .OrderBy(m => m.Ordinal).ToListAsync(cancellationToken);
+        var calls = await (from r in runs
+                           join c in db.ToolInvocations on r.Id equals c.RunId
+                           orderby r.Position, c.Position
+                           select c).ToListAsync(cancellationToken);
+        var inputs = await db.QueuedInputs.Where(i => i.ThreadId == threadId && i.State == "Pending")
+            .OrderBy(i => i.Position).ToListAsync(cancellationToken);
+        read.Commit();
+        return new(thread.Snapshot(), [.. messages.Select(Transcript.Read)], [.. history.Select(r => r.Snapshot())])
+        {
+            Invocations = [.. calls.Select(Transcript.Read)],
+            PendingInputs = [.. inputs.Select(i => new QueuedInput(i.Position, i.Kind, i.Text, i.CommandId))]
+        };
+    }
+
+    // This OS handle witnesses liveness across connections and processes. It is
+    // independent of SQLite and survives cancellation until a terminal commit.
+    private FileStream Acquire(Guid runId)
+    {
+        var path = Path.Combine(_directory, $"agentfletch-{runId:N}.lease");
+        try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+        catch (IOException error) { throw new InvalidOperationException("Cannot establish exclusive ownership.", error); }
+    }
+
+    private static void Release(FileStream handle)
+    {
+        // Terminal run IDs cannot be reused. Cleanup failure after publication
+        // leaves an empty file and must not turn success into a failed commit.
+        handle.Dispose();
+        try { File.Delete(handle.Name); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    public async ValueTask<AgentThread> StartRunAsync(Run run, long expectedRevision, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        ArgumentException.ThrowIfNullOrWhiteSpace(run.Input);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (run.Id == Guid.Empty || run.Status != RunStatus.Created || run.ModelCalls != 0 ||
+            run.ToolCalls != 0 || run.Failure != null)
+            throw new ArgumentException("Expected a new run.", nameof(run));
+
+        using var db = new ConversationDb(_options);
+        using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var thread = await FindAsync(db, run.ThreadId, cancellationToken);
+        if (thread.Revision != expectedRevision || thread.ActiveRunId != null ||
+            await db.Runs.AnyAsync(r => r.Id == run.Id, cancellationToken))
+            throw new InvalidOperationException("Stale revision, busy thread or reused run ID.");
+
+        thread.ActiveRunId = run.Id;
+        thread.Revision = checked(expectedRevision + 1);
+        thread.UpdatedUtc = DateTimeOffset.UtcNow;
+        var ordinal = await NextOrdinalAsync(db, thread.Id, cancellationToken);
+        db.Runs.Add(new RunRow
+        {
+            Id = run.Id, ThreadId = thread.Id, Position = ordinal, Input = run.Input,
+            Status = RunStatus.Running, Revision = thread.Revision, StartedUtc = thread.UpdatedUtc
+        });
+        db.Messages.Add(Transcript.Write(new(thread.Id, run.Id, ordinal, thread.UpdatedUtc,
+            MessageRole.User, [new TextBlock(run.Input)])));
+        await db.SaveChangesAsync(cancellationToken);
+        var handle = Acquire(run.Id);
+        if (!_owners.TryAdd(run.Id, handle))
+        {
+            handle.Dispose();
+            throw new InvalidOperationException("Run already owned.");
+        }
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            transaction.Commit();
+        }
+        catch
+        {
+            _owners.TryRemove(run.Id, out _);
+            handle.Dispose();
+            throw;
+        }
+        return thread.Snapshot();
+    }
+
+    private static Task<long> NextOrdinalAsync(ConversationDb db, Guid threadId, CancellationToken token) =>
+        db.Messages.LongCountAsync(m => m.ThreadId == threadId, token);
+
+    public ValueTask<AgentThread> BeginToolAsync(Guid threadId, Guid runId, long expectedRevision,
+        string callId, CancellationToken cancellationToken) =>
+        UpdateAsync(threadId, runId, expectedRevision, false, (db, row, calls, ordinal) =>
+        {
+            var next = calls.FirstOrDefault(c => c.Result is null);
+            if (next == null || next.Status != InvocationStatus.Pending || next.CallId != callId)
+                throw new InvalidOperationException("Expected the next pending call.");
+            next.StartedUtc = DateTimeOffset.UtcNow;
+            next.Status = InvocationStatus.Executing;
+        }, cancellationToken);
+
+    public ValueTask<AgentThread> CommitAsync(Run run, long expectedRevision,
+        ImmutableArray<AgentMessage> messages, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (messages.IsDefault)
+            throw new ArgumentException("Expected initialized messages.", nameof(messages));
+        return UpdateAsync(run.ThreadId, run.Id, expectedRevision, false,
+            (db, row, calls, ordinal) => Apply(db, row, calls, ordinal, run, messages), cancellationToken);
+    }
+
+    /// <summary>Only after stopping the original process and settling or safely
+    /// quarantining all external work. Never invokes a tool or resumes the run.</summary>
+    public ValueTask<AgentThread> RecoverInterruptedRunAsync(Guid threadId, Guid runId,
+        long expectedRevision, CancellationToken cancellationToken) =>
+        UpdateAsync(threadId, runId, expectedRevision, true, (db, row, calls, ordinal) =>
+        {
+            var unresolved = calls.Where(c => c.Result == null).Select(c => new ToolResultBlock(
+                c.CallId, c.Name, c.Status == InvocationStatus.Executing
+                    ? "Interrupted. External outcome unknown. Do not retry."
+                    : "Interrupted before execution.", true)).ToArray();
+            Apply(db, row, calls, ordinal, row.Snapshot() with { Status = RunStatus.Interrupted },
+                unresolved.Length == 0 ? [] : [new(threadId, runId, ordinal, DateTimeOffset.UtcNow,
+                    MessageRole.Tool, unresolved)]);
+        }, cancellationToken);
+
+    private async ValueTask<AgentThread> UpdateAsync(Guid threadId, Guid runId, long revision, bool recovery,
+        Action<ConversationDb, RunRow, List<InvocationRow>, long> update, CancellationToken token)
+    {
+        using var db = new ConversationDb(_options);
+        using var transaction = await db.Database.BeginTransactionAsync(token);
+        var thread = await FindAsync(db, threadId, token);
+        if (thread.Revision != revision || thread.ActiveRunId != runId || (!recovery && !_owners.ContainsKey(runId)))
+            throw new InvalidOperationException("Stale revision or missing lease.");
+
+        using var exclusive = recovery ? Acquire(runId) : null;
+        var row = await db.Runs.SingleAsync(r => r.Id == runId && r.ThreadId == threadId &&
+            r.Status == RunStatus.Running && r.Revision == revision, token);
+        var calls = await db.ToolInvocations.Where(c => c.RunId == runId).OrderBy(c => c.Position).ToListAsync(token);
+        update(db, row, calls, await NextOrdinalAsync(db, threadId, token));
+        thread.Revision = row.Revision = checked(revision + 1);
+        thread.UpdatedUtc = DateTimeOffset.UtcNow;
+        if (row.Status != RunStatus.Running)
+        {
+            row.EndedUtc = thread.UpdatedUtc;
+            thread.ActiveRunId = null;
+        }
+        // Both original revision and active run ID participate in EF's UPDATE predicate.
+        await db.SaveChangesAsync(token);
+        token.ThrowIfCancellationRequested();
+        transaction.Commit();
+        if (thread.ActiveRunId == null)
+        {
+            if (_owners.TryRemove(runId, out var handle))
+                Release(handle);
+            else if (exclusive != null)
+                Release(exclusive);
+        }
+        return thread.Snapshot();
+    }
+
+    private static void Apply(ConversationDb db, RunRow row, List<InvocationRow> calls, long ordinal,
+        Run run, ImmutableArray<AgentMessage> messages)
+    {
+        if (run.Input != row.Input || run.ModelCalls < row.ModelCalls || run.ToolCalls < row.ToolCalls ||
+            !Enum.IsDefined(run.Status) || run.Status == RunStatus.Created ||
+            (run.Failure is { } failure && (!Enum.IsDefined(failure) || run.Status != RunStatus.Failed)))
+            throw new ArgumentException("Invalid run update.", nameof(run));
+
+        var index = calls.TakeWhile(c => c.Result != null).Count();
+        var ids = calls.Select(c => c.CallId).ToHashSet(StringComparer.Ordinal);
+        foreach (var message in messages)
+        {
+            if (message == null || message.ThreadId != row.ThreadId || message.RunId != row.Id ||
+                message.Ordinal != ordinal++ || message.Role == MessageRole.User)
+                throw new ArgumentException("Expected consecutive output for this run.", nameof(messages));
+            if (message.Role == MessageRole.Assistant && index != calls.Count)
+                throw new ArgumentException("Missing tool result.", nameof(messages));
+            foreach (var call in message.Content.OfType<ToolCallBlock>())
+            {
+                if (!ids.Add(call.CallId))
+                    throw new ArgumentException("Repeated call.", nameof(messages));
+                var item = new InvocationRow
+                {
+                    RunId = run.Id, CallId = call.CallId, Name = call.Name, Position = calls.Count,
+                    Arguments = call.Arguments.GetRawText(), RequestedUtc = message.CreatedUtc,
+                    Status = InvocationStatus.Pending
+                };
+                calls.Add(item);
+                db.ToolInvocations.Add(item);
+            }
+            foreach (var result in message.Content.OfType<ToolResultBlock>())
+            {
+                if (index == calls.Count || calls[index].CallId != result.CallId || calls[index].Name != result.Name)
+                    throw new ArgumentException("Unexpected result.", nameof(messages));
+                var item = calls[index++];
+                item.Status = (item.Status, result.IsError) switch
+                {
+                    (InvocationStatus.Pending, true) => InvocationStatus.Rejected,
+                    (InvocationStatus.Executing, false) => InvocationStatus.Succeeded,
+                    (InvocationStatus.Executing, true) => InvocationStatus.Uncertain,
+                    _ => throw new ArgumentException("Tool did not execute.", nameof(messages))
+                };
+                item.Result = Transcript.EncodeResult(result);
+                item.EndedUtc = message.CreatedUtc;
+            }
+            db.Messages.Add(Transcript.Write(message));
+        }
+        if (calls.Count != run.ToolCalls || (run.Status != RunStatus.Running && index != calls.Count))
+            throw new ArgumentException("Invalid checkpoint.", nameof(run));
+        row.ModelCalls = run.ModelCalls;
+        row.ToolCalls = run.ToolCalls;
+        row.Status = run.Status;
+        row.Failure = run.Failure;
+    }
+}

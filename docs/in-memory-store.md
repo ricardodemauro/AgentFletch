@@ -39,12 +39,12 @@ allowed. Every outcome retains the accepted input and all committed messages.
 | Cancelled | Cooperative shutdown settled. External effects may remain. |
 | Interrupted | Execution stopped with an uncertain outcome. Do not automatically replay work. |
 
-The future SQLite adapter should implement these same operations with short
+The [SQLite adapter](sqlite-store.md) implements these same operations with short
 transactions, revision and owner predicates, unique run IDs and unique
 (thread ID, ordinal) keys. Pending steering and follow-up inputs have a
 thread-local FIFO position and optional command correlation. The snapshot
 reserves this empty collection for future atomic acceptance and claim operations.
-Queue processing and durable recovery are outside this implementation.
+Queue processing is deferred. Durable recovery applies only to SQLite.
 
 ## Tool checkpoints
 
