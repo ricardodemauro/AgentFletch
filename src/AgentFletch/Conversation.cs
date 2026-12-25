@@ -13,9 +13,6 @@ public sealed record Run(Guid Id, Guid ThreadId, string Input, RunStatus Status,
 
 public enum MessageRole { User, Assistant, Tool }
 
-public sealed record AgentMessage(Guid RunId, long Ordinal, MessageRole Role, string Text,
-    string? ToolCallId = null);
-
 public sealed record RunResult(Run Run, ImmutableArray<AgentMessage> Messages);
 
 public sealed record ThreadSnapshot(AgentThread Thread, ImmutableArray<AgentMessage> Messages,
