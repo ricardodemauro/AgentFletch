@@ -32,7 +32,7 @@ public sealed class ToolDescriptor
         public override JsonElement JsonSchema => schema;
     }
 
-    internal delegate ValueTask<JsonElement> PreparedCall(ToolContext context, CancellationToken token);
+    internal delegate ValueTask<JsonElement> PreparedCall(ToolContext context, CancellationToken token, TaskCompletionSource<bool>? dispatch = null);
     private delegate PreparedCall Binder(string arguments);
     private readonly Binder _bind;
 
@@ -109,12 +109,13 @@ public sealed class ToolDescriptor
                 MaxDepth = Json.MaxDepth
             });
             var value = contract.Read(root).Deserialize(input);
-            return (context, token) => ExecuteAsync(value!, context, token);
+            return (context, token, dispatch) => ExecuteAsync(value!, context, token, dispatch);
         }
 
-        async ValueTask<JsonElement> ExecuteAsync(TInput value, ToolContext context, CancellationToken token)
+        async ValueTask<JsonElement> ExecuteAsync(TInput value, ToolContext context, CancellationToken token, TaskCompletionSource<bool>? dispatch)
         {
             token.ThrowIfCancellationRequested();
+            dispatch?.SetResult(true);
             var result = await tool.ExecuteAsync(value!, context, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             var buffer = new ResultBuffer(token);

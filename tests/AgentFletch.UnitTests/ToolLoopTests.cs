@@ -339,7 +339,8 @@ public partial class ToolLoopTests
         var terminal = Assert.IsType<RunEnded>(events[^1]);
         Assert.Equal(RunStatus.Cancelled, terminal.Result.Run.Status);
         var start = Assert.Single(events.OfType<ToolStarted>());
-        Assert.Equal(new ToolStarted(terminal.RunId, "boundary", "echo"), start);
+        Assert.Equal((terminal.RunId, "boundary", "echo"), (start.RunId, start.CallId, start.Name));
+        Assert.False(await start.Dispatched);
         var snapshot = await _store.ReadAsync(thread.Id, Token);
         Assert.Null(snapshot.Thread.ActiveRunId);
         var invocation = Assert.Single(snapshot.Invocations);
@@ -377,7 +378,9 @@ public partial class ToolLoopTests
             Assert.True(await events.MoveNextAsync());
             Assert.IsType<MessageEnded>(events.Current);
             Assert.True(await events.MoveNextAsync());
-            Assert.Equal(new ToolStarted(id, "sync", "echo"), events.Current);
+            var start = Assert.IsType<ToolStarted>(events.Current);
+            Assert.Equal((id, "sync", "echo"), (start.RunId, start.CallId, start.Name));
+            Assert.True(await start.Dispatched.WaitAsync(token));
             await entered.Task.WaitAsync(token);
             var active = await _store.ReadAsync(thread.Id, token);
             Assert.Equal(id, active.Thread.ActiveRunId);
