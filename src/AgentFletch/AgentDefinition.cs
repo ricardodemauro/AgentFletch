@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using Microsoft.Extensions.AI;
 
@@ -19,27 +20,14 @@ public sealed class AgentDefinition
         Limits = limits ?? new RunLimits();
         Tools = tools?.ToImmutableArray() ?? [];
 
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var tool in Tools)
-        {
-            ArgumentNullException.ThrowIfNull(tool);
-            ArgumentException.ThrowIfNullOrWhiteSpace(tool.Name);
-            if (!names.Add(tool.Name))
-                throw new ArgumentException($"Duplicate tool name '{tool.Name}'.", nameof(tools));
-
-            var contracts = tool.GetType().GetInterfaces()
-                .Where(type => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ITool<,>))
-                .ToArray();
-            if (contracts.Length != 1 ||
-                !contracts[0].GenericTypeArguments.SequenceEqual([tool.InputType, tool.OutputType]))
-                throw new ArgumentException("A tool must implement one matching typed contract.", nameof(tools));
-        }
+        ToolRegistry = ToolDescriptor.Register(Tools);
     }
 
     public string Id { get; }
     public string Instructions { get; }
     public IChatClient Model { get; }
     public ImmutableArray<ITool> Tools { get; }
+    public FrozenDictionary<string, ToolDescriptor> ToolRegistry { get; }
     public RunLimits Limits { get; }
 }
 
