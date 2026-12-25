@@ -6,6 +6,8 @@ public sealed record AgentThread(Guid Id, string AgentId, long Revision, Guid? A
 
 public enum RunStatus { Created, Running, Completed, Failed, Cancelled, Interrupted }
 
+/// <summary>Storage (5) is reserved for persisted compatibility. Commit failures propagate
+/// to the caller because the runner cannot confirm settlement or emit RunEnded.</summary>
 public enum RunFailure { Model, Tool, Limit, Timeout, Rejected, Storage, ContextLimit }
 
 public sealed record Run(Guid Id, Guid ThreadId, string Input, RunStatus Status,
