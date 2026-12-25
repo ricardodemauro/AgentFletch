@@ -49,3 +49,22 @@ internal static class Loopback
         return new ChatClient(ChatServer.Model, new ApiKeyCredential("fixture-only"), options).AsIChatClient();
     }
 }
+
+// Exercise a .NET provider boundary that cannot be represented by individual UTF-8 SSE frames.
+internal sealed class SplitClient(IChatClient inner) : DelegatingChatClient(inner)
+{
+    public override async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+        IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, ChatOptions? options = null,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        await Task.Yield();
+        yield return new(ChatRole.Assistant, "a\ud83d");
+        var tail = messages.Last().Text switch
+        {
+            "trailing" => "",
+            "malformed" => "b",
+            _ => "\ude00b"
+        };
+        yield return new(ChatRole.Assistant, tail) { FinishReason = Microsoft.Extensions.AI.ChatFinishReason.Stop };
+    }
+}

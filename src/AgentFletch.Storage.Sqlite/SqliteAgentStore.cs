@@ -217,8 +217,12 @@ public sealed class SqliteAgentStore : IQueuedAgentStore
         return batch;
     }
 
+    public ValueTask<QueuedInput> EnqueueAsync(Guid threadId, string agentId, QueuedInputKind kind,
+        string text, string? commandId, RunLimits limits, CancellationToken token) =>
+        EnqueueAsync(threadId, agentId, kind, text, commandId, limits, null, token);
+
     public async ValueTask<QueuedInput> EnqueueAsync(Guid threadId, string agentId, QueuedInputKind kind,
-        string text, string? commandId, RunLimits limits, CancellationToken token)
+        string text, string? commandId, RunLimits limits, QueueCondition? condition, CancellationToken token)
     {
         using var db = new ConversationDb(_options);
         using var transaction = await db.Database.BeginTransactionAsync(token);
@@ -228,7 +232,9 @@ public sealed class SqliteAgentStore : IQueuedAgentStore
         var last = await db.QueuedInputs.Where(i => i.ThreadId == threadId).MaxAsync(i => (long?)i.Position, token);
         var item = new QueuedInput(checked((last ?? -1) + 1), kind, text, commandId);
         var pending = await Pending(db, threadId).ToListAsync(token);
-        InputQueue.CheckAppend([.. pending.Select(i => i.Snapshot())], item, limits);
+        ImmutableArray<QueuedInput> snapshot = [.. pending.Select(i => i.Snapshot())];
+        condition?.Check(thread.Snapshot(), snapshot);
+        InputQueue.CheckAppend(snapshot, item, limits);
         db.QueuedInputs.Add(new InputRow
         {
             ThreadId = threadId,
@@ -244,18 +250,23 @@ public sealed class SqliteAgentStore : IQueuedAgentStore
         return item;
     }
 
-    public async ValueTask<ImmutableArray<QueuedInput>> ClearQueueAsync(Guid threadId, CancellationToken token)
+    public ValueTask<ImmutableArray<QueuedInput>> ClearQueueAsync(Guid threadId, CancellationToken token) =>
+        ClearQueueAsync(threadId, null, token);
+
+    public async ValueTask<ImmutableArray<QueuedInput>> ClearQueueAsync(Guid threadId, QueueCondition? condition, CancellationToken token)
     {
         using var db = new ConversationDb(_options);
         using var transaction = await db.Database.BeginTransactionAsync(token);
-        await FindAsync(db, threadId, token);
+        var thread = await FindAsync(db, threadId, token);
         var rows = await Pending(db, threadId).ToListAsync(token);
+        ImmutableArray<QueuedInput> snapshot = [.. rows.Select(i => i.Snapshot())];
+        condition?.Check(thread.Snapshot(), snapshot);
         foreach (var row in rows)
             row.State = "Cleared";
         await db.SaveChangesAsync(token);
         token.ThrowIfCancellationRequested();
         transaction.Commit();
-        return [.. rows.Select(i => i.Snapshot())];
+        return snapshot;
     }
 
     public async ValueTask<InputClaim?> SteerAsync(Run run, long revision, AgentMessage? final,

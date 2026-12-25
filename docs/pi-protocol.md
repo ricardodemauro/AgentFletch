@@ -67,6 +67,12 @@ Use the pinned message and usage structures. Preserve text deltas without cumula
 
 Important: agent_end is not always the final observable completion. Follow-up or other continuation can still run. Clients waiting for all accepted work must listen until agent_settled. Pi distinguishes clearing pending work from aborting executing work. Await clear_queue acknowledgement before sending abort. The pair is non-atomic. Another client can enqueue input or the runner can claim it between commands. Reconcile pending and active work after settlement. An aborted or timed-out tool may have performed an external side effect; report uncertainty and do not replay it. Safe boundaries and the durable run state control recovery independently of the wire protocol.
 
+### Terminal outcomes
+
+`agent_settled` signals idle. It does **not** establish success, even when `aborted` is false. An open provisional assistant closes with a sanitized error or abort on failure. Once a tool turn has ended, the [pinned Pi loop](https://github.com/earendil-works/pi/blob/968e93846beaa5c881d32ed95dd8b7be072e323f/packages/agent/src/agent-loop.ts#L296-L300) sends the existing messages unchanged on termination. The adapter preserves the assistant’s `toolUse` and actual results in `turn_end`, `agent_end` and committed history. It emits no additional assistant or turn.
+
+The [pinned session events](https://github.com/earendil-works/pi/blob/968e93846beaa5c881d32ed95dd8b7be072e323f/packages/coding-agent/src/core/agent-session.ts#L212-L218) have no separate post-turn failure field. A model-call cap or middleware failure after a successful tool result can therefore be invisible on this wire. Hosts requiring an authoritative outcome must inspect core `RunEnded.Result.Run` or the stored run status and failure. Reconcile uncertain effects before taking any further action.
+
 ## Host entry point
 
 Create one dispatcher per store and agent and share it across all connections and transports. Authorize the thread and permission to create sessions in the host before attaching. Only expose tools, arguments, results and conversation text that are safe for these clients. The adapter excludes system instructions, provider objects, exception text and reasoning blocks. It cannot identify credentials embedded in public conversation text or tool data.
@@ -84,6 +90,14 @@ var stateResponse = await client.ReadAllAsync(token).FirstAsync(token);
 For an ongoing session, concurrently drain one reader per connection and await DispatchAsync for each complete UTF-8 object. The transport supplies framing. Check SessionId for the current host binding after new_session. Other attached connections retain their old thread. A session owns its runner, queue modes and serialization gate for the dispatcher lifetime. Modes reset on host restart. Limit new sessions and connection lifetime in the host. Do not run another dispatcher or writer on a live session. The store still enforces the durable lease. An observed foreign lease permits inspection only.
 
 The decoder accepts at most 512 KiB per command, depth 16, unique properties, and at most 256 UTF-16 units per command name or ID. It rejects malformed JSON or unusable correlation with command `parse` and no ID. Empty string IDs remain distinct from omitted IDs. Each connection remembers up to 4,096 different IDs and refuses further identified commands once full. Reconnect to reset the correlation scope. Each outbound record is capped at 8 MiB and the output channel at 256 records and 16 MiB. An oversized history returns a failure. Slow readers and failed event serialization close output. Dispose the binding when the transport closes. Host-owned accepted work continues even after all readers leave. Reconcile with get_state and get_messages after authorized reattachment. No event replay.
+
+### Session lifetime and limits
+
+Use short, trusted local sessions. Limit the number and lifetime of sessions, transcript size, connections and command rate in the host. The dispatcher retains one session per attached thread for its lifetime, including after the last reader disconnects. Model context budgets and wire byte limits do not bound storage snapshots. SQLite materializes full history on reads, including get_state and idle abort. A prompt can read it several times. Rotate sessions before reaching host memory or storage quotas.
+
+The connection token covers initial admission through the store's final cancellation check at commit. Once committed the host owns the episode, even if the starting response is lost. A network close can race that check. Reattach and inspect state before deciding whether to retry. A local active abort requests cancellation without loading history and still waits for settlement.
+
+Queue mutations compare the authorized active run or unchanged idle revision and the complete pending snapshot in the store transaction. A stale observation or an oversized clear response fails without removing inputs. Retry only after reconciliation. Queue claims are published in runner order after turn_end. If another command changes the queue before publication, the dispatcher coalesces the changes into one current queue_update. Command responses remain individually correlated.
 
 ## Abort and recovery
 

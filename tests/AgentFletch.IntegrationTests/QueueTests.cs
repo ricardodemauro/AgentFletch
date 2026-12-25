@@ -51,6 +51,40 @@ public class QueueTests : IDisposable
             _ => throw new InvalidOperationException()
         })];
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task QueueConditionRejectsReplacedLeaseAndConcurrentArrivals(bool durable)
+    {
+        var (owner, other) = await StoresAsync(durable);
+        var thread = await owner.CreateThreadAsync("id", Token);
+        var first = new Run(Guid.NewGuid(), thread.Id, "one", RunStatus.Created);
+        var lease = await owner.StartRunAsync(first, thread.Revision, Token);
+        var stale = new QueueCondition(lease, []);
+        var idle = await owner.CommitAsync(first with { Status = RunStatus.Cancelled }, lease.Revision, [], Token);
+        var second = new Run(Guid.NewGuid(), thread.Id, "two", RunStatus.Created);
+        var current = await other.StartRunAsync(second, idle.Revision, Token);
+
+        async Task Reject(QueueCondition condition)
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                owner.ClearQueueAsync(thread.Id, condition, Token).AsTask());
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                owner.EnqueueAsync(thread.Id, "id", QueuedInputKind.Steering, "stale", null, new(), condition, Token).AsTask());
+        }
+
+        await Reject(stale);
+        var arrival = await owner.EnqueueAsync(thread.Id, "id", QueuedInputKind.Steering, "retain", null, new(), Token);
+        await Reject(new(current, []));
+        var state = await other.ReadAsync(thread.Id, Token);
+        Assert.Equal(current, state.Thread);
+        Assert.Equal(arrival, Assert.Single(state.PendingInputs));
+        await other.CommitAsync(second with { Status = RunStatus.Cancelled }, current.Revision, [], Token);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            owner.ClearQueueAsync(thread.Id, new(idle, [arrival]), Token).AsTask());
+        Assert.Equal(arrival, Assert.Single(await owner.ClearQueueAsync(thread.Id, Token)));
+    }
+
     [Fact]
     public async Task ExactBytesOrNoDispatchAndNoDeniedHistory()
     {

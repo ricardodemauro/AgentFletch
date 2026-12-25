@@ -18,7 +18,7 @@ public class PiTests : IDisposable
     private static ChatScript Answer(string text, ChatBarrier? gate = null) =>
         new([new ChatResponseUpdate(ChatRole.Assistant, text) { FinishReason = ChatFinishReason.Stop }], gate);
 
-    private sealed class Echo(ChatBarrier? gate = null) : ITool<string, string>
+    private sealed class Echo(ChatBarrier? gate = null, bool fail = false) : ITool<string, string>
     {
         public string Name => "echo";
         public string Description => "Test echo";
@@ -27,6 +27,8 @@ public class PiTests : IDisposable
         public async ValueTask<string> ExecuteAsync(string input, ToolContext context, CancellationToken cancellationToken)
         {
             Count++;
+            if (fail)
+                throw new IOException("private fault");
             using var registration = cancellationToken.Register(() => Cancelled.TrySetResult());
             if (gate != null)
                 await gate.WaitAsync(CancellationToken.None);
@@ -82,6 +84,105 @@ public class PiTests : IDisposable
         if (node is JsonArray array)
             foreach (var item in array)
                 Normalize(item!);
+    }
+
+    [Theory(Timeout = 30000)]
+    [InlineData("cap", RunStatus.Failed, RunFailure.Limit)]
+    [InlineData("middleware", RunStatus.Failed, RunFailure.Tool)]
+    [InlineData("interrupted", RunStatus.Interrupted, null)]
+    [InlineData("abort", RunStatus.Cancelled, null)]
+    public async Task CompletedToolTurnRemainsAuthoritative(string scenario, RunStatus status, RunFailure? failure)
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var model = new ScriptedChatClient(Call());
+        var tool = new Echo(fail: scenario == "interrupted");
+        var store = await OpenAsync();
+        var middleware = new AgentMiddleware(tool: [(_, next, _) =>
+        {
+            next(after: (_, stop) => scenario switch
+            {
+                "middleware" => throw new InvalidOperationException("private fault"),
+                "abort" => new ValueTask(Task.Delay(Timeout.Infinite, stop)),
+                _ => default
+            });
+            return default;
+        }]);
+        await using var client = await Connect(store, new("id", "", model, [tool],
+            limits: new(maxModelCalls: scenario == "cap" ? 1 : 2), middleware: middleware));
+        await Send(client, """{"type":"prompt","message":"start"}""");
+        var events = await Until(client, "turn_end").WaitAsync(token);
+        if (scenario == "abort")
+            await Send(client, """{"type":"abort"}""");
+        events.AddRange(await Until(client));
+        if (scenario == "abort")
+            Match(await Read(client), """{"type":"response","command":"abort","success":true}""");
+        Assert.Single(model.Requests);
+        Assert.Equal(1, tool.Count);
+        Assert.Single(events, e => e["type"]!.ToString() == "turn_start");
+        var turn = Assert.Single(events, e => e["type"]!.ToString() == "turn_end");
+        var ended = events.Where(e => e["type"]!.ToString() == "message_end").Select(e => e["message"]!).ToArray();
+        Assert.Equal(3, ended.Length);
+        Assert.Equal("toolUse", ended[1]["stopReason"]!.ToString());
+        Assert.True(JsonNode.DeepEquals(ended[1], turn["message"]));
+        Assert.Equal(scenario == "interrupted", ended[2]["isError"]!.GetValue<bool>());
+        var summary = Assert.Single(events, e => e["type"]!.ToString() == "agent_end")["messages"]!.AsArray();
+        Assert.Equal(ended.Length, summary.Count);
+        for (int i = 0; i < ended.Length; i++)
+            Assert.True(JsonNode.DeepEquals(ended[i], summary[i]));
+        Assert.Equal(scenario == "abort", events[^1]["aborted"]!.GetValue<bool>());
+        await Send(client, """{"type":"get_messages"}""");
+        var history = (await Read(client))["data"]!["messages"]!.AsArray();
+        Assert.Equal(3, history.Count);
+        Assert.Equal("toolUse", history[1]!["stopReason"]!.ToString());
+        Assert.True(JsonNode.DeepEquals(ended[2], history[2]));
+        var snapshot = await store.ReadAsync(client.SessionId, token);
+        var run = Assert.Single(snapshot.Runs);
+        Assert.Equal(status, run.Status);
+        Assert.Equal(failure, run.Failure);
+        Assert.Equal(scenario == "interrupted" ? InvocationStatus.Uncertain : InvocationStatus.Succeeded,
+            Assert.Single(snapshot.Invocations).Status);
+    }
+
+    [Theory(Timeout = 30000)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnicodeBoundaries(bool durable)
+    {
+        IQueuedAgentStore store = durable ? await OpenAsync() : new InMemoryAgentStore();
+        var tool = new Echo();
+        var script = new ChatScript([
+            new(ChatRole.Assistant, "\ud83d"),
+            new(ChatRole.Assistant, "\ude00") { FinishReason = ChatFinishReason.Stop }
+        ]);
+        var brokenCall = new ChatScript([new ChatResponseUpdate(ChatRole.Assistant, [new TextContent("\ud83d"),
+            new FunctionCallContent("bad", "echo", new Dictionary<string, object?> { ["input"] = "x" })])
+            { FinishReason = ChatFinishReason.ToolCalls }]);
+        (ChatScript Response, int Budget, RunFailure? Failure)[] cases =
+        [
+            (script, 2, null),
+            (script, 1, RunFailure.Limit),
+            (Answer("\ude00"), 2, RunFailure.Model),
+            (Answer("\ud83d"), 2, RunFailure.Model),
+            (brokenCall, 2, RunFailure.Model)
+        ];
+        foreach (var (response, budget, failure) in cases)
+        {
+            using var model = new ScriptedChatClient(response);
+            await using var client = await Connect(store, new("id", "", model, [tool], limits: new(maxResponseChars: budget)));
+            await Send(client, """{"type":"prompt","message":"start"}""");
+            var events = await Until(client).WaitAsync(TestContext.Current.CancellationToken);
+            var state = await store.ReadAsync(client.SessionId, Token);
+            var run = Assert.Single(state.Runs);
+            Assert.Equal(failure == null ? RunStatus.Completed : RunStatus.Failed, run.Status);
+            Assert.Equal(failure, run.Failure);
+            if (failure != null)
+                Assert.Equal("error", events[^2]["messages"]![1]!["stopReason"]!.ToString());
+            else
+                Assert.Equal("😀", Assert.IsType<TextBlock>(state.Messages[^1].Content.Single()).Text);
+            Assert.Equal(failure == null ? 2 : 1, state.Messages.Length);
+            Assert.DoesNotContain(events, e => e.ToJsonString().Contains("FFFD", StringComparison.OrdinalIgnoreCase));
+            Assert.Equal(0, tool.Count);
+        }
     }
 
     [Fact(Timeout = 30000)]

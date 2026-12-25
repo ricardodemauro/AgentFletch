@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 
 namespace AgentFletch.Protocol;
 
@@ -48,7 +49,27 @@ internal sealed class PiSession
     private static string[] Select(IEnumerable<QueuedInput> inputs, QueuedInputKind kind) =>
         [.. inputs.Where(item => item.Kind == kind).Select(item => item.Text)];
 
-    internal void QueueUpdate(IEnumerable<QueuedInput> inputs) => Emit(new
+    private Guid? _owner;
+    private ImmutableArray<QueuedInput> _pendingUpdate;
+
+    // The runner emits QueueChanged after the preceding turn's committed messages.
+    // Keep one snapshot under Gate, including any newer mutations while the pump
+    // catches up. No producer waits for the consumer while holding a lock.
+    internal void Claimed(InputClaim claim)
+    {
+        _owner = claim.Run.Id;
+        _pendingUpdate = claim.Remaining;
+    }
+
+    private void QueueUpdate(ImmutableArray<QueuedInput> inputs)
+    {
+        if (!_pendingUpdate.IsDefault)
+            _pendingUpdate = inputs;
+        else
+            PublishQueue(inputs);
+    }
+
+    private void PublishQueue(ImmutableArray<QueuedInput> inputs) => Emit(new
     {
         type = "queue_update",
         steering = Select(inputs, QueuedInputKind.Steering),
@@ -63,87 +84,13 @@ internal sealed class PiSession
         await Gate.WaitAsync(token);
         try
         {
-            var state = await _host.Store.ReadAsync(Id, token);
-            var busy = _episode != null || state.Thread.ActiveRunId != null;
-            // A lease from another host is observable, never ours to mutate.
-            if (_episode == null && busy && command.Type is not ("get_state" or "get_messages"))
+            if (command.Type == "abort" && _episode != null)
             {
-                client.Respond(command.Fail("Session has another owner."));
-                return;
+                wait = _episode;
+                _ = CancelAsync(_stop!);
             }
-            switch (command.Type)
-            {
-                case "get_state":
-                    client.Respond(command.Reply(new
-                    {
-                        sessionId = Id,
-                        thinkingLevel = "off",
-                        isStreaming = busy,
-                        isCompacting = false,
-                        autoCompactionEnabled = false,
-                        steeringMode = Mode(Modes.Steering),
-                        followUpMode = Mode(Modes.FollowUp),
-                        messageCount = state.Messages.Sum(PiMessages.MessageCount),
-                        pendingMessageCount = state.PendingInputs.Length
-                    }));
-                    break;
-                case "get_messages":
-                    client.Respond(command.Reply(new { messages = state.Messages.SelectMany(m => PiMessages.Map(_host.Model, m)) }));
-                    break;
-                case "set_steering_mode":
-                case "set_follow_up_mode":
-                    var mode = command.Mode == "all" ? QueueMode.All : QueueMode.OneAtATime;
-                    _runner.Modes = command.Type == "set_steering_mode"
-                        ? Modes with { Steering = mode } : Modes with { FollowUp = mode };
-                    client.Respond(command.Reply());
-                    break;
-                case "new_session" when client.AllowNewSession && !busy && state.PendingInputs.IsEmpty:
-                    var thread = await _runner.CreateThreadAsync(_host.Agent.Id, token);
-                    var next = _host.Session(thread.Id);
-                    Detach(client);
-                    client.Bind(next);
-                    next.Attach(client);
-                    client.Respond(command.Reply(new { cancelled = false }));
-                    break;
-                case "clear_queue":
-                    // A custom store or queue limit may exceed the wire limit.
-                    // Check representability before discarding recoverable input.
-                    Response Cleared(IEnumerable<QueuedInput> inputs) => command.Reply(new
-                    {
-                        steering = Select(inputs, QueuedInputKind.Steering),
-                        followUp = Select(inputs, QueuedInputKind.FollowUp)
-                    });
-                    var reply = PiCodec.Encode(Cleared(state.PendingInputs));
-                    var removed = await _runner.ClearQueueAsync(Id, token);
-                    if (removed.SequenceEqual(state.PendingInputs))
-                        client.Send(reply);
-                    else
-                        client.Respond(Cleared(removed));
-                    if (!removed.IsEmpty)
-                        QueueUpdate([]);
-                    break;
-                case "abort" when _episode != null:
-                    wait = _episode;
-                    _ = CancelAsync(_stop!);
-                    break;
-                case "abort" when !busy:
-                    client.Respond(command.Reply());
-                    break;
-                case "prompt" when !busy && state.PendingInputs.IsEmpty:
-                    await StartAsync(client, command);
-                    break;
-                case "steer" or "follow_up" or "prompt" when _episode != null &&
-                    !_stop!.IsCancellationRequested && (command.Type != "prompt" || command.StreamingBehavior != null):
-                    var kind = command.Type == "steer" || command.StreamingBehavior == "steer"
-                        ? QueuedInputKind.Steering : QueuedInputKind.FollowUp;
-                    var item = await _runner.EnqueueAsync(_host.Agent, Id, kind, command.Message!, command.Id, token);
-                    client.Respond(command.Reply(new { disposition = "queued" }));
-                    QueueUpdate(state.PendingInputs.Add(item));
-                    break;
-                default:
-                    client.Respond(command.Fail("Command unavailable in current session state."));
-                    break;
-            }
+            else
+                await DispatchCommandAsync(client, command, token);
         }
         catch (Exception)
         {
@@ -151,10 +98,86 @@ internal sealed class PiSession
         }
         finally { Gate.Release(); }
 
-        // A disconnected caller can stop waiting. Cancellation of the episode
-        // and its lease settlement continue independently of this acknowledgement.
         if (wait != null)
             client.Respond(await wait.WaitAsync(token) ? command.Reply() : command.Fail("Settlement failed."));
+    }
+
+    private async Task DispatchCommandAsync(PiConnection client, Command command, CancellationToken token)
+    {
+        var state = await _host.Store.ReadAsync(Id, token);
+        var busy = _episode != null || state.Thread.ActiveRunId != null;
+        // A lease from another host is observable, never ours to mutate.
+        if (state.Thread.ActiveRunId != _owner && command.Type is not ("get_state" or "get_messages"))
+        {
+            client.Respond(command.Fail("Session has another owner."));
+            return;
+        }
+        switch (command.Type)
+        {
+            case "get_state":
+                client.Respond(command.Reply(new
+                {
+                    sessionId = Id,
+                    thinkingLevel = "off",
+                    isStreaming = busy,
+                    isCompacting = false,
+                    autoCompactionEnabled = false,
+                    steeringMode = Mode(Modes.Steering),
+                    followUpMode = Mode(Modes.FollowUp),
+                    messageCount = state.Messages.Sum(PiMessages.MessageCount),
+                    pendingMessageCount = state.PendingInputs.Length
+                }));
+                break;
+            case "get_messages":
+                client.Respond(command.Reply(new { messages = state.Messages.SelectMany(m => PiMessages.Map(_host.Model, m)) }));
+                break;
+            case "set_steering_mode":
+            case "set_follow_up_mode":
+                var mode = command.Mode == "all" ? QueueMode.All : QueueMode.OneAtATime;
+                _runner.Modes = command.Type == "set_steering_mode"
+                    ? Modes with { Steering = mode } : Modes with { FollowUp = mode };
+                client.Respond(command.Reply());
+                break;
+            case "new_session" when client.AllowNewSession && !busy && state.PendingInputs.IsEmpty:
+                var thread = await _runner.CreateThreadAsync(_host.Agent.Id, token);
+                var next = _host.Session(thread.Id);
+                Detach(client);
+                client.Bind(next);
+                next.Attach(client);
+                client.Respond(command.Reply(new { cancelled = false }));
+                break;
+            case "clear_queue":
+                // A custom store or queue limit may exceed the wire limit.
+                // Check representability before discarding recoverable input.
+                var reply = PiCodec.Encode(command.Reply(new
+                {
+                    steering = Select(state.PendingInputs, QueuedInputKind.Steering),
+                    followUp = Select(state.PendingInputs, QueuedInputKind.FollowUp)
+                }));
+                var removed = await _host.Store.ClearQueueAsync(Id, new(state.Thread, state.PendingInputs), token);
+                client.Send(reply);
+                if (!removed.IsEmpty)
+                    QueueUpdate([]);
+                break;
+            case "abort" when !busy:
+                client.Respond(command.Reply());
+                break;
+            case "prompt" when !busy && state.PendingInputs.IsEmpty:
+                await StartAsync(client, command, token);
+                break;
+            case "steer" or "follow_up" or "prompt" when _episode != null &&
+                !_stop!.IsCancellationRequested && (command.Type != "prompt" || command.StreamingBehavior != null):
+                var kind = command.Type == "steer" || command.StreamingBehavior == "steer"
+                    ? QueuedInputKind.Steering : QueuedInputKind.FollowUp;
+                var item = await _host.Store.EnqueueAsync(Id, _host.Agent.Id, kind, command.Message!, command.Id,
+                    _host.Agent.Limits, new(state.Thread, state.PendingInputs), token);
+                client.Respond(command.Reply(new { disposition = "queued" }));
+                QueueUpdate(state.PendingInputs.Add(item));
+                break;
+            default:
+                client.Respond(command.Fail("Command unavailable in current session state."));
+                break;
+        }
     }
 
     internal async Task StopAsync()
@@ -178,13 +201,13 @@ internal sealed class PiSession
         catch (AggregateException) { /* External callbacks cannot determine settlement. */ }
     }
 
-    private async Task StartAsync(PiConnection client, Command command)
+    private async Task StartAsync(PiConnection client, Command command, CancellationToken admission)
     {
         var stop = new CancellationTokenSource();
         IAsyncEnumerator<AgentEvent>? stream = null;
         try
         {
-            stream = _runner.StreamAsync(_host.Agent, Id, command.Message!, stop.Token).GetAsyncEnumerator();
+            stream = _runner.StreamAsync(_host.Agent, Id, command.Message!, stop.Token, admission).GetAsyncEnumerator();
             if (!await stream.MoveNextAsync() || stream.Current is not RunStarted)
                 throw new InvalidOperationException();
         }
@@ -196,6 +219,7 @@ internal sealed class PiSession
             throw;
         }
         // The first yield follows acceptance and precedes model dispatch.
+        _owner = stream.Current.RunId;
         _stop = stop;
         client.Respond(command.Reply(new { disposition = "started" }));
         _episode = PumpAsync(stream);
@@ -215,7 +239,18 @@ internal sealed class PiSession
                 {
                     var dispatched = stream.Current is ToolStarted tool && await tool.Dispatched;
                     await Gate.WaitAsync();
-                    try { events.Handle(stream.Current, initial, dispatched); }
+                    try
+                    {
+                        // A new queued run follows a fully consumed agent_end.
+                        // Publish its claim before agent_start. Within a run the
+                        // QueueChanged marker follows the completed turn.
+                        if (!_pendingUpdate.IsDefault && stream.Current is RunStarted or QueueChanged)
+                        {
+                            PublishQueue(_pendingUpdate);
+                            _pendingUpdate = default;
+                        }
+                        events.Handle(stream.Current, initial, dispatched);
+                    }
                     finally { Gate.Release(); }
                     initial = null;
                 } while (await stream.MoveNextAsync());
@@ -234,6 +269,8 @@ internal sealed class PiSession
                 _stop!.Dispose();
                 _stop = null;
                 _episode = null;
+                _owner = null;
+                _pendingUpdate = default;
                 if (complete)
                     Emit(new { type = "agent_settled", aborted = events.Aborted });
                 else

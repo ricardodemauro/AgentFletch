@@ -62,6 +62,7 @@ public sealed class PiConnection : IAsyncDisposable
     /// <summary>Signals loss of output immediately, even while the reader is blocked writing a record.</summary>
     public Task Closed => _closedSignal.Task;
 
+    private readonly CancellationTokenSource _disconnected = new();
     private readonly HashSet<string> _ids = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _input = new(1, 1);
     private readonly Channel<byte[]> _output = Channel.CreateBounded<byte[]>(256);
@@ -92,6 +93,7 @@ public sealed class PiConnection : IAsyncDisposable
     internal void Close()
     {
         _closed = true;
+        _ = _disconnected.CancelAsync();
         _closedSignal.TrySetResult();
         _output.Writer.TryComplete();
     }
@@ -124,7 +126,10 @@ public sealed class PiConnection : IAsyncDisposable
             else if (command.Error is { } error)
                 Respond(command.Fail(error));
             else
-                await _session.DispatchAsync(this, command, token);
+            {
+                using var admission = CancellationTokenSource.CreateLinkedTokenSource(token, _disconnected.Token);
+                await _session.DispatchAsync(this, command, admission.Token);
+            }
         }
         finally { _input.Release(); }
     }

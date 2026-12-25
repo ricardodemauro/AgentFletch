@@ -59,17 +59,16 @@ internal sealed class PiEvents(PiModel model, Action<object> emit)
                 break;
             case RunEnded end:
                 Aborted = end.Result.Run.Status == RunStatus.Cancelled;
-                if (end.Result.Run.Status != RunStatus.Completed)
+                // A failure after a completed tool turn has no open assistant
+                // message. Pi's agent_end carries the actual messages unchanged.
+                if (end.Result.Run.Status != RunStatus.Completed && _partial != null)
                 {
-                    var usage = _partial == null ? null : end.Result.Usage;
-                    if (_partial == null)
-                        BeginAssistant();
                     var error = Aborted ? "Operation aborted." : "Run failed.";
-                    var failed = _partial! with
+                    var failed = _partial with
                     {
                         StopReason = Aborted ? "aborted" : "error",
                         ErrorMessage = error,
-                        Usage = Usage.From(usage),
+                        Usage = Usage.From(end.Result.Usage),
                         Content = _text.Length == 0 ? [] : [PiMessages.Block(new TextBlock(_text.ToString()))]
                     };
                     FinishAssistant(failed, null);

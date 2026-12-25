@@ -10,6 +10,7 @@ internal sealed class AssistantResponse(int remainingChars, int remainingCalls, 
 {
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private ChatFinishReason? _finish;
+    private char? _highSurrogate;
     private readonly StringBuilder _text = new();
     private readonly List<MessageBlock> _blocks = [];
     public List<string> ProposedIds { get; } = [];
@@ -37,8 +38,20 @@ internal sealed class AssistantResponse(int remainingChars, int remainingCalls, 
                         throw new InvalidDataException();
                     }
                     Characters += part.Text.Length;
-                    _text.Append(part.Text);
-                    await events.WriteAsync(new TextDelta(runId, part.Text) { ContentIndex = _blocks.Count, Usage = Usage }, stop);
+                    // Charge raw UTF-16 units once. Hold at most one trailing high
+                    // surrogate and publish only complete, strictly valid scalars.
+                    var text = _highSurrogate is char high ? high + part.Text : part.Text;
+                    _highSurrogate = null;
+                    if (char.IsHighSurrogate(text[^1]))
+                    {
+                        _highSurrogate = text[^1];
+                        text = text[..^1];
+                    }
+                    if (text.Length == 0)
+                        break;
+                    StrictUtf8.GetByteCount(text);
+                    _text.Append(text);
+                    await events.WriteAsync(new TextDelta(runId, text) { ContentIndex = _blocks.Count, Usage = Usage }, stop);
                     break;
                 // Some adapters emit assembled calls after a tool finish and usage,
                 // repeating the same finish reason on the assembled update.
@@ -92,6 +105,10 @@ internal sealed class AssistantResponse(int remainingChars, int remainingCalls, 
 
     private void FlushText()
     {
+        // Every appended fragment was validated. A half pair cannot cross
+        // a tool call or survive the end of the logical text block.
+        if (_highSurrogate != null)
+            throw new InvalidDataException();
         if (_text.Length == 0)
             return;
         _blocks.Add(new TextBlock(_text.ToString()));

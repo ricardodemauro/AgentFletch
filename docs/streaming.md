@@ -79,7 +79,11 @@ Configure each agent with, for example,
 `limits: new RunLimits(maxInputChars: 65_536, maxResponseChars: 262_144)`.
 These defaults count UTF-16 code units (`string.Length`), so a supplementary
 character such as 😀 uses two units even across split deltas. Both limits
-must be positive and include the exact boundary.
+must be positive and include the exact boundary. The runner counts each raw
+unit on arrival and holds a trailing high surrogate until the next text fragment
+in that block. Only complete Unicode scalars reach `TextDelta`. An unpaired
+surrogate, including one at a tool-call boundary or end of response, fails the
+model response before any assistant checkpoint or tool dispatch for that turn.
 
 An oversized user input throws `ArgumentOutOfRangeException` before store
 access or model dispatch. The response budget applies cumulatively across model rounds. A delta

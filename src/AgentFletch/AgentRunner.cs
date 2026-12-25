@@ -20,12 +20,18 @@ public sealed class AgentRunner(IAgentStore store)
     /// or early disposal requests cooperative shutdown of the owned run. A consumer
     /// that keeps reading receives one RunEnded per run, including serial queued continuations.</summary>
     public IAsyncEnumerable<AgentEvent> StreamAsync(AgentDefinition agent, Guid threadId,
-        string input, CancellationToken cancellationToken = default)
+        string input, CancellationToken cancellationToken = default) =>
+        StreamAsync(agent, threadId, input, cancellationToken, default);
+
+    /// <summary>Admission cancellation applies only through the initial store commit.
+    /// The episode and queued continuations belong to the host after that point.</summary>
+    public IAsyncEnumerable<AgentEvent> StreamAsync(AgentDefinition agent, Guid threadId,
+        string input, CancellationToken cancellationToken, CancellationToken admissionToken)
     {
         ArgumentNullException.ThrowIfNull(agent);
         InputQueue.Validate(input, agent.Limits);
         cancellationToken.ThrowIfCancellationRequested();
-        return EpisodeAsync(agent, threadId, input, cancellationToken);
+        return EpisodeAsync(agent, threadId, input, cancellationToken, admissionToken);
     }
 
     private IQueuedAgentStore Queue => _store as IQueuedAgentStore ??
@@ -64,14 +70,17 @@ public sealed class AgentRunner(IAgentStore store)
     }
 
     private async IAsyncEnumerable<AgentEvent> EpisodeAsync(AgentDefinition agent, Guid threadId,
-        string? input, [EnumeratorCancellation] CancellationToken token)
+        string? input, [EnumeratorCancellation] CancellationToken token, CancellationToken admissionToken = default)
     {
         token.ThrowIfCancellationRequested();
         Guid? previous = null;
         int queued = 0;
         while (true)
         {
-            var snapshot = await _store.ReadAsync(threadId, previous == null ? token : CancellationToken.None);
+            using var admission = input != null && admissionToken.CanBeCanceled
+                ? CancellationTokenSource.CreateLinkedTokenSource(token, admissionToken) : null;
+            var startToken = admission?.Token ?? token;
+            var snapshot = await _store.ReadAsync(threadId, previous == null ? startToken : CancellationToken.None);
             if (snapshot.Thread.AgentId != agent.Id)
                 throw new InvalidOperationException("Thread belongs to a different agent.");
 
@@ -79,7 +88,7 @@ public sealed class AgentRunner(IAgentStore store)
             if (input != null)
             {
                 var created = new Run(Guid.NewGuid(), threadId, input, RunStatus.Created);
-                var lease = await _store.StartRunAsync(created, snapshot.Thread.Revision, token);
+                var lease = await _store.StartRunAsync(created, snapshot.Thread.Revision, startToken);
                 claim = new(lease, created with { Status = RunStatus.Running },
                     [new(threadId, created.Id, snapshot.Messages.Length, DateTimeOffset.UtcNow,
                         MessageRole.User, [new TextBlock(input)])], []);

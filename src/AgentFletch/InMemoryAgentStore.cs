@@ -101,7 +101,11 @@ public sealed class InMemoryAgentStore : IQueuedAgentStore
     }
 
     public ValueTask<QueuedInput> EnqueueAsync(Guid threadId, string agentId, QueuedInputKind kind,
-        string text, string? commandId, RunLimits limits, CancellationToken token)
+        string text, string? commandId, RunLimits limits, CancellationToken token) =>
+        EnqueueAsync(threadId, agentId, kind, text, commandId, limits, null, token);
+
+    public ValueTask<QueuedInput> EnqueueAsync(Guid threadId, string agentId, QueuedInputKind kind,
+        string text, string? commandId, RunLimits limits, QueueCondition? condition, CancellationToken token)
     {
         var conversation = _threads[threadId];
         lock (conversation.Gate)
@@ -110,6 +114,7 @@ public sealed class InMemoryAgentStore : IQueuedAgentStore
             if (current.Thread.AgentId != agentId || current.Thread.ActiveRunId == null)
                 throw new InvalidOperationException("Expected an active thread for this agent.");
             var item = new QueuedInput(conversation.NextPosition, kind, text, commandId);
+            condition?.Check(current.Thread, current.PendingInputs);
             InputQueue.CheckAppend(current.PendingInputs, item, limits);
             token.ThrowIfCancellationRequested();
             conversation.NextPosition = checked(item.Position + 1);
@@ -118,13 +123,17 @@ public sealed class InMemoryAgentStore : IQueuedAgentStore
         }
     }
 
-    public ValueTask<ImmutableArray<QueuedInput>> ClearQueueAsync(Guid threadId, CancellationToken token)
+    public ValueTask<ImmutableArray<QueuedInput>> ClearQueueAsync(Guid threadId, CancellationToken token) =>
+        ClearQueueAsync(threadId, null, token);
+
+    public ValueTask<ImmutableArray<QueuedInput>> ClearQueueAsync(Guid threadId, QueueCondition? condition, CancellationToken token)
     {
         var conversation = _threads[threadId];
         lock (conversation.Gate)
         {
             token.ThrowIfCancellationRequested();
             var current = conversation.Snapshot;
+            condition?.Check(current.Thread, current.PendingInputs);
             conversation.Snapshot = current with { PendingInputs = [] };
             return ValueTask.FromResult(current.PendingInputs);
         }
