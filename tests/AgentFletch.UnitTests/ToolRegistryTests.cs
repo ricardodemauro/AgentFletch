@@ -270,6 +270,119 @@ public class ToolRegistryTests
         Assert.Equal(1, (await descriptor.InvokeAsync("""{"input":[{"item_id":"a","count":1}]}""", Context, Token)).GetInt32());
     }
 
+    [AttributeUsage(AttributeTargets.Property, Inherited = false)]
+    private sealed class LocalOnlyAttribute : ValidationAttribute;
+
+    private class Annotated
+    {
+        [Required, StringLength(3)] public virtual string? Name { get; init; }
+        [Range(0, 5)] public virtual double? Amount { get; init; }
+        [LocalOnly] public virtual string? Note { get; init; }
+    }
+
+    private sealed class Overridden([StringLength(2)] string? code = null) : Annotated
+    {
+        public override string? Name { get; init; }
+        public override double? Amount { get; init; }
+        public override string? Note { get; init; }
+        public string? Code { get; } = code;
+    }
+
+    private sealed class Replaced : Annotated
+    {
+        [StringLength(6)] public override string? Name { get; init; }
+        [Range(6, 10)] public override double? Amount { get; init; }
+        public override string? Note { get; init; }
+    }
+
+    private class UnsupportedBase
+    {
+        [RegularExpression(".*")] public virtual string? Label { get; init; }
+    }
+
+    private sealed class UnsupportedOverride : UnsupportedBase
+    {
+        public override string? Label { get; init; }
+    }
+
+    [Fact]
+    public void InheritedUnsupportedRuleFailsRegistration()
+    {
+        using var model = new ScriptedChatClient();
+        Assert.Throws<ArgumentException>(() => new AgentDefinition("test", "", model, [new Probe<UnsupportedOverride, int>(_ => 1)]));
+    }
+
+    private sealed class CustomRequiredAttribute : RequiredAttribute
+    {
+        public override bool IsValid(object? value) => value is "only";
+    }
+
+    private class CustomBase
+    {
+        [CustomRequired] public virtual string? Name { get; init; }
+    }
+
+    private sealed class CustomOverride : CustomBase
+    {
+        public override string? Name { get; init; }
+    }
+
+    [Fact]
+    public void InheritedCustomValidationCannotMasqueradeAsBuiltInRule()
+    {
+        using var model = new ScriptedChatClient();
+        Assert.Throws<ArgumentException>(() => new AgentDefinition("test", "", model, [new Probe<CustomOverride, int>(_ => 1)]));
+    }
+
+    [Fact]
+    public async Task InheritedSchemaKeepsConstructorRulesAndRespectsReplacements()
+    {
+        using var model = new ScriptedChatClient();
+        var tool = new Probe<Overridden, int>(_ => 1);
+        var other = new Probe<Replaced, int>(_ => 1, "other");
+        var registry = new AgentDefinition("test", "", model, [tool, other]).ToolRegistry;
+        var schema = registry["order"].Declaration.JsonSchema;
+        var properties = schema.GetProperty("properties");
+        Assert.Equal("name", Assert.Single(schema.GetProperty("required").EnumerateArray()).GetString());
+        Assert.Equal(3, properties.GetProperty("name").GetProperty("maxLength").GetInt32());
+        Assert.Equal("string", properties.GetProperty("name").GetProperty("type").GetString());
+        Assert.Equal(0, properties.GetProperty("amount").GetProperty("minimum").GetInt32());
+        Assert.Equal(5, properties.GetProperty("amount").GetProperty("maximum").GetInt32());
+        Assert.Equal(2, properties.GetProperty("code").GetProperty("maxLength").GetInt32());
+        await Assert.ThrowsAnyAsync<JsonException>(() => registry["order"].InvokeAsync(
+            """{"name":"ok","code":"bad"}""", Context, Token).AsTask());
+        Assert.Equal(0, tool.Calls);
+        await registry["order"].InvokeAsync("""{"name":"ok","code":"ab"}""", Context, Token);
+        var replacement = registry["other"].Declaration.JsonSchema.GetProperty("properties");
+        Assert.Equal(6, replacement.GetProperty("name").GetProperty("maxLength").GetInt32());
+        Assert.Equal(6, replacement.GetProperty("amount").GetProperty("minimum").GetInt32());
+        foreach (var json in new[] { "{}", """{"name":"long","amount":5}""", """{"name":"toolong"}""" })
+            await Assert.ThrowsAnyAsync<JsonException>(() => registry["other"].InvokeAsync(json, Context, Token).AsTask());
+        await registry["other"].InvokeAsync("""{"name":"long","amount":10}""", Context, Token);
+        Assert.Equal(1, tool.Calls);
+        Assert.Equal(1, other.Calls);
+    }
+
+    private sealed record FloatingDefaults(float Small = float.NaN, double? Large = double.NegativeInfinity);
+
+    [Fact]
+    public async Task FiniteScalarsRejectOverflowAndMalformedJsonAndAcceptNullableValues()
+    {
+        using var model = new ScriptedChatClient();
+        var tool = new Probe<FloatingDefaults, int>(_ => 1);
+        var descriptor = new AgentDefinition("test", "", model, [tool]).ToolRegistry["order"];
+        foreach (var json in new[]
+        {
+            """{"small":1e39,"large":null}""", """{"small":1,"large":1e309}""",
+            """{"small":NaN,"large":null}""", """{"small":1,"large":"Infinity"}""",
+            """{"small":1}""", """{"large":null}"""
+        })
+            await Assert.ThrowsAnyAsync<JsonException>(() => descriptor.InvokeAsync(json, Context, Token).AsTask());
+        Assert.Equal(0, tool.Calls);
+        await descriptor.InvokeAsync("""{"small":3e38,"large":null}""", Context, Token);
+        Assert.Equal(1, tool.Calls);
+    }
+
     private sealed record Numbers(
         [Range(0d, double.MaxValue, MinimumIsExclusive = true)] double Large = double.Epsilon,
         [Range(0, 5, MaximumIsExclusive = true)] float Small = 0,

@@ -58,7 +58,13 @@ after binding, including constructor defaults, initializers and nested collectio
 entries. The same checks apply after a middleware rewrite. `Required` rejects
 missing and null members, and rejects blank strings unless `AllowEmptyStrings`
 is set. `StringLength` checks UTF-16 units and numeric `Range` checks both
-bounds. Optional nullable members can remain null. Input members subject to
+bounds. Both supplied and bound `float` and `double` values must be finite.
+Overridden properties inherit validation attributes according to .NET
+`AttributeUsage`. An explicit replacement on the override takes precedence
+for a single-use attribute. Constructor parameter rules also apply. Unsupported
+validation attributes, including custom subclasses of these built-in rules,
+fail registration.
+Optional nullable members can remain null. Input members subject to
 bound checks need readable values.
 
 Each accepted proposal consumes one of `MaxToolCalls` (default 12), even if

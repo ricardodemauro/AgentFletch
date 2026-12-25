@@ -137,7 +137,8 @@ internal sealed record ToolSchema(JsonElement Schema, Func<JsonElement, JsonElem
 
     private static Shape Scalar(Type type)
     {
-        var kind = Type.GetTypeCode(type) switch
+        var code = Type.GetTypeCode(type);
+        var kind = code switch
         {
             TypeCode.String => "string",
             TypeCode.Boolean => "boolean",
@@ -148,12 +149,19 @@ internal sealed record ToolSchema(JsonElement Schema, Func<JsonElement, JsonElem
         };
         if (type.IsEnum)
             throw new ArgumentException("Enum tool contracts are unsupported.");
+        // Binding can introduce non-finite values even when the supplied JSON is finite.
+        Action<object>? finite = code switch
+        {
+            TypeCode.Single => value => Require(float.IsFinite((float)value)),
+            TypeCode.Double => value => Require(double.IsFinite((double)value)),
+            _ => null
+        };
         return new Shape(new JsonObject { ["type"] = kind }, value =>
         {
             if (kind == "number")
                 Require(value.ValueKind == JsonValueKind.Number && double.IsFinite(value.GetDouble()) &&
                     (type != typeof(float) || float.IsFinite(value.GetSingle())));
-        });
+        }, finite);
     }
 
     private static Shape ApplyRules(Shape shape, Type type, bool nullable, ValidationAttribute[] rules)
@@ -165,7 +173,7 @@ internal sealed record ToolSchema(JsonElement Schema, Func<JsonElement, JsonElem
         {
             switch (rule)
             {
-                case RequiredAttribute required:
+                case RequiredAttribute required when rule.GetType() == typeof(RequiredAttribute):
                     nullable = false;
                     if (type == typeof(string) && !required.AllowEmptyStrings)
                     {
@@ -174,7 +182,8 @@ internal sealed record ToolSchema(JsonElement Schema, Func<JsonElement, JsonElem
                         shape = shape with { ValidateBound = shape.ValidateBound + (value => Require(!string.IsNullOrWhiteSpace((string)value))) };
                     }
                     break;
-                case RangeAttribute range when jsonType is "number" or "integer" &&
+                case RangeAttribute range when rule.GetType() == typeof(RangeAttribute) &&
+                    jsonType is "number" or "integer" &&
                     (range.Minimum is int or double && range.Maximum is int or double):
                     var inRange = RangeCheck(type, range);
                     checks.Add(value => inRange(ReadNumber(type, value)));
@@ -182,7 +191,7 @@ internal sealed record ToolSchema(JsonElement Schema, Func<JsonElement, JsonElem
                     schema[range.MinimumIsExclusive ? "exclusiveMinimum" : "minimum"] = JsonSerializer.SerializeToNode(range.Minimum);
                     schema[range.MaximumIsExclusive ? "exclusiveMaximum" : "maximum"] = JsonSerializer.SerializeToNode(range.Maximum);
                     break;
-                case StringLengthAttribute length when type == typeof(string):
+                case StringLengthAttribute length when rule.GetType() == typeof(StringLengthAttribute) && type == typeof(string):
                     checks.Add(value => length.IsValid(value.GetString()));
                     shape = shape with { ValidateBound = shape.ValidateBound + (value => Require(length.IsValid(value))) };
                     schema["minLength"] = length.MinimumLength;
@@ -262,7 +271,11 @@ internal sealed record ToolSchema(JsonElement Schema, Func<JsonElement, JsonElem
         value.TryGetDecimal(out number) && JsonElement.DeepEquals(value, JsonSerializer.SerializeToElement(number));
 
     private static IEnumerable<ValidationAttribute> Attributes(ICustomAttributeProvider? provider) =>
-        provider?.GetCustomAttributes(typeof(ValidationAttribute), true).Cast<ValidationAttribute>() ?? [];
+        // PropertyInfo.GetCustomAttributes ignores inherit. Attribute walks the
+        // override chain and honors AttributeUsage and derived replacements.
+        provider is PropertyInfo property
+            ? Attribute.GetCustomAttributes(property, typeof(ValidationAttribute), inherit: true).Cast<ValidationAttribute>()
+            : provider?.GetCustomAttributes(typeof(ValidationAttribute), true).Cast<ValidationAttribute>() ?? [];
 
     private static Shape Object(List<Field> fields)
     {
