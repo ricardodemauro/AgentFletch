@@ -32,13 +32,14 @@ public sealed class ToolDescriptor
         public override JsonElement JsonSchema => schema;
     }
 
-    private delegate ValueTask<JsonElement> Invoke(string arguments, ToolContext context, CancellationToken token);
-    private readonly Invoke _invoke;
+    internal delegate ValueTask<JsonElement> PreparedCall(ToolContext context, CancellationToken token);
+    private delegate PreparedCall Binder(string arguments);
+    private readonly Binder _bind;
 
-    private ToolDescriptor(AIFunctionDeclaration declaration, Invoke invoke)
+    private ToolDescriptor(AIFunctionDeclaration declaration, Binder bind)
     {
         Declaration = declaration;
-        _invoke = invoke;
+        _bind = bind;
     }
 
     public AIFunctionDeclaration Declaration { get; }
@@ -50,9 +51,14 @@ public sealed class ToolDescriptor
         ArgumentNullException.ThrowIfNull(arguments);
         ArgumentNullException.ThrowIfNull(context);
         cancellationToken.ThrowIfCancellationRequested();
+        return Prepare(arguments)(context, cancellationToken);
+    }
+
+    internal PreparedCall Prepare(string arguments)
+    {
         if (arguments.Length > MaxBytes || Encoding.UTF8.GetByteCount(arguments) > MaxBytes)
             throw new JsonException("Tool arguments exceed the byte limit.");
-        return _invoke(arguments, context, cancellationToken);
+        return _bind(arguments);
     }
 
     internal static FrozenDictionary<string, ToolDescriptor> Register(IEnumerable<ITool> tools)
@@ -93,9 +99,9 @@ public sealed class ToolDescriptor
         var contract = ToolSchema.Create(input);
         ToolSchema.CheckOutput(output);
         var declaration = new Function(name, tool.Description, contract.Schema);
-        return new ToolDescriptor(declaration, ExecuteAsync);
+        return new ToolDescriptor(declaration, PrepareCall);
 
-        async ValueTask<JsonElement> ExecuteAsync(string arguments, ToolContext context, CancellationToken token)
+        PreparedCall PrepareCall(string arguments)
         {
             var root = JsonElement.Parse(arguments, new JsonDocumentOptions
             {
@@ -103,6 +109,11 @@ public sealed class ToolDescriptor
                 MaxDepth = Json.MaxDepth
             });
             var value = contract.Read(root).Deserialize(input);
+            return (context, token) => ExecuteAsync(value!, context, token);
+        }
+
+        async ValueTask<JsonElement> ExecuteAsync(TInput value, ToolContext context, CancellationToken token)
+        {
             token.ThrowIfCancellationRequested();
             var result = await tool.ExecuteAsync(value!, context, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
@@ -112,6 +123,19 @@ public sealed class ToolDescriptor
             writer.Flush();
             return JsonElement.Parse(buffer.Written);
         }
+    }
+
+    internal static JsonElement SnapshotArguments(IDictionary<string, object?> arguments, CancellationToken token)
+    {
+        var buffer = new ResultBuffer(token);
+        using var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { MaxDepth = Json.MaxDepth });
+        JsonSerializer.Serialize(writer, arguments, Json);
+        writer.Flush();
+        return JsonElement.Parse(buffer.Written, new JsonDocumentOptions
+        {
+            AllowDuplicateProperties = false,
+            MaxDepth = Json.MaxDepth
+        });
     }
 
     // Reject oversized individual strings before the writer allocates escaping scratch space.

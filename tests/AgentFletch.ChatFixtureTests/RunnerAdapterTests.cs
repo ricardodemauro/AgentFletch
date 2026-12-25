@@ -69,4 +69,52 @@ public class RunnerAdapterTests
         Assert.Equal(MessageRole.User, Assert.Single(snapshot.Messages).Role);
         Assert.Single(server.Requests);
     }
+
+    private sealed record Query(string City);
+
+    private sealed class Lookup : ITool<Query, string>
+    {
+        public string Name => "lookup";
+        public string Description => "Look up the country.";
+        public List<ToolContext> Calls { get; } = [];
+
+        public ValueTask<string> ExecuteAsync(Query input, ToolContext context, CancellationToken cancellationToken)
+        {
+            Calls.Add(context);
+            return ValueTask.FromResult(input.City == "Lima" ? "Peru" : "unexpected");
+        }
+    }
+
+    [Fact(Timeout = 15000)]
+    public async Task FragmentedToolRoundInvokesOnceAndReturnsOriginalIdOnWire()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var server = await ChatServer.StartAsync([new(Reply.Tool), new(Reply.Text)], token);
+        using var http = Loopback.Connect(server.Endpoint);
+        using var client = Loopback.Adapt(http);
+        var lookup = new Lookup();
+        var runner = new AgentRunner(new InMemoryAgentStore());
+        var agent = new AgentDefinition("test", "", client, [lookup]);
+        var thread = await runner.CreateThreadAsync(agent.Id, token);
+        var result = await runner.RunAsync(agent, thread.Id, "city", token);
+
+        Assert.Equal(RunStatus.Completed, result.Run.Status);
+        Assert.Equal(2, result.Run.ModelCalls);
+        Assert.Equal(1, result.Run.ToolCalls);
+        Assert.Equal(new ToolContext(thread.Id, result.Run.Id, "call_fixture"), Assert.Single(lookup.Calls));
+        Assert.Equal("Hello world", Assert.IsType<TextBlock>(Assert.Single(result.Messages[^1].Content)).Text);
+        Assert.Equal(2, server.Requests.Length);
+        Assert.All(server.Requests, request =>
+        {
+            Assert.True(request.GetProperty("stream").GetBoolean());
+            Assert.Equal("lookup", request.GetProperty("tools")[0].GetProperty("function").GetProperty("name").GetString());
+        });
+        var history = server.Requests[1].GetProperty("messages");
+        Assert.Equal(3, history.GetArrayLength());
+        var call = Assert.Single(history[1].GetProperty("tool_calls").EnumerateArray());
+        Assert.Equal("call_fixture", call.GetProperty("id").GetString());
+        Assert.Equal("tool", history[2].GetProperty("role").GetString());
+        Assert.Equal("call_fixture", history[2].GetProperty("tool_call_id").GetString());
+        Assert.Equal("\"Peru\"", history[2].GetProperty("content").GetString());
+    }
 }

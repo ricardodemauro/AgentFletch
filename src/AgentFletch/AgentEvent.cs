@@ -8,10 +8,16 @@ public sealed record MessageStarted(Guid RunId, MessageRole Role) : AgentEvent(R
 public sealed record TextDelta(Guid RunId, string Text) : AgentEvent(RunId);
 /// <summary>The complete message replaces any provisional deltas.</summary>
 public sealed record MessageEnded(AgentMessage Message) : AgentEvent(Message.RunId);
+/// <summary>Executing checkpoint committed, immediately before dispatch. Cancellation can still prevent entry.</summary>
 public sealed record ToolStarted(Guid RunId, string CallId, string Name) : AgentEvent(RunId);
+/// <summary>Committed outcome of a started call, including uncertain errors.</summary>
 public sealed record ToolEnded(Guid RunId, string CallId, string Result, bool IsError) : AgentEvent(RunId);
 public sealed record QueueChanged(Guid RunId, ImmutableArray<string> Steering,
     ImmutableArray<string> FollowUp) : AgentEvent(RunId);
 public sealed record RunError(Guid RunId, RunFailure Failure) : AgentEvent(RunId);
 /// <summary>The sole terminal event, emitted after commit for any terminal status.</summary>
 public sealed record RunEnded(RunResult Result) : AgentEvent(Result.Run.Id);
+
+/// <summary>A proposal without a usable transcript pair, e.g. malformed provider
+/// arguments. No invocation took place and no substitute arguments were created.</summary>
+public sealed record ToolRejected(Guid RunId, string CallId, string Error) : AgentEvent(RunId);

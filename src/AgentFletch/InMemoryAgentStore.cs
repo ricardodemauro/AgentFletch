@@ -72,6 +72,91 @@ public sealed class InMemoryAgentStore : IAgentStore
         }
     }
 
+    public ValueTask<AgentThread> BeginToolAsync(Guid threadId, Guid runId, long expectedRevision,
+        string callId, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var conversation = _threads[threadId];
+        lock (conversation.Gate)
+        {
+            var current = conversation.Snapshot;
+            if (current.Thread.Revision != expectedRevision || current.Thread.ActiveRunId != runId)
+                throw new InvalidOperationException("Stale revision or missing run lease.");
+
+            var index = Outstanding(current.Invocations);
+            if (index == current.Invocations.Length || current.Invocations[index].Call.CallId != callId ||
+                current.Invocations[index].Status != InvocationStatus.Pending)
+                throw new InvalidOperationException("Expected the next pending call.");
+
+            var executing = current.Invocations[index] with
+            {
+                Status = InvocationStatus.Executing,
+                StartedUtc = DateTimeOffset.UtcNow
+            };
+            var next = current with
+            {
+                Thread = current.Thread with { Revision = checked(expectedRevision + 1) },
+                Invocations = current.Invocations.SetItem(index, executing)
+            };
+            cancellationToken.ThrowIfCancellationRequested();
+            conversation.Snapshot = next;
+            return ValueTask.FromResult(next.Thread);
+        }
+    }
+
+    private static int Outstanding(ImmutableArray<ToolInvocation> calls)
+    {
+        var index = calls.Length;
+        while (index > 0 && calls[index - 1].Result is null)
+            index--;
+        return index;
+    }
+
+    private static ImmutableArray<ToolInvocation> Checkpoint(ThreadSnapshot current, Run run,
+        ImmutableArray<AgentMessage> messages)
+    {
+        var calls = current.Invocations;
+        var index = Outstanding(calls);
+        var count = current.Runs[^1].ToolCalls;
+        foreach (var message in messages)
+        {
+            if (message.Role == MessageRole.Assistant)
+            {
+                if (index != calls.Length)
+                    throw new ArgumentException("Missing tool result.", nameof(messages));
+                foreach (var call in message.Content.OfType<ToolCallBlock>())
+                {
+                    if (calls.Any(item => item.RunId == run.Id && item.Call.CallId == call.CallId))
+                        throw new ArgumentException("Repeated tool call.", nameof(messages));
+                    calls = calls.Add(new(run.Id, call, InvocationStatus.Pending, message.CreatedUtc));
+                    count++;
+                }
+                continue;
+            }
+
+            foreach (var result in message.Content.Cast<ToolResultBlock>())
+            {
+                if (index == calls.Length || calls[index].Call.CallId != result.CallId ||
+                    calls[index].Call.Name != result.Name)
+                    throw new ArgumentException("Unexpected tool result.", nameof(messages));
+
+                var call = calls[index];
+                var status = (call.Status, result.IsError) switch
+                {
+                    (InvocationStatus.Pending, true) => InvocationStatus.Rejected,
+                    (InvocationStatus.Executing, false) => InvocationStatus.Succeeded,
+                    (InvocationStatus.Executing, true) => InvocationStatus.Uncertain,
+                    _ => throw new ArgumentException("Tool did not execute.", nameof(messages))
+                };
+                calls = calls.SetItem(index, call with { Status = status, Result = result, EndedUtc = message.CreatedUtc });
+                index++;
+            }
+        }
+        if (count != run.ToolCalls || (run.Status != RunStatus.Running && index != calls.Length))
+            throw new ArgumentException("Invalid tool checkpoint.", nameof(run));
+        return calls;
+    }
+
     public ValueTask<AgentThread> CommitAsync(Run run, long expectedRevision,
         ImmutableArray<AgentMessage> messages, CancellationToken cancellationToken)
     {
@@ -110,6 +195,7 @@ public sealed class InMemoryAgentStore : IAgentStore
                     ActiveRunId = run.Status == RunStatus.Running ? run.Id : null
                 },
                 Runs = current.Runs.SetItem(current.Runs.Length - 1, run),
+                Invocations = Checkpoint(current, run, messages),
                 Messages = current.Messages.AddRange(messages)
             };
             cancellationToken.ThrowIfCancellationRequested();
