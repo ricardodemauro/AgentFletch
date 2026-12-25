@@ -55,6 +55,8 @@ internal static class Completion
         }
 
         await ChunkAsync(new { role = "assistant" });
+        if (reply is Reply.Malformed or Reply.Truncated)
+            await ChunkAsync(new { content = "partial" });
         if (reply == Reply.Malformed)
         {
             await response.WriteAsync("data: {invalid}\n\n", token);
