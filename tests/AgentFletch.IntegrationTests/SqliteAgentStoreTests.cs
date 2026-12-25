@@ -16,7 +16,7 @@ public class SqliteAgentStoreTests : IDisposable
     private void Execute(string sql)
     {
         using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
-            { DataSource = FileName, Pooling = false, ForeignKeys = true }.ToString());
+        { DataSource = FileName, Pooling = false, ForeignKeys = true }.ToString());
         connection.Open();
         using var command = connection.CreateCommand();
         command.CommandText = sql;

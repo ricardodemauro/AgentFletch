@@ -17,7 +17,10 @@ public sealed class SqliteAgentStore : IAgentStore
         _directory = directory;
         var connection = new SqliteConnectionStringBuilder
         {
-            DataSource = file, Pooling = false, ForeignKeys = true, Mode = SqliteOpenMode.ReadWrite
+            DataSource = file,
+            Pooling = false,
+            ForeignKeys = true,
+            Mode = SqliteOpenMode.ReadWrite
         };
         _options = new DbContextOptionsBuilder<ConversationDb>().UseSqlite(connection.ToString()).Options;
     }
@@ -141,8 +144,13 @@ public sealed class SqliteAgentStore : IAgentStore
         var ordinal = await NextOrdinalAsync(db, thread.Id, cancellationToken);
         db.Runs.Add(new RunRow
         {
-            Id = run.Id, ThreadId = thread.Id, Position = ordinal, Input = run.Input,
-            Status = RunStatus.Running, Revision = thread.Revision, StartedUtc = thread.UpdatedUtc
+            Id = run.Id,
+            ThreadId = thread.Id,
+            Position = ordinal,
+            Input = run.Input,
+            Status = RunStatus.Running,
+            Revision = thread.Revision,
+            StartedUtc = thread.UpdatedUtc
         });
         db.Messages.Add(Transcript.Write(new(thread.Id, run.Id, ordinal, thread.UpdatedUtc,
             MessageRole.User, [new TextBlock(run.Input)])));
@@ -265,8 +273,12 @@ public sealed class SqliteAgentStore : IAgentStore
                     throw new ArgumentException("Repeated call.", nameof(messages));
                 var item = new InvocationRow
                 {
-                    RunId = run.Id, CallId = call.CallId, Name = call.Name, Position = calls.Count,
-                    Arguments = call.Arguments.GetRawText(), RequestedUtc = message.CreatedUtc,
+                    RunId = run.Id,
+                    CallId = call.CallId,
+                    Name = call.Name,
+                    Position = calls.Count,
+                    Arguments = call.Arguments.GetRawText(),
+                    RequestedUtc = message.CreatedUtc,
                     Status = InvocationStatus.Pending
                 };
                 calls.Add(item);
