@@ -8,6 +8,7 @@ namespace AgentFletch;
 // can promote these provisional blocks to a transcript and invoke tools.
 internal sealed class AssistantResponse(int remainingChars, int remainingCalls, HashSet<string> seen)
 {
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private ChatFinishReason? _finish;
     private readonly StringBuilder _text = new();
     private readonly List<MessageBlock> _blocks = [];
@@ -46,6 +47,8 @@ internal sealed class AssistantResponse(int remainingChars, int remainingCalls, 
                     if (string.IsNullOrWhiteSpace(call.CallId) || call.CallId.Length > 1024 ||
                         call.CallId.Any(char.IsControl) || !seen.Add(call.CallId))
                         throw new InvalidDataException();
+                    // Never checkpoint identifiers a UTF-8 store would replace.
+                    StrictUtf8.GetByteCount(call.CallId);
                     ProposedIds.Add(call.CallId);
                     if (ProposedIds.Count > remainingCalls)
                     {
@@ -55,6 +58,7 @@ internal sealed class AssistantResponse(int remainingChars, int remainingCalls, 
                     if (call.Exception != null || call.InformationalOnly || call.Arguments is null ||
                         string.IsNullOrWhiteSpace(call.Name) || call.Name.Length > 64)
                         throw new InvalidDataException();
+                    StrictUtf8.GetByteCount(call.Name);
                     FlushText();
                     _blocks.Add(new ToolCallBlock(call.CallId, call.Name,
                         ToolDescriptor.SnapshotArguments(call.Arguments, stop)));

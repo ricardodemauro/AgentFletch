@@ -109,6 +109,8 @@ public sealed class ToolDescriptor
                 MaxDepth = Json.MaxDepth
             });
             var value = contract.Read(root).Deserialize(input);
+            if (value != null)
+                contract.ValidateBound?.Invoke(value);
             return (context, token, dispatch) => ExecuteAsync(value!, context, token, dispatch);
         }
 
