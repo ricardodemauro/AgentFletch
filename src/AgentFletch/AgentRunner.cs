@@ -204,11 +204,14 @@ public sealed class AgentRunner(IAgentStore store)
         {
             lease = await _store.BeginToolAsync(run.ThreadId, run.Id, lease.Revision,
                 call.CallId, CancellationToken.None);
+            await EmitAsync(new ToolStarted(run.Id, call.CallId, call.Name));
+            // Let the stream reader drain the start event even if native code
+            // blocks synchronously before returning its ValueTask.
+            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
             try
             {
-                var pending = prepared(context, stop);
-                await EmitAsync(new ToolStarted(run.Id, call.CallId, call.Name));
-                var value = await pending;
+                stop.ThrowIfCancellationRequested();
+                var value = await prepared(context, stop);
                 stop.ThrowIfCancellationRequested();
                 return new(call.CallId, call.Name, value.GetRawText(), false, value);
             }

@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using AgentFletch.UnitTests.TestSupport;
 using Microsoft.Extensions.AI;
 
@@ -301,6 +302,100 @@ public class ToolLoopTests
         Assert.Equal(5, result.Messages.Length);
     }
 
+    private sealed class CancelAtCheckpoint(IAgentStore store, CancellationTokenSource cancel) : IAgentStore
+    {
+        public ValueTask<AgentThread> CreateThreadAsync(string agentId, CancellationToken token) =>
+            store.CreateThreadAsync(agentId, token);
+
+        public ValueTask<ThreadSnapshot> ReadAsync(Guid threadId, CancellationToken token) =>
+            store.ReadAsync(threadId, token);
+
+        public ValueTask<AgentThread> StartRunAsync(Run run, long revision, CancellationToken token) =>
+            store.StartRunAsync(run, revision, token);
+
+        public ValueTask<AgentThread> CommitAsync(Run run, long revision,
+            ImmutableArray<AgentMessage> messages, CancellationToken token) =>
+            store.CommitAsync(run, revision, messages, token);
+
+        public async ValueTask<AgentThread> BeginToolAsync(Guid threadId, Guid runId, long revision,
+            string callId, CancellationToken token)
+        {
+            var lease = await store.BeginToolAsync(threadId, runId, revision, callId, token);
+            await cancel.CancelAsync();
+            return lease;
+        }
+    }
+
+    [Fact]
+    public async Task CancellationAfterExecutingCheckpointSkipsDispatchAndSettlesUncertain()
+    {
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        using var model = new ScriptedChatClient(Round(Call("boundary")));
+        var runner = new AgentRunner(new CancelAtCheckpoint(_store, cancel));
+        var thread = await runner.CreateThreadAsync("id", Token);
+        var events = await runner.StreamAsync(new("id", "", model, [_tool]), thread.Id, "ask", cancel.Token)
+            .ToListAsync(Token);
+        Assert.Empty(_tool.Calls);
+        var terminal = Assert.IsType<RunEnded>(events[^1]);
+        Assert.Equal(RunStatus.Cancelled, terminal.Result.Run.Status);
+        var start = Assert.Single(events.OfType<ToolStarted>());
+        Assert.Equal(new ToolStarted(terminal.RunId, "boundary", "echo"), start);
+        var snapshot = await _store.ReadAsync(thread.Id, Token);
+        Assert.Null(snapshot.Thread.ActiveRunId);
+        var invocation = Assert.Single(snapshot.Invocations);
+        Assert.Equal(InvocationStatus.Uncertain, invocation.Status);
+        var end = Assert.Single(events.OfType<ToolEnded>());
+        Assert.Equal(new ToolEnded(terminal.RunId, "boundary", invocation.Result!.Text, true), end);
+        Assert.True(events.IndexOf(start) < events.IndexOf(end));
+    }
+
+    [Fact(Timeout = 10000)]
+    public async Task StartIsObservableWhileSynchronousToolHasNotReturned()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        _tool.Action = (input, _) =>
+        {
+            entered.SetResult();
+            // Deliberately block before returning a task, like a synchronous native API.
+            release.Wait(token);
+            return Task.FromResult(input);
+        };
+
+        using var model = new ScriptedChatClient(Round(Call("sync")), Answer());
+        var runner = new AgentRunner(_store);
+        var thread = await runner.CreateThreadAsync("id", token);
+        var stream = runner.StreamAsync(new("id", "", model, [_tool]), thread.Id, "ask", token);
+        await using var events = stream.GetAsyncEnumerator(token);
+        Assert.True(await events.MoveNextAsync());
+        var id = Assert.IsType<RunStarted>(events.Current).RunId;
+        try
+        {
+            Assert.True(await events.MoveNextAsync());
+            Assert.IsType<MessageStarted>(events.Current);
+            Assert.True(await events.MoveNextAsync());
+            Assert.IsType<MessageEnded>(events.Current);
+            Assert.True(await events.MoveNextAsync());
+            Assert.Equal(new ToolStarted(id, "sync", "echo"), events.Current);
+            await entered.Task.WaitAsync(token);
+            var active = await _store.ReadAsync(thread.Id, token);
+            Assert.Equal(id, active.Thread.ActiveRunId);
+            Assert.Equal(InvocationStatus.Executing, Assert.Single(active.Invocations).Status);
+        }
+        finally { release.Set(); }
+
+        Assert.True(await events.MoveNextAsync());
+        Assert.Equal(new ToolEnded(id, "sync", "\"sync\"", false), events.Current);
+        var settled = await _store.ReadAsync(thread.Id, token);
+        Assert.Equal(InvocationStatus.Succeeded, Assert.Single(settled.Invocations).Status);
+        AgentEvent? last = null;
+        while (await events.MoveNextAsync())
+            last = events.Current;
+        Assert.Equal(RunStatus.Completed, Assert.IsType<RunEnded>(last).Result.Run.Status);
+        Assert.Single(_tool.Calls);
+    }
+
     [Fact(Timeout = 10000)]
     public async Task EarlyDisposalCancelsAndWaitsForOutstandingTool()
     {
@@ -319,6 +414,7 @@ public class ToolLoopTests
         var stream = runner.StreamAsync(new("id", "", model, [_tool]), thread.Id, "ask", token);
         var events = stream.GetAsyncEnumerator(token);
         while (await events.MoveNextAsync() && events.Current is not ToolStarted) { }
+        await gate.Entered.WaitAsync(token);
         var disposing = events.DisposeAsync().AsTask();
         try
         {

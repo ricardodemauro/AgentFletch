@@ -54,9 +54,16 @@ arguments or adding incomplete messages to history.
 
 Each accepted proposal consumes one of `MaxToolCalls` (default 12), even if
 unknown, invalid or denied. These receive a matched error message without
-execution events. An over-budget batch fails as a unit. A real invocation
-emits `ToolStarted` and, after the result checkpoint, `ToolEnded`. Each
-committed tool message appears in `MessageEnded`. The next model request
+execution events. An over-budget batch fails as a unit.
+
+The runner publishes `ToolStarted` with the original ID and name after the
+executing checkpoint and before calling the tool. It checks cancellation again
+immediately before dispatch. A start event alone cannot prove tool entry or
+an external effect. If cancellation crosses this boundary, the runner keeps
+the lease through settlement and records an uncertain error. `ToolEnded`
+carries the same ID, committed result text and error flag after the result
+checkpoint. Each committed tool message appears in `MessageEnded`.
+The next model request
 includes the original IDs and JSON results or sanitized errors. `MaxModelCalls`
 (default 8) counts every request including the final reply.
 

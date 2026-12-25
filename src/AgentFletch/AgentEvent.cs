@@ -8,7 +8,9 @@ public sealed record MessageStarted(Guid RunId, MessageRole Role) : AgentEvent(R
 public sealed record TextDelta(Guid RunId, string Text) : AgentEvent(RunId);
 /// <summary>The complete message replaces any provisional deltas.</summary>
 public sealed record MessageEnded(AgentMessage Message) : AgentEvent(Message.RunId);
+/// <summary>Executing checkpoint committed, immediately before dispatch. Cancellation can still prevent entry.</summary>
 public sealed record ToolStarted(Guid RunId, string CallId, string Name) : AgentEvent(RunId);
+/// <summary>Committed outcome of a started call, including uncertain errors.</summary>
 public sealed record ToolEnded(Guid RunId, string CallId, string Result, bool IsError) : AgentEvent(RunId);
 public sealed record QueueChanged(Guid RunId, ImmutableArray<string> Steering,
     ImmutableArray<string> FollowUp) : AgentEvent(RunId);
