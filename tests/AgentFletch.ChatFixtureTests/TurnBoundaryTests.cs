@@ -18,10 +18,12 @@ public partial class WebSocketTests
     [InlineData("wait", "follow_up")]
     [InlineData("deny", "follow_up")]
     [InlineData("tool", "steer")]
+    [InlineData("inherited", "steer")]
+    [InlineData("nonfinite", "steer")]
     public async Task TurnBoundaryParity(string scenario, string? queue)
     {
         var token = TestContext.Current.CancellationToken;
-        bool queued = queue != null, followUp = queue == "follow_up", tool = scenario == "tool";
+        bool queued = queue != null, followUp = queue == "follow_up", tool = scenario is "tool" or "inherited" or "nonfinite";
         bool abort = scenario is "early" or "wait";
         var first = new ResponseGate();
         var second = new ResponseGate();
@@ -67,8 +69,7 @@ public partial class WebSocketTests
             using var viewer = await Connect(host.Endpoint);
             await Exercise(viewer, second, directory.FullName);
             Assert.Equal(queued ? 2 : 0, server.Requests.Length);
-            Assert.False(File.Exists(child.Effects));
-            Assert.False(File.Exists(Path.Combine(directory.FullName, "effects")));
+            Assert.Equal((false, false), (File.Exists(child.Effects), File.Exists(Path.Combine(directory.FullName, "effects"))));
             Assert.True(JsonNode.DeepEquals(Normalize(child.Trace), Normalize(viewer.Trace)));
             foreach (var client in new ITraceClient[] { child, viewer })
             {
@@ -105,7 +106,11 @@ public partial class WebSocketTests
                 Assert.Equal(queued ? tool ? 4 : 3 : 1, snapshot.Messages.Length);
                 Assert.Equal(queued ? new[] { "retain" } : [], snapshot.PendingInputs.Select(i => i.Text));
                 if (tool)
-                    Assert.Equal(InvocationStatus.Rejected, Assert.Single(snapshot.Invocations).Status);
+                {
+                    var invocation = Assert.Single(snapshot.Invocations);
+                    Assert.Equal(InvocationStatus.Rejected, invocation.Status);
+                    Assert.True(invocation.Result!.IsError);
+                }
                 else
                     Assert.Empty(snapshot.Invocations);
             }

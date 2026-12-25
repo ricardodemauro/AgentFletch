@@ -11,13 +11,25 @@ public static class BoundaryFixture
 {
     private sealed record Query(string City, [StringLength(3)] string Label = "invalid");
 
-    private sealed class Lookup(string directory) : ITool<Query, string>
+    private class BaseQuery
+    {
+        [Required, StringLength(3)] public virtual string? City { get; init; }
+    }
+
+    private sealed class DerivedQuery : BaseQuery
+    {
+        public override string? City { get; init; }
+    }
+
+    private sealed record NumericQuery(string City, double Amount = double.PositiveInfinity);
+
+    private sealed class Lookup<T>(string directory) : ITool<T, string>
     {
         public string Name => "lookup";
         public string Description => "Detect unintended execution.";
-        public ValueTask<string> ExecuteAsync(Query input, ToolContext context, CancellationToken cancellationToken)
+        public ValueTask<string> ExecuteAsync(T input, ToolContext context, CancellationToken cancellationToken)
         {
-            File.WriteAllText(Path.Combine(directory, "effects"), input.Label);
+            File.WriteAllText(Path.Combine(directory, "effects"), "executed");
             return ValueTask.FromResult("unexpected");
         }
     }
@@ -61,7 +73,13 @@ public static class BoundaryFixture
                 next();
             return default;
         }]);
-        return new PiDispatcher(gated, new("fixture", "", model, [new Lookup(directory)], middleware: middleware),
+        ITool tool = scenario switch
+        {
+            "inherited" => new Lookup<DerivedQuery>(directory),
+            "nonfinite" => new Lookup<NumericQuery>(directory),
+            _ => new Lookup<Query>(directory)
+        };
+        return new PiDispatcher(gated, new("fixture", "", model, [tool], middleware: middleware),
             new("openai-completions", "fixture", ChatServer.Model));
     }
 }

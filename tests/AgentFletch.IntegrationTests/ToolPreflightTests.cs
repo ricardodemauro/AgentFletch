@@ -63,6 +63,89 @@ public class ToolPreflightTests : IDisposable
         }
     }
 
+    private class BaseInput
+    {
+        [Required, StringLength(3)] public virtual string? Name { get; init; }
+        [Range(0, 5)] public virtual double? Amount { get; init; }
+    }
+
+    private sealed class DerivedInput : BaseInput
+    {
+        public override string? Name { get; init; }
+        public override double? Amount { get; init; } = 6;
+    }
+
+    private sealed record Floating(double Value = double.PositiveInfinity)
+    {
+        public float? Limit { get; init; } = float.NegativeInfinity;
+        public List<double?[]>? Samples { get; init; } = [[null, double.NaN]];
+        private float? _scaled;
+        public float? Scale
+        {
+            get => _scaled;
+            init => _scaled = value * 2;
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task InheritedRulesAndFiniteValuesBeforeAndAfterBinding(bool durable, bool inherited)
+    {
+        var store = await StoreAsync(durable);
+        var runner = new AgentRunner(store);
+        var id = (await runner.CreateThreadAsync("id", Token)).Id;
+        var derived = new DefaultsProbe<DerivedInput>("derived");
+        var floating = new DefaultsProbe<Floating>("floating");
+        var name = inherited ? derived.Name : floating.Name;
+        FunctionCallContent Proposal(string call, string args) =>
+            new(call, name, JsonSerializer.Deserialize<Dictionary<string, object?>>(args)!);
+        var valid = inherited ? """{"name":"ok","amount":5}""" :
+            """{"value":1,"limit":null,"samples":[[null,2]],"scale":1}""";
+        FunctionCallContent[] invalid = inherited ?
+        [
+            Proposal("required", """{"amount":1}"""),
+            Proposal("blank", """{"name":" ","amount":1}"""),
+            Proposal("length", """{"name":"long","amount":1}"""),
+            Proposal("range", """{"name":"ok","amount":6}"""),
+            Proposal("default", """{"name":"ok"}"""),
+            Proposal("rewrite", valid)
+        ] :
+        [
+            Proposal("constructor", """{"limit":1,"samples":null}"""),
+            Proposal("initializer", """{"value":1,"samples":null}"""),
+            Proposal("collection", """{"value":1,"limit":1}"""),
+            Proposal("setter", """{"value":1,"limit":1,"samples":null,"scale":3e38}"""),
+            Proposal("rewrite", valid)
+        ];
+        using var model = new ScriptedChatClient(Batch(invalid), Answer(), Batch(Proposal("valid", valid)), Answer());
+        List<string> entered = [];
+        var agent = new AgentDefinition("id", "", model, [derived, floating], middleware: new(tool: [(ctx, next, _) =>
+        {
+            entered.Add(ctx.Call.CallId);
+            next(ctx.Call.CallId == "rewrite" ? JsonElement.Parse(inherited ? """{"name":"long","amount":1}""" : "{}") : null);
+            return default;
+        }]));
+        var events = await runner.StreamAsync(agent, id, "reject", Token).ToListAsync(Token);
+        Assert.Empty(derived.Calls.Concat(floating.Calls));
+        Assert.Equal(["rewrite"], entered);
+        Assert.Empty(events.OfType<ToolStarted>());
+        Assert.Empty(events.OfType<ToolEnded>());
+        var snapshot = await store.ReadAsync(id, Token);
+        Assert.Equal(invalid.Select(c => c.CallId), snapshot.Invocations.Select(i => i.Result!.CallId));
+        Assert.All(snapshot.Invocations, i =>
+        {
+            Assert.Equal(InvocationStatus.Rejected, i.Status);
+            Assert.True(i.Result!.IsError);
+        });
+        Assert.Equal(RunStatus.Completed, Assert.Single(snapshot.Runs).Status);
+        Assert.Equal(RunStatus.Completed, (await runner.RunAsync(agent, id, "accept", Token)).Run.Status);
+        Assert.Equal(["valid"], derived.Calls.Concat(floating.Calls));
+        Assert.Equal(InvocationStatus.Succeeded, (await store.ReadAsync(id, Token)).Invocations[^1].Status);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
