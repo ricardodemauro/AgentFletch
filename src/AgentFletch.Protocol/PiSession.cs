@@ -155,6 +155,21 @@ internal sealed class PiSession
             client.Respond(await wait ? command.Reply() : command.Fail("Settlement failed."));
     }
 
+    internal async Task StopAsync()
+    {
+        Task<bool>? episode;
+        await Gate.WaitAsync();
+        try
+        {
+            episode = _episode;
+            if (episode != null)
+                _ = CancelAsync(_stop!);
+        }
+        finally { Gate.Release(); }
+        if (episode != null && !await episode)
+            throw new InvalidOperationException("Session did not settle.");
+    }
+
     private static async Task CancelAsync(CancellationTokenSource stop)
     {
         try { await stop.CancelAsync(); }

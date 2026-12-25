@@ -41,6 +41,11 @@ public sealed class PiDispatcher
         finally { session.Gate.Release(); }
     }
 
+    /// <summary>For the exclusive session host on shutdown. Cancel local work and
+    /// wait for settlement. Stop admitting commands before calling this.</summary>
+    public Task StopSessionAsync(Guid authorizedThread) =>
+        _sessions.TryGetValue(authorizedThread, out var session) ? session.StopAsync() : Task.CompletedTask;
+
     internal PiSession Session(Guid id) => _sessions.GetOrAdd(id, key => new PiSession(this, key));
 }
 
@@ -48,6 +53,12 @@ public sealed class PiDispatcher
 /// Dispose on disconnect. The host owns accepted work independently of readers.</summary>
 public sealed class PiConnection : IAsyncDisposable
 {
+    public const int MaxCommandBytes = 512 * 1024;
+    private readonly TaskCompletionSource _closedSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Signals loss of output immediately, even while the reader is blocked writing a record.</summary>
+    public Task Closed => _closedSignal.Task;
+
     private readonly HashSet<string> _ids = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _input = new(1, 1);
     private readonly Channel<byte[]> _output = Channel.CreateBounded<byte[]>(256);
@@ -72,6 +83,7 @@ public sealed class PiConnection : IAsyncDisposable
     internal void Close()
     {
         _closed = true;
+        _closedSignal.TrySetResult();
         _output.Writer.TryComplete();
     }
 

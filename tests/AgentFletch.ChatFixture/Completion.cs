@@ -11,7 +11,7 @@ internal static class Completion
     private const string Last = "\"Lima\"}";
     private static readonly object Usage = new { prompt_tokens = 3, completion_tokens = 2, total_tokens = 5 };
 
-    public static async Task WriteAsync(HttpContext context, Reply reply, bool stream, CancellationToken token)
+    public static async Task WriteAsync(HttpContext context, Reply reply, bool stream, ResponseGate? afterFirstDelta, CancellationToken token)
     {
         var response = context.Response;
         switch (reply)
@@ -73,11 +73,15 @@ internal static class Completion
             var start = new { index = 0, id = CallId, type = "function", function = new { name = Name, arguments = First } };
             var end = new { index = 0, function = new { arguments = Last } };
             await ChunkAsync(new { tool_calls = new[] { start } });
+            if (afterFirstDelta != null)
+                await afterFirstDelta.PauseAsync(token);
             await ChunkAsync(new { tool_calls = new[] { end } });
         }
         else
         {
             await ChunkAsync(new { content = "Hello" });
+            if (afterFirstDelta != null)
+                await afterFirstDelta.PauseAsync(token);
             await ChunkAsync(new { content = " world" });
         }
         await ChunkAsync(new { }, reason);

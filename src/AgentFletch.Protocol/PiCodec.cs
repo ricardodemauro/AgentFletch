@@ -29,7 +29,7 @@ internal static class PiCodec
     public static Command Decode(ReadOnlySpan<byte> bytes)
     {
         var invalid = new Command("parse", Error: "Failed to parse command.");
-        if (bytes.Length > 512 * 1024)
+        if (bytes.Length > PiConnection.MaxCommandBytes)
             return invalid;
         try
         {
