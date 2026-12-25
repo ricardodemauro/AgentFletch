@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using AgentFletch.UnitTests.TestSupport;
+using Microsoft.Extensions.AI;
 
 namespace AgentFletch.UnitTests;
 
@@ -9,14 +10,16 @@ public class ConsumerTests
     public async Task ConstructsAgentRunnerAndTypedToolWithoutContainer()
     {
         var token = TestContext.Current.CancellationToken;
-        using var model = new ScriptedChatClient();
+        using var model = new ScriptedChatClient(new ChatScript([
+            new(ChatRole.Assistant, "three") { FinishReason = ChatFinishReason.Stop }
+        ]));
         var tools = new List<ITool> { new LengthTool() };
         var agent = new AgentDefinition("sample", "Count letters.", model, tools, new RunLimits(2, 1));
         tools.Clear();
         var tool = Assert.IsAssignableFrom<ITool<string, int>>(Assert.Single(agent.Tools));
         Assert.Equal(typeof(string), tool.InputType);
         Assert.Equal(typeof(int), tool.OutputType);
-        var runner = new AgentRunner(new CreationOnlyStore());
+        var runner = new AgentRunner(new InMemoryAgentStore());
         var thread = await runner.CreateThreadAsync(agent.Id, token);
         var run = new Run(Guid.NewGuid(), thread.Id, "abc", RunStatus.Created);
         var other = new Run(Guid.NewGuid(), thread.Id, "def", RunStatus.Created);
@@ -27,8 +30,11 @@ public class ConsumerTests
         Assert.Equal(0, run.ToolCalls);
         Assert.Equal(1, agent.Limits.MaxToolCalls);
         Assert.Equal(3, await tool.ExecuteAsync(run.Input, new ToolContext(thread.Id, run.Id, "1"), token));
-        await Assert.ThrowsAsync<NotSupportedException>(() => runner.RunAsync(agent, thread.Id, run.Input, token));
-        Assert.Empty(model.Requests);
+        var result = await runner.RunAsync(agent, thread.Id, run.Input, token);
+        Assert.Equal(RunStatus.Completed, result.Run.Status);
+        Assert.Equal(0, result.Run.ToolCalls);
+        Assert.Equal("three", Assert.IsType<TextBlock>(Assert.Single(Assert.Single(result.Messages).Content)).Text);
+        Assert.True(Assert.Single(model.Requests).Streaming);
     }
 
     [Fact]
@@ -56,6 +62,8 @@ public class ConsumerTests
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new RunLimits(maxModelCalls: 0));
         Assert.Throws<ArgumentOutOfRangeException>(() => new RunLimits(maxToolCalls: -1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new RunLimits(maxInputChars: 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new RunLimits(maxResponseChars: -1));
         Assert.Throws<ArgumentOutOfRangeException>(() => new RunLimits(timeout: TimeSpan.Zero));
         Assert.Throws<ArgumentOutOfRangeException>(() => new RunLimits(timeout: TimeSpan.MaxValue));
         Assert.Equal(0, new RunLimits(maxToolCalls: 0).MaxToolCalls);

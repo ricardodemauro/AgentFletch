@@ -24,6 +24,9 @@ public sealed class AgentRunner(IAgentStore store)
         string input, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(agent);
+        ArgumentNullException.ThrowIfNull(input);
+        if (input.Length > agent.Limits.MaxInputChars)
+            throw new ArgumentOutOfRangeException(nameof(input), "Input exceeds the configured character limit.");
         ArgumentException.ThrowIfNullOrWhiteSpace(input);
         cancellationToken.ThrowIfCancellationRequested();
         return StreamCoreAsync(agent, threadId, input, cancellationToken);
@@ -89,7 +92,7 @@ public sealed class AgentRunner(IAgentStore store)
     private async Task<RunResult> ExecuteAsync(AgentDefinition agent, ThreadSnapshot snapshot, AgentThread lease,
         Run run, ChannelWriter<TextDelta> deltas, CancellationToken stop, CancellationToken deadline)
     {
-        var response = new TextResponse();
+        var response = new TextResponse(agent.Limits.MaxResponseChars);
         try
         {
             var context = Context(agent, snapshot, run.Input);
@@ -113,7 +116,11 @@ public sealed class AgentRunner(IAgentStore store)
         catch (Exception)
         {
             // Never expose provider exception messages or raw content.
-            run = run with { Status = RunStatus.Failed, Failure = RunFailure.Model };
+            run = run with
+            {
+                Status = RunStatus.Failed,
+                Failure = response.LimitExceeded ? RunFailure.Limit : RunFailure.Model
+            };
         }
         finally
         {
@@ -135,11 +142,12 @@ public sealed class AgentRunner(IAgentStore store)
         return result;
     }
 
-    private sealed class TextResponse
+    private sealed class TextResponse(int maxChars)
     {
         private bool _finished;
         public StringBuilder Text { get; } = new();
         public TokenUsage? Usage { get; private set; }
+        public bool LimitExceeded { get; private set; }
         public bool Complete => _finished && Text.Length > 0;
 
         public async ValueTask AppendAsync(ChatResponseUpdate update, Guid runId,
@@ -156,6 +164,11 @@ public sealed class AgentRunner(IAgentStore store)
                     case TextReasoningContent:
                         break;
                     case TextContent part when !_finished:
+                        if (part.Text.Length > maxChars - Text.Length)
+                        {
+                            LimitExceeded = true;
+                            throw new InvalidDataException();
+                        }
                         Text.Append(part.Text);
                         await deltas.WriteAsync(new TextDelta(runId, part.Text), stop);
                         break;

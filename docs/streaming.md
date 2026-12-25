@@ -35,6 +35,21 @@ throws because the runner cannot claim a committed outcome.
 last provider-reported cumulative value for each token count in the call.
 Missing counts remain null. Usage is returned to the caller only.
 
+## Text limits
+
+Configure each agent with, for example,
+`limits: new RunLimits(maxInputChars: 65_536, maxResponseChars: 262_144)`.
+These defaults count UTF-16 code units (`string.Length`), so a supplementary
+character such as 😀 uses two units even across split deltas. Both limits
+must be positive and include the exact boundary.
+
+An oversized user input throws `ArgumentOutOfRangeException` before store
+access or model dispatch. The response budget applies cumulatively. A delta
+that would exceed it is neither appended nor emitted. The runner awaits
+provider disposal and fails with `RunFailure.Limit` without retrying or
+committing provisional text. These per-turn limits exclude system instructions
+and stored history. Full context selection is deferred.
+
 ## Cancellation and disposal
 
 Before acceptance cancellation throws. After acceptance keep reading to see

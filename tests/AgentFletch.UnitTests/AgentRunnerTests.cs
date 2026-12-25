@@ -59,6 +59,77 @@ public class AgentRunnerTests
         Assert.Null(snapshot.Thread.ActiveRunId);
     }
 
+    [Fact]
+    public async Task InputLimitPrecedesAcceptanceAndExactUnicodeBoundariesPass()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var client = new ScriptedChatClient(new ChatScript([new(null, "é"), Stop("😀")]));
+        var agent = new AgentDefinition("id", "", client, limits: new(maxInputChars: 3, maxResponseChars: 3));
+        var thread = await Runner.CreateThreadAsync(agent.Id, token);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => Runner.RunAsync(agent, thread.Id, "😀ab", token));
+        Assert.Empty(client.Requests);
+        var snapshot = await _store.ReadAsync(thread.Id, token);
+        Assert.Equal(thread, snapshot.Thread);
+        Assert.Empty(snapshot.Messages);
+        Assert.Empty(snapshot.Runs);
+
+        var result = await Runner.RunAsync(agent, thread.Id, "😀a", token);
+        Assert.Equal(RunStatus.Completed, result.Run.Status);
+        Assert.Equal("é😀", Text(Assert.Single(result.Messages)));
+        Assert.Single(client.Requests);
+    }
+
+    [Theory]
+    [InlineData("", "abcd")]
+    [InlineData("", "😀😀")]
+    [InlineData("ab", "😀")]
+    [InlineData("😀a", "b")]
+    public async Task ResponseLimitRejectsEntireOffendingDeltaWithoutReplay(string prefix, string overflow)
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var client = new ScriptedChatClient(new ChatScript([new(null, prefix), Stop(overflow)]));
+        var agent = new AgentDefinition("id", "", client, limits: new(maxResponseChars: 3));
+        var thread = await Runner.CreateThreadAsync(agent.Id, token);
+        var events = await Runner.StreamAsync(agent, thread.Id, "ask", token).ToListAsync(token);
+        Assert.Equal(prefix, string.Concat(events.OfType<TextDelta>().Select(d => d.Text)));
+        Assert.Empty(events.OfType<MessageEnded>());
+        Assert.Equal(RunFailure.Limit, Assert.Single(events.OfType<RunError>()).Failure);
+        var result = Assert.Single(events.OfType<RunEnded>()).Result;
+        Assert.Equal(RunStatus.Failed, result.Run.Status);
+        Assert.Equal(RunFailure.Limit, result.Run.Failure);
+        Assert.Equal(1, result.Run.ModelCalls);
+        Assert.Equal(0, result.Run.ToolCalls);
+        Assert.Single(client.Requests);
+        Assert.Empty(result.Messages);
+        var snapshot = await _store.ReadAsync(thread.Id, token);
+        Assert.Equal(result.Run, Assert.Single(snapshot.Runs));
+        Assert.Equal("ask", Text(Assert.Single(snapshot.Messages)));
+        Assert.Null(snapshot.Thread.ActiveRunId);
+    }
+
+    [Fact(Timeout = 10000)]
+    public async Task ResponseLimitWaitsForProviderDisposalBeforeReleasingLease()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var client = new StubbornClient();
+        var agent = new AgentDefinition("id", "", client, limits: new(maxResponseChars: 4));
+        var thread = await Runner.CreateThreadAsync(agent.Id, token);
+        var pending = Runner.RunAsync(agent, thread.Id, "overflow", token);
+        try
+        {
+            await client.Entered.Task.WaitAsync(token);
+            Assert.False(pending.IsCompleted);
+            Assert.NotNull((await _store.ReadAsync(thread.Id, token)).Thread.ActiveRunId);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Runner.RunAsync(agent, thread.Id, "busy", token));
+        }
+        finally
+        {
+            client.Release.TrySetResult();
+        }
+        Assert.Equal(RunFailure.Limit, (await pending.WaitAsync(token)).Run.Failure);
+        Assert.Null((await _store.ReadAsync(thread.Id, token)).Thread.ActiveRunId);
+    }
+
     [Theory]
     [InlineData("fault")]
     [InlineData("missing")]
@@ -238,6 +309,18 @@ public class AgentRunnerTests
         public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
             ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
+            if (messages.Last().Text == "overflow")
+            {
+                try
+                {
+                    yield return Stop("oversized");
+                }
+                finally
+                {
+                    Entered.TrySetResult();
+                    await Release.Task.WaitAsync(TestContext.Current.CancellationToken);
+                }
+            }
             if (messages.Last().Text == "block")
             {
                 yield return new(null, "partial");
