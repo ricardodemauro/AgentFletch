@@ -1,6 +1,6 @@
 # Pi-compatible client/server protocol (v1)
 
-AgentFletch.Protocol implements a transport-neutral text subset. The [stdio reference host](stdio.md) uses this adapter. WebSocket (#15) and full client validation are outstanding.
+AgentFletch.Protocol implements a transport-neutral text subset. The [stdio](stdio.md) and [loopback WebSocket](websocket.md) hosts use this adapter. Full upstream client validation remains outstanding.
 
 Use Pi's existing wire names, command/response shapes and event payloads for the supported subset. Do not create a parallel AgentFletch JSON event vocabulary, wrap these records in JSON-RPC 2.0, or add AgentFletch-specific required fields. Internal C# domain objects may differ; protocol mapping is isolated in AgentFletch.Protocol. Pi is not a runtime dependency.
 
@@ -28,7 +28,7 @@ Required rows and both mode setters are implemented. Client-supplied command IDs
 | clear_queue | Required | Atomically remove pending steering and follow-up input and return the removed texts; cancellation of the active run is separate. |
 | get_state | Required | Project sessionId, streaming state, supported queue modes, counts, and other required fields. Optional model/session file/name omitted if unavailable, no fictional model capabilities or filesystem paths. |
 | get_messages | Required | Return authorized active conversation as the existing AgentMessage shape. No raw provider objects, credentials, checkpoint internals or hidden instructions. |
-| new_session | Required, no parentSession | On idle, create a new thread and bind it. Preserve previous history. Reject parentSession branch semantics, not silently ignore. |
+| new_session | Required, no parentSession | On idle with host permission, create a new thread and bind it. The fixed-session WebSocket sample denies this command. Preserve previous history. Reject parentSession branch semantics, not silently ignore. |
 | set_steering_mode, set_follow_up_mode | Required supporting commands | Support the existing all/one-at-a-time values and report actual settings in get_state. Default one-at-a-time unless compatibility tests establish otherwise. |
 | get_last_assistant_text | Optional after required commands | Exact existing response shape; no additional protocol type. |
 | set_model, cycle_model, get_available_models, thinking configuration | Deferred | Provider chosen in the host's AgentDefinition. Do not claim control unavailable through configured IChatClient. |
@@ -108,7 +108,7 @@ Live updates and completed assistant messages use available cumulative input, ou
 
 [RestartTests](../tests/AgentFletch.IntegrationTests/RestartTests.cs) kills a file-backed runner before dispatch, during execution and after a result commit. It reopens SQLite, recovers the interrupted run and queries the dispatcher. Each recovered tool result becomes a separate toolResult in call order even when storage groups multiple results in one row. The get_state messageCount counts the messages returned by get_messages.
 
-A Python reader following the pinned rpc.md minimal-client example reconstructed the two synthetic text deltas through agent_settled from a captured trace. No Pi CLI or TypeScript RpcClient was installed or executed. The [stdio subprocess check](stdio.md) now exercises the binary reader against the actual sample. Transport parity remains unverified.
+A Python reader following the pinned rpc.md minimal-client example reconstructed the two synthetic text deltas through agent_settled from a captured trace. No Pi CLI or TypeScript RpcClient was installed or executed. The [stdio subprocess check](stdio.md) now exercises the binary reader against the actual sample. [WebSocketTests](../tests/AgentFletch.ChatFixtureTests/WebSocketTests.cs) compares the two transports for the [exercised cases](websocket.md#verification).
 
 ## Transport design
 

@@ -25,13 +25,16 @@ public sealed class PiDispatcher
         Model = model;
     }
 
-    public async Task<PiConnection> AttachAsync(Guid authorizedThread, CancellationToken token = default)
+    public Task<PiConnection> AttachAsync(Guid authorizedThread, CancellationToken token = default) =>
+        AttachAsync(authorizedThread, allowNewSession: true, token);
+
+    public async Task<PiConnection> AttachAsync(Guid authorizedThread, bool allowNewSession, CancellationToken token)
     {
         var snapshot = await Store.ReadAsync(authorizedThread, token);
         if (snapshot.Thread.AgentId != Agent.Id)
             throw new InvalidOperationException("Incompatible session.");
         var session = Session(authorizedThread);
-        var connection = new PiConnection(session);
+        var connection = new PiConnection(session, allowNewSession);
         await session.Gate.WaitAsync(token);
         try
         {
@@ -66,7 +69,13 @@ public sealed class PiConnection : IAsyncDisposable
     private volatile PiSession _session;
     private volatile bool _closed;
 
-    internal PiConnection(PiSession session) => _session = session;
+    internal PiConnection(PiSession session, bool allowNewSession)
+    {
+        _session = session;
+        AllowNewSession = allowNewSession;
+    }
+
+    internal bool AllowNewSession { get; }
     public Guid SessionId => _session.Id;
     internal void Bind(PiSession session) => _session = session;
 

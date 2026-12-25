@@ -12,7 +12,7 @@ public class StdioTests
     private static CancellationToken Token => TestContext.Current.CancellationToken;
     private static string Type(JsonElement item) => item.GetProperty("type").GetString()!;
 
-    private sealed class Child : IAsyncDisposable
+    internal sealed class Child : IAsyncDisposable, ITraceClient
     {
         private readonly Process _process;
         private readonly Task<string> _errors;
