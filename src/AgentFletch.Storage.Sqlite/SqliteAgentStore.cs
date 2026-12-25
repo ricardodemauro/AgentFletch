@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 namespace AgentFletch.Storage.Sqlite;
 
 /// <summary>Local file store. Use the same instance for all writes of one run.</summary>
-public sealed class SqliteAgentStore : IAgentStore
+public sealed class SqliteAgentStore : IQueuedAgentStore
 {
     private readonly DbContextOptions<ConversationDb> _options;
     private readonly string _directory;
@@ -99,7 +99,7 @@ public sealed class SqliteAgentStore : IAgentStore
         return new(thread.Snapshot(), [.. messages.Select(Transcript.Read)], [.. history.Select(r => r.Snapshot())])
         {
             Invocations = [.. calls.Select(Transcript.Read)],
-            PendingInputs = [.. inputs.Select(i => new QueuedInput(i.Position, i.Kind, i.Text, i.CommandId))]
+            PendingInputs = [.. inputs.Select(i => i.Snapshot())]
         };
     }
 
@@ -131,17 +131,45 @@ public sealed class SqliteAgentStore : IAgentStore
             run.ToolCalls != 0 || run.Failure != null)
             throw new ArgumentException("Expected a new run.", nameof(run));
 
+        return (await StartAsync(run.ThreadId, expectedRevision, run, null, null, cancellationToken))!.Lease;
+    }
+
+    public ValueTask<InputClaim?> StartNextAsync(Guid threadId, long revision, QueueModes modes,
+        RunLimits limits, CancellationToken token) =>
+        StartAsync(threadId, revision, null, modes, limits, token);
+
+    private async ValueTask<InputClaim?> StartAsync(Guid threadId, long expectedRevision, Run? run,
+        QueueModes? modes, RunLimits? limits, CancellationToken cancellationToken)
+    {
         using var db = new ConversationDb(_options);
         using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var thread = await FindAsync(db, run.ThreadId, cancellationToken);
-        if (thread.Revision != expectedRevision || thread.ActiveRunId != null ||
-            await db.Runs.AnyAsync(r => r.Id == run.Id, cancellationToken))
-            throw new InvalidOperationException("Stale revision, busy thread or reused run ID.");
+        var thread = await FindAsync(db, threadId, cancellationToken);
+        if (thread.Revision != expectedRevision || thread.ActiveRunId != null)
+            throw new InvalidOperationException("Stale revision or busy thread.");
 
+        var ordinal = await NextOrdinalAsync(db, thread.Id, cancellationToken);
+        ImmutableArray<AgentMessage> inputs;
+        ImmutableArray<QueuedInput> remaining = [];
+        if (run == null)
+        {
+            var batch = Claim(db, threadId, modes!, false, limits!, out remaining);
+            if (batch.IsEmpty)
+                return null;
+            run = new(Guid.NewGuid(), threadId, batch[0].Text, RunStatus.Running);
+            inputs = InputQueue.Messages(batch, run, ordinal);
+        }
+        else
+        {
+            if (await Pending(db, threadId).AnyAsync(cancellationToken) ||
+                await db.Runs.AnyAsync(r => r.Id == run.Id, cancellationToken))
+                throw new InvalidOperationException("Pending inputs or reused run ID.");
+            run = run with { Status = RunStatus.Running };
+            inputs = [new(thread.Id, run.Id, ordinal, DateTimeOffset.UtcNow,
+                MessageRole.User, [new TextBlock(run.Input)])];
+        }
         thread.ActiveRunId = run.Id;
         thread.Revision = checked(expectedRevision + 1);
-        thread.UpdatedUtc = DateTimeOffset.UtcNow;
-        var ordinal = await NextOrdinalAsync(db, thread.Id, cancellationToken);
+        thread.UpdatedUtc = inputs[0].CreatedUtc;
         db.Runs.Add(new RunRow
         {
             Id = run.Id,
@@ -152,8 +180,7 @@ public sealed class SqliteAgentStore : IAgentStore
             Revision = thread.Revision,
             StartedUtc = thread.UpdatedUtc
         });
-        db.Messages.Add(Transcript.Write(new(thread.Id, run.Id, ordinal, thread.UpdatedUtc,
-            MessageRole.User, [new TextBlock(run.Input)])));
+        db.Messages.AddRange(inputs.Select(Transcript.Write));
         await db.SaveChangesAsync(cancellationToken);
         var handle = Acquire(run.Id);
         if (!_owners.TryAdd(run.Id, handle))
@@ -172,7 +199,81 @@ public sealed class SqliteAgentStore : IAgentStore
             handle.Dispose();
             throw;
         }
-        return thread.Snapshot();
+        return new(thread.Snapshot(), run, inputs, remaining);
+    }
+
+    private static IOrderedQueryable<InputRow> Pending(ConversationDb db, Guid threadId) =>
+        db.QueuedInputs.Where(i => i.ThreadId == threadId && i.State == "Pending").OrderBy(i => i.Position);
+
+    private static ImmutableArray<QueuedInput> Claim(ConversationDb db, Guid threadId, QueueModes modes,
+        bool steeringOnly, RunLimits limits, out ImmutableArray<QueuedInput> remaining)
+    {
+        var rows = Pending(db, threadId).ToList();
+        var batch = InputQueue.Select([.. rows.Select(i => i.Snapshot())], modes, steeringOnly, limits);
+        var positions = batch.Select(i => i.Position).ToHashSet();
+        foreach (var row in rows.Where(i => positions.Contains(i.Position)))
+            row.State = "Claimed";
+        remaining = [.. rows.Where(i => i.State == "Pending").Select(i => i.Snapshot())];
+        return batch;
+    }
+
+    public async ValueTask<QueuedInput> EnqueueAsync(Guid threadId, string agentId, QueuedInputKind kind,
+        string text, string? commandId, RunLimits limits, CancellationToken token)
+    {
+        using var db = new ConversationDb(_options);
+        using var transaction = await db.Database.BeginTransactionAsync(token);
+        var thread = await FindAsync(db, threadId, token);
+        if (thread.AgentId != agentId || thread.ActiveRunId == null)
+            throw new InvalidOperationException("Expected an active thread for this agent.");
+        var last = await db.QueuedInputs.Where(i => i.ThreadId == threadId).MaxAsync(i => (long?)i.Position, token);
+        var item = new QueuedInput(checked((last ?? -1) + 1), kind, text, commandId);
+        var pending = await Pending(db, threadId).ToListAsync(token);
+        InputQueue.CheckAppend([.. pending.Select(i => i.Snapshot())], item, limits);
+        db.QueuedInputs.Add(new InputRow
+        {
+            ThreadId = threadId,
+            Position = item.Position,
+            Kind = kind,
+            Text = text,
+            CommandId = commandId,
+            State = "Pending"
+        });
+        await db.SaveChangesAsync(token);
+        token.ThrowIfCancellationRequested();
+        transaction.Commit();
+        return item;
+    }
+
+    public async ValueTask<ImmutableArray<QueuedInput>> ClearQueueAsync(Guid threadId, CancellationToken token)
+    {
+        using var db = new ConversationDb(_options);
+        using var transaction = await db.Database.BeginTransactionAsync(token);
+        await FindAsync(db, threadId, token);
+        var rows = await Pending(db, threadId).ToListAsync(token);
+        foreach (var row in rows)
+            row.State = "Cleared";
+        await db.SaveChangesAsync(token);
+        token.ThrowIfCancellationRequested();
+        transaction.Commit();
+        return [.. rows.Select(i => i.Snapshot())];
+    }
+
+    public async ValueTask<InputClaim?> SteerAsync(Run run, long revision, AgentMessage? final,
+        QueueMode mode, RunLimits limits, CancellationToken token)
+    {
+        ImmutableArray<AgentMessage> inputs = [];
+        ImmutableArray<QueuedInput> remaining = [];
+        var lease = await UpdateAsync(run.ThreadId, run.Id, revision, false, (db, row, calls, ordinal) =>
+        {
+            var batch = Claim(db, run.ThreadId, new(mode), true, limits, out remaining);
+            if (batch.IsEmpty)
+                return;
+            InputQueue.CheckBoundary(run, final, calls.Any(c => c.Result == null));
+            Apply(db, row, calls, ordinal, run, final == null ? [] : [final]);
+            inputs = InputQueue.Messages(batch, run, ordinal + (final == null ? 0 : 1));
+            db.Messages.AddRange(inputs.Select(Transcript.Write));
+        }, token, () => inputs.IsEmpty);
+        return inputs.IsEmpty ? null : new(lease, run, inputs, remaining);
     }
 
     private static Task<long> NextOrdinalAsync(ConversationDb db, Guid threadId, CancellationToken token) =>
@@ -216,7 +317,7 @@ public sealed class SqliteAgentStore : IAgentStore
         }, cancellationToken);
 
     private async ValueTask<AgentThread> UpdateAsync(Guid threadId, Guid runId, long revision, bool recovery,
-        Action<ConversationDb, RunRow, List<InvocationRow>, long> update, CancellationToken token)
+        Action<ConversationDb, RunRow, List<InvocationRow>, long> update, CancellationToken token, Func<bool>? unchanged = null)
     {
         using var db = new ConversationDb(_options);
         using var transaction = await db.Database.BeginTransactionAsync(token);
@@ -229,6 +330,8 @@ public sealed class SqliteAgentStore : IAgentStore
             r.Status == RunStatus.Running && r.Revision == revision, token);
         var calls = await db.ToolInvocations.Where(c => c.RunId == runId).OrderBy(c => c.Position).ToListAsync(token);
         update(db, row, calls, await NextOrdinalAsync(db, threadId, token));
+        if (unchanged?.Invoke() == true)
+            return thread.Snapshot();
         thread.Revision = row.Revision = checked(revision + 1);
         thread.UpdatedUtc = DateTimeOffset.UtcNow;
         if (row.Status != RunStatus.Running)

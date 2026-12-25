@@ -6,7 +6,7 @@ public sealed record AgentThread(Guid Id, string AgentId, long Revision, Guid? A
 
 public enum RunStatus { Created, Running, Completed, Failed, Cancelled, Interrupted }
 
-public enum RunFailure { Model, Tool, Limit, Timeout, Rejected, Storage }
+public enum RunFailure { Model, Tool, Limit, Timeout, Rejected, Storage, ContextLimit }
 
 public sealed record Run(Guid Id, Guid ThreadId, string Input, RunStatus Status,
     int ModelCalls = 0, int ToolCalls = 0, RunFailure? Failure = null);
@@ -32,7 +32,7 @@ public sealed record ThreadSnapshot(AgentThread Thread, ImmutableArray<AgentMess
 {
     public ImmutableArray<ToolInvocation> Invocations { get; init; } = [];
 
-    /// <summary>Pending inputs in FIFO order. Queue mutations are reserved for a later milestone.</summary>
+    /// <summary>Pending inputs in FIFO order.</summary>
     public ImmutableArray<QueuedInput> PendingInputs { get; init; } = [];
 }
 
@@ -40,7 +40,7 @@ public enum QueuedInputKind { Steering, FollowUp }
 
 public sealed record QueuedInput(long Position, QueuedInputKind Kind, string Text, string? CommandId);
 
-/// <summary>Writes compare the expected revision and advance it atomically.
+/// <summary>Run writes compare the expected revision and advance it atomically.
 /// Reject stale revisions and conflicting leases without partial writes.</summary>
 public interface IAgentStore
 {

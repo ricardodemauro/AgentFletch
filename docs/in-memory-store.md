@@ -42,9 +42,15 @@ allowed. Every outcome retains the accepted input and all committed messages.
 The [SQLite adapter](sqlite-store.md) implements these same operations with short
 transactions, revision and owner predicates, unique run IDs and unique
 (thread ID, ordinal) keys. Pending steering and follow-up inputs have a
-thread-local FIFO position and optional command correlation. The snapshot
-reserves this empty collection for future atomic acceptance and claim operations.
-Queue processing is deferred. Durable recovery applies only to SQLite.
+thread-local FIFO position and optional command correlation. Both stores implement
+`IQueuedAgentStore`. Read [queue processing](streaming.md#steering-and-follow-up)
+for the runner API. Enqueue and clear serialize under the per-thread lock or a
+SQLite write transaction. They leave the run revision and ownership intact.
+A claim advances the revision, removes the claimed positions from pending
+and appends ordered user messages in one operation. Starting queued work also
+acquires a fresh lease. A steering claim checks the existing lease and commits
+any accompanying final assistant message before the new inputs. Only SQLite
+supports durable recovery.
 
 ## Tool checkpoints
 

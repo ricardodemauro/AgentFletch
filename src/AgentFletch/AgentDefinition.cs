@@ -39,12 +39,24 @@ public sealed class AgentDefinition
 public sealed class RunLimits
 {
     public RunLimits(int maxModelCalls = 8, int maxToolCalls = 12, TimeSpan? timeout = null,
-        int maxInputChars = 65_536, int maxResponseChars = 262_144)
+        int maxInputChars = 65_536, int maxResponseChars = 262_144,
+        int maxContextBytes = 1_048_576, int maxInputBytes = 262_144, int maxQueuedInputs = 64,
+        int maxQueueBytes = 1_048_576, int maxQueuedRuns = 64)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxModelCalls);
         ArgumentOutOfRangeException.ThrowIfNegative(maxToolCalls);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxInputChars);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxResponseChars);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxContextBytes);
+        MaxContextBytes = maxContextBytes;
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxInputBytes);
+        MaxInputBytes = maxInputBytes;
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxQueuedInputs);
+        MaxQueuedInputs = maxQueuedInputs;
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxQueueBytes);
+        MaxQueueBytes = maxQueueBytes;
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxQueuedRuns);
+        MaxQueuedRuns = maxQueuedRuns;
         Timeout = timeout ?? TimeSpan.FromMinutes(2);
         if (Timeout <= TimeSpan.Zero || Timeout.TotalMilliseconds > uint.MaxValue - 1)
             throw new ArgumentOutOfRangeException(nameof(timeout));
@@ -61,5 +73,10 @@ public sealed class RunLimits
     public int MaxInputChars { get; }
     /// <summary>Maximum UTF-16 code units across all text deltas of a run.</summary>
     public int MaxResponseChars { get; }
+    public int MaxContextBytes { get; }
+    public int MaxInputBytes { get; }
+    public int MaxQueuedInputs { get; }
+    public int MaxQueueBytes { get; }
+    public int MaxQueuedRuns { get; }
     public TimeSpan Timeout { get; }
 }

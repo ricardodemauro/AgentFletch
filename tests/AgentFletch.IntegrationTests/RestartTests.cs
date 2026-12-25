@@ -172,6 +172,7 @@ public class RestartTests
                     Assert.Fail(await output);
                 await Task.Delay(25, Token);
             }
+            await store.EnqueueAsync(thread.Id, "id", QueuedInputKind.FollowUp, "continue", "q", new(), Token);
             active = await store.ReadAsync(thread.Id, Token);
             var run = Assert.Single(active.Runs);
             Assert.Equal(phase switch
@@ -222,7 +223,11 @@ public class RestartTests
         using var model = new ScriptedChatClient(new ChatScript([new ChatResponseUpdate(ChatRole.Assistant,
             "done") { FinishReason = ChatFinishReason.Stop }]));
         var agent = new AgentDefinition("id", "rules", model, [new Probe(directory, "next")]);
-        var next = await new AgentRunner(reopened).RunAsync(agent, thread.Id, "continue", Token);
+        Assert.Equal("continue", Assert.Single(after.PendingInputs).Text);
+        Assert.Empty(model.Requests);
+        var resumed = await new AgentRunner(reopened).DrainAsync(agent, thread.Id, Token).ToListAsync(Token);
+        var next = Assert.Single(resumed.OfType<RunEnded>()).Result;
+        Assert.Empty((await store.ReadAsync(thread.Id, Token)).PendingInputs);
         Assert.Equal(RunStatus.Completed, next.Run.Status);
         Assert.Single(model.Requests);
         var effects = Path.Combine(directory, "effects");

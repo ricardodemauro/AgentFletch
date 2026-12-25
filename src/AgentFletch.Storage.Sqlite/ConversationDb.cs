@@ -108,5 +108,6 @@ internal sealed class InputRow
     public QueuedInputKind Kind { get; init; }
     public required string Text { get; init; }
     public string? CommandId { get; init; }
-    public required string State { get; init; }
+    public required string State { get; set; }
+    public QueuedInput Snapshot() => new(Position, Kind, Text, CommandId);
 }

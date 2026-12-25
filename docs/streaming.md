@@ -18,19 +18,19 @@ var next = await runner.RunAsync(agent, thread.Id, "Continue", token);
 
 Each enumeration accepts a new run on first read. The store commits the input
 and acquires the thread lease before `RunStarted`. A busy thread or mismatched
-agent fails before dispatch. Each model round receives the optional system instructions, stored history,
+agent fails before dispatch. Each model round receives the optional system instructions, selected history,
 new input and committed output of the current run once.
-There are no retries, automatic tools or extra calls in `RunAsync`.
+The same execution loop drives both public entry points.
 
 `TextDelta` is provisional. A final reply requires nonempty assistant text with an explicit
 `ChatFinishReason.Stop` and clean stream completion.
 Replace displayed deltas with that committed message. Missing or invalid finish,
 unsupported content and provider errors produce `RunError` with a sanitized
-failure kind. Reasoning blocks are ignored. The sole terminal event is
+failure kind. Reasoning blocks are ignored. Each run has one terminal event,
 `RunEnded`, after the [store commit](in-memory-store.md). A failing store write
 throws because the runner cannot claim a committed outcome.
 
-`RunAsync` consumes the same stream and returns the terminal result. Its
+`RunAsync` consumes the same stream and returns the last run’s terminal result. Its
 `Messages` contain only this run's committed output. Optional `Usage` keeps the
 last provider-reported cumulative value for each token count in the most recent model call.
 Missing counts remain null. Usage is returned to the caller only.
@@ -86,7 +86,70 @@ access or model dispatch. The response budget applies cumulatively across model 
 that would exceed it is neither appended nor emitted. The runner awaits
 provider disposal and fails with `RunFailure.Limit` without retrying or
 committing provisional text. These per-turn limits exclude system instructions
-and stored history. Full context selection is deferred.
+and stored history.
+
+## Model context
+
+`RunLimits.MaxContextBytes` defaults to 1,048,576 UTF-8 payload bytes per
+request. Count the configured instructions once, all message text, each call
+ID, name and raw argument JSON, each result ID and result text, and each
+registered tool’s name, description and raw JSON schema. Exclude role labels,
+provider framing, unprojected details and internal metadata. This is a
+deterministic application limit, independent of the provider’s token count.
+
+Reserve instructions, tool declarations and the entire current run first,
+including all accepted user inputs and complete calls and results. If they
+exceed the budget, the run fails with `RunFailure.ContextLimit` before that
+dispatch. Add recent historical runs newest first until the first one that
+doesn’t fit. Send selected messages in chronological order. Omit audit-only
+inputs as described under middleware. The store still retains full history.
+
+## Steering and follow-up
+
+While consuming a stream, an authorized command handler can submit text after
+`RunStarted`. Use one runner per session for independent mode settings and
+the same agent definition across writers. Both built-in stores support queues.
+
+```csharp
+runner.Modes = new(Steering: QueueMode.All, FollowUp: QueueMode.OneAtATime);
+var accepted = await runner.EnqueueAsync(agent, thread.Id,
+    QueuedInputKind.Steering, "Use metric units", "c-7", token);
+var pending = (await store.ReadAsync(thread.Id, token)).PendingInputs;
+```
+
+- Acceptance requires an active thread for this agent. Await the committed
+  position before acknowledging. The optional command ID is correlation only
+  (up to 256 UTF-16 units). Hosts authorize thread access and deduplicate commands.
+  Each input also has a UTF-8 limit of 262,144 bytes. The pending queues together
+  default to 64 inputs and 1,048,576 UTF-8 bytes of text plus command IDs.
+  Configure `maxInputBytes`, `maxQueuedInputs` and `maxQueueBytes` on `RunLimits`.
+- At a completed assistant response or after **all** tool results, the owner
+  checks steering before the next round. Each mode defaults to one FIFO item.
+  `All` takes every currently pending item of that kind as separate user messages
+  in the same model request. Mode changes apply at the next poll on that runner.
+  Modes are host settings. Reapply them on restart.
+- Each input must pass run and model middleware. A denial blocks the entire
+  batch. Run callbacks unwind at run settlement. Model callbacks evaluate the
+  latest batch in order, with the last input selecting the client and options.
+  The original `Run.Input` remains the first input. Read the transcript for all
+  claimed messages. Treat queue snapshots and events as sensitive.
+- After successful completion, the same enumeration starts remaining steering
+  before follow-up, using fresh serial runs. This includes late steering or
+  steering waiting at the final model-call cap. Every run has its own limits.
+  `MaxQueuedRuns` bounds queued starts per enumeration (default 64). Inspect
+  pending work at that limit. Each claim emits `QueueChanged` and committed
+  user messages. Read the store for the latest state after external mutations.
+  Consume through stream exhaustion to observe all `RunEnded` events.
+- `await runner.ClearQueueAsync(thread.Id, token)` removes and returns only
+  pending items of both kinds. To also abort, await clear, then cancel the
+  execution token and wait for settlement. Another enqueue or claim can occur
+  between those operations. Cancellation never undoes an already claimed input
+  or establishes the outcome of an external effect.
+- Failure, cancellation or early disposal stops automatic draining. After
+  [recovery](sqlite-store.md), inspect pending work. Clear it or explicitly
+  enumerate `runner.DrainAsync(agent, thread.Id, token)` on the idle thread.
+  A fresh prompt cannot jump ahead of pending work. No background reader
+  resumes a run or repeats an uncertain invocation.
 
 ## Cancellation and disposal
 
@@ -163,8 +226,8 @@ static AgentDefinition Create(IChatClient primary, IChatClient alternate, ITool 
 - Failed, cancelled or interrupted runs with zero model calls and zero tool
   calls remain in audit history only. Later model requests exclude each such
   turn in full, even when cancellation or timeout interrupted an input guard.
-  Retain dispatched turns and complete tool call/result pairs. Context selection
-  and budgeting in #12 must preserve this rule.
+  A failed or interrupted guard can also leave a trailing steering batch.
+  Exclude that unanswered batch while retaining committed tool pairs.
 - Model layers may select a client and set a finite temperature from 0 to 2.
   Tool declarations always come from the registry. An explicit
   `next(retryOnce: true)` permits one retry for a non-cancellation provider
