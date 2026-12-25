@@ -14,7 +14,6 @@ internal sealed class PiEvents(PiModel model, Action<object> emit)
     private Assistant? _partial;
     private string? _executing;
     private bool _turn;
-    private char? _highSurrogate;
     public bool Aborted { get; private set; }
 
     public void Handle(AgentEvent item, AgentMessage? initial, bool dispatched)
@@ -60,17 +59,16 @@ internal sealed class PiEvents(PiModel model, Action<object> emit)
                 break;
             case RunEnded end:
                 Aborted = end.Result.Run.Status == RunStatus.Cancelled;
-                if (end.Result.Run.Status != RunStatus.Completed)
+                // A failure after a completed tool turn has no open assistant
+                // message. Pi's agent_end carries the actual messages unchanged.
+                if (end.Result.Run.Status != RunStatus.Completed && _partial != null)
                 {
-                    var usage = _partial == null ? null : end.Result.Usage;
-                    if (_partial == null)
-                        BeginAssistant();
                     var error = Aborted ? "Operation aborted." : "Run failed.";
-                    var failed = _partial! with
+                    var failed = _partial with
                     {
                         StopReason = Aborted ? "aborted" : "error",
                         ErrorMessage = error,
-                        Usage = Usage.From(usage),
+                        Usage = Usage.From(end.Result.Usage),
                         Content = _text.Length == 0 ? [] : [PiMessages.Block(new TextBlock(_text.ToString()))]
                     };
                     FinishAssistant(failed, null);
@@ -102,22 +100,11 @@ internal sealed class PiEvents(PiModel model, Action<object> emit)
 
     private void Text(TextDelta delta)
     {
-        // The provider may split a Unicode scalar across .NET strings. JSON must
-        // never encode either half in isolation. The runner counts raw code units.
-        var text = _highSurrogate is char high ? high + delta.Text : delta.Text;
-        _highSurrogate = null;
-        if (char.IsHighSurrogate(text[^1]))
-        {
-            _highSurrogate = text[^1];
-            text = text[..^1];
-        }
-        if (text.Length == 0)
-            return;
         var usage = Usage.From(delta.Usage);
         if (_text.Length == 0)
             Update(new { type = "text_start", delta.ContentIndex }, usage);
-        _text.Append(text);
-        Update(new { type = "text_delta", delta.ContentIndex, delta = text }, usage);
+        _text.Append(delta.Text);
+        Update(new { type = "text_delta", delta.ContentIndex, delta = delta.Text }, usage);
     }
 
     private void FinishAssistant(Assistant message, AgentMessage? committed)
@@ -138,10 +125,8 @@ internal sealed class PiEvents(PiModel model, Action<object> emit)
                     Text(delta);
                 Update(new { type = "text_end", contentIndex = i, content = _text.ToString() }, message.Usage);
                 _text.Clear();
-                _highSurrogate = null;
             }
         }
-        _highSurrogate = null;
         _deferred.Clear();
         _partial = null;
         _assistant = message;

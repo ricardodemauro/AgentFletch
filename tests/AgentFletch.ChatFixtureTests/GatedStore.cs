@@ -6,6 +6,7 @@ internal sealed class GatedStore(IQueuedAgentStore inner) : IQueuedAgentStore
 {
     public Func<CancellationToken, Task>? BeforeStart { get; init; }
     public Func<CancellationToken, Task>? AfterStart { get; init; }
+    public bool RejectTerminal { get; init; }
     public Func<Task>? AfterClaim { get; init; }
     public Func<Task>? AfterRead { get; set; }
 
@@ -34,6 +35,7 @@ internal sealed class GatedStore(IQueuedAgentStore inner) : IQueuedAgentStore
         inner.CreateThreadAsync(agentId, token);
 
     public ValueTask<AgentThread> CommitAsync(Run run, long revision, ImmutableArray<AgentMessage> messages, CancellationToken token) =>
+        RejectTerminal && run.Status != RunStatus.Running ? throw new IOException() :
         inner.CommitAsync(run, revision, messages, token);
 
     public ValueTask<AgentThread> BeginToolAsync(Guid id, Guid run, long revision, string call, CancellationToken token) =>

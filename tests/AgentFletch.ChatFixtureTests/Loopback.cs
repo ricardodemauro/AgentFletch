@@ -59,6 +59,12 @@ internal sealed class SplitClient(IChatClient inner) : DelegatingChatClient(inne
     {
         await Task.Yield();
         yield return new(ChatRole.Assistant, "a\ud83d");
-        yield return new(ChatRole.Assistant, "\ude00b") { FinishReason = Microsoft.Extensions.AI.ChatFinishReason.Stop };
+        var tail = messages.Last().Text switch
+        {
+            "trailing" => "",
+            "malformed" => "b",
+            _ => "\ude00b"
+        };
+        yield return new(ChatRole.Assistant, tail) { FinishReason = Microsoft.Extensions.AI.ChatFinishReason.Stop };
     }
 }

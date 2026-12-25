@@ -67,6 +67,12 @@ Use the pinned message and usage structures. Preserve text deltas without cumula
 
 Important: agent_end is not always the final observable completion. Follow-up or other continuation can still run. Clients waiting for all accepted work must listen until agent_settled. Pi distinguishes clearing pending work from aborting executing work. Await clear_queue acknowledgement before sending abort. The pair is non-atomic. Another client can enqueue input or the runner can claim it between commands. Reconcile pending and active work after settlement. An aborted or timed-out tool may have performed an external side effect; report uncertainty and do not replay it. Safe boundaries and the durable run state control recovery independently of the wire protocol.
 
+### Terminal outcomes
+
+`agent_settled` signals idle. It does **not** establish success, even when `aborted` is false. An open provisional assistant closes with a sanitized error or abort on failure. Once a tool turn has ended, the [pinned Pi loop](https://github.com/earendil-works/pi/blob/968e93846beaa5c881d32ed95dd8b7be072e323f/packages/agent/src/agent-loop.ts#L296-L300) sends the existing messages unchanged on termination. The adapter preserves the assistant’s `toolUse` and actual results in `turn_end`, `agent_end` and committed history. It emits no additional assistant or turn.
+
+The [pinned session events](https://github.com/earendil-works/pi/blob/968e93846beaa5c881d32ed95dd8b7be072e323f/packages/coding-agent/src/core/agent-session.ts#L212-L218) have no separate post-turn failure field. A model-call cap or middleware failure after a successful tool result can therefore be invisible on this wire. Hosts requiring an authoritative outcome must inspect core `RunEnded.Result.Run` or the stored run status and failure. Reconcile uncertain effects before taking any further action.
+
 ## Host entry point
 
 Create one dispatcher per store and agent and share it across all connections and transports. Authorize the thread and permission to create sessions in the host before attaching. Only expose tools, arguments, results and conversation text that are safe for these clients. The adapter excludes system instructions, provider objects, exception text and reasoning blocks. It cannot identify credentials embedded in public conversation text or tool data.

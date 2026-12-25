@@ -117,6 +117,17 @@ public class WebSocketTests
             var updates = client.Trace.Where(x => Type(x) == "message_update").Select(x => x.GetProperty("assistantMessageEvent"));
             Assert.Equal("a😀b", string.Concat(updates.Where(x => Type(x) == "text_delta").Select(x => x.GetProperty("delta").GetString())));
             Assert.Equal("a😀b", updates.Single(x => Type(x) == "text_end").GetProperty("content").GetString());
+            foreach (var invalid in new[] { "trailing", "malformed" })
+            {
+                await client.Command("prompt", invalid, invalid);
+                await client.Until("agent_settled");
+                var failed = client.Trace[^2].GetProperty("messages")[1];
+                Assert.Equal("error", failed.GetProperty("stopReason").GetString());
+                Assert.Equal("a", failed.GetProperty("content")[0].GetProperty("text").GetString());
+                var history = await client.Command("get_messages", invalid + "-history");
+                Assert.Single(history.GetProperty("messages").EnumerateArray(), x => x.GetProperty("role").GetString() == "assistant");
+            }
+            Assert.DoesNotContain(client.Trace, e => e.GetRawText().Contains("FFFD", StringComparison.OrdinalIgnoreCase));
         }
         await child.Finish();
         Assert.True(JsonNode.DeepEquals(Normalize(child.Trace), Normalize(viewer.Trace)));
@@ -347,6 +358,34 @@ public class WebSocketTests
             Assert.Single(viewer.Trace, x => Type(x) == "queue_update");
         }
         finally { directory.Delete(true); }
+    }
+
+    [Fact(Timeout = 30000)]
+    public async Task TerminalFaultDuringLocalAbortClosesWithoutSettlement()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var gate = new ResponseGate();
+        await using var server = await ChatServer.StartAsync([new(Reply.Tool, gate)], token);
+        using var http = Loopback.Connect(server.Endpoint);
+        using var model = Loopback.Adapt(http);
+        var store = new InMemoryAgentStore();
+        var wrapper = new GatedStore(store) { RejectTerminal = true };
+        var id = (await store.CreateThreadAsync("fixture", token)).Id;
+        var tool = new Lookup();
+        await using var client = await Dispatcher(wrapper, model, tool).AttachAsync(id, token);
+        await client.DispatchAsync("""{"type":"prompt","message":"start"}"""u8.ToArray(), token);
+        await gate.Entered.WaitAsync(token);
+        try
+        {
+            await client.DispatchAsync("""{"type":"abort","id":"stop"}"""u8.ToArray(), token);
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
+        await client.Closed.WaitAsync(token);
+        var trace = await client.ReadAllAsync(token).Select(bytes => JsonElement.Parse(bytes.Span)).ToListAsync(token);
+        Assert.DoesNotContain(trace, x => Type(x) == "agent_settled");
+        Assert.DoesNotContain(trace, x => x.TryGetProperty("id", out var value) && value.GetString() == "stop");
+        Assert.NotNull((await store.ReadAsync(id, token)).Thread.ActiveRunId);
+        Assert.Equal(0, tool.Calls);
     }
 
     private static JsonNode Normalize(List<JsonElement> trace)
