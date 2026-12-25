@@ -1,0 +1,11 @@
+{
+  "name": "AgentFletch (.NET 10)",
+  "image": "mcr.microsoft.com/devcontainers/dotnet:1-10.0-noble",
+  "remoteUser": "vscode",
+  "customizations": {
+    "vscode": {
+      "extensions": ["ms-dotnettools.csharp"]
+    }
+  },
+  "postCreateCommand": "bash scripts/bootstrap.sh"
+}
