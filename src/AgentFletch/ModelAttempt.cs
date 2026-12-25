@@ -9,23 +9,30 @@ internal sealed class ModelAttempt(AgentDefinition agent, CancellationToken stop
     public ChatOptions? Options { get; private set; }
     public bool RetryOnce { get; private set; }
 
-    public async ValueTask<bool> ConfigureAsync(RunContext run, int number)
+    public async ValueTask<bool> ConfigureAsync(RunContext[] inputs, int number)
     {
         float? temperature = null;
-        foreach (var layer in agent.Middleware.Model)
+        foreach (var run in inputs)
         {
-            if (!await Scope.EnterAsync(next => layer(new(run, number, temperature),
-                (client, value, retry, after) => next(after, () =>
-                {
-                    Client = client ?? Client;
-                    temperature = value ?? temperature;
-                    RetryOnce |= retry;
-                }), stop)))
-                return false;
-            if (temperature is float t && (!float.IsFinite(t) || t < 0 || t > 2))
-                return false;
+            // Each input gets the full policy. Only the latest input routes
+            // the shared request, including when it selects default options.
+            Client = agent.Model;
+            RetryOnce = false;
+            temperature = null;
+            foreach (var layer in agent.Middleware.Model)
+            {
+                if (!await Scope.EnterAsync(next => layer(new(run, number, temperature),
+                    (client, value, retry, after) => next(after, () =>
+                    {
+                        Client = client ?? Client;
+                        temperature = value ?? temperature;
+                        RetryOnce |= retry;
+                    }), stop)))
+                    return false;
+                if (temperature is float t && (!float.IsFinite(t) || t < 0 || t > 2))
+                    return false;
+            }
         }
-
         if (temperature != null || agent.ToolRegistry.Count != 0)
             Options = new()
             {

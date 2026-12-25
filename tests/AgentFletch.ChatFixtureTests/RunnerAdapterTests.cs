@@ -191,4 +191,37 @@ public class RunnerAdapterTests
         Assert.Equal(["alternate", "Hello world", "primary"], Assert.Single(primary.Requests).GetProperty("messages")
             .EnumerateArray().Select(m => m.GetProperty("content").GetString()));
     }
+
+    [Fact(Timeout = 15000)]
+    public async Task LatestSteeringRoutesExactBatchThroughAdapter()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var gate = new ResponseGate();
+        await using var primary = await ChatServer.StartAsync([new(Reply.Text, gate)], token);
+        await using var alternate = await ChatServer.StartAsync([new(Reply.Text)], token);
+        using var firstHttp = Loopback.Connect(primary.Endpoint);
+        using var secondHttp = Loopback.Connect(alternate.Endpoint);
+        using var first = Loopback.Adapt(firstHttp);
+        using var second = Loopback.Adapt(secondHttp);
+        var runner = new AgentRunner(new InMemoryAgentStore()) { Modes = new(QueueMode.All) };
+        var agent = new AgentDefinition("id", "rules", first, middleware: new(model: [(ctx, next, _) =>
+        {
+            next(client: ctx.Run.Input == "alternate" ? second : first);
+            return default;
+        }]));
+        var id = (await runner.CreateThreadAsync("id", token)).Id;
+        var pending = runner.RunAsync(agent, id, "start", token);
+        try
+        {
+            await gate.Entered.WaitAsync(token);
+            foreach (var text in new[] { "one", "alternate" })
+                await runner.EnqueueAsync(agent, id, QueuedInputKind.Steering, text, null, token);
+        }
+        finally { gate.Release(); }
+        Assert.Equal(RunStatus.Completed, (await pending).Run.Status);
+        Assert.Single(primary.Requests);
+        Assert.Equal(["rules", "start", "Hello world", "one", "alternate"],
+            Assert.Single(alternate.Requests).GetProperty("messages").EnumerateArray()
+                .Select(m => m.GetProperty("content").GetString()));
+    }
 }

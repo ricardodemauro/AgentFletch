@@ -77,4 +77,11 @@ unchanged. Those updates, interruption and lease release commit together.
 There is no automatic retry, resumption or exactly-once guarantee for external
 effects. Only start a new turn after deciding how to proceed. A model can propose
 a similar action in a new run, so guard sensitive tools with application-level
-authorization and idempotency checks. Queue storage is reserved for #12.
+authorization and idempotency checks.
+
+Inspect `PendingInputs` before continuing. SQLite retains distinct Pending,
+Claimed and Cleared rows, using a monotonically increasing position per thread.
+Claimed input already belongs to the transcript and cannot be cleared or claimed
+again. Opening and recovering leave pending positions untouched. Explicitly
+[drain or clear](streaming.md#steering-and-follow-up) after reconciliation.
+Queue text and command correlation are sensitive plaintext too.
