@@ -1,6 +1,8 @@
 <Project>
   <Import Project="../Directory.Build.props" />
   <PropertyGroup>
+    <!-- Keep the compiler's PDB reference independent of the checkout path. -->
+    <ContinuousIntegrationBuild Condition="'$(Configuration)' == 'Release'">true</ContinuousIntegrationBuild>
     <Authors>AgentFletch contributors</Authors>
     <RepositoryUrl>https://github.com/ricardodemauro/AgentFletch</RepositoryUrl>
     <RepositoryType>git</RepositoryType>

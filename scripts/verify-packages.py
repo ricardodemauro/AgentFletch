@@ -38,6 +38,10 @@ def audit(feed):
                      "README.md", f"lib/net10.0/{name}.dll",
                      "package/services/metadata/core-properties/nuget.psmdcp"]
             check(sorted(package.namelist()) == sorted(files), package.namelist())
+            for entry in files:
+                payload = package.read(entry).replace(b"\0", b"")
+                check(str(ROOT / "src").encode() not in payload, f"Local source path in {entry}")
+                check(b"fixture-only" not in payload, f"Fixture credential in {entry}")
             for entry in ["LICENSE", "README.md"]:
                 source = ROOT / ("src/README.md" if entry == "README.md" else entry)
                 check(package.read(entry) == source.read_bytes(), entry)
