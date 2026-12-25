@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/AgentFletch.Protocol/AgentFletch.Protocol.csproj" />
+    <ProjectReference Include="../../src/AgentFletch.Storage.Sqlite/AgentFletch.Storage.Sqlite.csproj" />
+  </ItemGroup>
+</Project>

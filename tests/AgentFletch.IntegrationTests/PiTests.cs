@@ -375,6 +375,22 @@ public class PiTests : IDisposable
     }
 
     [Fact(Timeout = 30000)]
+    public async Task ByteLimitSignalsDisconnectBeforeRecordCountLimit()
+    {
+        using var model = new ScriptedChatClient(Answer(new string('x', 200000)));
+        await using var client = await Connect(new InMemoryAgentStore(), new("id", "", model));
+        await Send(client, """{"type":"prompt","message":"once"}""");
+        await Until(client).WaitAsync(TestContext.Current.CancellationToken);
+        for (int i = 0; i < 256 && !client.Closed.IsCompleted; i++)
+            await Send(client, """{"type":"get_messages"}""");
+        Assert.True(client.Closed.IsCompleted);
+        var records = await client.ReadAllAsync(Token).ToListAsync(Token);
+        Assert.InRange(records.Count, 1, 255);
+        Assert.Equal(16 * 1024 * 1024 / records[0].Length, records.Count);
+        Assert.Single(model.Requests);
+    }
+
+    [Fact(Timeout = 30000)]
     public async Task SlowReaderDisconnectsWithoutRepeatingWork()
     {
         var gate = new ChatBarrier();

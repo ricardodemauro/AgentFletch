@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsTestProject>false</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Remove="xunit.v3" />
+    <Using Remove="Xunit" />
+    <ProjectReference Include="../../samples/AgentFletch.Stdio/AgentFletch.Stdio.csproj" />
+    <ProjectReference Include="../AgentFletch.ChatFixture/AgentFletch.ChatFixture.csproj" />
+    <Compile Include="../AgentFletch.ChatFixtureTests/Loopback.cs" Link="Loopback.cs" />
+    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" />
+    <PackageReference Include="OpenAI" />
+  </ItemGroup>
+</Project>

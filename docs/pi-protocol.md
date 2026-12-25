@@ -1,6 +1,6 @@
 # Pi-compatible client/server protocol (v1)
 
-AgentFletch.Protocol implements a transport-neutral text subset. Stdio (#14), WebSocket (#15) and full client validation are outstanding.
+AgentFletch.Protocol implements a transport-neutral text subset. The [stdio reference host](stdio.md) uses this adapter. WebSocket (#15) and full client validation are outstanding.
 
 Use Pi's existing wire names, command/response shapes and event payloads for the supported subset. Do not create a parallel AgentFletch JSON event vocabulary, wrap these records in JSON-RPC 2.0, or add AgentFletch-specific required fields. Internal C# domain objects may differ; protocol mapping is isolated in AgentFletch.Protocol. Pi is not a runtime dependency.
 
@@ -87,7 +87,7 @@ The decoder accepts at most 512 KiB per command, depth 16, unique properties, an
 
 ## Abort and recovery
 
-**Safety difference under review.** [Pi abort](https://github.com/earendil-works/pi/blob/968e93846beaa5c881d32ed95dd8b7be072e323f/packages/coding-agent/docs/rpc-commands.md#abort) continues remaining queued messages. The adapter retains the core's recovery boundary. Cancellation requests cooperative shutdown, waits for settlement and preserves unclaimed work. Failure, interruption and the queued-run cap also stop automatic draining. A blocked tool can delay acknowledgement. If terminal storage fails, output closes without claiming idle.
+**Intentional safety difference.** [Pi abort](https://github.com/earendil-works/pi/blob/968e93846beaa5c881d32ed95dd8b7be072e323f/packages/coding-agent/docs/rpc-commands.md#abort) continues remaining queued messages. The adapter retains the core's recovery boundary. Cancellation requests cooperative shutdown, waits for settlement and preserves unclaimed work. Failure, interruption and the queued-run cap also stop automatic draining. A blocked tool can delay acknowledgement. If terminal storage fails, output closes without claiming idle.
 
 After agent_settled, inspect pendingMessageCount even if aborted is false. A fresh prompt and new_session cannot bypass retained input. Use clear_queue to retrieve and remove the pending texts, or take the session offline, reconcile tool outcomes and explicitly use AgentRunner.DrainAsync with the intended modes. Never resubmit an uncertain effect automatically. A queue claim can win between clear_queue and abort, so inspect history as well. These semantics differ from Pi when pending work survives cancellation.
 
@@ -108,7 +108,7 @@ Live updates and completed assistant messages use available cumulative input, ou
 
 [RestartTests](../tests/AgentFletch.IntegrationTests/RestartTests.cs) kills a file-backed runner before dispatch, during execution and after a result commit. It reopens SQLite, recovers the interrupted run and queries the dispatcher. Each recovered tool result becomes a separate toolResult in call order even when storage groups multiple results in one row. The get_state messageCount counts the messages returned by get_messages.
 
-A Python reader following the pinned rpc.md minimal-client example reconstructed the two synthetic text deltas through agent_settled from a captured trace. No Pi CLI or TypeScript RpcClient was installed or executed. The subprocess example and transport parity remain unverified.
+A Python reader following the pinned rpc.md minimal-client example reconstructed the two synthetic text deltas through agent_settled from a captured trace. No Pi CLI or TypeScript RpcClient was installed or executed. The [stdio subprocess check](stdio.md) now exercises the binary reader against the actual sample. Transport parity remains unverified.
 
 ## Transport design
 

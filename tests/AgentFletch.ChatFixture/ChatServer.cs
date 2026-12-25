@@ -10,7 +10,7 @@ namespace AgentFletch.ChatFixture;
 
 public enum Reply { Text, Tool, RateLimit, Error, Delay, Malformed, Truncated, Disconnect }
 
-public sealed record Step(Reply Reply, ResponseGate? Gate = null);
+public sealed record Step(Reply Reply, ResponseGate? Gate = null, ResponseGate? AfterFirstDelta = null);
 
 public sealed class ResponseGate
 {
@@ -133,7 +133,7 @@ public sealed class ChatServer : IAsyncDisposable
             if (step.Gate is { } gate)
                 await gate.PauseAsync(token);
 
-            await Completion.WriteAsync(context, step.Reply, stream.ValueKind == JsonValueKind.True, token);
+            await Completion.WriteAsync(context, step.Reply, stream.ValueKind == JsonValueKind.True, step.AfterFirstDelta, token);
         }
         catch (JsonException)
         {
