@@ -4,7 +4,14 @@ using Microsoft.Extensions.AI;
 
 namespace AgentFletch;
 
-public sealed record RunContext(Guid ThreadId, Guid RunId);
+/// <summary>Accepted input is bounded by MaxInputChars. Treat it as sensitive.</summary>
+public sealed class RunContext(Guid threadId, Guid runId, string input)
+{
+    public Guid ThreadId { get; } = threadId;
+    public Guid RunId { get; } = runId;
+    public string Input { get; } = input;
+}
+
 public sealed record ModelContext(RunContext Run, int CallNumber, float? Temperature);
 public sealed record ToolCallContext(ToolContext Tool, ToolCallBlock Call);
 

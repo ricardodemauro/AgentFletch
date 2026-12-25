@@ -104,7 +104,7 @@ public sealed class AgentRunner(IAgentStore store)
         AssistantResponse? response = null;
         List<ToolRejected> rejected = [];
         AgentMessage? final = null;
-        var identity = new RunContext(run.ThreadId, run.Id);
+        var identity = new RunContext(run.ThreadId, run.Id, run.Input);
         var scope = new MiddlewareScope(stop);
         bool retrying = false;
         try
@@ -329,7 +329,12 @@ public sealed class AgentRunner(IAgentStore store)
         List<ChatMessage> messages = [];
         if (agent.Instructions.Length != 0)
             messages.Add(new(ChatRole.System, agent.Instructions));
-        messages.AddRange(snapshot.Messages.Select(Project));
+        // Keep rejected inputs in the audit trail without forwarding them on
+        // a later turn. A denial after dispatch may have committed tool pairs.
+        var auditOnly = snapshot.Runs
+            .Where(run => run is { Status: RunStatus.Failed, Failure: RunFailure.Rejected, ModelCalls: 0 })
+            .Select(run => run.Id).ToHashSet();
+        messages.AddRange(snapshot.Messages.Where(message => !auditOnly.Contains(message.RunId)).Select(Project));
         messages.Add(new(ChatRole.User, input));
         messages.AddRange(output.Select(Project));
         return messages;

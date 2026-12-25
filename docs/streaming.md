@@ -125,7 +125,7 @@ static AgentDefinition Create(IChatClient primary, IChatClient alternate, ITool 
         }],
         model: [(context, next, token) =>
         {
-            next(client: context.CallNumber == 1 ? alternate : primary,
+            next(client: context.Run.Input.StartsWith("/geo ", StringComparison.Ordinal) ? alternate : primary,
                 temperature: 0.2f);
             return default;
         }],
@@ -155,7 +155,15 @@ static AgentDefinition Create(IChatClient primary, IChatClient alternate, ITool 
   inside them. Exceptions stop dispatch or further rounds and are sanitized.
   A tool callback failure preserves any committed result, rejects outstanding
   calls and fails the run. An uncertain tool still interrupts execution.
-  Log IDs and outcomes only. Treat tool arguments as sensitive.
+  Log IDs and outcomes only. Treat accepted input and tool arguments as sensitive.
+- Run callbacks receive the immutable accepted text in `context.Input`. Model
+  callbacks can read the same text in `context.Run.Input`. The runner enforces
+  `MaxInputChars` before acceptance. Neither context exposes provider metadata
+  or the full conversation.
+- A failed run with `Rejected` and zero model calls remains in audit history.
+  Later model requests exclude that entire run. A rejection after dispatch
+  retains the turn, including complete tool call/result pairs. Context selection
+  and budgeting in #12 must preserve this rule.
 - Model layers may select a client and set a finite temperature from 0 to 2.
   Tool declarations always come from the registry. An explicit
   `next(retryOnce: true)` permits one retry for a non-cancellation provider

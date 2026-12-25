@@ -251,4 +251,30 @@ public partial class ToolLoopTests
         Assert.Equal(RunFailure.Rejected, result.Run.Failure);
         Assert.Empty(model.Requests);
     }
+
+    [Fact]
+    public async Task DenialAfterToolDispatchPreservesCompletePairInLaterContext()
+    {
+        using var model = new ScriptedChatClient(Round(Call("A")), Answer());
+        var agent = new AgentDefinition("id", "", model, [_tool], middleware: new(
+            model: [(ctx, next, _) =>
+            {
+                if (ctx.CallNumber == 1)
+                    next();
+                return default;
+            }]));
+        var runner = new AgentRunner(_store);
+        var thread = await runner.CreateThreadAsync(agent.Id, Token);
+        var denied = await runner.RunAsync(agent, thread.Id, "first", Token);
+        Assert.Equal(RunFailure.Rejected, denied.Run.Failure);
+        Assert.Equal(1, denied.Run.ModelCalls);
+        var result = await runner.RunAsync(agent, thread.Id, "second", Token);
+        Assert.Equal(RunStatus.Completed, result.Run.Status);
+        Assert.Single(_tool.Calls);
+        Assert.Collection(model.Requests[1].Messages,
+            message => Assert.Equal("first", message.Text),
+            message => Assert.Equal("A", Assert.IsType<FunctionCallContent>(Assert.Single(message.Contents)).CallId),
+            message => Assert.Equal("A", Assert.IsType<FunctionResultContent>(Assert.Single(message.Contents)).CallId),
+            message => Assert.Equal("second", message.Text));
+    }
 }
