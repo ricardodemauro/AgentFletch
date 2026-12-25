@@ -3,4 +3,9 @@
     <Project Path="src/AgentFletch/AgentFletch.csproj" />
     <Project Path="src/AgentFletch.Storage.Sqlite/AgentFletch.Storage.Sqlite.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/AgentFletch.ContractTests/AgentFletch.ContractTests.csproj" />
+    <Project Path="tests/AgentFletch.IntegrationTests/AgentFletch.IntegrationTests.csproj" />
+    <Project Path="tests/AgentFletch.UnitTests/AgentFletch.UnitTests.csproj" />
+  </Folder>
 </Solution>

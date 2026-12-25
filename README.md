@@ -31,3 +31,28 @@ dotnet ef --version
 Select this repository and main branch, then use `bash scripts/setup-codex.sh` as the setup script. The script installs .NET SDK 10.0.405 if .NET 10 is missing, restores tools and packages, and builds the solution. If the SDK was installed locally in the home folder rather than preinstalled, add `$HOME/.dotnet` to the task PATH before later commands.
 
 No provider keys or external services are required to build this scaffold.
+
+If Codex installed the SDK locally, run these commands in each new task shell before building. Setup script exports only last for the setup process.
+
+```bash
+export DOTNET_ROOT="$HOME/.dotnet"
+export PATH="$DOTNET_ROOT:$PATH"
+dotnet --info
+```
+
+### Verify the scaffold
+
+From the repository root, run the same checks as CI. Restore audits both direct and transitive packages. Any restore or build warning fails CI.
+
+```bash
+dotnet tool restore
+dotnet ef --version
+dotnet restore AgentFletch.slnx -warnaserror -p:NuGetAuditMode=all
+dotnet build --no-restore -warnaserror
+dotnet test --no-build
+dotnet format AgentFletch.slnx --verify-no-changes --no-restore
+```
+
+The .NET 10 test runner uses Microsoft.Testing.Platform and xUnit. Unit tests load the core library, contract tests inspect its resolved dependencies, and integration tests use the SQLite provider through the storage project. The SQLite smoke test writes to a temporary file, reopens it, reads the value and removes the database. Run it alone with `dotnet test --project tests/AgentFletch.IntegrationTests --no-build`.
+
+To verify the Dev Container, reopen the checkout in VS Code, confirm the post-create bootstrap succeeds as `vscode`, then run `dotnet --info` and the checks above inside the container. Host checks alone do not verify the container.
