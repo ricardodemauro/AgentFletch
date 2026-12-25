@@ -1,6 +1,6 @@
 # AgentFletch
 
-A lightweight, C#-first framework for building AI agents. This repository is at the development-environment stage; no agent runtime has been implemented yet.
+A lightweight, C#-first framework for building AI agents. The [text-only streaming runner](docs/streaming.md) works with a caller-supplied IChatClient and an in-memory conversation store.
 
 ## V1 design
 
