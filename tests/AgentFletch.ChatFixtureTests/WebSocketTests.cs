@@ -99,6 +99,256 @@ public class WebSocketTests
     private static PiDispatcher Dispatcher(IQueuedAgentStore store, Microsoft.Extensions.AI.IChatClient model, Lookup tool) =>
         new(store, new AgentDefinition("fixture", "", model, [tool]), new("openai-completions", "fixture", ChatServer.Model));
 
+    [Fact(Timeout = 30000)]
+    public async Task SplitUnicodeParity()
+    {
+        await using var server = await ChatServer.StartAsync([], TestContext.Current.CancellationToken);
+        using var http = Loopback.Connect(server.Endpoint);
+        using var model = new SplitClient(Loopback.Adapt(http));
+        var store = new InMemoryAgentStore();
+        var id = (await store.CreateThreadAsync("fixture", Token)).Id;
+        await using var host = await LoopbackHost.StartAsync(Dispatcher(store, model, new()), id, _secret, Token);
+        using var viewer = await Connect(host.Endpoint);
+        await using var child = new StdioTests.Child(server, split: true);
+        foreach (var client in new ITraceClient[] { viewer, child })
+        {
+            await client.Command("prompt", "p", "start");
+            await client.Until("agent_settled");
+            var updates = client.Trace.Where(x => Type(x) == "message_update").Select(x => x.GetProperty("assistantMessageEvent"));
+            Assert.Equal("a😀b", string.Concat(updates.Where(x => Type(x) == "text_delta").Select(x => x.GetProperty("delta").GetString())));
+            Assert.Equal("a😀b", updates.Single(x => Type(x) == "text_end").GetProperty("content").GetString());
+        }
+        await child.Finish();
+        Assert.True(JsonNode.DeepEquals(Normalize(child.Trace), Normalize(viewer.Trace)));
+    }
+
+    [Theory(Timeout = 45000)]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DisconnectAtCommit(bool committed)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var entered = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task Pause(CancellationToken token)
+            {
+                entered.SetResult(token);
+                return release.Task;
+            }
+
+            var gate = new ResponseGate();
+            await using var server = await ChatServer.StartAsync([new(Reply.Tool, gate), new(Reply.Text)], TestContext.Current.CancellationToken);
+            using var http = Loopback.Connect(server.Endpoint);
+            using var model = Loopback.Adapt(http);
+            var store = await SqliteAgentStore.OpenAsync(directory.FullName, Token);
+            var id = (await store.CreateThreadAsync("fixture", Token)).Id;
+            var wrapper = new GatedStore(store) { BeforeStart = committed ? null : Pause, AfterStart = committed ? Pause : null };
+            var tool = new Lookup();
+            await using var host = await LoopbackHost.StartAsync(Dispatcher(wrapper, model, tool), id, _secret, Token);
+            using var viewer = await Connect(host.Endpoint);
+            bool cancelled;
+            try
+            {
+                await viewer.Send("""{"type":"prompt","message":"run"}""");
+                var admission = await entered.Task.WaitAsync(Token);
+                Assert.Equal(committed ? 1 : 0, (await store.ReadAsync(id, Token)).Runs.Length);
+                await viewer.Socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "", Token);
+                cancelled = admission.IsCancellationRequested;
+            }
+            finally { release.TrySetResult(); }
+
+            using var next = await Connect(host.Endpoint);
+            var state = await next.Command("get_state", "s");
+            gate.Release();
+            Assert.Equal(committed, state.GetProperty("isStreaming").GetBoolean());
+            if (committed)
+                await next.Until("agent_settled");
+            var messages = (await next.Command("get_messages", "m")).GetProperty("messages");
+            Assert.Equal(committed ? 4 : 0, messages.GetArrayLength());
+            Assert.Equal(committed ? 1 : 0, (await store.ReadAsync(id, Token)).Runs.Length);
+            Assert.Equal(committed ? 1 : 0, tool.Calls);
+            Assert.Equal(committed ? 2 : 0, server.Requests.Length);
+            Assert.True(cancelled);
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Theory(Timeout = 30000)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StaleIdleClear(bool durable)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            IQueuedAgentStore store = durable ? await SqliteAgentStore.OpenAsync(directory.FullName, Token) : new InMemoryAgentStore();
+            var owner = durable ? await SqliteAgentStore.OpenAsync(directory.FullName, Token) : store;
+            var wrapper = new GatedStore(store);
+            var id = (await store.CreateThreadAsync("fixture", Token)).Id;
+            await using var server = await ChatServer.StartAsync([], TestContext.Current.CancellationToken);
+            using var http = Loopback.Connect(server.Endpoint);
+            using var model = Loopback.Adapt(http);
+            await using var host = await LoopbackHost.StartAsync(Dispatcher(wrapper, model, new()), id, _secret, Token);
+            using var viewer = await Connect(host.Endpoint);
+            await viewer.Command("get_state", "ready");
+            var run = new Run(Guid.NewGuid(), id, "foreign", RunStatus.Created);
+            wrapper.AfterRead = async () =>
+            {
+                await owner.StartRunAsync(run, 0, Token);
+                await owner.EnqueueAsync(id, "fixture", QueuedInputKind.Steering, "retain", null, new(), Token);
+            };
+            await viewer.Command("clear_queue", "clear", success: false);
+            var state = await owner.ReadAsync(id, Token);
+            Assert.Equal("retain", Assert.Single(state.PendingInputs).Text);
+            Assert.Equal(run.Id, state.Thread.ActiveRunId);
+            await owner.CommitAsync(run with { Status = RunStatus.Cancelled }, state.Thread.Revision, [], Token);
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Fact(Timeout = 30000)]
+    public async Task LocalAbortDoesNotRequireHistory()
+    {
+        var gate = new ResponseGate();
+        await using var server = await ChatServer.StartAsync([new(Reply.Tool, gate)], TestContext.Current.CancellationToken);
+        using var http = Loopback.Connect(server.Endpoint);
+        using var model = Loopback.Adapt(http);
+        var store = new InMemoryAgentStore();
+        var wrapper = new GatedStore(store);
+        var id = (await store.CreateThreadAsync("fixture", Token)).Id;
+        var tool = new Lookup();
+        await using var host = await LoopbackHost.StartAsync(Dispatcher(wrapper, model, tool), id, _secret, Token);
+        using var viewer = await Connect(host.Endpoint);
+        await viewer.Command("prompt", "p", "start");
+        await gate.Entered.WaitAsync(Token);
+        wrapper.AfterRead = () => throw new IOException();
+        try
+        {
+            await viewer.Command("abort", "stop");
+            await gate.Canceled.WaitAsync(Token);
+            Assert.NotNull(wrapper.AfterRead);
+            Assert.Equal(RunStatus.Cancelled, Assert.Single((await store.ReadAsync(id, Token)).Runs).Status);
+            Assert.Equal(0, tool.Calls);
+        }
+        finally { gate.Release(); }
+    }
+
+    [Theory(Timeout = 30000)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task ClaimPublication(bool producerFirst, bool clear)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var modelGate = new ResponseGate();
+        var exit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var committed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // A text-only final is committed together with steering, before MessageEnded.
+        // For a tool turn, hold the middleware exit until the reader sees turn_end.
+        await using var server = await ChatServer.StartAsync(
+            [new(producerFirst ? Reply.Text : Reply.Tool, modelGate), new(Reply.Text), new(Reply.Text), new(Reply.Text)], token);
+        using var http = Loopback.Connect(server.Endpoint);
+        using var model = Loopback.Adapt(http);
+        var store = new InMemoryAgentStore();
+        var wrapper = new GatedStore(store)
+        {
+            AfterClaim = () =>
+            {
+                committed.TrySetResult();
+                return resume.Task.WaitAsync(token);
+            }
+        };
+        var agent = new AgentDefinition("fixture", "", model, [new Lookup()], middleware: new(tool: [(_, next, _) =>
+        {
+            next(after: (_, _) => new ValueTask(exit.Task.WaitAsync(token)));
+            return default;
+        }]));
+        var dispatcher = new PiDispatcher(wrapper, agent, new("openai-completions", "fixture", ChatServer.Model));
+        var id = (await store.CreateThreadAsync(agent.Id, token)).Id;
+        await using var client = await dispatcher.AttachAsync(id, token);
+        Task Send(string text) => client.DispatchAsync(Encoding.UTF8.GetBytes(text), token);
+        await using var records = client.ReadAllAsync(token).GetAsyncEnumerator(token);
+        List<JsonElement> trace = [];
+        async Task ReadThrough(string type)
+        {
+            do
+            {
+                Assert.True(await records.MoveNextAsync());
+                trace.Add(JsonElement.Parse(records.Current.Span));
+            } while (Type(trace[^1]) != type);
+        }
+
+        await Send("""{"type":"prompt","message":"start"}""");
+        await modelGate.Entered.WaitAsync(token);
+        await Send("""{"type":"steer","message":"claimed"}""");
+        await Send("""{"type":"follow_up","message":"pending"}""");
+        await ReadThrough("queue_update");
+        await ReadThrough("queue_update");
+        modelGate.Release();
+        if (!producerFirst)
+        {
+            await ReadThrough("turn_end");
+            Assert.False(committed.Task.IsCompleted);
+            exit.SetResult();
+        }
+        await committed.Task.WaitAsync(token);
+        // Queue a mutation behind the store gate before the claim can be published.
+        var mutation = Send(clear ? """{"type":"clear_queue"}""" : """{"type":"follow_up","message":"new"}""");
+        Assert.False(mutation.IsCompleted);
+        resume.SetResult();
+        await mutation;
+        await ReadThrough("agent_settled");
+        var turn = trace.FindIndex(x => Type(x) == "turn_end");
+        var updates = trace.Where(x => Type(x) == "queue_update").Skip(2).ToArray();
+        Assert.True(turn >= 0 && trace.IndexOf(updates[0]) > turn);
+        Assert.All(updates, x => Assert.Equal(0, x.GetProperty("steering").GetArrayLength()));
+        Assert.Equal(clear ? "[]" : """["pending","new"]""", updates[0].GetProperty("followUp").GetRawText());
+        Assert.Empty((await store.ReadAsync(id, token)).PendingInputs);
+        Assert.Equal(clear ? 2 : 4, server.Requests.Length);
+    }
+
+    [Theory(Timeout = 30000)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OversizeClearKeepsConcurrentArrival(bool durable)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            IQueuedAgentStore store = durable ? await SqliteAgentStore.OpenAsync(directory.FullName, token) : new InMemoryAgentStore();
+            var owner = durable ? await SqliteAgentStore.OpenAsync(directory.FullName, token) : store;
+            var wrapper = new GatedStore(store);
+            var gate = new ResponseGate();
+            await using var server = await ChatServer.StartAsync([new(Reply.Text, gate)], token);
+            using var http = Loopback.Connect(server.Endpoint);
+            using var model = Loopback.Adapt(http);
+            var id = (await store.CreateThreadAsync("fixture", token)).Id;
+            await using var host = await LoopbackHost.StartAsync(Dispatcher(wrapper, model, new()), id, _secret, token);
+            using var viewer = await Connect(host.Endpoint);
+            await viewer.Command("prompt", "p", "start");
+            await gate.Entered.WaitAsync(token);
+            await viewer.Command("steer", "a", "original");
+            wrapper.AfterRead = async () =>
+            {
+                var limits = new RunLimits(maxInputChars: 1_400_000, maxInputBytes: 1_400_000, maxQueueBytes: 1_500_000);
+                await owner.EnqueueAsync(id, "fixture", QueuedInputKind.FollowUp, new string('\u0001', 1_400_000), null, limits, token);
+            };
+            await viewer.Command("clear_queue", "race", success: false);
+            await viewer.Command("clear_queue", "large", success: false);
+            await viewer.Command("abort", "stop");
+            var pending = (await owner.ReadAsync(id, token)).PendingInputs;
+            Assert.Equal(2, pending.Length);
+            Assert.Equal("original", pending[0].Text);
+            Assert.Equal(1_400_000, pending[1].Text.Length);
+            Assert.Single(viewer.Trace, x => Type(x) == "queue_update");
+        }
+        finally { directory.Delete(true); }
+    }
+
     private static JsonNode Normalize(List<JsonElement> trace)
     {
         var root = JsonSerializer.SerializeToNode(trace)!;
@@ -168,6 +418,9 @@ public class WebSocketTests
             {
                 foreach (var type in new[] { "tool_execution_start", "tool_execution_end" })
                     Assert.Equal("call_fixture", Assert.Single(client.Trace, x => Type(x) == type).GetProperty("toolCallId").GetString());
+                var turn = client.Trace.FindIndex(x => Type(x) == "turn_end");
+                var removal = client.Trace.FindIndex(x => Type(x) == "queue_update" && x.GetProperty("steering").GetArrayLength() == 0);
+                Assert.True(turn > 0 && removal > turn, $"turn_end {turn}, queue removal {removal}");
                 var end = client.Trace.Last(x => Type(x) == "agent_end");
                 Assert.Equal(5, end.GetProperty("messages")[1].GetProperty("usage").GetProperty("totalTokens").GetInt32());
             }

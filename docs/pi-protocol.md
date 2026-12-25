@@ -85,6 +85,14 @@ For an ongoing session, concurrently drain one reader per connection and await D
 
 The decoder accepts at most 512 KiB per command, depth 16, unique properties, and at most 256 UTF-16 units per command name or ID. It rejects malformed JSON or unusable correlation with command `parse` and no ID. Empty string IDs remain distinct from omitted IDs. Each connection remembers up to 4,096 different IDs and refuses further identified commands once full. Reconnect to reset the correlation scope. Each outbound record is capped at 8 MiB and the output channel at 256 records and 16 MiB. An oversized history returns a failure. Slow readers and failed event serialization close output. Dispose the binding when the transport closes. Host-owned accepted work continues even after all readers leave. Reconcile with get_state and get_messages after authorized reattachment. No event replay.
 
+### Session lifetime and limits
+
+Use short, trusted local sessions. Limit the number and lifetime of sessions, transcript size, connections and command rate in the host. The dispatcher retains one session per attached thread for its lifetime, including after the last reader disconnects. Model context budgets and wire byte limits do not bound storage snapshots. SQLite materializes full history on reads, including get_state and idle abort. A prompt can read it several times. Rotate sessions before reaching host memory or storage quotas.
+
+The connection token covers initial admission through the store's final cancellation check at commit. Once committed the host owns the episode, even if the starting response is lost. A network close can race that check. Reattach and inspect state before deciding whether to retry. A local active abort requests cancellation without loading history and still waits for settlement.
+
+Queue mutations compare the authorized active run or unchanged idle revision and the complete pending snapshot in the store transaction. A stale observation or an oversized clear response fails without removing inputs. Retry only after reconciliation. Queue claims are published in runner order after turn_end. If another command changes the queue before publication, the dispatcher coalesces the changes into one current queue_update. Command responses remain individually correlated.
+
 ## Abort and recovery
 
 **Intentional safety difference.** [Pi abort](https://github.com/earendil-works/pi/blob/968e93846beaa5c881d32ed95dd8b7be072e323f/packages/coding-agent/docs/rpc-commands.md#abort) continues remaining queued messages. The adapter retains the core's recovery boundary. Cancellation requests cooperative shutdown, waits for settlement and preserves unclaimed work. Failure, interruption and the queued-run cap also stop automatic draining. A blocked tool can delay acknowledgement. If terminal storage fails, output closes without claiming idle.

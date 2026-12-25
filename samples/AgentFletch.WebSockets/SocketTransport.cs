@@ -14,7 +14,8 @@ internal static class SocketTransport
         var commands = Channel.CreateBounded<byte[]>(32);
         var receive = ReceiveAsync(socket, commands.Writer, limit, stop.Token);
         var send = SendAsync(socket, connection, stop.Token);
-        var dispatch = DispatchAsync(commands.Reader, connection, stop.Token);
+        // A synchronous SQLite operation must not delay observing a peer close.
+        var dispatch = Task.Run(() => DispatchAsync(commands.Reader, connection, stop.Token));
         try
         {
             var first = await Task.WhenAny(receive, send, dispatch, connection.Closed);

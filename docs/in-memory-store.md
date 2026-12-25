@@ -67,3 +67,10 @@ only receive a rejection. An executing call becomes succeeded or, on error,
 uncertain. A new assistant message or terminal commit requires every previous
 call to be paired. A failed checkpoint write propagates to the caller. Never
 assume an outstanding executing record is safe to replay.
+
+Protocol hosts use the conditional overloads of EnqueueAsync and ClearQueueAsync.
+Compare QueueCondition against the stored thread and FIFO under the same lock
+or transaction as the write. A different active run, changed idle revision or
+different queue (including positions) rejects the operation without mutation.
+Trusted application callers can still use the original unconditional overloads
+for authorized cross-store operations.

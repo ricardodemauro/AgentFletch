@@ -11,6 +11,20 @@ public sealed record QueueModes(QueueMode Steering = QueueMode.OneAtATime,
 public sealed record InputClaim(AgentThread Lease, Run Run, ImmutableArray<AgentMessage> Inputs,
     ImmutableArray<QueuedInput> Remaining);
 
+/// <summary>Compare the observed pending queue and either the exact active lease
+/// or an unchanged idle revision inside the mutation transaction. Ordinary model
+/// and tool checkpoints can advance the revision of the same active lease.</summary>
+public sealed record QueueCondition(AgentThread Thread, ImmutableArray<QueuedInput> Pending)
+{
+    public void Check(AgentThread current, ImmutableArray<QueuedInput> pending)
+    {
+        if (current.Id != Thread.Id || current.ActiveRunId != Thread.ActiveRunId ||
+            (Thread.ActiveRunId == null && Thread.Revision != current.Revision) ||
+            !Pending.SequenceEqual(pending))
+            throw new InvalidOperationException("Queue or owner changed.");
+    }
+}
+
 /// <summary>Queue-only mutations serialize independently of the run revision.
 /// Claims advance the run revision and append the exact claimed messages atomically.</summary>
 public interface IQueuedAgentStore : IAgentStore
@@ -19,6 +33,11 @@ public interface IQueuedAgentStore : IAgentStore
         string text, string? commandId, RunLimits limits, CancellationToken token);
 
     ValueTask<ImmutableArray<QueuedInput>> ClearQueueAsync(Guid threadId, CancellationToken token);
+
+    ValueTask<QueuedInput> EnqueueAsync(Guid threadId, string agentId, QueuedInputKind kind,
+        string text, string? commandId, RunLimits limits, QueueCondition condition, CancellationToken token);
+
+    ValueTask<ImmutableArray<QueuedInput>> ClearQueueAsync(Guid threadId, QueueCondition condition, CancellationToken token);
 
     /// <summary>Start an idle thread from steering first, otherwise follow-up. Null if empty.</summary>
     ValueTask<InputClaim?> StartNextAsync(Guid threadId, long revision, QueueModes modes,

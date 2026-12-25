@@ -31,18 +31,20 @@ public static class StdioHost
             using var stalled = new CancellationTokenSource();
             var timeout = Task.Delay(Timeout.Infinite, stalled.Token);
             var output = Task.Run(() => WriteAsync(connection, stalled));
+            using var admission = CancellationTokenSource.CreateLinkedTokenSource(stalled.Token);
             var dispatch = Task.Run(async () =>
             {
                 await foreach (var command in commands.Reader.ReadAllAsync())
                 {
                     if (output.IsCompleted || timeout.IsCompleted || interrupt.Task.IsCompleted || input.IsFaulted)
                         break;
-                    await connection.DispatchAsync(command);
+                    await connection.DispatchAsync(command, admission.Token);
                 }
             });
             var first = await Task.WhenAny(input, dispatch, output, connection.Closed, interrupt.Task, timeout);
             commands.Writer.TryComplete();
             var clean = first == input && input.IsCompletedSuccessfully;
+
 
             async Task ShutdownAsync()
             {
@@ -51,7 +53,10 @@ public static class StdioHost
                     // Process complete records preceding EOF. A pending abort already
                     // requested cancellation and can itself block until settlement.
                     if (!clean)
+                    {
+                        await admission.CancelAsync();
                         await dispatcher.StopSessionAsync(connection.SessionId);
+                    }
                     await dispatch;
                 }
                 finally

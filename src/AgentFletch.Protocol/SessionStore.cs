@@ -22,7 +22,7 @@ internal sealed class SessionStore(IQueuedAgentStore store, PiSession session) :
         {
             var result = await claim();
             if (result != null)
-                session.QueueUpdate(result.Remaining);
+                session.Claimed(result);
             return result;
         }
         finally { session.Gate.Release(); }
@@ -34,6 +34,13 @@ internal sealed class SessionStore(IQueuedAgentStore store, PiSession session) :
 
     public ValueTask<ImmutableArray<QueuedInput>> ClearQueueAsync(Guid threadId, CancellationToken token) =>
         store.ClearQueueAsync(threadId, token);
+
+    public ValueTask<QueuedInput> EnqueueAsync(Guid threadId, string agentId, QueuedInputKind kind, string text,
+        string? commandId, RunLimits limits, QueueCondition condition, CancellationToken token) =>
+        store.EnqueueAsync(threadId, agentId, kind, text, commandId, limits, condition, token);
+
+    public ValueTask<ImmutableArray<QueuedInput>> ClearQueueAsync(Guid threadId, QueueCondition condition, CancellationToken token) =>
+        store.ClearQueueAsync(threadId, condition, token);
 
     public ValueTask<AgentThread> CreateThreadAsync(string agentId, CancellationToken token) =>
         store.CreateThreadAsync(agentId, token);
