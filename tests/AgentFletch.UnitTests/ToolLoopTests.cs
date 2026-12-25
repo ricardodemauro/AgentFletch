@@ -4,7 +4,7 @@ using Microsoft.Extensions.AI;
 
 namespace AgentFletch.UnitTests;
 
-public class ToolLoopTests
+public partial class ToolLoopTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
     private readonly InMemoryAgentStore _store = new();

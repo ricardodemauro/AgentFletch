@@ -10,7 +10,7 @@ public sealed class AgentDefinition
 {
     public AgentDefinition(string id, string instructions, IChatClient model,
         IEnumerable<ITool>? tools = null, RunLimits? limits = null,
-        Func<ToolContext, ToolCallBlock, bool>? allowTool = null)
+        Func<ToolContext, ToolCallBlock, bool>? allowTool = null, AgentMiddleware? middleware = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         ArgumentNullException.ThrowIfNull(instructions);
@@ -22,6 +22,7 @@ public sealed class AgentDefinition
         Tools = tools?.ToImmutableArray() ?? [];
 
         AllowTool = allowTool;
+        Middleware = middleware ?? new();
         ToolRegistry = ToolDescriptor.Register(Tools);
     }
 
@@ -31,6 +32,7 @@ public sealed class AgentDefinition
     public ImmutableArray<ITool> Tools { get; }
     public FrozenDictionary<string, ToolDescriptor> ToolRegistry { get; }
     public Func<ToolContext, ToolCallBlock, bool>? AllowTool { get; }
+    public AgentMiddleware Middleware { get; }
     public RunLimits Limits { get; }
 }
 

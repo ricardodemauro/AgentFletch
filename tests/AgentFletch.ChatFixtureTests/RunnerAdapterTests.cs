@@ -117,4 +117,31 @@ public class RunnerAdapterTests
         Assert.Equal("call_fixture", history[2].GetProperty("tool_call_id").GetString());
         Assert.Equal("\"Peru\"", history[2].GetProperty("content").GetString());
     }
+
+    [Fact(Timeout = 15000)]
+    public async Task RoutesToSeparateEndpointAndDeniesToolOnWire()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var unused = await ChatServer.StartAsync([new(Reply.Text)], token);
+        await using var selected = await ChatServer.StartAsync([new(Reply.Tool), new(Reply.Text)], token);
+        using var firstHttp = Loopback.Connect(unused.Endpoint);
+        using var secondHttp = Loopback.Connect(selected.Endpoint);
+        using var first = Loopback.Adapt(firstHttp);
+        using var second = Loopback.Adapt(secondHttp);
+        var lookup = new Lookup();
+        var runner = new AgentRunner(new InMemoryAgentStore());
+        var agent = new AgentDefinition("test", "", first, [lookup], middleware: new(
+            model: [(_, next, _) => { next(second); return default; }],
+            tool: [(_, _, _) => default]));
+        var thread = await runner.CreateThreadAsync(agent.Id, token);
+        var result = await runner.RunAsync(agent, thread.Id, "city", token);
+
+        Assert.Equal(RunStatus.Completed, result.Run.Status);
+        Assert.Empty(unused.Requests);
+        Assert.Equal(2, selected.Requests.Length);
+        Assert.Empty(lookup.Calls);
+        var reply = selected.Requests[1].GetProperty("messages")[2];
+        Assert.Equal("call_fixture", reply.GetProperty("tool_call_id").GetString());
+        Assert.Equal("Tool request rejected.", reply.GetProperty("content").GetString());
+    }
 }
