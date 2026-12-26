@@ -6,13 +6,14 @@ namespace AgentFletch.ChatFixture;
 internal static class Completion
 {
     private const string CallId = "call_fixture";
-    private const string Name = "lookup";
     private const string First = "{\"city\":";
     private const string Last = "\"Lima\"}";
     private static readonly object Usage = new { prompt_tokens = 3, completion_tokens = 2, total_tokens = 5 };
 
-    public static async Task WriteAsync(HttpContext context, Reply reply, bool stream, ResponseGate? afterFirstDelta, CancellationToken token)
+    public static async Task WriteAsync(HttpContext context, Step step, bool stream, CancellationToken token)
     {
+        var reply = step.Reply;
+        var afterFirstDelta = step.AfterFirstDelta;
         var response = context.Response;
         switch (reply)
         {
@@ -36,10 +37,10 @@ internal static class Completion
         const string model = ChatServer.Model;
         if (!stream)
         {
-            var call = new { id = CallId, type = "function", function = new { name = Name, arguments = First + Last } };
+            var call = new { id = CallId, type = "function", function = new { name = step.Tool, arguments = First + Last } };
             object message = tool
                 ? new { role = "assistant", content = (string?)null, tool_calls = new[] { call } }
-                : new { role = "assistant", content = "Hello world" };
+                : new { role = "assistant", content = step.FirstText + step.LastText };
             var choice = new { index = 0, message, finish_reason = reason };
             await response.WriteAsJsonAsync(new { id, @object = "chat.completion", created, model, choices = new[] { choice }, usage = Usage }, token);
             return;
@@ -70,7 +71,7 @@ internal static class Completion
 
         if (tool)
         {
-            var start = new { index = 0, id = CallId, type = "function", function = new { name = Name, arguments = First } };
+            var start = new { index = 0, id = CallId, type = "function", function = new { name = step.Tool, arguments = First } };
             var end = new { index = 0, function = new { arguments = Last } };
             await ChunkAsync(new { tool_calls = new[] { start } });
             if (afterFirstDelta != null)
@@ -79,10 +80,11 @@ internal static class Completion
         }
         else
         {
-            await ChunkAsync(new { content = "Hello" });
+            await ChunkAsync(new { content = step.FirstText });
             if (afterFirstDelta != null)
                 await afterFirstDelta.PauseAsync(token);
-            await ChunkAsync(new { content = " world" });
+            await Task.Delay(step.PauseMs, token);
+            await ChunkAsync(new { content = step.LastText });
         }
         await ChunkAsync(new { }, reason);
         await ChunkAsync(null);
