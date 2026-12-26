@@ -1,7 +1,7 @@
 # AgentFletch v2 design and milestones
 
-Draft for #42 and #43 on accepted v1 main `f4fb879cf6e0c902fdc277871d458cc9c53e4641`.
-Only T01 is in design review. Names, conventions and defaults below are proposals.
+T01 implementation for #42 and #43 on accepted v1 main `f4fb879cf6e0c902fdc277871d458cc9c53e4641`.
+The T01 API below is implemented for review. T02–T06 remain proposals.
 [V1 architecture](architecture.md) remains the contract for existing callers.
 
 ## T01 · Predefined agents (#43)
@@ -12,7 +12,7 @@ definition so plain v1 runs need no registry. Reuse Id, Instructions, Model,
 Tools, AllowTool, Middleware and Limits. A local registry holds configuration only.
 Threads own conversation state. The application owns concurrent-safe clients and tools.
 
-Proposed C# usage with application-supplied clients, native tools and paths
+C# usage with application-supplied clients, native tools and paths
 
 ```csharp
 var lead = new AgentDefinition("lead", "Coordinate reviews.", leadClient);
@@ -32,7 +32,7 @@ if (registry.TryResolveTarget(active.Definition.Id, "reviewer", out var target))
 ```
 
 This demonstrates a standalone app-created thread. T01 provides no transfer or spawn.
-Proposed public signatures (members only)
+Public signatures (members only)
 
 ```csharp
 // AgentWorkspace
@@ -70,23 +70,36 @@ public bool TryResolveTarget(string sourceId, string targetId,
   AllowTool can further deny individual calls, including after middleware rewrites
   and at dispatch (ToolPlan). Skill text cannot register tools or authorize actions.
 - Optional trusted global and per-registration roots each use
-  `<root>/<skill-id>/SKILL.md`. Use exact ordinal directory IDs, single safe
-  segments, no recursive search or automatic repository scan. Enumerate immediate
+  `<root>/<skill-id>/SKILL.md`. All registrations can opt into the global catalog.
+  A registration's own catalog is visible only to that registration unless the
+  app explicitly supplies the same path elsewhere. Use an ASCII letter or digit
+  first, then ASCII letters, digits, hyphens or underscores. Matching is ordinal
+  and case-sensitive. No recursive search or automatic repository scan. Enumerate immediate
   names and match exactly before reading allowlisted files only. Empty list selects
   none. Restricted wins over global for the same ID, then compose by ordinal ID.
   Reject duplicate grants, missing selections, ambiguous matches, unreadable or
   malformed selected files and linked entries. Never silently fall back on errors.
   Treat existing UTF-8 Markdown including front matter as instruction text only.
-  No YAML dependency, script execution or referenced file loading.
+  Reject blank text, NULs and malformed UTF-8. Strip an optional UTF-8 BOM.
+  No YAML dependency, script execution or referenced file loading. Skill text is
+  supplied to the model as system instructions. Only select trusted sources.
+  Supply stable directories and regular files. A selected link or reparse point
+  is rejected but ancestor links, concurrent changes and resource isolation
+  remain the application's responsibility. Configuration and I/O errors surface
+  during registry creation before any model call.
 - Resolve once at registry creation. For selected skills return a new immutable
   registration with a definition containing base instructions plus delimited skill
   text once. Preserve original tool descriptors and policies via an internal copy.
-  Bound reads and combined UTF-8 bytes by MaxContextBytes. ModelHistory.Select
+  Each entry adds `\n\n## Skill: <id>\n` followed by the file body.
+  Bound each file read by the remaining MaxContextBytes including the header.
+  ModelHistory.Select
   still accounts for tools, current input and recent complete history. No synthetic
-  transcript messages. Keep originals untouched and avoid recomposition if a
-  resolved registration is reused (retain original definition internally).
+  transcript messages. Re-registering an effective definition starts from the
+  original base instructions and reloads only the new registration's selections.
+  Existing snapshots never reload automatically.
 - Workspace paths are optional host metadata. Require fully qualified paths,
   normalize with Path.GetFullPath, reject blank, traversal and duplicate entries.
+  Compare normalized workspace paths ordinally, ignoring case on Windows.
   No existence requirement, directory creation, working-directory change, model
   disclosure or file grant. Shared roots are explicit per recipient. The app binds
   native tools to those paths and enforces authorization, sandboxing, symlink

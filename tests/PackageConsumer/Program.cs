@@ -33,6 +33,15 @@ await using var server = await ChatServer.StartAsync(replies, token);
 using var http = Loopback.Connect(server.Endpoint);
 using var model = Loopback.Adapt(http);
 
+var registered = CreateAgent(model, new Lookup(), true);
+var registry = new AgentRegistry([
+    new(new("lead", "", model), allowedTargets: [registered.Id]),
+    new(registered, workspace: new AgentWorkspace())
+]);
+if (!registry.TryResolveTarget("lead", registered.Id, out var resolved) ||
+    resolved.Definition != registered || registry.TryResolveTarget(registered.Id, "lead", out _))
+    throw new InvalidOperationException("Unexpected agent grant.");
+
 for (int i = 0; i <= repetitions + 1; i++)
 {
     var allowed = i <= repetitions;
