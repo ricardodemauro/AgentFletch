@@ -148,7 +148,7 @@ values and saturation behavior before enabling execution. No scheduler in v2.
    separately. Serialize busy-parent delivery, admit an idle parent once and respect
    aborted queue pause. Parent abort leaves workers alive. Cancel a task by ID.
    Test concurrent workers, disabled wakes, shutdown and claim races.
-4. **T05 #47** adds EF Core SQLite in the storage adapter. Verify migration,
+4. [**T05 #47**](t05-durable-tasks.md) proposes EF Core SQLite in the storage adapter. Verify migration,
    reopen, competing processes, rollback and parity with the in-memory contract.
 5. **T06 #48** exercises all modes in a package-only CLI with mock HTTP, harmless
    native tools and disposable SQLite. Independently review design and behavior.
