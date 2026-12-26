@@ -157,6 +157,14 @@ var pending = (await store.ReadAsync(thread.Id, token)).PendingInputs;
   `All` takes every currently pending item of that kind as separate user messages
   in the same model request. Mode changes apply at the next poll on that runner.
   Modes are host settings. Reapply them on restart.
+- On a durable delegation root, a pending queue write can delay this check.
+  After a tool batch, the owner waits for that write before continuing.
+  If proof remains unavailable, the owner settles as `Interrupted` and
+  pauses the root. The completed tool results stay paired. Cancellation
+  and deadline still apply while waiting. When final text is already ready,
+  the owner can complete immediately and leave pending inputs for later.
+  Follow [queue reconciliation](sqlite-store.md#lost-write-acknowledgements)
+  before draining after an unknown write outcome.
 - Each input must pass run and model middleware. A denial blocks the entire
   batch. Run callbacks unwind at run settlement. Model callbacks evaluate the
   latest batch in order, with the last input selecting the client and options.

@@ -464,8 +464,20 @@ public sealed partial class AgentRunner(IAgentStore store)
                     run = run with { Status = RunStatus.Completed };
                     break;
                 }
-                if (run.ModelCalls < agent.Limits.MaxModelCalls && _store is IQueuedAgentStore queue &&
-                    await SteerAsync(queue) is { } steering)
+                InputClaim? batch = null;
+                if (run.ModelCalls < agent.Limits.MaxModelCalls && _store is IQueuedAgentStore queue)
+                {
+                    var decision = await SteerAsync(queue);
+                    if (!decision.Checked && final == null)
+                    {
+                        // Explicit reconciliation requires a settled owner.
+                        // Leave all unclaimed inputs pending and the paired tools intact.
+                        run = run with { Status = RunStatus.Interrupted };
+                        break;
+                    }
+                    batch = decision.Claim;
+                }
+                if (batch is { } steering)
                 {
                     lease = steering.Lease;
                     if (final != null)
@@ -534,11 +546,11 @@ public sealed partial class AgentRunner(IAgentStore store)
             output.Add(final);
         return new(run, [.. output]) { Usage = response?.Usage, Rejections = [.. rejected], DetachedTaskId = turn.Linked?.DetachedTaskId };
 
-        ValueTask<InputClaim?> SteerAsync(IQueuedAgentStore queue)
+        async ValueTask<SteeringDecision> SteerAsync(IQueuedAgentStore queue)
         {
             ValueTask<InputClaim?> Claim() => queue.SteerAsync(run, lease.Revision, final, Modes.Steering, agent.Limits, stop);
             return turn.Linked is { } owner && _store is IPersistentTaskStore && owner.Tree.Root.Id == run.ThreadId
-                ? owner.Tree.SteerAsync(Claim, stop) : Claim();
+                ? await owner.Tree.SteerAsync(Claim, final != null, stop) : new(true, await Claim());
         }
 
         static RunContext[] Identities(InputClaim batch) =>

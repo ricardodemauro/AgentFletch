@@ -215,4 +215,106 @@ public sealed partial class LinkedTests
         }
         finally { proof.Release(); gate.Release(); dir.Delete(true); }
     }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task ToolBoundaryCannotBypassSteeringDuringFollowUpProof(bool fail, bool cancel)
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var tool = new ChatBarrier();
+        var proof = new ChatBarrier();
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        try
+        {
+            var paired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var nextModel = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            List<string> authorized = [];
+            List<string> modeled = [];
+            var middleware = new AgentMiddleware(run: [(ctx, next, _) =>
+            {
+                authorized.Add(ctx.Input);
+                next();
+                return default;
+            }], model: [(ctx, next, _) =>
+            {
+                modeled.Add(ctx.Run.Input);
+                if (modeled.Count > 1) nextModel.TrySetResult();
+                next();
+                return default;
+            }], tool: [(_, next, _) =>
+            {
+                next(after: (_, _) => { paired.TrySetResult(); return default; });
+                return default;
+            }]);
+            using var a = new ScriptedChatClient(Effect(), Say("steered"), Say("followed"));
+            using var b = new ScriptedChatClient();
+            var probe = new Probe(tool);
+            _parent = new("a", "", a, [probe], middleware: middleware);
+            var registry = new AgentRegistry([new(_parent, ["b"]), new(new AgentDefinition("b", "", b))]);
+            var remote = await SqliteAgentStore.OpenAsync(dir.FullName, Token);
+            var fault = new LostResponse();
+            var store = new SqliteAgentStore(remote, fault);
+            _runner = AgentRunner.CreateDelegating(store, registry, [new("a", "b")], [new("a", "b")]);
+            _root = (await _runner.CreateThreadAsync("a", Token)).Id;
+
+            var stream = Read(_runner.StreamAsync(_parent, _root, "go", caller.Token));
+            await tool.Entered.WaitAsync(Deadline, Token);
+            var steering = await _runner.EnqueueAsync(_parent, _root, QueuedInputKind.Steering, "A", "one", Token);
+            Assert.Equal(0, steering.Position);
+            fault.Target = "Enqueue";
+            fault.Advance = () => proof.WaitAsync(Token);
+            fault.FailRead = fail;
+            var follow = _runner.EnqueueAsync(_parent, _root, QueuedInputKind.FollowUp, "B", "two", Token).AsTask();
+            await proof.Entered.WaitAsync(Deadline, Token);
+            tool.Release();
+            await paired.Task.WaitAsync(Deadline, Token);
+            var pending = (await remote.ReadAsync(_root, Token)).PendingInputs;
+            Assert.Equal([steering, new QueuedInput(1, QueuedInputKind.FollowUp, "B", "two")], pending);
+            // Observe the gap after the successful tool pair and before proof.
+            await Assert.ThrowsAsync<TimeoutException>(() => nextModel.Task.WaitAsync(TimeSpan.FromMilliseconds(250), Token));
+            Assert.False(stream.IsCompleted);
+            if (cancel)
+            {
+                await caller.CancelAsync();
+                await stream.WaitAsync(Deadline, Token);
+            }
+            proof.Release();
+            if (fail)
+            {
+                var error = await Assert.ThrowsAsync<SqliteTaskWriteException>(() => follow);
+                Assert.Null(error.Committed);
+            }
+            else Assert.Equal(pending[1], await follow);
+            var events = await stream.WaitAsync(Deadline, Token);
+            var owner = events.OfType<RunEnded>().First().Result.Run;
+            Assert.Equal(cancel ? RunStatus.Cancelled : fail ? RunStatus.Interrupted : RunStatus.Completed, owner.Status);
+            var before = await remote.ReadAsync(_root, Token);
+            Assert.Null(before.Thread.ActiveRunId);
+            Assert.Equal(InvocationStatus.Succeeded, Assert.Single(before.Invocations).Status);
+            if (fail || cancel)
+            {
+                Assert.Single(a.Requests);
+                Assert.Equal(["go"], authorized);
+                Assert.Equal(pending.ToArray(), before.PendingInputs.ToArray());
+                Assert.True((await State()).Paused);
+                if (fail)
+                {
+                    await Assert.ThrowsAsync<InvalidOperationException>(() => Read(_runner.DrainAsync(_parent, _root, Token)));
+                    await _runner.ReconcileTaskDispatchAsync(Token);
+                }
+                await Read(_runner.DrainAsync(_parent, _root, Token));
+            }
+            else Assert.Equal(2, owner.ModelCalls);
+            var final = await remote.ReadAsync(_root, Token);
+            Assert.Empty(final.PendingInputs);
+            Assert.Equal(["go", "A", "B"], authorized);
+            Assert.Equal(authorized, modeled);
+            Assert.Equal(["go", "A", "B"], a.Requests.Select(r => r.Messages.Last().Text));
+            Assert.Equal(1, probe.Count);
+            Assert.Equal(1, fault.Proofs);
+        }
+        finally { tool.Release(); proof.Release(); dir.Delete(true); }
+    }
 }

@@ -2,6 +2,8 @@ using System.Collections.Immutable;
 
 namespace AgentFletch;
 
+internal readonly record struct SteeringDecision(bool Checked, InputClaim? Claim);
+
 internal sealed partial class LinkedTree
 {
     private readonly SemaphoreSlim _serial = new(1, 1);
@@ -43,18 +45,19 @@ internal sealed partial class LinkedTree
         finally { _queueSerial.Release(); }
     }
 
-    internal async ValueTask<InputClaim?> SteerAsync(Func<ValueTask<InputClaim?>> steer, CancellationToken token)
+    internal async ValueTask<SteeringDecision> SteerAsync(Func<ValueTask<InputClaim?>> steer,
+        bool hasFinal, CancellationToken token)
     {
-        // A queue write can be waiting for a proof read. Leave the input
-        // pending instead of delaying the active owner's terminal commit.
-        if (!await _queueSerial.WaitAsync(0, token))
-            return null;
+        // Final text can settle immediately. A tool batch needs an authoritative
+        // steering check before another model call, so wait for the writer.
+        if (!await _queueSerial.WaitAsync(hasFinal ? 0 : Timeout.Infinite, token))
+            return new(false, null);
         try
         {
             lock (_gate)
                 if (_queueProof != null)
-                    return null;
-            return await TrackQueueWriteAsync(steer);
+                    return new(false, null);
+            return new(true, await TrackQueueWriteAsync(steer));
         }
         finally { _queueSerial.Release(); }
     }
