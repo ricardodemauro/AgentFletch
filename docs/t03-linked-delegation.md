@@ -1,9 +1,10 @@
 # T03 · Linked child threads and clarification
 
-Design proposal for [#45](https://github.com/ricardodemauro/AgentFletch/issues/45)
+Implementation under review for [#45](https://github.com/ricardodemauro/AgentFletch/issues/45)
 under [#42](https://github.com/ricardodemauro/AgentFletch/issues/42), December 26 refinement.
-Base `3b10fa4be2db032ac3e56063f0b918d33d97e086`. No implementation here.
-Require independent design review and explicit approval before runtime work or merge.
+Base `3b10fa4be2db032ac3e56063f0b918d33d97e086`. Approved design
+`ecc1e328b51d9e336ddb4d172073f73ef60fb917`. Independent implementation
+review and exact-head approval remain required before merge.
 T02's owner merge and passing CI did not complete its automated runtime review.
 
 A parent delegates one bounded assignment. The child owns a new thread, runs,
@@ -12,7 +13,7 @@ The application drives ready work in process. Every admitted run uses
 [AgentRunner](../src/AgentFletch/AgentRunner.cs) and the same EpisodeAsync →
 StreamCoreAsync → ExecuteAsync path, including middleware, limits and settlement.
 
-## Proposed public additions in AgentFletch
+## Public additions in AgentFletch
 
 Signatures omit bodies. Keep all existing constructors, positional members,
 store interfaces and events. Use a named factory to avoid overload ambiguity.
@@ -99,6 +100,37 @@ Default human view shows parent output, status and final outcome. For optional
 observation expose a read-only app projection filtered to authorized task and
 thread IDs before returning data. Never give observers the runner, raw store
 or global event stream. Keep [Pi](pi-protocol.md) unchanged on both transports.
+
+## Application entry point
+
+Given the [T01 registry example](v2-design.md), opt in with an explicit
+route. A single consumer can drive the next eligible notice as follows.
+
+```csharp
+var store = new InMemoryAgentStore();
+var runner = AgentRunner.CreateLinked(store, registry, [new LinkedRoute("lead", "reviewer", 1)]);
+var parent = registry.Get("lead").Definition;
+var root = await runner.CreateThreadAsync(parent.Id);
+var first = await runner.RunAsync(parent, root.Id, "Delegate review of this diff.");
+while (true)
+{
+    var state = await runner.ReadLinkedAsync(root.Id);
+    if (state.Paused || state.Eligible.IsEmpty)
+        break;
+    var next = state.Eligible[0];
+    await foreach (var item in runner.DeliverAsync(root.Id, next.DeliveryId))
+    {
+        if (next.ToThreadId == root.Id && item is RunEnded ended)
+            Console.WriteLine(ended.Result.Run.Status);
+    }
+}
+```
+
+This example has no queued human input. With concurrent producers, drain
+queued input first, re-read on contention and reconcile paused work explicitly.
+For a relayed question send the human reply through the root's ordinary
+RunAsync, then drive eligible work again. Keep the runner and store together
+for the lifetime of the conversation.
 
 ## Controls and context
 
@@ -335,8 +367,7 @@ the public runner, snapshots and invocation counters. No sleeps or live provider
 | Specific cancel | During unrelated parent work cancel one true task by ID. Confirm sibling and parent progress. Race final commit in both orders and retry cancellation. |
 | Compatibility | Reject direct child input and wrong mode. Check scoped observer isolation. Keep ConsumerTests, CoreDependencyTests, QueueTests, HandoffTests, RestartTests, PiTests, package and terminal fixtures green with identical stdio/WebSocket wire behavior. |
 
-Re-review this exact design head independently and obtain explicit approval
-before implementation. Require a separate
+[LinkedTests](../tests/AgentFletch.IntegrationTests/LinkedTests.cs) exercises the public runner with local fixtures. Require a separate
 independent exact-head implementation review, fixes and re-review, owner or
 authorized approval, [full CI](../.github/workflows/ci.yml) and verified merged
-main before T04. This draft neither closes #45 nor authorizes runtime work.
+main before T04. This draft leaves #45 open.

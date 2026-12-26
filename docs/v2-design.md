@@ -1,7 +1,7 @@
 # AgentFletch v2 design and milestones
 
 T01 implementation for #42 and #43 on accepted v1 main `f4fb879cf6e0c902fdc277871d458cc9c53e4641`.
-T01 is merged. [T02](t02-handoff.md) is implemented for review. T03–T06 remain proposals.
+T01 and [T02](t02-handoff.md) are merged. [T03](t03-linked-delegation.md) is implemented for review. T04–T06 remain proposals.
 [V1 architecture](architecture.md) remains the contract for existing callers.
 
 ## T01 · Predefined agents (#43)
@@ -136,12 +136,12 @@ values and saturation behavior before enabling execution. No scheduler in v2.
    Carry objective, relevant context, prior decisions, constraints and expected
    result plus up to two complete text exchanges by default on transfer only. Never expose unrestricted history.
    Test competing prompts, return, abort and interrupted effects.
-2. **T03 #45** starts a linked child with unique thread, runs and checkpoints.
+2. [**T03 #45**](t03-linked-delegation.md) starts a linked child with unique thread, runs and checkpoints.
    Require a task brief, optional scoped history and parent-only questions.
    With continue_parent enabled the parent proceeds. Otherwise release the run
    while waiting. A question or result can resume the parent. Correlate answers
    to the same task and child. Test both paths, duplicates, failure and cancellation.
-   Review default continuation and linked abort propagation before T03.
+   The default is to wait. Abort follows active links only.
 3. **T04 #46** adds optional AgentFletch.Workers referencing core, with app-owned
    start/stop, no mandatory hosting or DI. Detached submission immediately returns
    a stable task ID. Parent may finish. Configure completion and clarification wakes

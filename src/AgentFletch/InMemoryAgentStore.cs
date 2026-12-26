@@ -4,12 +4,12 @@ using System.Collections.Immutable;
 namespace AgentFletch;
 
 /// <summary>Ephemeral conversation history and run leases scoped to this store instance.</summary>
-public sealed class InMemoryAgentStore : IHandoffStore
+public sealed partial class InMemoryAgentStore : IHandoffStore, ILinkedStore
 {
-    private sealed class Conversation(AgentThread thread, bool marked)
+    private sealed class Conversation(AgentThread thread, bool marked, Lock? gate = null)
     {
         public long NextPosition;
-        public readonly Lock Gate = new();
+        public readonly Lock Gate = gate ?? new();
         public ThreadSnapshot Snapshot = new(thread, [], []) { Handoffs = marked ? new(thread.AgentId, [], null) : null };
     }
 
@@ -49,7 +49,7 @@ public sealed class InMemoryAgentStore : IHandoffStore
         ArgumentNullException.ThrowIfNull(run);
         ArgumentException.ThrowIfNullOrWhiteSpace(run.Input);
         cancellationToken.ThrowIfCancellationRequested();
-        if (run.ContinuationOf != null || run.Id == Guid.Empty || run.Status != RunStatus.Created || run.Failure != null ||
+        if (run.DeliveryId != null || run.ContinuationOf != null || run.Id == Guid.Empty || run.Status != RunStatus.Created || run.Failure != null ||
             run.ModelCalls != 0 || run.ToolCalls != 0)
             throw new ArgumentException("Expected a new run with a nonempty ID.", nameof(run));
 
@@ -84,13 +84,15 @@ public sealed class InMemoryAgentStore : IHandoffStore
     }
 
     private InputClaim? Start(Guid threadId, long revision, Run? run, QueueModes? modes,
-        RunLimits? limits, CancellationToken token, Guid? source = null)
+        RunLimits? limits, CancellationToken token, Guid? source = null, bool linked = false)
     {
         var conversation = _threads[threadId];
         lock (conversation.Gate)
         {
             token.ThrowIfCancellationRequested();
             var current = conversation.Snapshot;
+            if ((current.LinkedRootId != null) != linked)
+                throw new InvalidOperationException("Incompatible admission mode.");
             if (source.HasValue)
             {
                 run = HandoffHistory.Start(current, source.Value);
@@ -104,7 +106,7 @@ public sealed class InMemoryAgentStore : IHandoffStore
 
             var pending = current.PendingInputs;
             ImmutableArray<AgentMessage> inputs;
-            if (source.HasValue)
+            if (source.HasValue || run?.DeliveryId != null)
                 inputs = [];
             else if (run == null)
             {
@@ -151,7 +153,7 @@ public sealed class InMemoryAgentStore : IHandoffStore
         lock (conversation.Gate)
         {
             var current = conversation.Snapshot;
-            if (current.Thread.AgentId != agentId || current.Thread.ActiveRunId == null)
+            if (current.LinkedRootId is Guid root && root != threadId || current.Thread.AgentId != agentId || current.Thread.ActiveRunId == null)
                 throw new InvalidOperationException("Expected an active thread for this agent.");
             var item = new QueuedInput(conversation.NextPosition, kind, text, commandId);
             condition?.Check(current.Thread, current.PendingInputs);
@@ -304,6 +306,8 @@ public sealed class InMemoryAgentStore : IHandoffStore
             if (current.Thread.Revision != expectedRevision || current.Thread.ActiveRunId != run.Id)
                 throw new InvalidOperationException("Stale revision or missing run lease.");
 
+            if (current.LinkedRootId != null && run.Status != RunStatus.Running)
+                throw new InvalidOperationException("Linked settlement required.");
             var next = Advance(current, run, expectedRevision, messages);
             cancellationToken.ThrowIfCancellationRequested();
             conversation.Snapshot = next;
@@ -315,7 +319,7 @@ public sealed class InMemoryAgentStore : IHandoffStore
         ImmutableArray<AgentMessage> messages)
     {
         var owner = current.Runs[^1];
-        if (run.ContinuationOf != owner.ContinuationOf || run.Input != owner.Input || run.ModelCalls < owner.ModelCalls || run.ToolCalls < owner.ToolCalls ||
+        if (run.DeliveryId != owner.DeliveryId || run.ContinuationOf != owner.ContinuationOf || run.Input != owner.Input || run.ModelCalls < owner.ModelCalls || run.ToolCalls < owner.ToolCalls ||
             run.Status is not (RunStatus.Running or RunStatus.Completed or RunStatus.Failed or
                 RunStatus.Cancelled or RunStatus.Interrupted) ||
             (run.Failure is { } failure && (!Enum.IsDefined(failure) || run.Status != RunStatus.Failed)))

@@ -161,7 +161,7 @@ public sealed class SqliteAgentStore : IHandoffStore
         ArgumentNullException.ThrowIfNull(run);
         ArgumentException.ThrowIfNullOrWhiteSpace(run.Input);
         cancellationToken.ThrowIfCancellationRequested();
-        if (run.ContinuationOf != null || run.Id == Guid.Empty || run.Status != RunStatus.Created || run.ModelCalls != 0 ||
+        if (run.DeliveryId != null || run.ContinuationOf != null || run.Id == Guid.Empty || run.Status != RunStatus.Created || run.ModelCalls != 0 ||
             run.ToolCalls != 0 || run.Failure != null)
             throw new ArgumentException("Expected a new run.", nameof(run));
 
@@ -455,7 +455,7 @@ public sealed class SqliteAgentStore : IHandoffStore
     private static void Apply(ConversationDb db, RunRow row, List<InvocationRow> calls, long ordinal,
         Run run, ImmutableArray<AgentMessage> messages)
     {
-        if (run.ContinuationOf != row.ContinuationOf || run.Input != row.Input || run.ModelCalls < row.ModelCalls || run.ToolCalls < row.ToolCalls ||
+        if (run.DeliveryId != null || run.ContinuationOf != row.ContinuationOf || run.Input != row.Input || run.ModelCalls < row.ModelCalls || run.ToolCalls < row.ToolCalls ||
             !Enum.IsDefined(run.Status) || run.Status == RunStatus.Created ||
             (run.Failure is { } failure && (!Enum.IsDefined(failure) || run.Status != RunStatus.Failed)))
             throw new ArgumentException("Invalid run update.", nameof(run));
