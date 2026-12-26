@@ -4,6 +4,8 @@ A lightweight, C#-first framework for building AI agents. The [streaming runner 
 
 ## Try the local candidate
 
+Run `python3 scripts/terminal.py` for the [interactive terminal and restart walkthrough](samples/Terminal/README.md). Use `python3 scripts/terminal.py --test` for the automated stdio and WebSocket comparison.
+
 With the .NET 10 SDK, ASP.NET Core shared framework and Python 3, run from the checkout root on Linux.
 
 ```bash

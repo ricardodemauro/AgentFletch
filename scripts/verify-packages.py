@@ -29,7 +29,7 @@ def dotnet(directory, *args):
     subprocess.run(["dotnet", *args], cwd=directory, check=True, timeout=180)
 
 
-def audit(feed):
+def audit(feed, source, commit):
     check(sorted(p.name for p in feed.iterdir()) ==
           sorted(f"{name}.{VERSION}.nupkg" for name in PACKAGES), "Unexpected package set")
     for name, expected in PACKAGES.items():
@@ -40,12 +40,14 @@ def audit(feed):
             check(sorted(package.namelist()) == sorted(files), package.namelist())
             for entry in files:
                 payload = package.read(entry).replace(b"\0", b"")
-                check(str(ROOT / "src").encode() not in payload, f"Local source path in {entry}")
+                check(str(source / "src").encode() not in payload, f"Local source path in {entry}")
                 check(b"fixture-only" not in payload, f"Fixture credential in {entry}")
             for entry in ["LICENSE", "README.md"]:
-                source = ROOT / ("src/README.md" if entry == "README.md" else entry)
-                check(package.read(entry) == source.read_bytes(), entry)
+                manifest_path = source / ("src/README.md" if entry == "README.md" else entry)
+                check(package.read(entry) == manifest_path.read_bytes(), entry)
             meta = ET.fromstring(package.read(f"{name}.nuspec")).find("{*}metadata")
+            if commit:
+                check(meta.find("{*}repository").get("commit") == commit, "Wrong candidate commit")
             for key, value in {"id": name, "version": VERSION, "license": "Apache-2.0",
                                "readme": "README.md"}.items():
                 check(meta.findtext("{*}" + key) == value, (name, key))
@@ -70,6 +72,11 @@ def consumer(work, name, references, sources):
         version = VERSION if package in PACKAGES else PINS[package]
         ET.SubElement(items, "PackageReference", Include=package, Version=f"[{version}]")
     tree.write(csproj)
+    build(work, project, name, references)
+    dotnet(project, "run", "-c", "Release", "--no-build", "--", str(work / (name + "-state")))
+
+
+def build(work, project, name, references):
     dotnet(project, "restore", "--configfile", str(work / "NuGet.Config"),
            "--packages", str(work / "cache"), "-warnaserror", "-p:NuGetAuditMode=all")
     assets = json.loads((project / "obj/project.assets.json").read_text())
@@ -95,15 +102,13 @@ def consumer(work, name, references, sources):
         check(not key.startswith("Microsoft.EntityFrameworkCore.Design/"), key)
     dotnet(project, "build", "-c", "Release", "--no-restore", "-warnaserror")
     dotnet(project, "format", "--no-restore", "--verify-no-changes")
-    dotnet(project, "run", "-c", "Release", "--no-build", "--", str(work / (name + "-state")))
 
 
-with tempfile.TemporaryDirectory() as temp:
-    work = Path(temp)
+def pack(work, source, commit=None):
     feed = work / "feed"
-    dotnet(ROOT, "pack", "AgentFletch.slnx", "-c", "Release", "--no-restore", "-warnaserror",
+    dotnet(source, "pack", "AgentFletch.slnx", "-c", "Release", "--no-restore", "-warnaserror",
            f"-p:Version={VERSION}", "-p:GenerateRuntimeConfigurationFiles=false", "-o", str(feed))
-    audit(feed)
+    audit(feed, source, commit)
     (work / "NuGet.Config").write_text("""<configuration>
   <packageSources>
     <clear />
@@ -115,6 +120,26 @@ with tempfile.TemporaryDirectory() as temp:
     <packageSource key="nuget"><package pattern="*" /></packageSource>
   </packageSourceMapping>
 </configuration>""")
+
+
+def check_snapshot_mismatch(work):
+    other = work / "other-source"
+    (other / "src").mkdir(parents=True)
+    shutil.copy(ROOT / "LICENSE", other)
+    (other / "src/README.md").write_bytes(b"different checkout")
+    try:
+        audit(work / "feed", other, None)
+    except RuntimeError as error:
+        if str(error) != "README.md":
+            raise
+    else:
+        raise AssertionError("Audit accepted a different checkout's README")
+
+
+def verify(temp):
+    work = Path(temp)
+    pack(work, ROOT)
+    check_snapshot_mismatch(work)
     consumer(work, "Standalone", [CORE], [
         "samples/Standalone/Program.cs", "samples/AgentFletch.Stdio/EchoClient.cs"])
     consumer(work, "Sqlite", [SQL], [
@@ -124,3 +149,8 @@ with tempfile.TemporaryDirectory() as temp:
         "tests/AgentFletch.ChatFixture/ChatServer.cs", "tests/AgentFletch.ChatFixture/Completion.cs",
         "tests/AgentFletch.ChatFixtureTests/Loopback.cs", "samples/AgentFletch.Stdio/StdioHost.cs",
         "samples/AgentFletch.WebSockets/LoopbackHost.cs", "samples/AgentFletch.WebSockets/SocketTransport.cs"])
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as temp:
+        verify(temp)

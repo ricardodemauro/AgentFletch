@@ -10,7 +10,8 @@ namespace AgentFletch.ChatFixture;
 
 public enum Reply { Text, Tool, RateLimit, Error, Delay, Malformed, Truncated, Disconnect }
 
-public sealed record Step(Reply Reply, ResponseGate? Gate = null, ResponseGate? AfterFirstDelta = null);
+public sealed record Step(Reply Reply, ResponseGate? Gate = null, ResponseGate? AfterFirstDelta = null,
+    string Tool = "lookup", string FirstText = "Hello", string LastText = " world", int PauseMs = 0);
 
 public sealed class ResponseGate
 {
@@ -42,6 +43,7 @@ public sealed class ChatServer : IAsyncDisposable
     public const string Model = "fixture-model";
     public const int MaxBytes = 65536;
     private readonly WebApplication _app;
+    private Func<JsonElement, Step>? _route;
     private readonly Queue<Step> _steps;
     private readonly List<JsonElement> _requests = [];
     private readonly Lock _sync = new();
@@ -59,7 +61,8 @@ public sealed class ChatServer : IAsyncDisposable
         get { lock (_sync) return [.. _requests]; }
     }
 
-    public static async Task<ChatServer> StartAsync(IEnumerable<Step> steps, CancellationToken token = default)
+    public static async Task<ChatServer> StartAsync(IEnumerable<Step> steps, CancellationToken token = default,
+        Func<JsonElement, Step>? route = null)
     {
         var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
         builder.Services.AddRouting();
@@ -72,7 +75,7 @@ public sealed class ChatServer : IAsyncDisposable
             options.Limits.MaxConcurrentConnections = 32;
         });
         var app = builder.Build();
-        var server = new ChatServer(app, steps);
+        var server = new ChatServer(app, steps) { _route = route };
         app.MapPost("/v1/chat/completions", server.HandleAsync);
         try
         {
@@ -121,19 +124,19 @@ public sealed class ChatServer : IAsyncDisposable
             Step step;
             lock (_sync)
             {
-                if (_steps.Count == 0)
+                if (_route == null && _steps.Count == 0)
                 {
                     context.Response.StatusCode = 409;
                     return;
                 }
-                step = _steps.Dequeue();
+                step = _route?.Invoke(messages) ?? _steps.Dequeue();
                 _requests.Add(body);
             }
 
             if (step.Gate is { } gate)
                 await gate.PauseAsync(token);
 
-            await Completion.WriteAsync(context, step.Reply, stream.ValueKind == JsonValueKind.True, step.AfterFirstDelta, token);
+            await Completion.WriteAsync(context, step, stream.ValueKind == JsonValueKind.True, token);
         }
         catch (JsonException)
         {
