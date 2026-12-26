@@ -53,6 +53,16 @@ nothing. For usable unique IDs observed before failure, `ToolRejected` events
 and `RunResult.Rejections` identify the rejected proposals without inventing
 arguments or adding incomplete messages to history.
 
+When snapshotting model arguments, the runner checks raw string values and
+dictionary keys for unpaired UTF-16 surrogates before the JSON writer can
+replace them with U+FFFD. The check includes nested values, characters and
+JSON nodes. A malformed input fails the batch before checkpoint or dispatch.
+Literal U+FFFD and valid surrogate pairs remain distinct. Middleware supplies
+a JSON element. The typed binder rejects unpaired surrogate escapes in a
+rewrite before dispatch. Adapters and middleware must validate their own
+raw strings before any lossy conversion. Once a caller has replaced a
+surrogate, the framework cannot distinguish it from a genuine U+FFFD.
+
 Tool validation checks both the supplied JSON and the effective typed values
 after binding, including constructor defaults, initializers and nested collection
 entries. The same checks apply after a middleware rewrite. `Required` rejects

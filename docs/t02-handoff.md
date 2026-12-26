@@ -127,7 +127,9 @@ immutable. No public imperative switch. The complete transfer arguments are
   frame ID or success flag. Offer only with a live top frame and configured inbound
   route. Pop exactly one level. No general B → A grant is created.
 - All six string inputs on transfer and all five on return must be nonblank,
-  valid Unicode strings. Use explicit text such as "None" for empty decisions.
+  valid Unicode strings. The [argument snapshot](streaming.md#explicit-tool-rounds)
+  rejects unpaired surrogates before a target ID can change during JSON writing.
+  Use explicit text such as "None" for empty decisions.
   Apply ToolDescriptor's strict camelCase DTO rules, 64 KiB and depth 32 limits,
   reject unknown, duplicate or null fields, and forbid source, grants and paths
   as extra parameters. No caller-supplied transcript or arbitrary run IDs.

@@ -68,6 +68,73 @@ public sealed class HandoffTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task MalformedTargetCannotSelectReplacementCharacterAgent(bool sqlite)
+    {
+        var store = await Store(sqlite);
+        const string replacement = "agent-\uFFFD", supplementary = "agent-\U0001F600";
+        // Keep the call ID valid and supply the original CLR string, before any JSON conversion.
+        static ChatScript Proposal(string target, string objective = "review") =>
+            Calls(null, new FunctionCallContent("valid-id", Push, Args(target, objective: objective)));
+        using var lead = new ScriptedChatClient(Proposal("agent-\ud800"), Proposal("agent-\udfff"),
+            Proposal(replacement, "brief-\ud800"), Proposal(replacement), Proposal(supplementary));
+        using var literal = new ScriptedChatClient(Say("literal"));
+        using var emoji = new ScriptedChatClient(Say("supplementary"));
+        var a = new AgentDefinition("a", "", lead);
+        var registry = new AgentRegistry([new(a, [replacement, supplementary]),
+            new(new(replacement, "", literal)), new(new(supplementary, "", emoji))]);
+        var runner = new AgentRunner(store, registry, [new("a", replacement), new("a", supplementary)]);
+        for (int i = 0; i < 3; i++)
+        {
+            var id = (await runner.CreateThreadAsync("a", Token)).Id;
+            var result = await runner.RunAsync(a, id, "go", Token);
+            Assert.Equal(RunFailure.Model, result.Run.Failure);
+            Assert.Equal("valid-id", Assert.Single(result.Rejections).CallId);
+            var state = await store.ReadAsync(id, Token);
+            Assert.Equal("a", state.Thread.AgentId);
+            Assert.Null(state.Thread.ActiveRunId);
+            Assert.Empty(state.Invocations);
+            Assert.Empty(state.Handoffs!.Changes);
+            Assert.Empty(literal.Requests);
+            Assert.Empty(emoji.Requests);
+        }
+        foreach (string target in new[] { replacement, supplementary })
+        {
+            var id = (await runner.CreateThreadAsync("a", Token)).Id;
+            Assert.Equal(RunStatus.Completed, (await runner.RunAsync(a, id, "go", Token)).Run.Status);
+            Assert.Equal(target, (await store.ReadAsync(id, Token)).Thread.AgentId);
+        }
+        Assert.Single(literal.Requests);
+        Assert.Single(emoji.Requests);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EscapedUnpairedSurrogateInRewriteCannotSwitch(bool sqlite)
+    {
+        var store = await Store(sqlite);
+        const string replacement = "agent-\uFFFD";
+        using var lead = new ScriptedChatClient(Call(replacement), Say("rejected"));
+        using var target = new ScriptedChatClient(Say("unexpected"));
+        var a = new AgentDefinition("a", "", lead, middleware: new(tool: [(ctx, next, _) =>
+        {
+            var json = ctx.Call.Arguments.GetRawText().Replace(@"\uFFFD", @"\uD800", StringComparison.OrdinalIgnoreCase);
+            next(JsonElement.Parse(json));
+            return default;
+        }]));
+        var registry = new AgentRegistry([new(a, [replacement]), new(new(replacement, "", target))]);
+        var runner = new AgentRunner(store, registry, [new("a", replacement)]);
+        var id = (await runner.CreateThreadAsync("a", Token)).Id;
+        await runner.RunAsync(a, id, "go", Token);
+        var state = await store.ReadAsync(id, Token);
+        Assert.Equal("a", state.Thread.AgentId);
+        Assert.Equal(InvocationStatus.Rejected, Assert.Single(state.Invocations).Status);
+        Assert.Empty(target.Requests);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task ImmediateRoundTrip(bool sqlite)
     {
         var store = await Store(sqlite);

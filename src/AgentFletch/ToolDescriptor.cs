@@ -3,6 +3,7 @@ using System.Collections.Frozen;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Microsoft.Extensions.AI;
@@ -23,6 +24,12 @@ public sealed class ToolDescriptor
         MaxDepth = 32,
         TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
         Converters = { new ToolStringConverter() }
+    };
+
+    // Snapshot only. Leave the existing tool contract and output converters unchanged.
+    private static readonly JsonSerializerOptions ArgumentJson = new(Json)
+    {
+        Converters = { new ArgumentValueConverter() }
     };
 
     private sealed class Function(string name, string description, JsonElement schema) : AIFunctionDeclaration
@@ -132,13 +139,45 @@ public sealed class ToolDescriptor
     {
         var buffer = new ResultBuffer(token);
         using var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { MaxDepth = Json.MaxDepth });
-        JsonSerializer.Serialize(writer, arguments, Json);
+        JsonSerializer.Serialize(writer, arguments, ArgumentJson);
         writer.Flush();
         return JsonElement.Parse(buffer.Written, new JsonDocumentOptions
         {
             AllowDuplicateProperties = false,
             MaxDepth = Json.MaxDepth
         });
+    }
+
+    // Utf8JsonWriter replaces unpaired surrogates with U+FFFD. Validate the exact
+    // strings being written, without enumerating model objects or getters twice.
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+
+    private sealed class ArgumentValueConverter : JsonConverter<object>
+    {
+        public override bool CanConvert(Type type) => type == typeof(char) || typeof(JsonNode).IsAssignableFrom(type);
+
+        public override object Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+            throw new NotSupportedException();
+
+        public override void Write(Utf8JsonWriter writer, object value, JsonSerializerOptions options)
+        {
+            // JsonNode.WriteTo bypasses the options' string converter for primitive values.
+            if (value is JsonObject obj)
+                JsonSerializer.Serialize<IDictionary<string, JsonNode?>>(writer, obj, options);
+            else if (value is JsonArray array)
+                JsonSerializer.Serialize<IList<JsonNode?>>(writer, array, options);
+            else if (value is JsonValue scalar)
+                JsonSerializer.Serialize(writer, scalar.GetValue<object>(), options);
+            else
+                JsonSerializer.Serialize(writer, ((char)value).ToString(), options);
+        }
+
+        public override void WriteAsPropertyName(Utf8JsonWriter writer, object value, JsonSerializerOptions options)
+        {
+            var key = ((char)value).ToString();
+            StrictUtf8.GetByteCount(key);
+            writer.WritePropertyName(key);
+        }
     }
 
     // Reject oversized individual strings before the writer allocates escaping scratch space.
@@ -151,7 +190,15 @@ public sealed class ToolDescriptor
         {
             if (value.Length > MaxBytes - 2)
                 throw new JsonException("Tool result exceeds the byte limit.");
+            if (options == ArgumentJson)
+                StrictUtf8.GetByteCount(value);
             writer.WriteStringValue(value);
+        }
+
+        public override void WriteAsPropertyName(Utf8JsonWriter writer, string value, JsonSerializerOptions options)
+        {
+            StrictUtf8.GetByteCount(value);
+            writer.WritePropertyName(value);
         }
     }
 
