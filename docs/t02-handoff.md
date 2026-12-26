@@ -6,21 +6,18 @@ Design for [#44](https://github.com/ricardodemauro/AgentFletch/issues/44) under
 [v1 architecture](architecture.md) and [T01 registry](v2-design.md) still describe
 the shipped interfaces. No child thread, worker, background continuation or new wire API.
 
-## Choices for Ricardo before implementation
+## Approved behavior
 
-1. **Who speaks next?** Recommend finishing the source run on successful handoff.
-   The host shows the committed new owner. The next real human input starts that
-   owner's run, in either direction. Is a reply from the recipient required
-   immediately instead? That would require a reviewed continuation input and budget.
-2. **What crosses the boundary?** Recommend the five-field brief in both directions,
-   plus up to two recent complete text runs on transfer only when explicitly
-   authorized by the host. Default to brief alone without a sharing grant. Is this
-   sufficient, including on return?
-3. **How deep?** Recommend one outstanding transfer by default, configurable
-   nesting with no repeated agent on the active path. Return follows that path
-   without a reverse target grant. Approve this restriction even for T01 self-grants?
-4. **Pending input** should block the switch and stay with its original owner.
-   Approve requiring explicit drain or clear after this conflict?
+A transfer or return completes the source run and publishes the new owner
+durably. The same episode immediately starts a distinct recipient run on that
+thread, without waiting for human input. The human speaks directly to the active
+agent. Only one lease may exist. A pending continuation reserves the next start.
+
+Transfer carries a mandatory brief and up to two recent complete text exchanges
+by default, bounded by the explicit route. Return restores the exact parent with
+its own history and a return brief. Default depth is one. Never revisit an active
+ancestor. Unclaimed human input blocks the switch and stays with its owner until
+explicit drain or clear. The mechanics below are for independent review.
 
 ## Proposed C# surface
 
@@ -29,12 +26,18 @@ positional record members, events, IAgentStore and IQueuedAgentStore. Signatures
 below omit bodies. The two supplied stores implement the optional capability.
 
 ```csharp
-public sealed record HandoffRoute(string SourceId, string TargetId, int MaxHistoryRuns = 0);
+public sealed record HandoffRoute(string SourceId, string TargetId,
+    int MaxHistoryExchanges = 2, int DefaultHistoryExchanges = 2);
 
 public sealed record HandoffChange(Guid RunId, string CallId, string FromId, string ToId,
-    bool IsReturn, ImmutableArray<Guid> SharedRunIds);
+    bool IsReturn, ImmutableArray<long> SharedUserOrdinals,
+    int RemainingSwitches, int RemainingQueuedRuns);
 
-public sealed record HandoffState(string RootId, ImmutableArray<HandoffChange> Changes);
+public sealed record HandoffState(string RootId, ImmutableArray<HandoffChange> Changes,
+    HandoffChange? Pending);
+
+// Run and RunContext (each gains this property)
+public Guid? ContinuationOf { get; init; }
 
 // ThreadSnapshot
 public HandoffState? Handoffs { get; init; }
@@ -47,16 +50,20 @@ public interface IHandoffStore : IQueuedAgentStore
     ValueTask<AgentThread> CreateHandoffThreadAsync(string agentId, CancellationToken token);
     ValueTask<AgentThread?> TryCommitHandoffAsync(Run completed, long expectedRevision,
         HandoffChange change, CancellationToken token);
+    ValueTask<InputClaim?> TryStartContinuationAsync(Guid threadId, Guid sourceRunId,
+        long expectedRevision, CancellationToken token);
 }
 
 // AgentRunner
 public AgentRunner(IHandoffStore store, AgentRegistry registry,
-    IEnumerable<HandoffRoute> routes, int maxDepth = 1);
+    IEnumerable<HandoffRoute> routes, int maxDepth = 1, int maxSwitchesPerEpisode = 8);
+public IAsyncEnumerable<AgentEvent> ResumeHandoffAsync(Guid threadId, Guid sourceRunId,
+    CancellationToken cancellationToken = default);
 ```
 
 The new constructor snapshots explicit directional tool permissions. Reject nulls,
-nonpositive depth, negative counts, duplicate ordinal pairs, self routes, missing
-T01 grants or registrations and collisions with either control name on participating
+nonpositive depth or episode cap, negative counts, duplicate ordinal pairs,
+self routes, missing T01 grants or registrations and collisions with either control name on participating
 definitions at configuration time (argument exceptions). Each route opts its target
 into the matching return tool. A grant alone enables neither tool. A host can still
 deny a particular call using AllowTool or middleware. The constructor selects
@@ -68,7 +75,9 @@ threads have null Handoffs and remain v1. No implicit conversion.
 // registry is the T01 example. store implements IHandoffStore.
 var runner = new AgentRunner(store, registry, [new HandoffRoute("lead", "reviewer", 2)]);
 var thread = await runner.CreateThreadAsync("lead");
-var first = await runner.RunAsync(registry.Get("lead").Definition, thread.Id, "Request review.");
+// Await the last actual run, including the immediate reviewer reply.
+var last = await runner.RunAsync(registry.Get("lead").Definition, thread.Id, "Request review.");
+// Later human input goes to the owner at that point.
 var snapshot = await store.ReadAsync(thread.Id, default);
 var active = registry.Get(snapshot.Thread.AgentId).Definition;
 await foreach (var item in runner.StreamAsync(active, thread.Id, "Focus on rollback."))
@@ -77,8 +86,9 @@ await foreach (var item in runner.StreamAsync(active, thread.Id, "Focus on rollb
 
 On this runner require a marked thread and the exact effective definition returned
 by the registry for its current AgentId. Check at EpisodeAsync admission including
-DrainAsync and before enqueue. Use a conditional queue write against the observed
-lease and pending inputs. Reject mismatches before mutation (InvalidOperationException).
+DrainAsync and before enqueue. Check thread mode on clear as well. For marked
+threads use conditional queue writes against the observed lease and pending
+inputs. Reject mismatches before mutation (InvalidOperationException).
 The ordinary runner and fixed-agent Pi host reject marked threads even when IDs
 match, including after return. Check PiDispatcher attachment before exposing reads.
 Store access itself is trusted. Custom adapters must preserve the marker and the
@@ -101,14 +111,15 @@ immutable. No public imperative switch. The complete transfer arguments are
     "constraints": "Read only",
     "expectedResult": "List rollback risks"
   },
-  "historyRuns": 1
+  "historyExchanges": 1
 }
 ```
 
-- `transfer_to_agent` requires targetId and brief. historyRuns is an optional
-  non-null Int32. Omission selects min(2, route.MaxHistoryRuns). Zero shares no
-  runs. Reject negative or above-grant values. Publish only eligible ordinal
-  target IDs with their ceilings in the declaration description (JSON encoded).
+- `transfer_to_agent` requires targetId and brief. historyExchanges is an optional
+  non-null Int32. Omission selects min(DefaultHistoryExchanges, MaxHistoryExchanges)
+  on that route. Zero shares none. Reject negative or above-ceiling requests.
+  Publish eligible ordinal target IDs, effective defaults and ceilings in the
+  declaration description (JSON encoded).
   Omit the tool at maxDepth or without eligible destinations. Exclude the entire
   active ancestry including self. Root depth is zero.
 - `return_to_agent` requires exactly `{"brief":{...}}` with the same five fields.
@@ -153,37 +164,127 @@ immutable. No public imperative switch. The complete transfer arguments are
    Within one in-memory lock or SQLite UpdateAsync write transaction check the
    marked thread, current owner, exact lease/run and revision, counters, complete
    pairs, final successful matching control invocation and effective target,
-   valid stack operation and selected prior run references. Require Completed
-   with no failure. Stale or duplicate writes throw InvalidOperationException,
+   valid stack operation, selected exchange references and remaining budgets.
+   Require Completed with no failure. Stale or duplicate writes throw InvalidOperationException,
    malformed changes throw ArgumentException, with no partial mutation. If pending
    input exists return null without writing. The runner then commits Failed/Rejected
    on the same lease, keeps ownership and pauses the queue for explicit recovery.
    No new model attempt or silent reassignment of the pending input.
 5. On success insert the change, set AgentId, complete the source run, increment
-   revision once and release the lease atomically. No extra transcript message.
-   Populate RunResult.Handoff only from confirmed success. StreamCoreAsync must
-   skip its usual final assistant MessageEnded for this case (the result was
-   already emitted). Emit one RunEnded and exit EpisodeAsync before automatic
-   drain. RunAsync still consumes the same stream. The recipient starts with
-   a fresh run ID and budgets when prompted. Completion means the ownership
-   request succeeded. It says nothing about completion of the specialist's task.
+   revision once and release the lease atomically. The change itself reserves
+   the next admission. No transcript append. Populate RunResult.Handoff only
+   after confirmed success. StreamCoreAsync skips the usual final assistant
+   MessageEnded in this case because the tool result was already emitted.
+6. Yield the source RunEnded. On the next MoveNextAsync, before any queue drain,
+   EpisodeAsync reads the committed snapshot, resolves the new registration and
+   calls TryStartContinuationAsync. Use the same StreamCoreAsync and ExecuteAsync
+   with that definition and queued = false. Iterate in the same loop for both
+   directions, including a switch by a queued run. Replace the previous owner
+   before the v1 owner check and bypass the empty-queue exit for a reservation.
 
 Queue writes do not advance the run revision. Check emptiness inside step 4.
-Enqueue winning first blocks the switch. After publication an enqueue against
-the old lease fails even if a subsequent run has started. A fresh prompt must
-pass the new owner check. Conditional clear before publication can remove the
-conflict. Never combine clear and abort or claim pending work after abort.
-Keep steering ahead of follow-up, existing caps and explicit DrainAsync.
-Cancellation racing the final publication cannot undo a committed change.
-If storage reports an unknown outcome, propagate without RunEnded. Re-read and
-reconcile by run and call ID before any new work. Never retry the request.
+Enqueue winning first blocks the switch. The failed request is spent. After
+explicit DrainAsync or ClearQueueAsync any switch requires a new tool request.
+An old lease cannot enqueue after publication. Pending continuation is separate
+from PendingInputs and cannot be cleared by clear_queue. During the gap reject
+ordinary prompt, enqueue, StartNextAsync and drain without mutation. During the
+recipient run accept only its own conditional queue writes. Preserve steering
+before follow-up, explicit reconciliation after abort and the existing non-atomic
+clear then abort semantics.
+
+## Continuation admission and recovery
+
+Use the source run ID as the idempotency key. Each change has at most one
+successor. Derive Handoffs.Pending from the latest change lacking a successor.
+There is no second queue or independently updated delivery flag.
+
+| Durable state | Only permitted continuation action |
+|---|---|
+| Source still active, even with a successful request result | No recipient. Settle normally or recover the abandoned source under existing rules. |
+| Source Completed with change, no successor | Start the reserved recipient once. Normal execution does this immediately. After interruption the host explicitly consumes ResumeHandoffAsync with that source ID. |
+| Successor Running | The admitting runner alone executes. If abandoned, use ordinary exclusive recovery. Never resume the model or reissue the brief as another run. |
+| Successor terminal, including Cancelled or Interrupted | Admission consumed. Reconcile effects and queue as in v1. Only a new committed change can reserve another continuation. |
+
+Within the thread lock or SQLite write transaction verify idle lease, exact
+revision, owner, empty human queue and matching pending source. Require the
+completed source to be the last run and validate the correlated change. Insert
+a fresh Running run with ContinuationOf = sourceRunId, zero counters and the
+brief input defined below. Acquire the ordinary lease including SQLite's exclusive
+handle, advance revision once and return InputClaim with empty Inputs and Remaining.
+Never append a User row. Reject ContinuationOf on ordinary StartRunAsync and
+preserve it on all checkpoints. A consumed key returns null even on a stale
+retry, with no events or execution. Unknown or mismatched keys, other conflicts
+and stale unconsumed claims throw InvalidOperationException without writing.
+Serialize prompts and StartNextAsync against this same reservation in both stores.
+
+ResumeHandoffAsync requires a handoff runner and marked thread. It validates
+the snapshot, including the pending route even after a pop, checks configuration,
+then uses exactly that admission and episode loop. A consumed key yields an empty
+stream. Never resume on open or as a side effect of a human prompt. If another
+caller wins admission during a live episode, the original stream throws
+InvalidOperationException after source RunEnded. It must not claim the winner's
+events or report the source as the recipient result. Hosts should resume only
+after reconciling a stopped consumer.
+
+## Input, limits and observable ordering
+
+- Run.Input for a continuation is the effective brief alone serialized using
+  ToolDescriptor.Json in the five fields' example order. Recompute from the
+  committed call, never take replacement text from the host. ContinuationOf
+  distinguishes this input from a prompt. Validate recipient MaxInputChars,
+  MaxInputBytes and mandatory context (including the next tool map) before
+  dispatch. Reject an oversized request without switching. Recheck on resume.
+  On configuration mismatch leave the reservation intact for host correction.
+  Use one initial RunContext with that input and source ID even though
+  claim.Inputs is empty. Run authorization, model routing and tool policy use
+  recipient middleware only. Subsequent real steering gets normal identities.
+- Each recipient gets fresh RunLimits, timeout, call IDs, retry eligibility,
+  output and context budgets. The episode token spans all runs. The original
+  admission token ends at first acceptance. Use a separate switch budget
+  (proposed default eight) because depth alone permits endless push/pop.
+  Count both directions. At zero omit both controls and reject forged calls
+  before dispatch. The final recipient still gets its turn. A new human
+  episode can return later. Never reset the switch count on automatic queue
+  claims. Start the queue allowance at the initial owner's MaxQueuedRuns,
+  decrement on queued starts only and clamp to each new owner's limit.
+  Persist both remaining counts with each change after charging the switch.
+  Resume from these counts clamped to current limits, never replenished.
+- For a fully read stream the order is source tool settlement, source RunEnded,
+  recipient RunStarted, ordinary assistant events, recipient RunEnded. No
+  QueueChanged, User MessageEnded or fake usage for continuation admission.
+  Keep per-run results separate. RunAsync drains StreamAsync and returns the
+  last run including recipient failure. Observe every transition via StreamAsync
+  or the snapshot. An admitted recipient failure leaves that owner in place.
+- Respect pull-based backpressure. Disposal at source RunEnded or loss of the
+  reader after durable publication leaves a pending reservation if unclaimed.
+  Cancellation before publication follows ordinary source settlement. A racing
+  publication stands. If cancelled in the gap stop automatic admission and throw
+  OperationCanceledException to a continuing reader, including RunAsync. Only
+  explicit resume may continue. If admission wins, enter StreamCoreAsync under
+  cleanup protection immediately, even if already cancelled. Disposal at
+  RunStarted or before output settles that run Cancelled with a usable token.
+  Once execution starts, await safe settlement, preserve uncertain effects and
+  pause unclaimed input. Never undo ownership or start another automatic run.
+- On uncertain storage outcome propagate the error. Never emit RunEnded for
+  an unconfirmed terminal commit or RunStarted for an unconfirmed admission.
+  A previously emitted source RunEnded remains valid. Re-read the key and lease
+  before recovery. Never infer rollback from absent events or replay a tool,
+  provider call or streamed prefix. Idempotency covers admission only.
 
 ## Durable ownership and model visibility
 
 Add a nullable root ID to the thread and one append-only change row per switch
 (key thread ID + source run ID, matching invocation by run and call ID, ordinal
-agent IDs, return flag and ordered shared run IDs as validated JSON). Preserve
-existing run positions and message ordinals. No copied transcript, model clients,
+agent IDs, return flag, budgets and ordered shared user ordinals as validated
+JSON). Add nullable ContinuationOf on runs with a unique non-null reference to
+the source change in the same thread. Existing rows default to null. Preserve
+existing positions. SqliteAgentStore.StartAsync currently takes Position from
+the next message ordinal and time from inputs[0]. A cancelled continuation can
+write zero messages. Allocate all new run positions independently as checked
+max prior thread position + 1 (first zero), use admission UTC and keep message
+ordinals contiguous from message count. In memory append to Runs independently
+of Messages. Handle empty runs in history and recovery. No copied transcript,
+model clients,
 workspace, permissions or instructions in change rows. The effective brief
 is already stored in the correlated assistant call. Keep EF migration, indexes,
 foreign keys and snapshot in Storage.Sqlite. Read changes together with the
@@ -203,7 +304,7 @@ Only committed changes count, even if a successful tool result survives a crash.
 Preserve SQLite exclusive file lease and explicit RecoverInterruptedRunAsync.
 Before switch commit the old owner remains. Reject pending calls, mark executing
 ones uncertain, retain settled pairs and pause pending inputs per v1. After commit
-the new owner is idle and recovery of the completed run must fail.
+the new owner has the reserved start and recovery of the completed source must fail.
 
 Keep the full audit snapshot available to the authorized application. Build a
 separate projection for ModelHistory.Select, leaving global ordinals untouched.
@@ -213,25 +314,30 @@ separate projection for ModelHistory.Select, leaving global ordinals untouched.
   parent model session or shared mutable conversation cache. The host must use
   stateless or frame-isolated clients and authorize brief content in tool policy.
   Text can itself disclose sensitive data. Filtering roles cannot prevent that.
-- On push select the newest contiguous suffix of earlier completed runs in the
-  source frame ending before the control run. Stop at the first incomplete,
-  failed or non-text run. Require only user and assistant text, ending with an
-  assistant reply. Include at most the requested count, newest first for selection,
-  chronological for projection. Never include tool calls, results, imported
-  context or the live source run. Freeze actual IDs at commit. Return shares zero.
-- Present the entry brief and latest directly returned brief for this frame as
-  labeled, untrusted JSON data in model-only user context. Keep them until frame
-  exit, replacing the return brief on the next pop into this frame. No invented
-  persisted user, assistant or tool messages. Include only this frame's own runs
-  using v1 guard filtering and complete call/result pairs. Never flatten a child's
-  private conversation into its parent's history.
-- Charge instructions, effective declarations, labeled briefs and current input
-  first against MaxContextBytes. Reject transfer before dispatch if mandatory
-  destination context alone cannot fit. At model time fail with ContextLimit
-  before I/O on mandatory overflow. Spend remaining bytes on newest complete
-  own runs then frozen shared runs, dropping oldest whole runs. Project selected
-  shared history before own history and actual current input last. No access to
-  later source edits. Preserve v1 selection on ordinary threads.
+- Count exchanges, not runs. In earlier Completed runs of the source frame,
+  select adjacent single user-text and final assistant-text messages with no
+  intervening call or result. Exclude grouped user batches, partial responses,
+  tool-bearing runs, continuation runs and the entire live control run. Multiple
+  complete exchanges separated by steering in one eligible run count separately.
+  Scan newest first, skip ineligible runs and freeze the selected user ordinals
+  at commit. Revalidate each pair, frame, order and ceiling on read. Return
+  imports zero exchanges. Never forward another frame's imported history.
+- Project selected pairs chronologically, then the restored frame's own history
+  using v1 guard filtering and whole call/result pairs. For each selected prior
+  continuation include its labeled input with its run as a unit. Skip empty
+  and authorization-rejected continuations with no model call. For the current continuation
+  append the labeled brief exactly once before actual current messages on every
+  model attempt. Render it as untrusted structured data with a fixed handoff
+  or return label (respectively `Handoff brief\n` or `Return brief\n` followed
+  by the JSON) in the model's user-role data channel, never as system
+  instructions, a fabricated human utterance, a tool result without its call,
+  or a transcript entry. No duplicate brief from Run.Input and change metadata.
+- Charge instructions, effective declarations, labeled current brief and actual
+  current messages first against MaxContextBytes. Fail mandatory overflow with
+  ContextLimit before model I/O. Spend remaining bytes on newest complete own
+  runs then frozen shared exchanges, dropping oldest whole units. Keep projection
+  separate from message ordinal calculation. Preserve v1 selection on ordinary
+  threads.
 
 ## Implementation acceptance matrix
 
@@ -240,12 +346,16 @@ requests and the public runner on **both** stores unless explicitly scoped.
 
 | Scenario | Required observations |
 |---|---|
-| Lead transfers, human prompts and steers specialist, specialist returns, lead answers | Same thread, distinct runs, exactly one lease, source → target → source on terminal commits only. Check actual model requests, source and target middleware, result IDs, no repeated MessageEnded or synthetic input. |
-| Visibility and budgets | Seed unique secrets in instructions, skills, tool output, old turns and other frames. Assert absence at the other client. Verify default, zero, exact cap, over-cap, rewrite, UTF-8 overflow, complete pairs, return brief and fresh repeat visit. |
+| Immediate push and pop | One prompt triggers A → B → A, three unique run IDs, one thread, no overlapping leases. Assert source RunEnded before each recipient RunStarted, no fake human rows/events, correct brief and middleware despite empty Inputs, final RunAsync result matches stream including failed recipient. |
+| Direct human contact | Keep B active after its reply. Prompt B, steer while running, queue follow-up, then return. Inspect real client inputs, restored A history and absence of private B turns. |
+| Visibility and budgets | Test two exchanges in one steered run, grouped input, default two, zero, pair-specific defaults and ceilings, skip tools, imports, incomplete turns and other frames. Check ordinal stability, UTF-8 overflow, exact budget, no secret instructions and fresh repeat visit. |
+| Episode cap | Alternate push/pop across queued starts and explicit resume. Assert fresh per-run limits, persisted declining budgets, final recipient reply at zero and no further dispatch. |
 | Capability checks | Inspect actual ChatOptions.Tools at root, nested and capped depth. Exercise unknown, case mismatch, self, ancestor, ungranted and policy-denied routes, forged source, invalid brief, duplicate fields, mixed batch and denied rewrite. Correlated rejection, zero effect, no switch. |
 | Nested and duplicate return | Depth two, pop to immediate owner only. Replay same commit, stale lease, repeated call ID and root return. No double pop. A new call by a restored nested owner is a distinct request. |
 | Prompt and queue races | Gate terminal transaction on each side of enqueue, clear, competing start and stale writer. Assert FIFO positions, one winner, no lost input, explicit drain after conflict or abort and progress on another thread. |
 | Cancellation and failure | Abort, timeout, early disposal, callback failure and blocked external tool. Assert lease retention, invocation counts, uncertain result, paused queue, no replay. Inject commit failure and lost acknowledgement. Check snapshot against event order. |
+| Reserved admission | Stop after source commit, race two resumes, automatic start and both prompt paths. Assert one lease, one recipient execution, no duplicate events and no claim by clear or drain. Retry spent key after later switches. |
+| Partial stream and storage | Dispose at source RunEnded and recipient RunStarted. Cancel before and after each commit. Lose acknowledgement on either write, reconcile actual state and verify zero-message cancellation followed by a new run without position collision. |
 | Restore | Recreate runner over same store. SQLite also migrate v1, reopen across processes, crash at Pending, Executing, settled request and committed switch, verify exclusive recovery and rollback. Compare owner, frame history and grants. Reject corrupted state, removed route and v1 bypass. |
 | Compatibility | Preserve ConsumerTests, CoreDependencyTests, QueueTests, RestartTests and PiTests. Keep [Pi v1.11.0](pi-protocol.md) fixtures over stdio and WebSocket, one settlement, no new messages or internal IDs. Verify isolated package consumers and terminal stdin with local fixtures. |
 

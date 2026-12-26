@@ -130,9 +130,11 @@ values and saturation behavior before enabling execution. No scheduler in v2.
 
 1. [**T02 #44**](t02-handoff.md) transfers one human-facing owner at a settled turn boundary on
    the same thread. Persist previous owner and return only to that owner.
+   Both directions immediately admit a new run after durable source settlement.
+   Pending input blocks the switch. Default to depth one without active cycles.
    Current v1 owner checks and history projection require explicit changes here.
    Carry objective, relevant context, prior decisions, constraints and expected
-   result plus bounded approved complete turns. Never expose unrestricted history.
+   result plus up to two complete text exchanges by default on transfer only. Never expose unrestricted history.
    Test competing prompts, return, abort and interrupted effects.
 2. **T03 #45** starts a linked child with unique thread, runs and checkpoints.
    Require a task brief, optional scoped history and parent-only questions.
