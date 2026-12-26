@@ -17,27 +17,43 @@ internal static class ModelHistory
         _ => throw new InvalidDataException()
     });
 
-    public static List<ChatMessage>? Select(AgentDefinition agent, ThreadSnapshot snapshot,
-        List<AgentMessage> current)
+    internal static string Label(string input, bool returning) =>
+        (returning ? "Return brief\n" : "Handoff brief\n") + input;
+
+    internal static long Available(AgentDefinition agent, string? brief)
     {
-        long remaining = agent.Limits.MaxContextBytes - Bytes(agent.Instructions) - current.Sum(Size);
+        long remaining = agent.Limits.MaxContextBytes - Bytes(agent.Instructions) - (brief == null ? 0 : Bytes(brief));
         foreach (var descriptor in agent.ToolRegistry.Values)
         {
             var tool = descriptor.Declaration;
             remaining -= Bytes(tool.Name) + Bytes(tool.Description) + Bytes(tool.JsonSchema.GetRawText());
         }
+        return remaining;
+    }
+
+    public static List<ChatMessage>? Select(AgentDefinition agent, ThreadSnapshot snapshot,
+        List<AgentMessage> current, HandoffHistory? frames)
+    {
+        var brief = frames?.PendingInput is { } input ? Label(input.Text, input.Target == null) : null;
+        var remaining = Available(agent, brief) - current.Sum(Size);
         if (remaining < 0)
             return null;
 
         var history = snapshot.Messages;
         var end = history.Length;
-        var selected = new Stack<AgentMessage>();
+        var selected = new Stack<ChatMessage>();
         for (var index = snapshot.Runs.Length - 1; index >= 0; index--)
         {
             var run = snapshot.Runs[index];
             var start = end;
             while (start > 0 && history[start - 1].RunId == run.Id)
                 start--;
+
+            if (frames != null && !frames.Active.Runs.Contains(run.Id))
+            {
+                end = start;
+                continue;
+            }
 
             // A failed guard can leave a whole initial batch or a trailing
             // steering batch in the audit log after earlier dispatched calls.
@@ -48,18 +64,42 @@ internal static class ModelHistory
                 while (end > start && history[end - 1].Role == MessageRole.User)
                     end--;
             }
+            string? prior = null;
+            if (end > start && run.ContinuationOf is Guid source)
+            {
+                prior = Label(run.Input, frames!.Inputs[source].Target == null);
+                remaining -= Bytes(prior);
+            }
             for (var i = start; i < end; i++)
                 remaining -= Size(history[i]);
             if (remaining < 0)
                 break;
             while (end > start)
-                selected.Push(history[--end]);
+                selected.Push(Project(history[--end]));
+            if (prior != null)
+                selected.Push(new(ChatRole.User, prior));
+        }
+
+        if (frames?.Active is { IncludeShared: true, Entry: { } entry })
+        {
+            foreach (var ordinal in entry.SharedUserOrdinals.Reverse())
+            {
+                var user = history[checked((int)ordinal)];
+                var reply = history[checked((int)ordinal + 1)];
+                remaining -= Size(user) + Size(reply);
+                if (remaining < 0)
+                    break;
+                selected.Push(Project(reply));
+                selected.Push(Project(user));
+            }
         }
 
         List<ChatMessage> messages = [];
         if (agent.Instructions.Length != 0)
             messages.Add(new(ChatRole.System, agent.Instructions));
-        messages.AddRange(selected.Select(Project));
+        messages.AddRange(selected);
+        if (brief != null)
+            messages.Add(new(ChatRole.User, brief));
         messages.AddRange(current.Select(Project));
         return messages;
 

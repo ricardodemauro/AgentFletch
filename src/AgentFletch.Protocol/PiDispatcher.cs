@@ -31,7 +31,7 @@ public sealed class PiDispatcher
     public async Task<PiConnection> AttachAsync(Guid authorizedThread, bool allowNewSession, CancellationToken token)
     {
         var snapshot = await Store.ReadAsync(authorizedThread, token);
-        if (snapshot.Thread.AgentId != Agent.Id)
+        if (snapshot.Handoffs != null || snapshot.Thread.AgentId != Agent.Id)
             throw new InvalidOperationException("Incompatible session.");
         var session = Session(authorizedThread);
         var connection = new PiConnection(session, allowNewSession);
