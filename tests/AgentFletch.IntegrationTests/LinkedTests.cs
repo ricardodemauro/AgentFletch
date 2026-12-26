@@ -8,7 +8,7 @@ using static AgentFletch.DelegationStatus;
 
 namespace AgentFletch.IntegrationTests;
 
-public sealed class LinkedTests
+public sealed partial class LinkedTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
     private readonly InMemoryAgentStore _store = new();
@@ -40,7 +40,7 @@ public sealed class LinkedTests
     }
 
     private static ChatScript Assign(bool proceed = false, string target = "b", string job = "inspect",
-        int count = 0, bool mixed = false)
+        int count = 0, bool mixed = false, string control = "delegate_task")
     {
         Dictionary<string, object?> args = new()
         {
@@ -50,7 +50,7 @@ public sealed class LinkedTests
         };
         if (proceed)
             args.Add("continue_parent", true);
-        return Call("delegate_task", args, mixed);
+        return Call(control, args, mixed);
     }
 
     private static ChatScript Ask(string text = "which file?") => Call("ask_parent", new() { ["text"] = text });
@@ -817,9 +817,17 @@ public sealed class LinkedTests
             Assert.Equal(!timeout, context.Contains(value, StringComparison.Ordinal));
         Assert.Equal(WaitingForParent, (await State()).Tasks[0].Status);
 
-        // Explicit reconciliation supplies the identifiers under a new authorized turn.
+        // Supplying IDs cannot override missing authorization.
         Address(reply, q);
         await Prompt($"Resolve {q.TaskId} / {q.QuestionId} with file B");
+        if (timeout)
+        {
+            Assert.DoesNotContain(a.Requests[^1].Options!.Tools ?? [], t => t.Name == "answer_child");
+            Assert.Empty((await State()).Pending);
+            Assert.Equal(WaitingForParent, (await State()).Tasks[0].Status);
+            Assert.Single(b.Requests);
+            return;
+        }
         await Step(Answer);
         Assert.Equal("resolved", (await Next(Result)).Outcome!.Text);
     }

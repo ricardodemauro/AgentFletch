@@ -6,65 +6,81 @@ namespace AgentFletch;
 
 internal sealed partial class LinkedTree
 {
-    private void Enqueue(Node node, DeliveryKind kind, Guid? question = null, string? text = null)
+    private TaskDelivery Enqueue(TaskLedger node, DeliveryKind kind, Guid? question = null, string? text = null)
     {
         var target = kind is DeliveryKind.Start or DeliveryKind.Answer
             ? node.Link.ChildThreadId : node.Link.ParentThreadId;
-        var item = new TaskDelivery(Guid.NewGuid(), node.Link.TaskId, target, _position++, kind,
+        var item = new TaskDelivery(Guid.NewGuid(), node.Link.TaskId, target, _image.NextPosition, kind,
             question, text, kind == DeliveryKind.Result ? node.Task.Outcome : null);
-        _pending.Add(item.DeliveryId, item);
+        _image = _image with { Pending = _image.Pending.Add(item.DeliveryId, item), NextPosition = _image.NextPosition + 1 };
+        return item;
     }
 
-    private void Publish(LinkedTurn turn, Node? parent, ToolCallBlock call)
+    private AgentThread? Publish(LinkedTurn turn, TaskLedger? parent, ToolCallBlock call)
     {
         var run = turn.Claim.Run;
-        Node child;
+        TaskLedger child;
+        AgentThread? created = null;
         if (call.Name == Ask)
         {
             var input = call.Arguments.Deserialize<AskInput>(ToolDescriptor.Json)!;
             var question = new TaskQuestion(Guid.NewGuid(), input.Text);
-            parent!.Questions++;
-            parent.Set(WaitingForParent, question);
-            Enqueue(parent, DeliveryKind.Question, question.QuestionId, question.Text);
-            return;
+            Update(parent!.Set(WaitingForParent, question) with { Questions = parent.Questions + 1 });
+            Enqueue(parent!, DeliveryKind.Question, question.QuestionId, question.Text);
+            return null;
         }
-        if (call.Name == LinkedPolicy.Delegate)
+        if (call.Name is LinkedPolicy.Delegate or Detach)
         {
             var input = _policy.ParseDelegate(turn.Agent.Id, call);
             var thread = new AgentThread(Guid.NewGuid(), input.TargetId, 0, null);
-            var link = new TaskLink(Guid.NewGuid(), DelegationMode.Linked, Root.Id, parent?.Link.TaskId,
+            var mode = call.Name == Detach ? DelegationMode.Detached : DelegationMode.Linked;
+            var link = new TaskLink(Guid.NewGuid(), mode, Root.Id, parent?.Link.TaskId,
                 run.ThreadId, run.Id, call.CallId, thread.Id, input.TargetId);
-            child = new(new(link, input.ContinueParent, input.Brief,
-                LinkedHistory.Select(turn.Snapshot, input.HistoryExchanges), Ready, null, null),
-                turn.Episode, (parent?.Depth ?? 0) + 1);
-            _store.Add(thread, Root.Id, _gate);
-            _nodes.Add(link.TaskId, child);
-            _byThread.Add(thread.Id, child);
+            var ordinals = LinkedHistory.Select(turn.Snapshot, input.HistoryExchanges);
+            var messages = turn.Snapshot.Messages;
+            child = new(new(link, input.ContinueParent, input.Brief, ordinals, Ready, null, null),
+                turn.Episode, (parent?.Depth ?? 0) + 1, mode == DelegationMode.Detached || parent?.WorkerOwned == true,
+                [.. ordinals.SelectMany(i => new[] { messages[checked((int)i)], messages[checked((int)i + 1)] })]);
+            if (mode == DelegationMode.Detached)
+                turn.DetachedTaskId = link.TaskId;
+            created = thread;
+            _image = _image with
+            {
+                Nodes = _image.Nodes.Add(link.TaskId, child),
+                ByThread = _image.ByThread.Add(thread.Id, link.TaskId),
+                CreationOrder = _image.CreationOrder.Add(link.TaskId)
+            };
             Enqueue(child, DeliveryKind.Start);
         }
         else
         {
             var reply = call.Arguments.Deserialize<AnswerInput>(ToolDescriptor.Json)!;
-            child = _nodes[reply.TaskId];
-            _answered.Add(reply.QuestionId, child.Task.OpenQuestion!);
-            child.Set(Ready);
-            Enqueue(child, DeliveryKind.Answer, reply.QuestionId, reply.Text);
+            child = _image.Nodes[reply.TaskId];
+            var answer = Enqueue(child, DeliveryKind.Answer, reply.QuestionId, reply.Text);
+            var record = new AnswerRecord(child.Task.OpenQuestion!, QuestionReceipt(child)!.Delivery.DeliveryId,
+                run.Id, call.CallId, answer);
+            _image = _image with { Answered = _image.Answered.Add(reply.QuestionId, record) };
+            Update(child.Set(Ready));
         }
         if (parent == null)
-            _attached.Add(child.Link.TaskId);
+        {
+            if (!child.WorkerOwned)
+                _image = _image with { Attached = _image.Attached.Add(child.Link.TaskId) };
+        }
         else
-            parent.Set(WaitingForChild);
+            Update(parent.Set(WaitingForChild));
         if (child.Task.ContinueParent)
             Enqueue(child, DeliveryKind.ContinueParent);
+        return created;
     }
 
     public Run Finish(LinkedTurn turn, Run run, long revision, AgentMessage? final)
     {
-        List<CancellationTokenSource> signals = [];
+        using var signals = new PendingStops();
         lock (_gate)
         {
             var id = run.ThreadId;
-            var node = _byThread.GetValueOrDefault(id);
+            var node = _image.Owner(id);
             var snapshot = _store.Snapshot(id);
             if (_active[id] != turn || snapshot.Thread.ActiveRunId != run.Id || snapshot.Thread.Revision != revision)
                 throw new InvalidOperationException("Lost linked lease.");
@@ -76,8 +92,10 @@ internal sealed partial class LinkedTree
                 if (invocation.RunId != run.Id || invocation.Call != control ||
                     invocation.Status != InvocationStatus.Succeeded)
                     throw new InvalidOperationException("Missing control checkpoint.");
-                if (control.Name == LinkedPolicy.Delegate && !HasCapacity(turn.Episode, node?.Depth ?? 0))
+                if (control.Name is LinkedPolicy.Delegate or Detach && !HasCapacity(turn.Episode, node?.Depth ?? 0))
                     run = run with { Status = RunStatus.Failed, Failure = RunFailure.Limit };
+                if (control.Name == Detach && turn.Generation != _dispatch?.Generation)
+                    run = run with { Status = RunStatus.Failed, Failure = RunFailure.Rejected };
                 if (control.Name == Answer && !CanAnswer(id, control.Arguments.Deserialize<AnswerInput>(ToolDescriptor.Json)!))
                     run = run with { Status = RunStatus.Failed, Failure = RunFailure.Rejected };
                 // Other threads can authorize questions while the source exits middleware.
@@ -87,27 +105,32 @@ internal sealed partial class LinkedTree
             }
             bool outstanding = node != null && Children(id).Any();
             if (outstanding && run.Status == RunStatus.Completed && turn.Control == null &&
-                Children(id).All(c => QuestionReceipt(c) != null) && !_pending.Values.Any(d => d.ToThreadId == id))
+                Children(id).All(c => QuestionReceipt(c) != null) && !_image.Pending.Values.Any(d => d.ToThreadId == id))
                 run = run with { Status = RunStatus.Failed, Failure = RunFailure.Rejected };
-            _store.Finish(run, revision, run.Status == RunStatus.Completed ? final : null);
+            AgentThread? created = null;
             _active.Remove(id);
+            bool uncertain = snapshot.Invocations.Any(i => i.RunId == run.Id && i.Status == InvocationStatus.Uncertain);
+            if (turn.WorkerOwned && (run.Status == RunStatus.Interrupted || uncertain))
+                _dispatch!.Quarantine(run.Id);
             if (run.DeliveryId is Guid delivery)
-                _receipts[delivery] = _receipts[delivery] with { Status = run.Status, Failure = run.Failure };
+            {
+                var receipt = _image.Receipts[delivery] with { Status = run.Status, Failure = run.Failure };
+                _image = _image with { Receipts = _image.Receipts.SetItem(delivery, receipt) };
+            }
             if (node == null && (run.Status != RunStatus.Completed ||
                 turn.AtQueueCap && !_store.Snapshot(id).PendingInputs.IsEmpty))
-                _paused = true;
+                _image = _image with { Paused = true };
             if (run.Status == RunStatus.Completed && turn.Control != null)
-                Publish(turn, node, turn.Control);
+                created = Publish(turn, node, turn.Control);
             else if (node == null)
             {
                 if (run.Status == RunStatus.Cancelled)
                     Abort(signals);
             }
             else if (run.Status == RunStatus.Completed && outstanding)
-                node.Set(WaitingForChild);
+                Update(node.Set(WaitingForChild));
             else
             {
-                var uncertain = snapshot.Invocations.Any(i => i.RunId == run.Id && i.Status == InvocationStatus.Uncertain);
                 var outcome = run.Status switch
                 {
                     _ when uncertain || run.Status == RunStatus.Interrupted => new TaskOutcome(Interrupted, null, null),
@@ -117,127 +140,149 @@ internal sealed partial class LinkedTree
                 };
                 Close(node, outcome, signals);
             }
+            Commit(snapshot, terminal: run, final: run.Status == RunStatus.Completed ? final : null, create: created, stops: signals);
         }
-        Signal(signals);
         return run;
     }
 
     // The caller token can outlive settlement. Never abort a successor run.
     public void CancelRun(LinkedTurn owner)
     {
-        List<CancellationTokenSource> signals = [];
+        using var signals = new PendingStops();
         lock (_gate)
         {
             var id = owner.Claim.Run.ThreadId;
-            if (_active.GetValueOrDefault(id) != owner || owner.Aborted)
+            if (_current == null || _active.GetValueOrDefault(id) != owner || owner.Aborted)
                 return;
             if (id == Root.Id)
                 Abort(signals);
             else
-                Close(_byThread[id], new(Cancelled, null, null), signals);
+                Close(_image.Owner(id)!, new(Cancelled, null, null), signals);
+            Commit(stops: signals);
         }
-        Signal(signals);
     }
 
-    public bool Cancel(Guid? taskId, CancellationToken token)
+    public bool Cancel(Guid? taskId, CancellationToken token, DelegationMode mode = DelegationMode.Linked)
     {
-        List<CancellationTokenSource> signals = [];
+        using var signals = new PendingStops();
         lock (_gate)
         {
             token.ThrowIfCancellationRequested();
             if (taskId is Guid key)
             {
-                var node = _nodes[key];
+                var node = _image.Nodes[key];
+                if (node.Link.Mode != mode)
+                    throw new InvalidOperationException("Wrong task mode.");
                 if (node.Task.Outcome != null || node.Closing != null)
                     return false;
                 Close(node, new(Cancelled, null, null), signals);
             }
             else
             {
-                if (_paused && !_attached.Any() && (!_active.TryGetValue(Root.Id, out var active) || active.Aborted))
+                if (_image.Paused && !_image.Attached.Any() && (!_active.TryGetValue(Root.Id, out var active) || active.Aborted))
                     return false;
                 Abort(signals);
             }
+            Commit(stops: signals);
         }
-        Signal(signals);
         return true;
     }
 
-    private static void Signal(List<CancellationTokenSource> signals)
+    // Stage local cancellation with the proposed image. Confirm under the
+    // gate, then signal after leaving it, including on lost acknowledgement.
+    private sealed class PendingStops : IDisposable
     {
-        foreach (var source in signals)
+        private readonly HashSet<LinkedTurn> _turns = [];
+        private bool _confirmed;
+
+        public void Add(LinkedTurn turn) => _turns.Add(turn);
+
+        public void Confirm()
         {
-            // Propagate to the active run before acknowledging the request. A
-            // throwing callback cannot prevent cancellation of the next child.
-            try { source.Cancel(); }
-            catch (AggregateException) { }
+            foreach (var turn in _turns)
+                turn.Aborted = true;
+            _confirmed = true;
+        }
+
+        public void Dispose()
+        {
+            if (!_confirmed)
+                return;
+            foreach (var turn in _turns)
+            {
+                try { turn.Stop.Cancel(); }
+                catch (AggregateException) { } // Always signal the remaining children.
+            }
         }
     }
 
-    private void Abort(List<CancellationTokenSource> signals)
+    private void Abort(PendingStops signals)
     {
-        _paused = true;
+        _image = _image with { Paused = true };
         Stop(Root.Id, signals);
-        foreach (var key in _attached.ToArray())
-            Close(_nodes[key], new(Cancelled, null, null), signals);
-        _attached.Clear();
+        foreach (var key in _image.Attached.ToArray())
+            Close(_image.Nodes[key], new(Cancelled, null, null), signals);
+        _image = _image with { Attached = [] };
     }
 
-    private void Stop(Guid id, List<CancellationTokenSource> signals)
+    private void Stop(Guid id, PendingStops signals)
     {
         if (_active.TryGetValue(id, out var turn) && !turn.Aborted)
-        {
-            turn.Aborted = true;
-            signals.Add(turn.Stop);
-        }
+            signals.Add(turn);
     }
 
     // Close descendants before publishing their parent. Active tools keep their leases.
     // An outstanding result owns exactly one slot until its receipt or retirement.
-    private void Close(Node node, TaskOutcome outcome, List<CancellationTokenSource> signals)
+    private void Close(TaskLedger node, TaskOutcome outcome, PendingStops signals)
     {
-        var stack = new Stack<Node>();
+        var stack = new Stack<TaskLedger>();
         stack.Push(node);
         while (stack.TryPop(out var current))
         {
             if (current.Task.Outcome != null)
                 continue;
-            current.Closing ??= new(Cancelled, null, null);
-            if (current == node)
-                current.Closing = outcome;
-            current.Set(Cancelling);
-            _attached.Remove(current.Link.TaskId);
+            var reason = current == node ? outcome : current.Closing ?? new(Cancelled, null, null);
+            Update(current.Set(Cancelling) with { Closing = reason });
+            _image = _image with { Attached = _image.Attached.Remove(current.Link.TaskId) };
             Stop(current.Link.ChildThreadId, signals);
-            foreach (var item in _pending.Values.Where(d => d.ToThreadId == current.Link.ChildThreadId ||
+            foreach (var item in _image.Pending.Values.Where(d => d.ToThreadId == current.Link.ChildThreadId ||
                 d.TaskId == current.Link.TaskId && (d.Kind != DeliveryKind.ContinueParent || outcome.Status == Cancelled)).ToArray())
             {
-                _pending.Remove(item.DeliveryId);
-                _retired.Add(item.DeliveryId);
+                _image = _image with
+                {
+                    Pending = _image.Pending.Remove(item.DeliveryId),
+                    Requested = _image.Requested.Remove(item.DeliveryId),
+                    Retired = _image.Retired.Add(item.DeliveryId)
+                };
                 if (item.Kind == DeliveryKind.Result)
-                    _nodes[item.TaskId].Reserved = false;
+                    Update(_image.Nodes[item.TaskId] with { Reserved = false });
             }
             foreach (var child in Children(current.Link.ChildThreadId))
                 stack.Push(child);
         }
         // Creation order is topological. A later settlement can also finish its waiting ancestors.
-        foreach (var closing in _nodes.Values.Reverse().Where(n => n.Closing != null))
+        foreach (var closing in _image.CreationOrder.Reverse().Select(id => _image.Nodes[id]).Where(n => n.Closing != null))
         {
             if (_active.ContainsKey(closing.Link.ChildThreadId) || Children(closing.Link.ChildThreadId).Any())
                 continue;
             var parentId = closing.Link.ParentThreadId;
             var result = closing.Closing!;
-            var notice = new TaskDelivery(default, closing.Link.TaskId, parentId, _position, DeliveryKind.Result,
+            var notice = new TaskDelivery(default, closing.Link.TaskId, parentId, _image.NextPosition, DeliveryKind.Result,
                 null, null, result);
             // Only success text can be discarded to fit. An uncertain effect remains
             // Interrupted even when the parent must reconcile a ContextLimit receipt.
             if (result.Status == Completed && !Fits(closing.Episode, notice))
                 result = new(Failed, null, RunFailure.Limit);
-            closing.Task = closing.Task with { Status = result.Status, Outcome = result };
-            closing.Closing = null;
-            if (_byThread.TryGetValue(parentId, out var recipient) && recipient.Closing != null)
-                closing.Reserved = false;
-            else
-                Enqueue(closing, DeliveryKind.Result);
+            bool retire = _image.Owner(parentId)?.Closing != null;
+            var settled = closing with
+            {
+                Task = closing.Task with { Status = result.Status, Outcome = result },
+                Closing = null,
+                Reserved = !retire
+            };
+            Update(settled);
+            if (!retire)
+                Enqueue(settled, DeliveryKind.Result);
         }
     }
 }

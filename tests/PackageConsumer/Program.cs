@@ -20,6 +20,7 @@ if (args is ["stdio", var endpoint, var directory, var id])
 }
 
 CheckApi(typeof(AgentRunner), ["Microsoft.Extensions.AI.Abstractions"]);
+CheckApi(typeof(AgentFletch.Workers.DelegationWorker), ["AgentFletch"]);
 CheckApi(typeof(PiDispatcher), ["AgentFletch"]);
 CheckApi(typeof(SqliteAgentStore), ["AgentFletch", "Microsoft.Data.Sqlite", "Microsoft.EntityFrameworkCore",
     "Microsoft.EntityFrameworkCore.Abstractions", "Microsoft.EntityFrameworkCore.Relational",
@@ -41,6 +42,14 @@ var registry = new AgentRegistry([
 if (!registry.TryResolveTarget("lead", registered.Id, out var resolved) ||
     resolved.Definition != registered || registry.TryResolveTarget(registered.Id, "lead", out _))
     throw new InvalidOperationException("Unexpected agent grant.");
+
+var delegating = AgentRunner.CreateDelegating(new InMemoryAgentStore(), registry, [], [new("lead", registered.Id)]);
+await using (var worker = new AgentFletch.Workers.DelegationWorker(delegating, 1))
+{
+    await worker.StartAsync(token);
+    if (!(await worker.StopAsync(token)).UnresolvedRunIds.IsEmpty)
+        throw new InvalidOperationException("Unexpected worker state.");
+}
 
 for (int i = 0; i <= repetitions + 1; i++)
 {

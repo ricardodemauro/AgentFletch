@@ -17,6 +17,7 @@ PI = CORE + ".Protocol"
 AI = "Microsoft.Extensions.AI.Abstractions"
 EF = "Microsoft.EntityFrameworkCore.Sqlite"
 PACKAGES = {CORE: {AI: PINS[AI]}, PI: {CORE: VERSION}, SQL: {CORE: VERSION, EF: PINS[EF]}}
+CURRENT_PACKAGES = {**PACKAGES, CORE + ".Workers": {CORE: VERSION}}
 
 
 def check(condition, detail):
@@ -30,9 +31,10 @@ def dotnet(directory, *args):
 
 
 def audit(feed, source, commit):
+    expected_packages = PACKAGES if commit else CURRENT_PACKAGES
     check(sorted(p.name for p in feed.iterdir()) ==
-          sorted(f"{name}.{VERSION}.nupkg" for name in PACKAGES), "Unexpected package set")
-    for name, expected in PACKAGES.items():
+          sorted(f"{name}.{VERSION}.nupkg" for name in expected_packages), "Unexpected package set")
+    for name, expected in expected_packages.items():
         with zipfile.ZipFile(feed / f"{name}.{VERSION}.nupkg") as package:
             files = ["_rels/.rels", "[Content_Types].xml", f"{name}.nuspec", "LICENSE",
                      "README.md", f"lib/net10.0/{name}.dll",
@@ -69,7 +71,7 @@ def consumer(work, name, references, sources):
     if name == "Fixture":
         ET.SubElement(items, "FrameworkReference", Include="Microsoft.AspNetCore.App")
     for package in references:
-        version = VERSION if package in PACKAGES else PINS[package]
+        version = VERSION if package in CURRENT_PACKAGES else PINS[package]
         ET.SubElement(items, "PackageReference", Include=package, Version=f"[{version}]")
     tree.write(csproj)
     build(work, project, name, references)
@@ -82,7 +84,7 @@ def build(work, project, name, references):
     assets = json.loads((project / "obj/project.assets.json").read_text())
     libraries = assets["libraries"]
     check(all(v["type"] == "package" for v in libraries.values()), "Project dependency")
-    for package in PACKAGES:
+    for package in CURRENT_PACKAGES:
         if package in references or package == CORE:
             file = f"{package}.{VERSION}.nupkg"
             cached = work / "cache" / libraries[f"{package}/{VERSION}"]["path"] / file.lower()
@@ -144,7 +146,7 @@ def verify(temp):
         "samples/Standalone/Program.cs", "samples/AgentFletch.Stdio/EchoClient.cs"])
     consumer(work, "Sqlite", [SQL], [
         "samples/Sqlite/Program.cs", "samples/AgentFletch.Stdio/EchoClient.cs"])
-    consumer(work, "Fixture", [*PACKAGES, "Microsoft.Extensions.AI.OpenAI", "OpenAI"], [
+    consumer(work, "Fixture", [*CURRENT_PACKAGES, "Microsoft.Extensions.AI.OpenAI", "OpenAI"], [
         "tests/PackageConsumer/Program.cs", "tests/PackageConsumer/Transport.cs",
         "tests/AgentFletch.ChatFixture/ChatServer.cs", "tests/AgentFletch.ChatFixture/Completion.cs",
         "tests/AgentFletch.ChatFixtureTests/Loopback.cs", "samples/AgentFletch.Stdio/StdioHost.cs",

@@ -23,6 +23,7 @@ public sealed record TokenUsage(long? InputTokens, long? OutputTokens, long? Tot
 
 public sealed record RunResult(Run Run, ImmutableArray<AgentMessage> Messages)
 {
+    public Guid? DetachedTaskId { get; init; }
     public HandoffChange? Handoff { get; init; }
     public TokenUsage? Usage { get; init; }
     public ImmutableArray<ToolRejected> Rejections { get; init; } = [];

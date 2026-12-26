@@ -2,7 +2,9 @@
 
 For .NET 10 use AgentFletch with an application-owned Microsoft.Extensions.AI.IChatClient.
 Keep automatic tool invocation disabled. Add AgentFletch.Storage.Sqlite for private local
-persistence or AgentFletch.Protocol for the Pi v1.11.0 text subset. Both depend on core.
+persistence or AgentFletch.Protocol for the Pi v1.11.0 text subset. The optional
+AgentFletch.Workers library supports app-controlled, in-memory detached tasks.
+All three adapters depend on core.
 
 ```csharp
 using AgentFletch;
