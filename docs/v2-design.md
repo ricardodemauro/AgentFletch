@@ -128,7 +128,7 @@ thread. Enforce configurable depth and concurrent child limits atomically before
 admission, including repeat IDs. Count ancestry across modes. Review limit scope,
 values and saturation behavior before enabling execution. No scheduler in v2.
 
-1. **T02 #44** transfers one human-facing owner at a settled turn boundary on
+1. [**T02 #44**](t02-handoff.md) transfers one human-facing owner at a settled turn boundary on
    the same thread. Persist previous owner and return only to that owner.
    Current v1 owner checks and history projection require explicit changes here.
    Carry objective, relevant context, prior decisions, constraints and expected
