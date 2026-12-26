@@ -13,6 +13,7 @@ public enum RunFailure { Model, Tool, Limit, Timeout, Rejected, Storage, Context
 public sealed record Run(Guid Id, Guid ThreadId, string Input, RunStatus Status,
     int ModelCalls = 0, int ToolCalls = 0, RunFailure? Failure = null)
 {
+    public Guid? DeliveryId { get; init; }
     public Guid? ContinuationOf { get; init; }
 }
 
@@ -36,6 +37,7 @@ public sealed record ToolInvocation(Guid RunId, ToolCallBlock Call, InvocationSt
 public sealed record ThreadSnapshot(AgentThread Thread, ImmutableArray<AgentMessage> Messages,
     ImmutableArray<Run> Runs)
 {
+    public Guid? LinkedRootId { get; init; }
     public HandoffState? Handoffs { get; init; }
     public ImmutableArray<ToolInvocation> Invocations { get; init; } = [];
 

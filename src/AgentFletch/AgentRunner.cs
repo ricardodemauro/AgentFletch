@@ -5,7 +5,7 @@ using System.Threading.Channels;
 namespace AgentFletch;
 
 /// <summary>Runs one bounded turn at a time per conversation.</summary>
-public sealed class AgentRunner(IAgentStore store)
+public sealed partial class AgentRunner(IAgentStore store)
 {
     private readonly IAgentStore _store = store ?? throw new ArgumentNullException(nameof(store));
 
@@ -20,7 +20,14 @@ public sealed class AgentRunner(IAgentStore store)
 
     private HandoffHistory? Validate(ThreadSnapshot snapshot, AgentDefinition? agent = null)
     {
-        if ((snapshot.Handoffs is null) != (_policy is null) ||
+        if (_linked != null)
+        {
+            if (snapshot.LinkedRootId != snapshot.Thread.Id || agent != null &&
+                agent != _linked.Registry.Get(snapshot.Thread.AgentId).Definition)
+                throw new InvalidOperationException("Expected registered root owner.");
+            _ = Tree(snapshot.Thread.Id);
+        }
+        if (_linked == null && snapshot.LinkedRootId != null || (snapshot.Handoffs is null) != (_policy is null) ||
             agent != null && snapshot.Thread.AgentId != agent.Id)
             throw new InvalidOperationException("Incompatible thread or owner.");
         return _policy?.Validate(snapshot, agent ?? _policy.Registry.Get(snapshot.Thread.AgentId).Definition);
@@ -30,6 +37,8 @@ public sealed class AgentRunner(IAgentStore store)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(agentId);
         cancellationToken.ThrowIfCancellationRequested();
+        if (_linked != null)
+            return ValueTask.FromResult(CreateRoot(agentId));
         if (_policy != null)
             return Handoffs.CreateHandoffThreadAsync(_policy.Registry.Get(agentId).Definition.Id, cancellationToken);
         return _store.CreateThreadAsync(agentId, cancellationToken);
@@ -75,7 +84,7 @@ public sealed class AgentRunner(IAgentStore store)
         ArgumentNullException.ThrowIfNull(agent);
         var queue = Queue;
         var snapshot = await _store.ReadAsync(threadId, cancellationToken);
-        if (Validate(snapshot, agent) == null)
+        if (Validate(snapshot, agent) == null && _linked == null)
             return await queue.EnqueueAsync(threadId, agent.Id, kind, input, commandId, agent.Limits, cancellationToken);
         return await queue.EnqueueAsync(threadId, agent.Id, kind, input, commandId, agent.Limits,
             new(snapshot.Thread, snapshot.PendingInputs), cancellationToken);
@@ -86,7 +95,7 @@ public sealed class AgentRunner(IAgentStore store)
     {
         var queue = Queue;
         var snapshot = await _store.ReadAsync(threadId, cancellationToken);
-        if (Validate(snapshot) == null)
+        if (Validate(snapshot) == null && _linked == null)
             return await queue.ClearQueueAsync(threadId, cancellationToken);
         return await queue.ClearQueueAsync(threadId, new(snapshot.Thread, snapshot.PendingInputs), cancellationToken);
     }
@@ -109,15 +118,19 @@ public sealed class AgentRunner(IAgentStore store)
     private sealed class Turn(HandoffHistory? history)
     {
         public HandoffHistory? History { get; } = history;
+        public LinkedTurn? Linked { get; set; }
         public HandoffChange? Proposal { get; set; }
     }
 
     private async IAsyncEnumerable<AgentEvent> EpisodeAsync(AgentDefinition? agent, Guid threadId,
         string? input, [EnumeratorCancellation] CancellationToken token, CancellationToken admissionToken = default,
-        Guid? resume = null)
+        Guid? resume = null, Guid? delivery = null)
     {
         token.ThrowIfCancellationRequested();
         Guid? previous = null;
+        Guid? episode = null;
+        if (delivery != null)
+            _ = Tree(threadId, delivery);
         int switches = _policy?.Switches ?? 0;
         int queued = agent?.Limits.MaxQueuedRuns ?? int.MaxValue;
         while (true)
@@ -147,50 +160,72 @@ public sealed class AgentRunner(IAgentStore store)
                 token.IsCancellationRequested))
                 yield break;
 
-            if (agent == null)
-                throw new InvalidOperationException("Missing owner.");
-            var turn = new Turn(Validate(snapshot, agent));
-            bool fromQueue = input == null && resume == null;
-            if (fromQueue)
-                queued--;
-            var effective = _policy?.Configure(agent, turn.History!, switches, queued,
-                proposal => turn.Proposal = proposal) ?? agent;
-
+            Turn turn;
             InputClaim claim;
-            if (resume != null)
+            AgentDefinition effective;
+            bool fromQueue;
+            if (_linked != null)
             {
-                var next = await Handoffs.TryStartContinuationAsync(threadId, resume.Value, snapshot.Thread.Revision, token);
-                if (next == null)
-                {
-                    if (previous != null)
-                        throw new InvalidOperationException("Another consumer admitted the recipient.");
+                Validate(snapshot, agent);
+                fromQueue = input == null && delivery == null;
+                if (fromQueue)
+                    queued--;
+                var linked = Tree(threadId).Admit(agent, input, delivery, snapshot.Thread.Revision,
+                    episode, Modes, queued == 0, startToken);
+                if (linked == null)
                     yield break;
-                }
-                claim = next;
-                resume = null;
-            }
-            else if (input != null)
-            {
-                var created = new Run(Guid.NewGuid(), threadId, input, RunStatus.Created);
-                var lease = await _store.StartRunAsync(created, snapshot.Thread.Revision, startToken);
-                claim = new(lease, created with { Status = RunStatus.Running },
-                    [new(threadId, created.Id, snapshot.Messages.Length, DateTimeOffset.UtcNow,
-                        MessageRole.User, [new TextBlock(input)])], []);
+                turn = new(null) { Linked = linked };
+                episode = linked.Episode;
+                effective = linked.Agent;
+                claim = linked.Claim;
+                snapshot = linked.Snapshot;
             }
             else
             {
-                InputClaim? next;
-                try
+                if (agent == null)
+                    throw new InvalidOperationException("Missing owner.");
+                turn = new Turn(Validate(snapshot, agent));
+                fromQueue = input == null && resume == null;
+                if (fromQueue)
+                    queued--;
+                effective = _policy?.Configure(agent, turn.History!, switches, queued,
+                    proposal => turn.Proposal = proposal) ?? agent;
+
+                if (resume != null)
                 {
-                    next = await Queue.StartNextAsync(threadId, snapshot.Thread.Revision, Modes, agent.Limits, token);
+                    var next = await Handoffs.TryStartContinuationAsync(threadId, resume.Value, snapshot.Thread.Revision, token);
+                    if (next == null)
+                    {
+                        if (previous != null)
+                            throw new InvalidOperationException("Another consumer admitted the recipient.");
+                        yield break;
+                    }
+                    claim = next;
+                    resume = null;
                 }
-                catch (OperationCanceledException) when (previous != null && token.IsCancellationRequested)
+                else if (input != null)
                 {
-                    yield break;
+                    var created = new Run(Guid.NewGuid(), threadId, input, RunStatus.Created);
+                    var lease = await _store.StartRunAsync(created, snapshot.Thread.Revision, startToken);
+                    claim = new(lease, created with { Status = RunStatus.Running },
+                        [new(threadId, created.Id, snapshot.Messages.Length, DateTimeOffset.UtcNow,
+                            MessageRole.User, [new TextBlock(input)])], []);
                 }
-                if (next == null)
-                    yield break;
-                claim = next;
+                else
+                {
+                    InputClaim? next;
+                    try
+                    {
+                        next = await Queue.StartNextAsync(threadId, snapshot.Thread.Revision, Modes, agent.Limits, token);
+                    }
+                    catch (OperationCanceledException) when (previous != null && token.IsCancellationRequested)
+                    {
+                        yield break;
+                    }
+                    if (next == null)
+                        yield break;
+                    claim = next;
+                }
             }
 
             bool completed = false;
@@ -204,7 +239,7 @@ public sealed class AgentRunner(IAgentStore store)
                 yield return item;
             }
             // A reserved continuation is not a queued human input.
-            if (resume == null && (!completed || token.IsCancellationRequested || queued == 0 ||
+            if (delivery != null || turn.Linked?.Control != null || resume == null && (!completed || token.IsCancellationRequested || queued == 0 ||
                 _store is not IQueuedAgentStore))
                 yield break;
             previous = claim.Run.Id;
@@ -222,7 +257,11 @@ public sealed class AgentRunner(IAgentStore store)
         var run = claim.Run;
         var lease = claim.Lease;
         using var deadline = new CancellationTokenSource(agent.Limits.Timeout);
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token, deadline.Token);
+        using var cancellation = turn.Linked is { } owned
+            ? token.Register(() => owned.Tree.CancelRun(owned)) : default;
+        using var stop = turn.Linked == null
+            ? CancellationTokenSource.CreateLinkedTokenSource(token, deadline.Token)
+            : CancellationTokenSource.CreateLinkedTokenSource(token, deadline.Token, turn.Linked.Stop.Token);
         var events = Channel.CreateBounded<AgentEvent>(1);
         List<AgentEvent> settlement = [];
         Task<RunResult>? execution = null;
@@ -251,12 +290,17 @@ public sealed class AgentRunner(IAgentStore store)
             if (execution is null)
             {
                 // Disposed at a lifecycle event, before dispatch.
-                await _store.CommitAsync(run with { Status = RunStatus.Cancelled }, lease.Revision, [], CancellationToken.None);
+                if (turn.Linked is { } linked)
+                    linked.Tree.Finish(linked, run with { Status = RunStatus.Cancelled }, lease.Revision, null);
+                else
+                    await _store.CommitAsync(run with { Status = RunStatus.Cancelled }, lease.Revision, [], CancellationToken.None);
             }
             else if (!drained)
             {
                 try
                 {
+                    if (turn.Linked is { } ownedRun)
+                        ownedRun.Tree.CancelRun(ownedRun);
                     await stop.CancelAsync();
                 }
                 finally
@@ -271,7 +315,7 @@ public sealed class AgentRunner(IAgentStore store)
             yield return item;
         foreach (var rejection in result.Rejections)
             yield return rejection;
-        if (result.Run.Status == RunStatus.Completed && result.Handoff == null)
+        if (result.Run.Status == RunStatus.Completed && result.Handoff == null && turn.Linked?.Control == null)
             yield return new MessageEnded(result.Messages[^1]) { Usage = result.Usage };
         if (result.Run.Failure is { } failure)
             yield return new RunError(run.Id, failure);
@@ -292,14 +336,16 @@ public sealed class AgentRunner(IAgentStore store)
         List<ToolRejected> rejected = [];
         AgentMessage? final = null;
         HandoffChange? requested = null;
-        var identities = run.ContinuationOf is Guid source
-            ? [new RunContext(run.ThreadId, run.Id, run.Input) { ContinuationOf = source }]
+        var identities = run.ContinuationOf != null || run.DeliveryId != null
+            ? [new RunContext(run.ThreadId, run.Id, run.Input) { ContinuationOf = run.ContinuationOf, DeliveryId = run.DeliveryId }]
             : Identities(claim);
         var scope = new MiddlewareScope(stop);
         bool retrying = false;
         try
         {
             await AuthorizeAsync();
+            if (run.DeliveryId is Guid delivery && run.Status == RunStatus.Running && !stop.IsCancellationRequested)
+                turn.Linked!.Tree.RecordAuthorization(delivery);
 
             while (run.Status == RunStatus.Running && !stop.IsCancellationRequested)
             {
@@ -330,7 +376,7 @@ public sealed class AgentRunner(IAgentStore store)
                 bool retry = false;
                 try
                 {
-                    var context = ModelHistory.Select(agent, snapshot, current, turn.History);
+                    var context = ModelHistory.Select(agent, snapshot, current, turn.History, turn.Linked?.History);
                     if (context == null)
                     {
                         await attempt.Scope.ExitAsync(MiddlewareOutcome.Failed);
@@ -380,7 +426,7 @@ public sealed class AgentRunner(IAgentStore store)
 
                 if (run.Status != RunStatus.Running || stop.IsCancellationRequested)
                     break;
-                if (requested != null)
+                if (requested != null || turn.Linked?.Control != null)
                 {
                     run = run with { Status = RunStatus.Completed };
                     break;
@@ -442,9 +488,12 @@ public sealed class AgentRunner(IAgentStore store)
                 return new(run, [.. output]) { Usage = response?.Usage, Rejections = [.. rejected], Handoff = requested };
             Fail(RunFailure.Rejected);
         }
+        if (turn.Linked is { } linked)
+            run = linked.Tree.Finish(linked, run, lease.Revision, final);
+        else
+            await _store.CommitAsync(run, lease.Revision, run.Status == RunStatus.Completed && final != null ? [final] : [], CancellationToken.None);
         if (run.Status != RunStatus.Completed)
             final = null;
-        await _store.CommitAsync(run, lease.Revision, final is null ? [] : [final], CancellationToken.None);
         if (final != null)
             output.Add(final);
         return new(run, [.. output]) { Usage = response?.Usage, Rejections = [.. rejected] };
@@ -485,8 +534,9 @@ public sealed class AgentRunner(IAgentStore store)
                 }
                 run = run with { ToolCalls = run.ToolCalls + plans.Count };
                 await CheckpointAsync(Message(MessageRole.Assistant, effective));
-                bool mixed = turn.History != null && plans.Count > 1 &&
-                    plans.Any(p => HandoffPolicy.IsControl(p.Call.Name));
+                bool mixed = plans.Count > 1 && plans.Any(p =>
+                    turn.History != null && HandoffPolicy.IsControl(p.Call.Name) ||
+                    turn.Linked != null && LinkedPolicy.IsControl(p.Call.Name));
                 foreach (var plan in plans)
                 {
                     var call = plan.Call;
@@ -498,6 +548,8 @@ public sealed class AgentRunner(IAgentStore store)
                         uncertain = result.IsError;
                         if (!uncertain && turn.History != null && HandoffPolicy.IsControl(call.Name))
                             requested = turn.Proposal;
+                        if (!uncertain && turn.Linked != null && LinkedPolicy.IsControl(call.Name))
+                            turn.Linked.Control = call;
                         var ended = new ToolEnded(run.Id, call.CallId, result.Text, result.IsError);
                         await CheckpointAsync(Message(MessageRole.Tool, [result]), ended);
                         outcome = uncertain ? MiddlewareOutcome.Interrupted : MiddlewareOutcome.Succeeded;

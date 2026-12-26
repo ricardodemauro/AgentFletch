@@ -70,14 +70,14 @@ internal sealed class HandoffPolicy
         if (switches <= 0)
             yield break;
         if (path.Length > 1)
-            yield return new HandoffTool<ReturnArguments>(HandoffInput.Pop, "Return to the previous owner with a complete brief.");
+            yield return new ControlTool<ReturnArguments>(HandoffInput.Pop, "Return to the previous owner with a complete brief.");
         if (path.Length > _depth)
             yield break;
         var targets = _routes.Values.Where(r => r.SourceId == path[^1] && !path.Contains(r.TargetId))
             .Select(r => new { r.TargetId, r.MaxHistoryExchanges, DefaultHistoryExchanges = Math.Min(r.MaxHistoryExchanges, r.DefaultHistoryExchanges) })
             .ToArray();
         if (targets.Length > 0)
-            yield return new HandoffTool<TransferArguments>(HandoffInput.Push,
+            yield return new ControlTool<TransferArguments>(HandoffInput.Push,
                 "Transfer with a complete brief. Eligible routes: " + JsonSerializer.Serialize(targets, ToolDescriptor.Json));
     }
 

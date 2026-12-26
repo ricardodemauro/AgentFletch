@@ -32,9 +32,9 @@ internal static class ModelHistory
     }
 
     public static List<ChatMessage>? Select(AgentDefinition agent, ThreadSnapshot snapshot,
-        List<AgentMessage> current, HandoffHistory? frames)
+        List<AgentMessage> current, HandoffHistory? frames, LinkedHistory? linked = null)
     {
-        var brief = frames?.PendingInput is { } input ? Label(input.Text, input.Target == null) : null;
+        var brief = frames?.PendingInput is { } input ? Label(input.Text, input.Target == null) : linked?.Mandatory;
         var remaining = Available(agent, brief) - current.Sum(Size);
         if (remaining < 0)
             return null;
@@ -70,6 +70,12 @@ internal static class ModelHistory
                 prior = Label(run.Input, frames!.Inputs[source].Target == null);
                 remaining -= Bytes(prior);
             }
+            if (end > start && run.ModelCalls > 0 && linked != null &&
+                linked.Prior.TryGetValue(run.Id, out var data))
+            {
+                prior = data;
+                remaining -= Bytes(prior);
+            }
             for (var i = start; i < end; i++)
                 remaining -= Size(history[i]);
             if (remaining < 0)
@@ -91,6 +97,18 @@ internal static class ModelHistory
                     break;
                 selected.Push(Project(reply));
                 selected.Push(Project(user));
+            }
+        }
+
+        if (linked != null)
+        {
+            for (int i = linked.Shared.Length - 2; i >= 0; i -= 2)
+            {
+                remaining -= Size(linked.Shared[i]) + Size(linked.Shared[i + 1]);
+                if (remaining < 0)
+                    break;
+                selected.Push(Project(linked.Shared[i + 1]));
+                selected.Push(Project(linked.Shared[i]));
             }
         }
 

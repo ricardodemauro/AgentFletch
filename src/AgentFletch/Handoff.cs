@@ -36,7 +36,7 @@ internal sealed record TransferArguments(string TargetId, HandoffBrief Brief, in
 internal sealed record ReturnArguments(HandoffBrief Brief);
 internal sealed record HandoffRequest(bool Requested);
 
-internal sealed class HandoffTool<T>(string name, string description) : ITool<T, HandoffRequest>
+internal sealed class ControlTool<T>(string name, string description) : ITool<T, HandoffRequest>
 {
     public string Name => name;
     public string Description => description;
