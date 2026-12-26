@@ -384,11 +384,25 @@ public sealed partial class LinkedTests
         public InMemoryAgentStore Store { get; set; } = null!;
         public int FailClaim { get; set; }
         public bool After { get; set; }
+        internal Func<TaskChange, bool>? FailWrite { get; set; }
+        internal TaskChange? FailedWrite { get; private set; }
+        internal TaskSignals? Signals { get; private set; }
+        public bool FailLoad { get; set; }
         private int _claims;
 
         protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args)
         {
-            bool fail = args is [TaskChange { Claim.Run.DeliveryId: not null }, _] && ++_claims == FailClaim;
+            if (FailLoad && FailedWrite != null && targetMethod!.Name == nameof(IAtomicTaskStore.Load))
+                throw new IOException("reconciliation unavailable");
+            bool fail = false;
+            if (args is [TaskChange change, TaskSignals signals])
+            {
+                Signals = signals;
+                fail = FailedWrite == null && (FailWrite?.Invoke(change) ??
+                    (change.Claim?.Run.DeliveryId != null && ++_claims == FailClaim));
+                if (fail)
+                    FailedWrite = change;
+            }
             if (fail && !After)
                 throw new IOException("private provider error");
             var result = targetMethod!.Invoke(Store, args);

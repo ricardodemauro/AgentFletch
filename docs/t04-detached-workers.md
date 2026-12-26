@@ -297,8 +297,12 @@ outside the gate. Prepare immutable deltas before install.
 No await, client code, signal callback or external I/O under that gate.
 A single conditional commit replaces T03's separate Add/Claim/Finish calls.
 Require the atomic port at factory creation. No independent second store.
-SQLite remains unsupported here. T05 can implement the same conditional
-changes with short transactions, unique keys and owner fencing. Cross-process
+SQLite remains unsupported here. T05 must revisit the synchronous port before
+adding persistence. Keep database I/O outside the runner-wide gate and
+process-local signals outside the durable contract. Use short transactions
+with ownership, version, lease and queue checks, unique delivery keys and
+durable evidence of committed changes. Object identity only proves which
+immutable image was installed in this in-memory adapter. Cross-process
 ownership, restart discovery and migration require T05 review.
 
 - Commit source terminal run, lease release, new thread, link, reservation,
@@ -321,6 +325,28 @@ ownership, restart discovery and migration require T05 review.
   commit outcome stop affected work, inspect receipt, source key, lease and
   checkpoints. Emit no unconfirmed event. Quarantine unresolved ownership.
   A committed Running receipt never authorizes starting another invocation.
+
+### Missing acknowledgements
+
+If a claim fails and the store cannot reload authoritative state, the worker
+retains the proposed run ID even before RunStarted. The runner fences that
+root and wakes its waiters. Inspect the store directly when it is readable.
+No replacement worker may take unresolved work. A confirmed pre-claim failure
+leaves the original notice pending for explicit recovery.
+
+Cancellation stages the affected turns. Only a confirmed transition marks
+them aborted and signals their tokens outside the gate. A lost acknowledgement
+still surfaces the store exception. Retrying a confirmed cancellation returns
+false. A failed write leaves cancellation available for another attempt.
+
+A terminal write error faults the worker. A clean settlement requires the
+exact committed task image including its receipt and outcome, a released
+lease, the expected revision and terminal run, matching final output and
+settled tool checkpoints. When these agree, the worker omits that run from
+the unresolved report. After disposal a replacement may deliver the pending
+result once if no other runs remain unresolved. A missing terminal commit or
+uncertain effect keeps the run quarantined. No recovery path repeats the tool.
+See the [fault and readiness tests](../tests/AgentFletch.IntegrationTests/WorkerRecoveryTests.cs).
 
 ## Host readiness
 

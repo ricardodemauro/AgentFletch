@@ -4,6 +4,14 @@ using static AgentFletch.LinkedPolicy;
 
 namespace AgentFletch;
 
+// A dispatcher fault still needs reporting even when the exact terminal
+// write was independently confirmed under the admission gate.
+internal sealed class SettledDeliveryException(Guid runId, Exception cause)
+    : Exception("Lost acknowledgement of a settled delivery.", cause)
+{
+    internal Guid RunId => runId;
+}
+
 internal sealed class LinkedTurn(LinkedTree tree, ThreadSnapshot snapshot, InputClaim claim,
     AgentDefinition agent, LinkedHistory history, Guid episode, bool atQueueCap)
 {
@@ -32,10 +40,21 @@ internal sealed partial class LinkedTree
     private readonly IAtomicTaskStore _store;
     private readonly LinkedPolicy _policy;
     private readonly Dictionary<Guid, LinkedTurn> _active = [];
-    private TaskImage _image = new();
+    private TaskImage? _current = new();
+    private TaskImage _image
+    {
+        get => _current ?? throw new InvalidOperationException("Task root requires reconciliation.");
+        set => _current = value;
+    }
+
+    public void EnsureAvailable()
+    {
+        lock (_gate)
+            _ = _image;
+    }
 
     private void Commit(ThreadSnapshot? before = null, InputClaim? claim = null, Run? terminal = null,
-        AgentMessage? final = null, AgentThread? create = null)
+        AgentMessage? final = null, AgentThread? create = null, PendingStops? stops = null)
     {
         var next = _image with { Version = checked(_image.Version + 1) };
         try
@@ -44,22 +63,59 @@ internal sealed partial class LinkedTree
                 throw new InvalidOperationException("Stale task transition.");
             _image = next;
         }
-        catch
+        catch (Exception error)
         {
-            // A missing acknowledgement may hide a committed lease. Reconcile
-            // the authoritative image before releasing the admission gate.
             var delivery = claim?.Run.DeliveryId ?? terminal?.DeliveryId;
-            if (delivery is Guid key && _image.Nodes[_image.Receipts[key].Delivery.TaskId].WorkerOwned)
+            bool worker = delivery is Guid key && next.Nodes[next.Receipts[key].Delivery.TaskId].WorkerOwned;
+            if (worker)
             {
                 _dispatch!.Generation = null;
                 _dispatch.Signal.Pulse();
             }
-            _image = _store.Load(Root.Id);
-            if (claim?.Run.DeliveryId is Guid admitted && _image.Receipts.TryGetValue(admitted, out var receipt) &&
-                _image.Nodes[receipt.Delivery.TaskId].WorkerOwned)
-                _dispatch!.Quarantine(receipt.RunId);
+
+            // Never use the proposed image after a failed write. A failed
+            // read must also wake parked hosts and fence the proposed lease,
+            // which may never have made it as far as RunStarted.
+            _current = null;
+            try
+            {
+                _image = _store.Load(Root.Id);
+            }
+            catch
+            {
+                if (worker)
+                    _dispatch!.Quarantine((claim?.Run ?? terminal!).Id);
+                _signals.Pulse();
+                throw;
+            }
+
+            // The in-memory adapter installs this exact immutable image in
+            // the same commit as the receiving thread and all task outcomes.
+            if (ReferenceEquals(_image, next))
+            {
+                stops?.Confirm();
+                if (worker && terminal != null && Settled(terminal, before!, final))
+                    throw new SettledDeliveryException(terminal.Id, error);
+            }
+            if (worker && claim != null && _image.Receipts.ContainsKey(delivery!.Value))
+                _dispatch!.Quarantine(claim.Run.Id);
             throw;
         }
+        stops?.Confirm();
+    }
+
+    private bool Settled(Run run, ThreadSnapshot before, AgentMessage? final)
+    {
+        var receipt = _image.Receipts[run.DeliveryId!.Value];
+        var current = _store.Snapshot(run.ThreadId);
+        if (receipt.RunId != run.Id || receipt.Status != run.Status || receipt.Failure != run.Failure ||
+            current.Thread.ActiveRunId != null || current.Thread.Revision != before.Thread.Revision + 1 ||
+            current.Runs[^1] != run || run.Status == RunStatus.Interrupted ||
+            final != null && current.Messages[^1] != final)
+            return false;
+        var calls = current.Invocations.Where(i => i.RunId == run.Id).ToArray();
+        return calls.Length == run.ToolCalls && calls.All(i =>
+            i.Status is InvocationStatus.Succeeded or InvocationStatus.Rejected && i.Result != null);
     }
 
     private void Update(TaskLedger node) =>
@@ -95,8 +151,8 @@ internal sealed partial class LinkedTree
     public bool Contains(Guid key)
     {
         lock (_gate)
-            return _image.Nodes.ContainsKey(key) || _image.Pending.ContainsKey(key) ||
-                _image.Receipts.ContainsKey(key) || _image.Retired.Contains(key);
+            return _current != null && (_image.Nodes.ContainsKey(key) || _image.Pending.ContainsKey(key) ||
+                _image.Receipts.ContainsKey(key) || _image.Retired.Contains(key));
     }
 
     public LinkedState Read(CancellationToken token)

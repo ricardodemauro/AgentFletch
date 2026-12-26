@@ -76,7 +76,7 @@ internal sealed partial class LinkedTree
 
     public Run Finish(LinkedTurn turn, Run run, long revision, AgentMessage? final)
     {
-        List<CancellationTokenSource> signals = [];
+        using var signals = new PendingStops();
         lock (_gate)
         {
             var id = run.ThreadId;
@@ -140,33 +140,31 @@ internal sealed partial class LinkedTree
                 };
                 Close(node, outcome, signals);
             }
-            Commit(snapshot, terminal: run, final: run.Status == RunStatus.Completed ? final : null, create: created);
+            Commit(snapshot, terminal: run, final: run.Status == RunStatus.Completed ? final : null, create: created, stops: signals);
         }
-        Signal(signals);
         return run;
     }
 
     // The caller token can outlive settlement. Never abort a successor run.
     public void CancelRun(LinkedTurn owner)
     {
-        List<CancellationTokenSource> signals = [];
+        using var signals = new PendingStops();
         lock (_gate)
         {
             var id = owner.Claim.Run.ThreadId;
-            if (_active.GetValueOrDefault(id) != owner || owner.Aborted)
+            if (_current == null || _active.GetValueOrDefault(id) != owner || owner.Aborted)
                 return;
             if (id == Root.Id)
                 Abort(signals);
             else
                 Close(_image.Owner(id)!, new(Cancelled, null, null), signals);
-            Commit();
+            Commit(stops: signals);
         }
-        Signal(signals);
     }
 
     public bool Cancel(Guid? taskId, CancellationToken token, DelegationMode mode = DelegationMode.Linked)
     {
-        List<CancellationTokenSource> signals = [];
+        using var signals = new PendingStops();
         lock (_gate)
         {
             token.ThrowIfCancellationRequested();
@@ -185,24 +183,40 @@ internal sealed partial class LinkedTree
                     return false;
                 Abort(signals);
             }
-            Commit();
+            Commit(stops: signals);
         }
-        Signal(signals);
         return true;
     }
 
-    private static void Signal(List<CancellationTokenSource> signals)
+    // Stage local cancellation with the proposed image. Confirm under the
+    // gate, then signal after leaving it, including on lost acknowledgement.
+    private sealed class PendingStops : IDisposable
     {
-        foreach (var source in signals)
+        private readonly HashSet<LinkedTurn> _turns = [];
+        private bool _confirmed;
+
+        public void Add(LinkedTurn turn) => _turns.Add(turn);
+
+        public void Confirm()
         {
-            // Propagate to the active run before acknowledging the request. A
-            // throwing callback cannot prevent cancellation of the next child.
-            try { source.Cancel(); }
-            catch (AggregateException) { }
+            foreach (var turn in _turns)
+                turn.Aborted = true;
+            _confirmed = true;
+        }
+
+        public void Dispose()
+        {
+            if (!_confirmed)
+                return;
+            foreach (var turn in _turns)
+            {
+                try { turn.Stop.Cancel(); }
+                catch (AggregateException) { } // Always signal the remaining children.
+            }
         }
     }
 
-    private void Abort(List<CancellationTokenSource> signals)
+    private void Abort(PendingStops signals)
     {
         _image = _image with { Paused = true };
         Stop(Root.Id, signals);
@@ -211,18 +225,15 @@ internal sealed partial class LinkedTree
         _image = _image with { Attached = [] };
     }
 
-    private void Stop(Guid id, List<CancellationTokenSource> signals)
+    private void Stop(Guid id, PendingStops signals)
     {
         if (_active.TryGetValue(id, out var turn) && !turn.Aborted)
-        {
-            turn.Aborted = true;
-            signals.Add(turn.Stop);
-        }
+            signals.Add(turn);
     }
 
     // Close descendants before publishing their parent. Active tools keep their leases.
     // An outstanding result owns exactly one slot until its receipt or retirement.
-    private void Close(TaskLedger node, TaskOutcome outcome, List<CancellationTokenSource> signals)
+    private void Close(TaskLedger node, TaskOutcome outcome, PendingStops signals)
     {
         var stack = new Stack<TaskLedger>();
         stack.Push(node);

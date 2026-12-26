@@ -86,11 +86,11 @@ public sealed class DelegationWorker : IAsyncDisposable
                 }
             }
         }
-        catch (Exception)
+        catch (Exception failure)
         {
             lock (_dispatch.Gate)
             {
-                if (activeRun is Guid id)
+                if (activeRun is Guid id && (failure as SettledDeliveryException)?.RunId != id)
                     _dispatch.Quarantine(id);
                 _failed = true;
                 CloseAdmission();

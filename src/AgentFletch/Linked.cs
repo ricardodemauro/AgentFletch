@@ -69,6 +69,7 @@ public sealed partial class AgentRunner : ILinkedReader
     {
         if (_linked == null || !_roots.TryGetValue(id, out var tree))
             throw new InvalidOperationException("Expected a linked root owned by this runner.");
+        tree.EnsureAvailable();
         if (correlation is Guid key && !tree.Contains(key) &&
             _roots.Values.Any(other => other != tree && other.Contains(key)))
             throw new InvalidOperationException("Correlation belongs to another root.");
