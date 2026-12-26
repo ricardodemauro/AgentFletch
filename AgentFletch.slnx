@@ -11,6 +11,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/AgentFletch.StdioFixture/AgentFletch.StdioFixture.csproj" />
+    <Project Path="tests/AgentFletch.TaskFixture/AgentFletch.TaskFixture.csproj" />
     <Project Path="tests/AgentFletch.ChatFixture/AgentFletch.ChatFixture.csproj" />
     <Project Path="tests/AgentFletch.ChatFixtureTests/AgentFletch.ChatFixtureTests.csproj" />
     <Project Path="tests/AgentFletch.ContractTests/AgentFletch.ContractTests.csproj" />

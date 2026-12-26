@@ -1,7 +1,7 @@
 # AgentFletch v2 design and milestones
 
 T01 implementation for #42 and #43 on accepted v1 main `f4fb879cf6e0c902fdc277871d458cc9c53e4641`.
-T01 and [T02](t02-handoff.md) are merged. [T03](t03-linked-delegation.md) is merged. [T04](t04-detached-workers.md) is implemented for review. T05–T06 remain proposals.
+T01 and [T02](t02-handoff.md) are merged. [T03](t03-linked-delegation.md) is merged. [T04](t04-detached-workers.md) is merged. [T05](t05-durable-tasks.md) is under implementation review. T06 remains a proposal.
 [V1 architecture](architecture.md) remains the contract for existing callers.
 
 ## T01 · Predefined agents (#43)
@@ -148,7 +148,7 @@ values and saturation behavior before enabling execution. No scheduler in v2.
    separately. Serialize busy-parent delivery, admit an idle parent once and respect
    aborted queue pause. Parent abort leaves workers alive. Cancel a task by ID.
    Test concurrent workers, disabled wakes, shutdown and claim races.
-4. **T05 #47** adds EF Core SQLite in the storage adapter. Verify migration,
+4. [**T05 #47**](t05-durable-tasks.md) adds EF Core SQLite in the storage adapter. Verify migration,
    reopen, competing processes, rollback and parity with the in-memory contract.
 5. **T06 #48** exercises all modes in a package-only CLI with mock HTTP, harmless
    native tools and disposable SQLite. Independently review design and behavior.

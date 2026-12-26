@@ -1,0 +1,175 @@
+using System.Reflection;
+using AgentFletch;
+using AgentFletch.Storage.Sqlite;
+using AgentFletch.UnitTests.TestSupport;
+using AgentFletch.Workers;
+using Microsoft.Extensions.AI;
+
+// A real owner with no shared memory or clocks. The test kills it while
+// parked at a pipe barrier, including while holding an executing lease.
+var (directory, action) = (args[0], args[1]);
+var store = await SqliteAgentStore.OpenAsync(directory);
+if (action.StartsWith("loss-", StringComparison.Ordinal))
+{
+    store = new SqliteAgentStore(store, new AgentFletch.TaskFixture.LostResponse
+    {
+        Target = action.Split('-')[1],
+        FailRead = action.EndsWith("-unknown", StringComparison.Ordinal),
+        Advance = async () => { Console.WriteLine("proof"); await Console.In.ReadLineAsync(); }
+    });
+}
+var root = Guid.Parse(args[2]);
+var delivery = Guid.Parse(args[3]);
+var state = root == Guid.Empty ? null : await store.ReadTasksAsync(root);
+var item = state?.Tree.Pending.FirstOrDefault(x => x.DeliveryId == delivery);
+var script = action switch
+{
+    "publish" => Call("delegate_task", new() { ["targetId"] = "b", ["brief"] = new { objective = "inspect", relevantContext = "context", priorDecisions = "none", constraints = "local", expectedResult = "report" } }),
+    "ask" or "control" => Call("ask_parent", new() { ["text"] = "Which file?" }),
+    "answer" => Call("answer_child", new() { ["taskId"] = item!.TaskId.ToString(), ["questionId"] = item.QuestionId.ToString(), ["text"] = "B" }),
+    var loss when loss.StartsWith("loss-", StringComparison.Ordinal) => Call("probe", new() { ["input"] = "value" }),
+    "execute" or "paired" or "pending" or "dispatched" => Call("probe", new() { ["input"] = "value" }),
+    _ => Say("done")
+};
+var gate = new ChatBarrier();
+using var model = new ScriptedChatClient(script, Say("after effect") with { Barrier = action == "paired" ? gate : null });
+var lead = new AgentDefinition("a", "", model);
+var child = new AgentDefinition("b", "", model, [new Probe(directory, action)], allowTool: (_, _) =>
+{
+    if (action == "pending")
+    {
+        Console.WriteLine("pending");
+        Console.ReadLine();
+    }
+    return true;
+});
+var registry = new AgentRegistry([new(lead, ["b"]), new(child)]);
+var port = DispatchProxy.Create<IPersistentTaskStore, OwnerBarrier>();
+((OwnerBarrier)port).Configure(store, action);
+var runner = AgentRunner.CreateDelegating(port, registry, [new("a", "b")], [new("a", "b")]);
+if (root == Guid.Empty)
+    root = (await runner.CreateThreadAsync("a")).Id;
+else
+    await runner.AttachTaskRootAsync(root);
+Console.WriteLine(root);
+await Console.In.ReadLineAsync();
+if (action == "publish")
+    await runner.RunAsync(lead, root, "go");
+else if (action == "parent")
+{
+    await foreach (var itemEvent in runner.StreamAsync(lead, root, "other turn"))
+        if (itemEvent is RunStarted)
+        {
+            Console.WriteLine("parent");
+            await Console.In.ReadLineAsync();
+        }
+}
+else if (action == "cancel")
+    Console.WriteLine(await runner.CancelLinkedAsync(root, delivery));
+else if (action is "worker" or "park")
+{
+    await using var worker = new DelegationWorker(runner, 1);
+    await worker.StartAsync();
+    Console.WriteLine("started");
+    await Console.In.ReadLineAsync();
+    await worker.StopAsync();
+}
+else
+{
+    if (action == "paired")
+        _ = Task.Run(async () => { await gate.Entered; Console.WriteLine("paired"); });
+    try
+    {
+        await foreach (var e in runner.DeliverAsync(root, delivery))
+            if (e is RunStarted && action == "claimed")
+            {
+                Console.WriteLine("claimed");
+                await Console.In.ReadLineAsync();
+            }
+    }
+    catch (IOException error) when (action == "authorization" && error.Data["OperationId"] is Guid)
+    {
+        Console.WriteLine("confirmed");
+    }
+    catch (SqliteTaskWriteException error)
+    {
+        Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(error.Write));
+        Console.WriteLine(error.Committed?.ToString() ?? "unknown");
+    }
+}
+Console.WriteLine($"done {model.Requests.Length}");
+await Console.In.ReadLineAsync();
+
+static ChatScript Say(string text) => new([new ChatResponseUpdate(ChatRole.Assistant, text) { FinishReason = ChatFinishReason.Stop }]);
+static ChatScript Call(string name, Dictionary<string, object?> input) => new([new ChatResponseUpdate(ChatRole.Assistant,
+    [new FunctionCallContent("call",name,input)]){FinishReason=ChatFinishReason.ToolCalls}]);
+
+internal sealed class Probe(string directory, string action) : ITool<string, string>
+{
+    public string Name => "probe";
+    public string Description => "test";
+    public async ValueTask<string> ExecuteAsync(string input, ToolContext context, CancellationToken cancellationToken)
+    {
+        await File.AppendAllTextAsync(Path.Combine(directory, "effects"), context.RunId + "/" + context.CallId + Environment.NewLine, CancellationToken.None);
+        if (action == "execute")
+        {
+            Console.WriteLine("executing");
+            await Console.In.ReadLineAsync();
+        }
+        return input;
+    }
+}
+
+// Suspend between storage and execution. No tool or model code has been
+// entered for dispatched or authorization, respectively.
+public class OwnerBarrier : DispatchProxy
+{
+    private IPersistentTaskStore _store = null!;
+    private string _action = "";
+    private int _scans;
+
+    internal void Configure(IPersistentTaskStore store, string action) => (_store, _action) = (store, action);
+
+    protected override object? Invoke(MethodInfo? method, object?[]? args)
+    {
+        if (_action == "authorization" && method!.Name == nameof(IPersistentTaskStore.ProveAsync))
+            return ConfirmAsync((TaskChange)args![0]!);
+        var result = method!.Invoke(_store, args);
+        if (_action == "park" && method.Name == nameof(IPersistentTaskStore.SequenceAsync) &&
+            Interlocked.Increment(ref _scans) == 2)
+            return ParkAsync((ValueTask<long>)result!);
+        if (_action == "dispatched" && method.Name == nameof(IAgentStore.BeginToolAsync) ||
+            _action == "control" && method.Name == nameof(IAgentStore.CommitAsync) &&
+            args![2] is System.Collections.Immutable.ImmutableArray<AgentMessage> messages && messages.Single().Role == MessageRole.Tool)
+            return CheckpointAsync((ValueTask<AgentThread>)result!);
+        if (_action == "authorization" && args is [TaskChange { Authorization: not null }, CancellationToken])
+            return LoseAsync((ValueTask<bool>)result!);
+        return result;
+    }
+
+    private static async ValueTask<long> ParkAsync(ValueTask<long> read)
+    {
+        var sequence = await read;
+        // A second negative scan follows an actual idle worker wait.
+        Console.WriteLine("parked");
+        return sequence;
+    }
+
+    private async ValueTask<AgentThread> CheckpointAsync(ValueTask<AgentThread> commit)
+    {
+        var thread = await commit;
+        Console.WriteLine(_action);
+        await Console.In.ReadLineAsync();
+        return thread;
+    }
+
+    private static async ValueTask<bool> LoseAsync(ValueTask<bool> commit) =>
+        await commit ? throw new IOException("Authorization acknowledgement lost.") : false;
+
+    private async ValueTask<bool> ConfirmAsync(TaskChange change)
+    {
+        Console.WriteLine("authorization");
+        await Console.In.ReadLineAsync();
+        return await _store.ProveAsync(change) ? true : throw new InvalidOperationException();
+    }
+}

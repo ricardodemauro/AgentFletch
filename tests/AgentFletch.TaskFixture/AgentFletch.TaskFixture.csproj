@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsTestProject>false</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Remove="xunit.v3" />
+    <Using Remove="Xunit" />
+    <ProjectReference Include="../../src/AgentFletch.Storage.Sqlite/AgentFletch.Storage.Sqlite.csproj" />
+    <ProjectReference Include="../../src/AgentFletch.Workers/AgentFletch.Workers.csproj" />
+    <Compile Include="../AgentFletch.UnitTests/TestSupport/ScriptedChatClient.cs" Link="ScriptedChatClient.cs" />
+  </ItemGroup>
+</Project>

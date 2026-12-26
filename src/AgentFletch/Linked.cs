@@ -41,7 +41,7 @@ public sealed partial class AgentRunner : ILinkedReader
     private readonly LinkedPolicy? _linked;
     private readonly ConcurrentDictionary<Guid, LinkedTree> _roots = new();
 
-    private AgentRunner(IAtomicTaskStore store, LinkedPolicy policy, HandoffPolicy? handoff = null) : this(store)
+    private AgentRunner(IDelegationTaskStore store, LinkedPolicy policy, HandoffPolicy? handoff = null) : this(store)
     {
         _linked = policy;
         _policy = handoff;
@@ -53,16 +53,36 @@ public sealed partial class AgentRunner : ILinkedReader
         IEnumerable<LinkedRoute> routes, LinkedLimits? limits = null)
     {
         ArgumentNullException.ThrowIfNull(store);
-        if (store is not IAtomicTaskStore capable)
+        if (store is not IDelegationTaskStore capable || capable is not (IAtomicTaskStore or IPersistentTaskStore))
             throw new NotSupportedException("Atomic linked admissions required.");
         return new(capable, new LinkedPolicy(registry, routes, limits ?? new()));
     }
 
-    private AgentThread CreateRoot(string agentId)
+    private async ValueTask<AgentThread> CreateRootAsync(string agentId, CancellationToken token)
     {
-        var tree = new LinkedTree((IAtomicTaskStore)_store, _linked!, agentId, _dispatch);
-        _roots.TryAdd(tree.Root.Id, tree);
+        var tree = new LinkedTree((IDelegationTaskStore)_store, _linked!, agentId, _dispatch);
+        await tree.InitializeAsync(false, token);
+        RegisterRoot(tree);
         return tree.Root;
+    }
+
+    private void RegisterRoot(LinkedTree tree)
+    {
+        if (_roots.TryAdd(tree.Root.Id, tree) && _dispatch != null)
+            lock (_dispatch.Gate)
+                _dispatch.Signal.Pulse();
+    }
+
+    public async ValueTask AttachTaskRootAsync(Guid rootId, CancellationToken token = default)
+    {
+        if (_linked == null || _store is not IPersistentTaskStore store)
+            throw new NotSupportedException();
+        var root = await store.ReadAsync(rootId, token);
+        if (root.LinkedRootId != rootId || root.Handoffs != null)
+            throw new InvalidOperationException("Expected delegation root.");
+        var tree = new LinkedTree(store, _linked, root.Thread.AgentId, _dispatch, rootId);
+        await tree.InitializeAsync(true, token);
+        RegisterRoot(tree);
     }
 
     private LinkedTree Tree(Guid id, Guid? correlation = null)
@@ -70,23 +90,32 @@ public sealed partial class AgentRunner : ILinkedReader
         if (_linked == null || !_roots.TryGetValue(id, out var tree))
             throw new InvalidOperationException("Expected a linked root owned by this runner.");
         tree.EnsureAvailable();
-        if (correlation is Guid key && !tree.Contains(key) &&
+        if (_store is not IPersistentTaskStore && correlation is Guid key && !tree.Contains(key) &&
             _roots.Values.Any(other => other != tree && other.Contains(key)))
             throw new InvalidOperationException("Correlation belongs to another root.");
         return tree;
     }
 
     public ValueTask<LinkedState> ReadLinkedAsync(Guid rootThreadId, CancellationToken token = default)
-        => ValueTask.FromResult(Tree(rootThreadId).Read(token));
+    {
+        var tree = Tree(rootThreadId);
+        return tree.DecideAsync(() => tree.Read(token), token);
+    }
 
     public IAsyncEnumerable<AgentEvent> DeliverAsync(Guid rootThreadId, Guid deliveryId,
         CancellationToken cancellationToken = default) =>
         EpisodeAsync(null, rootThreadId, null, cancellationToken, delivery: deliveryId);
 
     public ValueTask<bool> CancelLinkedAsync(Guid rootThreadId, Guid taskId,
-        CancellationToken cancellationToken = default) =>
-        ValueTask.FromResult(Tree(rootThreadId, taskId).Cancel(taskId, cancellationToken));
+        CancellationToken cancellationToken = default)
+    {
+        var tree = Tree(rootThreadId, taskId);
+        return tree.DecideAsync(() => tree.Cancel(taskId, cancellationToken), cancellationToken, taskId);
+    }
 
-    public ValueTask<bool> AbortLinkedAsync(Guid rootThreadId, CancellationToken cancellationToken = default) =>
-        ValueTask.FromResult(Tree(rootThreadId).Cancel(null, cancellationToken));
+    public ValueTask<bool> AbortLinkedAsync(Guid rootThreadId, CancellationToken cancellationToken = default)
+    {
+        var tree = Tree(rootThreadId, null);
+        return tree.AbortAsync(cancellationToken);
+    }
 }

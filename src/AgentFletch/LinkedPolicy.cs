@@ -16,6 +16,18 @@ internal sealed class LinkedPolicy
     internal const string Delegate = "delegate_task", Ask = "ask_parent", Answer = "answer_child";
     private readonly Dictionary<(string, string), LinkedRoute> _routes = [];
     private readonly Dictionary<(string, string), LinkedRoute> _detached = [];
+    public string Identity => JsonSerializer.Serialize(new
+    {
+        Format = 1,
+        Delegating,
+        Limits,
+        Linked = Ordered(_routes),
+        Detached = Ordered(_detached)
+    });
+
+    private static IEnumerable<LinkedRoute> Ordered(Dictionary<(string, string), LinkedRoute> routes) =>
+        routes.Values.OrderBy(r => r.SourceId, StringComparer.Ordinal).ThenBy(r => r.TargetId, StringComparer.Ordinal);
+
     public bool Delegating { get; }
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -59,6 +71,13 @@ internal sealed class LinkedPolicy
             if (ModelHistory.Available(source, Label(minimum)) < 0)
                 throw new ArgumentException("Insufficient room for a task outcome.", nameof(routes));
         }
+    }
+
+    internal void ValidateLink(TaskLink link, string source)
+    {
+        var routes = link.Mode == DelegationMode.Linked ? _routes : _detached;
+        if (!routes.ContainsKey((source, link.TargetId)) || !Registry.TryResolveTarget(source, link.TargetId, out _))
+            throw new InvalidOperationException("Incompatible delegation route.");
     }
 
     public bool IsControl(string name) => name is Delegate or Ask or Answer || Delegating && name == Detach;

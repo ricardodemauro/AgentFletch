@@ -15,6 +15,15 @@ internal sealed record TaskLedger(LinkedTask Task, Guid Episode, int Depth, bool
 
 internal sealed record TaskImage
 {
+    public string Policy { get; init; } = "";
+    public long Sequence { get; init; }
+    public ImmutableDictionary<Guid, TaskOwner> Owners { get; init; } = ImmutableDictionary<Guid, TaskOwner>.Empty;
+    public ImmutableHashSet<Guid> Stops { get; init; } = [];
+    public ImmutableHashSet<Guid> Holds { get; init; } = [];
+    public ImmutableDictionary<Guid, string> Recoveries { get; init; } = ImmutableDictionary<Guid, string>.Empty;
+    public ImmutableDictionary<Guid, TaskClearance> Clearances { get; init; } = ImmutableDictionary<Guid, TaskClearance>.Empty;
+    public ImmutableDictionary<Guid, TaskDelivery> Published { get; init; } = ImmutableDictionary<Guid, TaskDelivery>.Empty;
+    public ImmutableDictionary<Guid, (Guid Run, string Call)> Questions { get; init; } = ImmutableDictionary<Guid, (Guid, string)>.Empty;
     public long Version { get; init; }
     public long NextPosition { get; init; }
     public WakePolicy Wake { get; init; } = new();
@@ -35,6 +44,8 @@ internal sealed record TaskImage
 
     public bool CanReceive(TaskDelivery item, ThreadSnapshot root)
     {
+        if (!Holds.IsEmpty)
+            return false;
         var id = item.ToThreadId;
         var sender = Nodes[item.TaskId];
         if (id == root.Thread.Id)
@@ -76,11 +87,22 @@ internal sealed record TaskImage
 // expected version inserts the root. The gate and signals are process-local.
 internal sealed record TaskChange(Guid RootId, long? ExpectedVersion, TaskImage Next,
     ThreadSnapshot? Expected = null, InputClaim? Claim = null, Run? Terminal = null,
-    AgentMessage? Final = null, AgentThread? Create = null);
+    AgentMessage? Final = null, AgentThread? Create = null)
+{
+    public TaskImage? Previous { get; init; }
+    public Guid Operation { get; init; } = Guid.NewGuid();
+    public TaskRunObservation? Recovery { get; init; }
+    public TaskRunObservation? Clearance { get; init; }
+    public Guid? Authorization { get; init; }
+    public ImmutableArray<AgentMessage> InterruptedPairs { get; init; } = [];
+}
 
 internal interface IAtomicTaskStore : IDelegationTaskStore
 {
     TaskImage Load(Guid rootId);
+    long Sequence(Guid rootId);
+    bool Held(Guid rootId);
+    bool Committed(Guid? rootId, Guid operation);
     ThreadSnapshot Snapshot(Guid id);
     bool TryCommit(TaskChange change, TaskSignals signals);
 }
@@ -102,8 +124,10 @@ public sealed partial class InMemoryAgentStore
     {
         public readonly TaskSignals Signals = signals;
         public TaskImage Image = image;
+        public long Sequence = image.Sequence;
     }
 
+    private readonly ConcurrentDictionary<Guid, Guid> _operations = new();
     private readonly ConcurrentDictionary<Guid, TaskRoot> _trees = new();
 
     public ValueTask<TaskState> ReadTasksAsync(Guid rootThreadId, CancellationToken token = default)
@@ -119,8 +143,17 @@ public sealed partial class InMemoryAgentStore
     private void QueueChanged(ThreadSnapshot current)
     {
         if (current.LinkedRootId is Guid root)
-            _trees[root].Signals.Pulse();
+        {
+            var tree = _trees[root];
+            tree.Sequence = checked(tree.Sequence + 1);
+            tree.Signals.Pulse();
+        }
     }
+
+    long IAtomicTaskStore.Sequence(Guid rootId) => _trees[rootId].Sequence;
+    bool IAtomicTaskStore.Held(Guid rootId) => !_trees[rootId].Image.Holds.IsEmpty;
+    bool IAtomicTaskStore.Committed(Guid? rootId, Guid operation) =>
+        _operations.TryGetValue(operation, out var root) && (rootId == null || root == rootId);
 
     TaskImage IAtomicTaskStore.Load(Guid rootId) => _trees[rootId].Image;
     ThreadSnapshot IAtomicTaskStore.Snapshot(Guid id) => _threads[id].Snapshot;
@@ -137,9 +170,14 @@ public sealed partial class InMemoryAgentStore
                 change.Claim != null && (change.Terminal != null || change.Create != null))
                 return false;
             var before = change.Expected;
-            // Snapshot identity covers owner, revision, lease and queue-only changes.
-            if (before != null && (!ReferenceEquals(_threads[before.Thread.Id].Snapshot, before) || before.LinkedRootId != id))
-                return false;
+            if (before != null)
+            {
+                var current = _threads[before.Thread.Id].Snapshot;
+                if (before.LinkedRootId != id || current.LinkedRootId != id || before.Thread != current.Thread ||
+                    !current.PendingInputs.SequenceEqual(before.PendingInputs))
+                    return false;
+                before = current;
+            }
             ThreadSnapshot? next = null;
             if (change.Terminal is Run run)
             {
@@ -153,15 +191,23 @@ public sealed partial class InMemoryAgentStore
                     claim.Lease.Revision != before.Thread.Revision + 1 || claim.Lease.ActiveRunId != claim.Run.Id)
                     return false;
                 next = ApplyClaim(before, claim);
-                if (!_runOwners.TryAdd(claim.Run.Id, claim.Lease.Id))
-                    return false;
+            }
+            if (!_operations.TryAdd(change.Operation, id))
+                return false;
+            if (change.Claim is { } admission && !_runOwners.TryAdd(admission.Run.Id, admission.Lease.Id))
+            {
+                _operations.TryRemove(change.Operation, out _);
+                return false;
             }
             if (change.Create is AgentThread thread)
             {
                 var conversation = new Conversation(thread, false, signals.Gate);
                 conversation.Snapshot = conversation.Snapshot with { LinkedRootId = id };
                 if (!_threads.TryAdd(thread.Id, conversation))
+                {
+                    _operations.TryRemove(change.Operation, out _);
                     return false;
+                }
             }
             if (next != null)
                 _threads[next.Thread.Id].Snapshot = next;
@@ -169,6 +215,7 @@ public sealed partial class InMemoryAgentStore
                 _trees[id] = new(signals, change.Next);
             else
                 root.Image = change.Next;
+            _trees[id].Sequence = change.Next.Sequence;
             signals.Pulse();
             return true;
         }

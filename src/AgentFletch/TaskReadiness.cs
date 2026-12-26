@@ -19,6 +19,32 @@ internal sealed class WorkerDispatch
     public readonly ChangeSignal Signal = new();
     public readonly HashSet<Guid> Unresolved = [];
     public bool Bound;
+    public bool Reconciling;
+    private int _writes;
+    private TaskCompletionSource? _joined;
+    public void Register() => _writes++;
+    public void Unregister()
+    {
+        if (--_writes == 0)
+        {
+            _joined?.TrySetResult();
+            _joined = null;
+        }
+    }
+    public Task JoinWrites()
+    {
+        lock (Gate)
+            return _writes == 0 ? Task.CompletedTask :
+                (_joined ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+    }
+    public void Fence()
+    {
+        lock (Gate)
+        {
+            Generation = null;
+            Signal.Pulse();
+        }
+    }
     public object? Generation;
     public int Cursor;
 
@@ -103,6 +129,8 @@ internal sealed partial class LinkedTree
 
     internal Guid? NextWorker()
     {
+        if (Held)
+            return null;
         var next = Rotate(Heads(true).Select(d => d.ToThreadId), ref _lastWorker);
         return next.HasValue ? First(next.Value)!.DeliveryId : null;
     }
@@ -113,16 +141,28 @@ internal sealed partial class LinkedTree
         {
             Task signal;
             lock (_gate)
-            {
-                token.ThrowIfCancellationRequested();
-                var candidates = Heads(false).Select(d => d.ToThreadId);
-                if (!_image.Paused && !_active.ContainsKey(Root.Id) && !_store.Snapshot(Root.Id).PendingInputs.IsEmpty)
-                    candidates = candidates.Append(Root.Id);
-                if (Rotate(candidates, ref _lastHost) is Guid next)
-                    return new(Root.Id, First(next)?.DeliveryId);
                 signal = _signals.Host.Wait;
-            }
-            await signal.WaitAsync(token).ConfigureAwait(false);
+            var ready = await DecideAsync(HostHead, token, readiness: true);
+            if (ready != null)
+                return ready;
+            if (_persistent != null)
+                await Task.WhenAny(signal, Task.Delay(500, token));
+            else
+                await signal.WaitAsync(token).ConfigureAwait(false);
+        }
+    }
+
+    private HostWork? HostHead()
+    {
+        lock (_gate)
+        {
+            if (Held)
+                return null;
+            var candidates = Heads(false).Select(d => d.ToThreadId);
+            var root = Snapshot(Root.Id);
+            if (!_image.Paused && root.Thread.ActiveRunId == null && !root.PendingInputs.IsEmpty)
+                candidates = candidates.Append(Root.Id);
+            return Rotate(candidates, ref _lastHost) is Guid next ? new(Root.Id, First(next)?.DeliveryId) : null;
         }
     }
 }
