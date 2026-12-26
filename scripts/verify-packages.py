@@ -1,4 +1,5 @@
 """Build and exercise disposable local candidates from an audited solution restore."""
+import hashlib
 import json
 import shutil
 import subprocess
@@ -30,8 +31,8 @@ def dotnet(directory, *args):
     subprocess.run(["dotnet", *args], cwd=directory, check=True, timeout=180)
 
 
-def audit(feed, source, commit):
-    expected_packages = PACKAGES if commit else CURRENT_PACKAGES
+def audit(feed, source, commit, *, frozen=False):
+    expected_packages = PACKAGES if frozen else CURRENT_PACKAGES
     check(sorted(p.name for p in feed.iterdir()) ==
           sorted(f"{name}.{VERSION}.nupkg" for name in expected_packages), "Unexpected package set")
     for name, expected in expected_packages.items():
@@ -68,27 +69,38 @@ def consumer(work, name, references, sources):
     csproj = project / f"{name}.csproj"
     tree = ET.parse(csproj)
     items = ET.SubElement(tree.getroot(), "ItemGroup")
-    if name == "Fixture":
+    if name in ("Fixture", "Delegation"):
         ET.SubElement(items, "FrameworkReference", Include="Microsoft.AspNetCore.App")
     for package in references:
         version = VERSION if package in CURRENT_PACKAGES else PINS[package]
         ET.SubElement(items, "PackageReference", Include=package, Version=f"[{version}]")
     tree.write(csproj)
     build(work, project, name, references)
+    if name == "Delegation":
+        return project
     dotnet(project, "run", "-c", "Release", "--no-build", "--", str(work / (name + "-state")))
 
 
 def build(work, project, name, references):
+    cache = work / ("delegation-cache" if name == "Delegation" else "cache")
+    if name == "Delegation":
+        check(not cache.exists(), "Expected fresh cache")
     dotnet(project, "restore", "--configfile", str(work / "NuGet.Config"),
-           "--packages", str(work / "cache"), "-warnaserror", "-p:NuGetAuditMode=all")
+           "--packages", str(cache), "-warnaserror", "-p:NuGetAuditMode=all")
     assets = json.loads((project / "obj/project.assets.json").read_text())
     libraries = assets["libraries"]
     check(all(v["type"] == "package" for v in libraries.values()), "Project dependency")
     for package in CURRENT_PACKAGES:
         if package in references or package == CORE:
             file = f"{package}.{VERSION}.nupkg"
-            cached = work / "cache" / libraries[f"{package}/{VERSION}"]["path"] / file.lower()
+            cached = cache / libraries[f"{package}/{VERSION}"]["path"] / file.lower()
             check(cached.read_bytes() == (work / "feed" / file).read_bytes(), file)
+    if name == "Delegation":
+        check(set(assets["packageFolders"]) == {str(cache)}, "Unexpected cache")
+        check({k.split("/")[0] for k in libraries if k.startswith(CORE)} ==
+              {CORE, SQL, CORE + ".Workers"}, "Unexpected CLI library graph")
+        for name_pin in ("Microsoft.Extensions.AI.OpenAI", "OpenAI", AI, EF):
+            check(f"{name_pin}/{PINS[name_pin]}" in libraries, name_pin)
     if name == "Standalone":
         check(set(libraries) == {f"{CORE}/{VERSION}", f"{AI}/{PINS[AI]}"}, libraries.keys())
     if name == "Sqlite":
@@ -96,7 +108,7 @@ def build(work, project, name, references):
         check(not any(key.startswith((PI, "OpenAI/", "Microsoft.Extensions.AI.OpenAI/"))
                       for key in libraries), "Unexpected adapter")
     for key, info in libraries.items():
-        folder = work / "cache" / info["path"]
+        folder = cache / info["path"]
         license_id = ET.parse(next(folder.glob("*.nuspec"))).findtext(".//{*}license")
         notices = [f for f in info["files"] if "notice" in f.lower()]
         print(key, license_id, *notices)
@@ -106,11 +118,14 @@ def build(work, project, name, references):
     dotnet(project, "format", "--no-restore", "--verify-no-changes")
 
 
-def pack(work, source, commit=None):
+def pack(work, source, commit=None, *, frozen=False):
     feed = work / "feed"
     dotnet(source, "pack", "AgentFletch.slnx", "-c", "Release", "--no-restore", "-warnaserror",
            f"-p:Version={VERSION}", "-p:GenerateRuntimeConfigurationFiles=false", "-o", str(feed))
-    audit(feed, source, commit)
+    sha = commit or subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
+    audit(feed, source, sha, frozen=frozen)
+    for path in sorted(feed.glob("*.nupkg")):
+        print(sha, path.name, hashlib.sha256(path.read_bytes()).hexdigest())
     (work / "NuGet.Config").write_text("""<configuration>
   <packageSources>
     <clear />
@@ -151,6 +166,9 @@ def verify(temp):
         "tests/AgentFletch.ChatFixture/ChatServer.cs", "tests/AgentFletch.ChatFixture/Completion.cs",
         "tests/AgentFletch.ChatFixtureTests/Loopback.cs", "samples/AgentFletch.Stdio/StdioHost.cs",
         "samples/AgentFletch.WebSockets/LoopbackHost.cs", "samples/AgentFletch.WebSockets/SocketTransport.cs"])
+
+    from delegation import prepare, verify_cli
+    verify_cli(prepare(work), work / "Fixture/bin/Release/net10.0/Fixture.dll")
 
 
 if __name__ == "__main__":

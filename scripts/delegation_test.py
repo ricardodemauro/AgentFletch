@@ -1,0 +1,287 @@
+"""Drive the installed console as separate processes. No access to library internals."""
+import json
+from pathlib import Path
+from queue import Queue
+import subprocess
+from threading import Thread
+import time
+
+
+def check(condition, evidence):
+    if not condition:
+        raise AssertionError(evidence)
+
+
+class Console:
+    def __init__(self, dll, root=None):
+        self.dll = dll
+        args = ["dotnet", str(dll), "--audit"]
+        if root:
+            args += ["--open", root]
+        self.process = subprocess.Popen(args, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.output = Queue()
+        self.lines = []
+
+        def receive():
+            for line in self.process.stdout:
+                self.output.put(line.rstrip())
+            self.output.put(None)
+
+        Thread(target=receive, daemon=True).start()
+
+    def __enter__(self):
+        try:
+            self.until("Ready")
+            self.root = self.lines[0].split()[1]
+            sessions = self.dll.parent / "sessions"
+            self.directory = sessions / (sessions / (self.root + ".session")).read_text()
+            return self
+        except BaseException:
+            self.kill()
+            raise
+
+    def kill(self):
+        self.process.kill()
+        self.process.wait(timeout=10)
+
+    def __exit__(self, error, *_):
+        try:
+            if error is None and self.process.poll() is None:
+                self.send("quit")
+                check(self.process.wait(timeout=25) == 0, self.lines[-10:])
+        finally:
+            if self.process.poll() is None:
+                self.kill()
+            self.process.stdin.close()
+            self.process.stdout.close()
+
+    def until(self, prefix):
+        deadline = time.monotonic() + 30
+        while True:
+            line = self.output.get(timeout=max(0, deadline - time.monotonic()))
+            check(line is not None, self.lines[-10:])
+            if not line.startswith("Audit ") and line != "Ready":
+                print(line, flush=True)
+                self.lines.append(line)
+            if line.startswith(prefix):
+                return line
+
+    def send(self, command):
+        if command != "audit":
+            print(">", command, flush=True)
+        self.process.stdin.write(command + "\n")
+        self.process.stdin.flush()
+
+    def command(self, command, expect=None):
+        self.send(command)
+        result = self.until(expect) if expect else None
+        self.until("Ready")
+        return result
+
+    def prompt(self, command):
+        self.command(command)
+        self.command("join")
+
+    def wait(self, predicate=lambda state: True):
+        deadline = time.monotonic() + 20
+        while True:
+            state = json.loads(self.command("audit", "Audit ")[6:])
+            if predicate(state):
+                return state
+            check(time.monotonic() < deadline, state)
+            time.sleep(.08)
+
+    def receipts(self, count):
+        state = self.wait(lambda s: len(s["Tree"]["Receipts"]) >= count and
+                          all(r["Status"] != "Running" for r in s["Tree"]["Receipts"]) and
+                          all(t["ActiveRunId"] is None for t in s["Threads"]))
+        receipts = state["Tree"]["Receipts"]
+        check(len(receipts) == count == len({r["Delivery"]["DeliveryId"] for r in receipts})
+              == len({r["RunId"] for r in receipts}), state)
+        threads = {t["Id"]: t for t in state["Threads"]}
+        check(len(threads) == len(state["Tree"]["Tasks"]) + 1, state)
+        for task in state["Tree"]["Tasks"]:
+            link = task["Link"]
+            check(link["RootThreadId"] == link["ParentThreadId"] == self.root and
+                  threads[link["ChildThreadId"]]["Users"] == 0 and
+                  any(c["CallId"] == link["CallId"] and c["RunId"] == link["ParentRunId"]
+                      for c in threads[self.root]["Calls"]), state)
+        for receipt in receipts:
+            delivery = receipt["Delivery"]
+            runs = threads[delivery["ToThreadId"]]["Runs"]
+            check([r for r in runs if r["DeliveryId"] == delivery["DeliveryId"]] ==
+                  [dict(Id=receipt["RunId"], Status=receipt["Status"], DeliveryId=delivery["DeliveryId"])], state)
+            print(delivery["Kind"], delivery["TaskId"], delivery["DeliveryId"], receipt["RunId"], receipt["Status"])
+        return state
+
+    def gate(self, name):
+        if "Gate " + name not in self.lines:
+            self.until("Gate " + name)
+
+    def reject_pi(self, fixture, child):
+        if fixture:
+            subprocess.run(["dotnet", str(fixture), "reject-child", str(self.directory), child],
+                           check=True, timeout=30)
+
+
+def clarification(dll, fixture, mode):
+    with Console(dll) as c:
+        c.prompt(mode)
+        state = c.receipts(2)
+        tree = state["Tree"]
+        task, = tree["Tasks"]
+        link = task["Link"]
+        check(not task["ContinueParent"] and task["Status"] == "WaitingForParent" and
+              [r["Delivery"]["Kind"] for r in tree["Receipts"]] == ["Start", "Question"] and
+              len(state["Threads"][0]["Runs"]) == 2, state)
+        c.command("status", "Lead Which city?")
+        check(not any(link["ChildThreadId"] in line for line in c.lines), c.lines)
+        c.command("probe", "Rejected child access")
+        c.reject_pi(fixture, link["ChildThreadId"])
+        c.command("observe " + link["TaskId"], "Granted")
+        view = json.loads(c.command("read", "View ")[5:])
+        check(view["OpenQuestion"] == task["OpenQuestion"] and view["TaskId"] == link["TaskId"], view)
+        c.prompt("Lima")
+        state = c.receipts(4)
+        receipts = state["Tree"]["Receipts"]
+        check([r["Delivery"]["Kind"] for r in receipts] == ["Start", "Question", "Answer", "Result"]
+              and receipts[2]["Delivery"]["QuestionId"] == task["OpenQuestion"]["QuestionId"]
+              and all(r["Status"] == "Completed" for r in receipts)
+              and receipts[3]["Delivery"]["Outcome"]["Text"] == "Peru.", state)
+        c.command("status", "Lead Received Completed Peru")
+        check(sum(l.startswith("Native lookup ") for l in c.lines) ==
+              sum(l.startswith("HTTP result ") for l in c.lines) == 1, c.lines)
+        c.command("revoke")
+        c.command("read", "Denied")
+
+
+def ownership(dll):
+    with Console(dll) as c:
+        c.command("transfer")
+        c.gate("parent")
+        c.command("compete", "Competing prompt rejected")
+        c.command("release parent")
+        c.command("join")
+        starts = [l.split() for l in c.lines if l.startswith("Begin ")]
+        ends = [l.split() for l in c.lines if l.startswith("End ")]
+        check(len(starts) == len(ends) == len({s[1] for s in starts}) == 3 and
+              len({s[2] for s in starts}) == 1 and starts[0][2] != c.root and
+              [s[1] for s in starts] == [e[1] for e in ends if e[2] == "Completed"] and
+              [l for l in c.lines if l.startswith("Owner ")] ==
+              ["Owner lead -> reviewer", "Owner reviewer -> lead"], c.lines)
+        c.prompt("backlog")
+        c.gate("wake")
+        c.command("queue")
+        c.command("release wake")
+        c.wait(lambda s: len(s["Threads"][0]["Runs"]) == 3 and not s["Threads"][0]["ActiveRunId"])
+        c.command("status", "Lead Queued input processed")
+        check("Host queued input" in c.lines, c.lines)
+        c.prompt("continue")
+        c.gate("continue")
+        c.wait(lambda s: any(r["Delivery"]["Kind"] == "ContinueParent" and r["Status"] == "Completed"
+                             for r in s["Tree"]["Receipts"]))
+        c.command("status", "Lead Independent progress")
+        c.command("release continue")
+        state = c.receipts(5)
+        check(state["Tree"]["Tasks"][1]["Status"] == "Completed", state)
+
+
+def siblings(dll):
+    with Console(dll) as c:
+        for name in ("one", "two"):
+            c.prompt(name)
+            c.gate(name)
+        state = c.wait()
+        first, second = [task["Link"]["TaskId"] for task in state["Tree"]["Tasks"]]
+        check(first != second and all(t["ActiveRunId"] for t in state["Threads"][1:]), state)
+        c.command("observe " + first, "Granted")
+        c.command("observe " + second, "Denied")
+        c.command("probe")
+        c.command("busy")
+        c.gate("parent")
+        c.command("abort")
+        c.command("join")
+        state = c.wait()
+        check(state["Tree"]["Paused"] and state["Threads"][0]["Runs"][-1]["Status"] == "Cancelled"
+              and all(t["Status"] == "Running" for t in state["Tree"]["Tasks"]), state)
+        c.command("cancel " + c.root, "Denied")
+        c.command("cancel " + second, "Cancel True")
+        c.wait(lambda s: s["Tree"]["Tasks"][1]["Status"] == "Cancelled")
+        view = json.loads(c.command("read", "View ")[5:])
+        check(view["TaskId"] == first and view["Status"] == "Running" and second not in str(view), view)
+        c.command("release one")
+        state = c.receipts(2)
+        check(len(state["Tree"]["Pending"]) == 2 and not state["Tree"]["Eligible"] and
+              sorted(r["Status"] for r in state["Tree"]["Receipts"]) == ["Cancelled", "Completed"], state)
+        c.prompt("resume")
+        state = c.receipts(4)
+        check(not state["Tree"]["Pending"] and sum(l.startswith("Native ") for l in c.lines) == 1, state)
+
+
+def wake(dll):
+    with Console(dll) as c:
+        c.prompt("one")
+        c.gate("one")
+        c.command("busy")
+        c.gate("parent")
+        c.command("release one")
+        state = c.wait(lambda s: s["Tree"]["Tasks"][0]["Status"] == "Completed")
+        check(state["Threads"][0]["ActiveRunId"] and len(state["Tree"]["Pending"]) == 1
+              and not state["Tree"]["Eligible"], state)
+        c.command("release parent")
+        c.command("join")
+        c.receipts(2)
+        c.command("manual")
+        c.prompt("fail")
+        state = c.receipts(3)
+        check(state["Tree"]["Receipts"][-1]["Status"] == "Failed" and not state["Tree"]["Eligible"], state)
+        notice, = state["Tree"]["Pending"]
+        key = notice["DeliveryId"]
+        root = c.root
+    with Console(dll, root) as c:
+        state = c.wait()
+        check(state["Tree"]["Pending"] == [notice] and not state["Tree"]["Eligible"], state)
+        c.command("wake " + key, "Wake True")
+        c.command("wake " + key, "Wake False")
+        state = c.receipts(4)
+        check(state["Tree"]["Receipts"][-1]["Delivery"] == notice and not state["Tree"]["Pending"], state)
+    with Console(dll, root) as c:
+        c.command("wake " + key, "Wake False")
+        check(c.receipts(4)["Tree"]["Receipts"] == state["Tree"]["Receipts"], state)
+
+
+def crash(dll):
+    with Console(dll) as c:
+        c.prompt("marker")
+        if "Marker flushed" not in c.lines:
+            c.until("Marker flushed")
+        marker = c.directory / "marker"
+        root = c.root
+        c.kill()
+        check(c.process.returncode < 0 and marker.read_bytes() == b"Lima\n", root)
+    with Console(dll, root) as c:
+        before = c.wait()
+        check(before["Threads"][1]["Calls"][0]["Status"] == "Executing", before)
+        c.command("recover", "Recovery Interrupted")
+        c.command("resume", "Denied")
+        held = c.receipts(1)
+        check(held["Holds"] == 1 and len(held["Tree"]["Pending"]) == 1 and not held["Tree"]["Eligible"]
+              and held["Tree"]["Receipts"][0]["Status"] == "Interrupted", held)
+        c.command("clear", "Clear True")
+        state = c.receipts(2)
+        check(state["Holds"] == 0 and state["Tree"]["Receipts"][1]["Status"] == "Completed"
+              and state["Tree"]["Receipts"][1]["Delivery"] == held["Tree"]["Pending"][0], state)
+    with Console(dll, root) as c:
+        reopened = c.receipts(2)
+        check(reopened == state and marker.read_bytes() == b"Lima\n", reopened)
+
+
+def verify(dll, fixture):
+    start = time.monotonic()
+    ownership(dll)
+    for mode in ("linked", "clarify"):
+        clarification(dll, fixture, mode)
+    siblings(dll)
+    wake(dll)
+    crash(dll)
+    print(f"PASS: delegation console, HTTP, SQLite and independent restart ({time.monotonic() - start:.1f}s)")

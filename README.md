@@ -13,7 +13,10 @@ dotnet restore AgentFletch.slnx -warnaserror -p:NuGetAuditMode=all
 python3 scripts/verify-packages.py
 ```
 
-This builds a temporary NuGet feed and runs three new console projects. Start with the
+This builds a temporary NuGet feed and runs four new console projects.
+Use `python3 scripts/delegation.py` after restore for the interactive
+[delegation console](samples/Delegation/README.md) with handoff, linked review,
+detached workers and SQLite restart. Start with the
 [standalone echo](samples/Standalone/Program.cs), then try [SQLite](samples/Sqlite/Program.cs)
 and the [typed tool and middleware](tests/PackageConsumer/Program.cs). The latter uses
 a loopback HTTP model and drives both transports on one durable thread. See the

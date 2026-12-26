@@ -3,8 +3,9 @@
 Design for [#48](https://github.com/ricardodemauro/AgentFletch/issues/48)
 under [#42](https://github.com/ricardodemauro/AgentFletch/issues/42).
 Base [c47c9f58d375dec7527f81ae2bbf2a7a2145c6e2](https://github.com/ricardodemauro/AgentFletch/actions/runs/52022190606).
-Independent approval of this design and the exact APIs below precedes implementation.
-All commands and checks proposed here are acceptance criteria.
+Independent design and API review passed at [3d76ad8](https://github.com/ricardodemauro/AgentFletch/commit/3d76ad8f830a39f66ebd0faaaa3935427ed21c11).
+See the [console guide](../samples/Delegation/README.md) for implementation and test commands.
+The original design below remains the acceptance checklist.
 
 ## One local application
 
@@ -93,7 +94,7 @@ or duplicate outcomes, leaked output, timeouts or unexpected process exits.
 |---|---|
 | Transfer | Model calls transfer_to_agent then return_to_agent with structured briefs. Show lead → specialist → lead on one thread, successive run IDs, one owner, scoped context and a single terminal event per run. Reject a competing prompt while leased. |
 | Linked | Omit continue_parent on delegate_task. Show released parent lease and no independent continuation. Child ask_parent wakes parent. Relay human input through the parent and answer_child with delivered task/question IDs. Resume the same task and child thread in a new run. Deliver one correlated result. With continue_parent true, prove parent progress before releasing the child. |
-| Detached | Use detach_task, finish parent before child, then observe later clarification and result wakes. Hold parent busy and verify queued notification before admission. Correlate task, distinct thread, run, call, delivery and receipt IDs. With automatic wake disabled use SetWakeAsync and RequestWakeAsync for the pending delivery. |
+| Detached | Use detach_task, finish parent before child, then observe later clarification and result wakes. Hold parent busy and verify queued notification before admission. Correlate task, distinct thread, run, call, and delivery IDs. Match each receipt by delivery ID, receiving run ID and terminal status. With automatic wake disabled use SetWakeAsync and RequestWakeAsync for the pending delivery. |
 | Concurrency and abort | Gate two detached siblings simultaneously with worker concurrency two. AbortLinkedAsync during active parent work leaves both alive. CancelDetachedAsync by authorized task ID affects only one. Check actual settlement and effects, let sibling finish while paused, reconcile and explicitly DrainAsync before expecting parent delivery. |
 | Isolation | Exercise both modes with observation off and on. Change a sibling and foreign root. Reject substituted IDs and revoked access without disclosure. Verify scoped reads cannot prompt, enqueue, drain or attach Pi to children. Check actual runner and adapter rejection separately from UI denial. |
 | Restart | Exit with a pending notice. In a new OS process reopen the same directory, recreate policy, authorize and AttachTaskRootAsync, inspect runs and holds before dispatch. Verify one admission. Restart again after receipt and prove no second admission even if the receiving run was interrupted. |

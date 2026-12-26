@@ -5,9 +5,6 @@ namespace AgentFletch.ChatFixture;
 
 internal static class Completion
 {
-    private const string CallId = "call_fixture";
-    private const string First = "{\"city\":";
-    private const string Last = "\"Lima\"}";
     private static readonly object Usage = new { prompt_tokens = 3, completion_tokens = 2, total_tokens = 5 };
 
     public static async Task WriteAsync(HttpContext context, Step step, bool stream, CancellationToken token)
@@ -37,7 +34,7 @@ internal static class Completion
         const string model = ChatServer.Model;
         if (!stream)
         {
-            var call = new { id = CallId, type = "function", function = new { name = step.Tool, arguments = First + Last } };
+            var call = new { id = step.CallId, type = "function", function = new { name = step.Tool, arguments = step.FirstArgument + step.LastArgument } };
             object message = tool
                 ? new { role = "assistant", content = (string?)null, tool_calls = new[] { call } }
                 : new { role = "assistant", content = step.FirstText + step.LastText };
@@ -71,8 +68,8 @@ internal static class Completion
 
         if (tool)
         {
-            var start = new { index = 0, id = CallId, type = "function", function = new { name = step.Tool, arguments = First } };
-            var end = new { index = 0, function = new { arguments = Last } };
+            var start = new { index = 0, id = step.CallId, type = "function", function = new { name = step.Tool, arguments = step.FirstArgument } };
+            var end = new { index = 0, function = new { arguments = step.LastArgument } };
             await ChunkAsync(new { tool_calls = new[] { start } });
             if (afterFirstDelta != null)
                 await afterFirstDelta.PauseAsync(token);
