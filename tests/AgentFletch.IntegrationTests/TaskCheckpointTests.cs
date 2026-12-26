@@ -1,0 +1,133 @@
+using AgentFletch.Storage.Sqlite;
+using AgentFletch.TaskFixture;
+using AgentFletch.UnitTests.TestSupport;
+using static AgentFletch.DeliveryKind;
+
+namespace AgentFletch.IntegrationTests;
+
+public sealed partial class LinkedTests
+{
+    [Theory]
+    [InlineData("Executing", false)]
+    [InlineData("Executing", true)]
+    [InlineData("Pair", false)]
+    [InlineData("Pair", true)]
+    [InlineData("Checkpoint", false)]
+    public async Task ProveToolCheckpointAfterIndependentWrite(string kind, bool unknown)
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var a = new ScriptedChatClient(Assign(), Say("interleaved"), Say("observed"));
+            using var b = new ScriptedChatClient();
+            var store = await DurableRoot(dir.FullName, a, b);
+            await Prompt();
+            var start = await Next(Start);
+            var executing = kind == "Executing";
+            var interrupted = executing || unknown;
+            var action = "loss-" + kind + (unknown ? "-unknown" : "");
+            TaskRunObservation? observed = null;
+            await using (var owner = new OwnerProcess(dir.FullName, action, _root, start.DeliveryId))
+            {
+                await owner.ReadAsync();
+                await owner.ReleaseAsync();
+                Assert.Equal("proof", await owner.ReadAsync());
+                var before = await _runner.InspectTaskRunAsync(_root, start.ToThreadId, Token);
+                Assert.Equal(kind switch
+                {
+                    "Executing" => InvocationStatus.Executing,
+                    "Pair" => InvocationStatus.Succeeded,
+                    _ => InvocationStatus.Pending
+                }, Assert.Single(before.Invocations).Status);
+                await Prompt();
+                await owner.ReleaseAsync();
+                if (interrupted)
+                {
+                    var write = System.Text.Json.JsonSerializer.Deserialize<SqliteTaskWrite>(await owner.ReadAsync())!;
+                    Assert.Equal(unknown ? "unknown" : "True", await owner.ReadAsync());
+                    Assert.Equal(before.ChangeSequence, write.ChangeSequence);
+                    Assert.Equal(before.RunId, write.Run);
+                    Assert.Equal(before.Revision, write.Revision);
+                    Assert.True(await store.ProveTaskWriteAsync(write, Token));
+                    await Assert.ThrowsAsync<InvalidDataException>(() =>
+                        store.ProveTaskWriteAsync(write with { Revision = write.Revision + 1 }, Token).AsTask());
+                    observed = await _runner.InspectTaskRunAsync(_root, start.ToThreadId, Token);
+                    Assert.True(observed.ChangeSequence > before.ChangeSequence);
+                }
+                Assert.Equal(interrupted ? "done 1" : "done 2", await owner.ReadAsync());
+            }
+            if (observed != null)
+            {
+                await _runner.RecoverTaskRunAsync(observed, Guid.NewGuid(), Token);
+                if (executing) await ClearInterruptedAsync();
+            }
+            var snapshot = await store.ReadAsync(start.ToThreadId, Token);
+            var call = Assert.Single(snapshot.Invocations);
+            Assert.Equal(executing ? InvocationStatus.Uncertain : InvocationStatus.Succeeded, call.Status);
+            Assert.NotNull(call.Result);
+            Assert.Single(snapshot.Messages.Where(m => m.Role == MessageRole.Tool));
+            var effects = Path.Combine(dir.FullName, "effects");
+            if (executing) Assert.False(File.Exists(effects));
+            else Assert.Equal(call.RunId + "/call", Assert.Single(await File.ReadAllLinesAsync(effects, Token)));
+            await Step(Result);
+            Assert.Empty(await Deliver(start));
+            Assert.Empty(b.Requests);
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
+    public async Task QueueProofPreservesExactPositionsAcrossLaterWritesAndLostRead()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var gate = new ChatBarrier();
+        try
+        {
+            using var a = new ScriptedChatClient(Say("first") with { Barrier = gate }, Say("steered"));
+            using var b = new ScriptedChatClient();
+            var fixture = await Intercept(dir.FullName, a, b, new Probe());
+            var remote = fixture.Store;
+            var fault = new LostResponse();
+            fixture.Store = new SqliteAgentStore(remote, fault);
+            _root = (await _runner.CreateThreadAsync("a", Token)).Id;
+            var running = Prompt();
+            await gate.Entered.WaitAsync(Deadline, Token);
+            async Task<QueuedInput> Send(string text) =>
+                await _runner.EnqueueAsync(_parent, _root, QueuedInputKind.Steering, text, cancellationToken: Token);
+            fault.Target = "Enqueue";
+            fault.Advance = async () => await remote.EnqueueAsync(_root, "a", QueuedInputKind.FollowUp,
+                "later", null, _parent.Limits, Token);
+            var first = await Send("first");
+            Assert.Equal(0, first.Position);
+            fault.Target = "Clear";
+            var cleared = await _runner.ClearQueueAsync(_root, Token);
+            Assert.Equal([0L, 1L], cleared.Select(q => q.Position));
+            Assert.Equal(first, cleared[0]);
+            fault.Target = "Enqueue";
+            fault.FailRead = true;
+            var error = await Assert.ThrowsAsync<SqliteTaskWriteException>(() => Send("third"));
+            Assert.Null(error.Committed);
+            Assert.True(await remote.ProveTaskWriteAsync(error.Write, Token));
+            fault.FailRead = false;
+            var pending = await _runner.ClearQueueAsync(_root, Token);
+            Assert.Equal([2L, 3L, 4L], pending.Select(q => q.Position));
+            Assert.Equal(["later", "third", "later"], pending.Select(q => q.Text));
+            Assert.Equal(5, (await Send("steer once")).Position);
+            fault.Target = "Steer";
+            fault.Advance = async () =>
+            {
+                await remote.EnqueueAsync(_root, "a", QueuedInputKind.FollowUp, "later", null, _parent.Limits, Token);
+                Assert.Equal(6, Assert.Single(await remote.ClearQueueAsync(_root, Token)).Position);
+            };
+            gate.Release();
+            Assert.Equal(RunStatus.Completed, (await running).Run.Status);
+            Assert.Equal(4, fault.Proofs);
+            var snapshot = await remote.ReadAsync(_root, Token);
+            Assert.Empty(snapshot.PendingInputs);
+            Assert.Equal(["go", "first", "steer once", "steered"],
+                snapshot.Messages.Select(m => Assert.IsType<TextBlock>(Assert.Single(m.Content)).Text));
+            Assert.Equal(2, a.Requests.Length);
+        }
+        finally { gate.Release(); dir.Delete(true); }
+    }
+}

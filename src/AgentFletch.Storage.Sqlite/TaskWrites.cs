@@ -225,6 +225,12 @@ public sealed partial class SqliteAgentStore : IPersistentTaskStore
         };
     }
 
+    async ValueTask<bool> IPersistentTaskStore.OperationUsedAsync(Guid operation, CancellationToken token)
+    {
+        using var db = new ConversationDb(_options);
+        return await db.TaskCommits.AnyAsync(x => x.Operation == operation, token);
+    }
+
     async ValueTask<bool> IPersistentTaskStore.ProveAsync(TaskChange change)
     {
         using var db = new ConversationDb(_options);
@@ -240,8 +246,7 @@ public sealed partial class SqliteAgentStore : IPersistentTaskStore
             return false;
         }
         var expected = Evidence(change);
-        Require(stamp.Root == expected.Root && stamp.Kind == expected.Kind && stamp.ChangeSequence == expected.ChangeSequence &&
-            stamp.Digest == expected.Digest && stamp.ObservationDigest == expected.ObservationDigest);
+        Require(Key(stamp) == Key(expected) && stamp.ObservationDigest == expected.ObservationDigest);
         if (change.Terminal != null && change.Recovery == null)
             ReleaseTask(change.Terminal.Id);
         return true;
@@ -283,6 +288,11 @@ public sealed partial class SqliteAgentStore : IPersistentTaskStore
         var header = await db.TaskRoots.SingleOrDefaultAsync(x => x.Root == root, token);
         if (header?.Version != change.ExpectedVersion || image.Version != checked((change.ExpectedVersion ?? -1) + 1) ||
             image.Sequence != checked((header?.ChangeSequence ?? -1) + 1))
+            return false;
+        // A concurrent request on a different root can win the global ID.
+        // Rescan so the original request is compared before any new write.
+        if ((change.Recovery != null || change.Clearance != null) &&
+            await db.TaskCommits.AnyAsync(x => x.Operation == change.Operation, token))
             return false;
         if (header == null)
         {

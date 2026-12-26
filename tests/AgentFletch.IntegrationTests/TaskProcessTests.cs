@@ -106,6 +106,8 @@ public sealed partial class LinkedTests
     [InlineData("dispatched")]
     [InlineData("execute")]
     [InlineData("paired")]
+    [InlineData("control")]
+    [InlineData("authorization")]
     public async Task LiveOwnerBlocksRecoveryThenDeathNeverReplays(string action)
     {
         var folder = Directory.CreateTempSubdirectory();
@@ -122,11 +124,24 @@ public sealed partial class LinkedTests
                 Assert.Equal(_root.ToString(), await owner.ReadAsync());
                 await owner.ReleaseAsync();
                 Assert.Equal(action == "execute" ? "executing" : action, await owner.ReadAsync());
+                if (action == "authorization")
+                    Assert.Contains(start.DeliveryId, (await store.ReadTasksAsync(_root, Token)).AuthorizedDeliveries);
+                if (action == "control")
+                {
+                    Assert.Empty((await State()).Pending);
+                    Assert.Null(Assert.Single((await State()).Tasks).OpenQuestion);
+                }
                 var stale = await _runner.InspectTaskRunAsync(_root, start.ToThreadId, Token);
                 await Assert.ThrowsAsync<InvalidOperationException>(() => _runner.RecoverTaskRunAsync(stale, Guid.NewGuid(), Token).AsTask());
                 await Assert.ThrowsAsync<InvalidOperationException>(() => store.RecoverInterruptedRunAsync(stale.ThreadId, stale.RunId, stale.Revision, Token).AsTask());
                 Assert.Empty(await Deliver(start));
                 await Prompt();
+                if (action == "authorization")
+                {
+                    await owner.ReleaseAsync();
+                    Assert.Equal("confirmed", await owner.ReadAsync());
+                    Assert.Equal("done 0", await owner.ReadAsync());
+                }
                 observed = await _runner.InspectTaskRunAsync(_root, start.ToThreadId, Token);
                 await Assert.ThrowsAsync<InvalidOperationException>(() => _runner.RecoverTaskRunAsync(stale, Guid.NewGuid(), Token).AsTask());
             }
@@ -136,17 +151,17 @@ public sealed partial class LinkedTests
             Assert.Equal(RunStatus.Interrupted, settled.Status);
             var snapshot = await store.ReadAsync(start.ToThreadId, Token);
             Assert.Null(snapshot.Thread.ActiveRunId);
-            if (action != "claimed")
+            if (action is not ("claimed" or "authorization"))
             {
                 var invocation = Assert.Single(snapshot.Invocations);
                 Assert.Equal(action switch
                 {
-                    "paired" => InvocationStatus.Succeeded,
+                    "paired" or "control" => InvocationStatus.Succeeded,
                     "pending" => InvocationStatus.Rejected,
                     _ => InvocationStatus.Uncertain
                 }, invocation.Status);
                 Assert.NotNull(invocation.Result);
-                if (action is "pending" or "dispatched")
+                if (action is "pending" or "dispatched" or "control")
                     Assert.False(File.Exists(Path.Combine(folder.FullName, "effects")));
                 else
                     Assert.Equal(observed.RunId + "/call", Assert.Single(await File.ReadAllLinesAsync(Path.Combine(folder.FullName, "effects"), Token)));
@@ -197,10 +212,11 @@ public sealed partial class LinkedTests
             Address(reply, question);
             async Task Wake(TaskDelivery notice)
             {
-                await using var remote = new OwnerProcess(folder.FullName, "worker", _root);
+                await using var remote = new OwnerProcess(folder.FullName, "park", _root);
                 Assert.Equal(_root.ToString(), await remote.ReadAsync());
                 await remote.ReleaseAsync();
                 Assert.Equal("started", await remote.ReadAsync());
+                Assert.Equal("parked", await remote.ReadAsync());
                 Assert.True(await _runner.RequestWakeAsync(_root, notice.DeliveryId, Token));
                 await WaitRemoteAsync(s => s.Receipts.Any(r => r.Delivery == notice && r.Status == RunStatus.Completed));
                 Assert.False(await _runner.RequestWakeAsync(_root, notice.DeliveryId, Token));

@@ -13,6 +13,12 @@ public sealed partial class SqliteAgentStore : IHandoffStore
     private readonly string _directory;
     private readonly ConcurrentDictionary<Guid, FileStream> _owners = new();
 
+    internal SqliteAgentStore(SqliteAgentStore source, Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor interceptor)
+    {
+        _directory = source._directory;
+        _options = new DbContextOptionsBuilder<ConversationDb>(source._options).AddInterceptors(interceptor).Options;
+    }
+
     private SqliteAgentStore(string directory, string file)
     {
         _directory = directory;
@@ -295,7 +301,7 @@ public sealed partial class SqliteAgentStore : IHandoffStore
         ImmutableArray<QueuedInput> snapshot = [.. pending.Select(i => i.Snapshot())];
         condition?.Check(thread.Snapshot(), snapshot);
         InputQueue.CheckAppend(snapshot, item, limits);
-        await MarkQueueAsync(db, threadId, "Enqueue", item, token);
+        var stamp = await MarkQueueAsync(db, thread.Snapshot(), "Enqueue", new { snapshot, item }, token);
         db.QueuedInputs.Add(new InputRow
         {
             ThreadId = threadId,
@@ -307,7 +313,7 @@ public sealed partial class SqliteAgentStore : IHandoffStore
         });
         await db.SaveChangesAsync(token);
         token.ThrowIfCancellationRequested();
-        transaction.Commit();
+        await CommitCheckpointAsync(transaction, stamp);
         return item;
     }
 
@@ -322,12 +328,12 @@ public sealed partial class SqliteAgentStore : IHandoffStore
         var rows = await Pending(db, threadId).ToListAsync(token);
         ImmutableArray<QueuedInput> snapshot = [.. rows.Select(i => i.Snapshot())];
         condition?.Check(thread.Snapshot(), snapshot);
-        await MarkQueueAsync(db, threadId, "Clear", snapshot, token);
+        var stamp = await MarkQueueAsync(db, thread.Snapshot(), "Clear", snapshot, token);
         foreach (var row in rows)
             row.State = "Cleared";
         await db.SaveChangesAsync(token);
         token.ThrowIfCancellationRequested();
-        transaction.Commit();
+        await CommitCheckpointAsync(transaction, stamp);
         return snapshot;
     }
 
@@ -468,15 +474,27 @@ public sealed partial class SqliteAgentStore : IHandoffStore
             row.EndedUtc = thread.UpdatedUtc;
             thread.ActiveRunId = null;
         }
+        StampRow? stamp = null;
         if (task != null)
         {
             task.EffectHold |= calls.Any(c => c.Status == InvocationStatus.Uncertain);
-            await MarkAsync(db, task.Root, "Checkpoint", new { row, calls, Messages = db.Messages.Local.ToArray() }, token, runId, row.Revision);
+            var kind = calls.Any(c => c.Status == InvocationStatus.Executing) ? "Executing" :
+                unchanged != null ? "Steer" : "Checkpoint";
+            stamp = await MarkAsync(db, task.Root, kind, new
+            {
+                revision,
+                task.OwnerNonce,
+                task.EffectHold,
+                row,
+                calls,
+                Messages = db.Messages.Local.OrderBy(m => m.Ordinal).ToArray(),
+                Queue = db.QueuedInputs.Local.OrderBy(i => i.Position).ToArray()
+            }, token, runId, row.Revision);
         }
         // Both original revision and active run ID participate in EF's UPDATE predicate.
         await db.SaveChangesAsync(token);
         token.ThrowIfCancellationRequested();
-        transaction.Commit();
+        await CommitCheckpointAsync(transaction, stamp);
         if (thread.ActiveRunId == null)
         {
             if (_owners.TryRemove(runId, out var handle))

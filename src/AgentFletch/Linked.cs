@@ -116,6 +116,6 @@ public sealed partial class AgentRunner : ILinkedReader
     public ValueTask<bool> AbortLinkedAsync(Guid rootThreadId, CancellationToken cancellationToken = default)
     {
         var tree = Tree(rootThreadId, null);
-        return tree.DecideAsync(() => tree.Cancel(null, cancellationToken), cancellationToken, null);
+        return tree.AbortAsync(cancellationToken);
     }
 }

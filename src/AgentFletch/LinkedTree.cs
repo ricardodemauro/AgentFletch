@@ -40,6 +40,7 @@ internal sealed partial class LinkedTree
     private readonly IAtomicTaskStore? _store;
     private readonly LinkedPolicy _policy;
     private Dictionary<Guid, LinkedTurn> _active = [];
+    private bool _proofPending;
     private TaskImage? _current = new();
     private TaskImage _image
     {
@@ -50,7 +51,11 @@ internal sealed partial class LinkedTree
     public void EnsureAvailable()
     {
         lock (_gate)
+        {
+            if (_proofPending)
+                throw new InvalidOperationException("Task root requires reconciliation.");
             _ = _image;
+        }
     }
 
     private void Commit(ThreadSnapshot? before = null, InputClaim? claim = null, Run? terminal = null,
@@ -109,6 +114,7 @@ internal sealed partial class LinkedTree
             }
             catch
             {
+                _proofPending = true;
                 if (worker)
                     _dispatch!.Quarantine((claim?.Run ?? terminal!).Id);
                 _signals.Pulse();
@@ -222,7 +228,7 @@ internal sealed partial class LinkedTree
         lock (_gate)
         {
             token.ThrowIfCancellationRequested();
-            if (_reconciling || _dispatch?.Reconciling == true || Held)
+            if (_proofPending || _reconciling || _dispatch?.Reconciling == true || Held)
             {
                 if (generation != null || readyOnly || previousEpisode != null ||
                     delivery is Guid spent && (_image.Receipts.ContainsKey(spent) || _image.Retired.Contains(spent)))

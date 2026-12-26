@@ -329,6 +329,21 @@ Database predicates and file ownership are both required.
 | Stamp absent after definitive rollback or writer barrier | Treat the proposal as unapplied only with authoritative absence and consistent before-state or explained competing commits. Keep an already active run unresolved. No automatic retry of external work. |
 | Read failed, evidence contradictory or writer still in doubt | Keep quarantine, close local admission, surface sanitized failure and all unresolved IDs through stop, completion and disposal. Block local replacement. Other processes respect durable leases, consumed IDs and effect holds. Reconcile before reattachment. |
 
+An unavailable proof fences fresh local admissions independently of active
+ownership. Existing siblings can still cancel and settle against their own
+lease and an authoritative view. Join them before reconciliation. Retain the
+exact unresolved run and operation IDs. A retried root abort retains the
+last admitted parent run and original attachments. A successor admission
+or new attachment makes it stale even if the successor already settled.
+
+Both stores reserve operation IDs across the store, including across roots
+and operation kinds. Check identical retries against the original observation.
+Reject conflicting reuse before mutation, without quarantine. Serialize the
+uniqueness check with installation. Queue evidence covers exact positions,
+claimed and remaining rows. Checkpoint evidence covers the owner, revision,
+ordered calls and paired messages. Keep the original proof key on an
+unresolved acknowledgement. See the [SQLite procedure](sqlite-store.md#lost-write-acknowledgements).
+
 Write Pending with the assistant call, then Executing under owner, revision
 and stop checks **before** tool dispatch. Pair result and transcript together.
 For a worker-owned uncertain effect, immediately close that local worker

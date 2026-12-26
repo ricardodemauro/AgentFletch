@@ -549,37 +549,7 @@ namespace AgentFletch.Storage.Sqlite.Migrations
         }
 
         /// <inheritdoc />
-        protected override void Down(MigrationBuilder migrationBuilder)
-        {
-            migrationBuilder.DropTable(
-                name: "Answers");
-
-            migrationBuilder.DropTable(
-                name: "FrozenPairs");
-
-            migrationBuilder.DropTable(
-                name: "TaskCommits");
-
-            migrationBuilder.DropTable(
-                name: "Receipts");
-
-            migrationBuilder.DropTable(
-                name: "Deliveries");
-
-            migrationBuilder.DropTable(
-                name: "TaskRuns");
-
-            migrationBuilder.DropTable(
-                name: "Questions");
-
-            migrationBuilder.DropTable(
-                name: "Tasks");
-
-            migrationBuilder.DropTable(
-                name: "TaskMembers");
-
-            migrationBuilder.DropTable(
-                name: "TaskRoots");
-        }
+        protected override void Down(MigrationBuilder migrationBuilder) =>
+            throw new NotSupportedException("Delegation storage is forward-only. Restore a consistent pre-migration backup.");
     }
 }

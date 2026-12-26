@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 
 [assembly: InternalsVisibleTo("AgentFletch.Storage.Sqlite")]
+[assembly: InternalsVisibleTo("AgentFletch.TaskFixture")]
 
 namespace AgentFletch;
 
@@ -20,6 +21,7 @@ internal sealed class DispatchStoppedException : InvalidOperationException;
 // Evidence is queried on an independent connection after a failed write.
 internal interface IPersistentTaskStore : IDelegationTaskStore
 {
+    ValueTask<bool> OperationUsedAsync(Guid operation, CancellationToken token);
     ValueTask<long> SequenceAsync(Guid root, CancellationToken token);
     ValueTask<TaskView> ReadViewAsync(Guid root, CancellationToken token);
     ValueTask<bool> ApplyAsync(TaskChange change, CancellationToken token);

@@ -102,7 +102,7 @@ internal interface IAtomicTaskStore : IDelegationTaskStore
     TaskImage Load(Guid rootId);
     long Sequence(Guid rootId);
     bool Held(Guid rootId);
-    bool Committed(Guid rootId, Guid operation);
+    bool Committed(Guid? rootId, Guid operation);
     ThreadSnapshot Snapshot(Guid id);
     bool TryCommit(TaskChange change, TaskSignals signals);
 }
@@ -125,9 +125,9 @@ public sealed partial class InMemoryAgentStore
         public readonly TaskSignals Signals = signals;
         public TaskImage Image = image;
         public long Sequence = image.Sequence;
-        public readonly HashSet<Guid> Committed = [];
     }
 
+    private readonly ConcurrentDictionary<Guid, Guid> _operations = new();
     private readonly ConcurrentDictionary<Guid, TaskRoot> _trees = new();
 
     public ValueTask<TaskState> ReadTasksAsync(Guid rootThreadId, CancellationToken token = default)
@@ -152,7 +152,8 @@ public sealed partial class InMemoryAgentStore
 
     long IAtomicTaskStore.Sequence(Guid rootId) => _trees[rootId].Sequence;
     bool IAtomicTaskStore.Held(Guid rootId) => !_trees[rootId].Image.Holds.IsEmpty;
-    bool IAtomicTaskStore.Committed(Guid rootId, Guid operation) => _trees[rootId].Committed.Contains(operation);
+    bool IAtomicTaskStore.Committed(Guid? rootId, Guid operation) =>
+        _operations.TryGetValue(operation, out var root) && (rootId == null || root == rootId);
 
     TaskImage IAtomicTaskStore.Load(Guid rootId) => _trees[rootId].Image;
     ThreadSnapshot IAtomicTaskStore.Snapshot(Guid id) => _threads[id].Snapshot;
@@ -190,15 +191,23 @@ public sealed partial class InMemoryAgentStore
                     claim.Lease.Revision != before.Thread.Revision + 1 || claim.Lease.ActiveRunId != claim.Run.Id)
                     return false;
                 next = ApplyClaim(before, claim);
-                if (!_runOwners.TryAdd(claim.Run.Id, claim.Lease.Id))
-                    return false;
+            }
+            if (!_operations.TryAdd(change.Operation, id))
+                return false;
+            if (change.Claim is { } admission && !_runOwners.TryAdd(admission.Run.Id, admission.Lease.Id))
+            {
+                _operations.TryRemove(change.Operation, out _);
+                return false;
             }
             if (change.Create is AgentThread thread)
             {
                 var conversation = new Conversation(thread, false, signals.Gate);
                 conversation.Snapshot = conversation.Snapshot with { LinkedRootId = id };
                 if (!_threads.TryAdd(thread.Id, conversation))
+                {
+                    _operations.TryRemove(change.Operation, out _);
                     return false;
+                }
             }
             if (next != null)
                 _threads[next.Thread.Id].Snapshot = next;
@@ -207,7 +216,6 @@ public sealed partial class InMemoryAgentStore
             else
                 root.Image = change.Next;
             _trees[id].Sequence = change.Next.Sequence;
-            _trees[id].Committed.Add(change.Operation);
             signals.Pulse();
             return true;
         }

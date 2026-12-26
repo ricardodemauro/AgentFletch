@@ -116,7 +116,9 @@ Use the same private directory and store as for conversations. Stop all old
 writers and back up offline before upgrading. Open applies the DelegationTasks
 migration to the existing database and checks its schema. Old binaries must
 never write to an upgraded store. Do not modify the schema, remove history
-or use general conversation recovery on a delegation thread.
+or use general conversation recovery on a delegation thread. EF rejects a
+downgrade across DelegationTasks. To roll back, stop all writers and restore
+the entire pre-upgrade backup after accounting for any later external effects.
 
 Start with the [registered agents](v2-design.md) and the same routes, limits
 and grants on each restart. Keep a trusted mapping from application users
@@ -142,6 +144,18 @@ competing admissions across processes. A receipt permanently spends a
 delivery even if authorization failed or no output arrived. Use the receiving
 RunId to inspect its outcome. Never replay a consumed notification.
 
+### Lost write acknowledgements
+
+For a queue or checkpoint commit the adapter checks its exact operation on
+a new connection. A confirmed enqueue, clear, steering claim or transcript
+checkpoint returns the original result even if a later transaction changed
+the queue. On SqliteTaskWriteException retain its Write key. A null Committed
+value means proof was unavailable. After storage recovers, call
+`await store.ProveTaskWriteAsync(error.Write, token)` to check the same
+operation. A mismatch or failed read still requires investigation. Do not
+retry blindly. Even confirmed Executing after lost acknowledgement cannot
+authorize a tool call. Inspect the run and follow the recovery procedure.
+
 ### Recovering a marked run
 
 Stop affected ingress and dispatch. Keep evidence of external reconciliation
@@ -150,6 +164,10 @@ exit and settle or safely quarantine external effects. A timeout or a quiet
 process proves neither. If unsure, keep the lease and leave the root blocked.
 Use a fresh operation GUID per decision. Retain the exact observation and
 operation ID before calling recovery so a lost response can be checked.
+Operation IDs are unique across all roots and write kinds in one store,
+including in memory. An identical clearance or recovery retry returns the
+original outcome. Reusing that ID for a different observation, root or kind
+is a definitive conflict. It leaves the existing decision intact.
 
 ```csharp
 var observed = await runner.InspectTaskRunAsync(rootId, threadId, token);

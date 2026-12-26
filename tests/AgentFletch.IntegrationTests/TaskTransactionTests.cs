@@ -1,4 +1,5 @@
 using System.Reflection;
+using AgentFletch.Workers;
 using AgentFletch.Storage.Sqlite;
 using AgentFletch.UnitTests.TestSupport;
 using Microsoft.Data.Sqlite;
@@ -14,11 +15,13 @@ public sealed partial class LinkedTests
     {
         internal SqliteAgentStore Store = null!;
         internal ChatBarrier? Begin;
+        internal ChatBarrier? BeforeApply;
         internal bool After;
         internal ChatBarrier? Poll;
         internal Func<TaskChange, bool>? Lose;
         internal TaskChange? Lost;
         internal bool FailProof { get; set; }
+        internal TaskCompletionSource ProofFailed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
@@ -29,11 +32,15 @@ public sealed partial class LinkedTests
             if (targetMethod.Name == nameof(IPersistentTaskStore.ApplyAsync) && args is [TaskChange change, CancellationToken token])
                 return CommitAsync(change, token);
             if (targetMethod.Name == nameof(IPersistentTaskStore.ProveAsync) && FailProof)
+            {
+                ProofFailed.TrySetResult();
                 throw new IOException("Proof unavailable.");
+            }
             return targetMethod.Invoke(Store, args);
         }
         private async ValueTask<bool> CommitAsync(TaskChange change, CancellationToken token)
         {
+            if (BeforeApply != null) await BeforeApply.WaitAsync(token);
             var result = await ((IPersistentTaskStore)Store).ApplyAsync(change, token);
             if (result && Lost == null && Lose?.Invoke(change) == true)
             {
@@ -234,5 +241,265 @@ public sealed partial class LinkedTests
             Assert.Equal(1, probe.Count);
         }
         finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public async Task FailedProofLeavesOwnedSiblingAbleToSettle()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        var gate = new ChatBarrier();
+        try
+        {
+            using var a = new ScriptedChatClient(Assign(), Assign(), Say("first"), Say("second"));
+            using var b = new ScriptedChatClient(Effect(), Say("other"), Say("finished"));
+            var probe = new Probe(gate);
+            var fixture = await Intercept(folder.FullName, a, b, probe);
+            _root = (await _runner.CreateThreadAsync("a", Token)).Id;
+            await Prompt();
+            var first = await Next(Start);
+            var sibling = Deliver(first);
+            await gate.Entered.WaitAsync(Deadline, Token);
+            await Prompt();
+            var second = await Next(Start);
+            fixture.Lose = c => c.Terminal != null;
+            fixture.FailProof = true;
+            await Assert.ThrowsAsync<IOException>(() => Deliver(second));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Prompt());
+            fixture.FailProof = false;
+            gate.Release();
+            Assert.Contains(await sibling, e => e is RunEnded { Result.Run.Status: RunStatus.Completed });
+            await Assert.ThrowsAsync<InvalidOperationException>(() => State().AsTask());
+            await _runner.ReconcileTaskDispatchAsync(Token);
+            Assert.Empty(await Deliver(first));
+            Assert.Empty(await Deliver(second));
+            await Step(Result);
+            await Step(Result);
+            Assert.Empty((await State()).Pending);
+            Assert.Equal(1, probe.Count);
+            Assert.Equal(3, b.Requests.Length);
+        }
+        finally { gate.Release(); folder.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StaleAbortCannotRetargetSuccessorOrItsAttachment(bool active)
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        var gate = new ChatBarrier();
+        try
+        {
+            using var a = new ScriptedChatClient();
+            using var b = new ScriptedChatClient();
+            var fixture = await Intercept(folder.FullName, a, b, new Probe());
+            _root = (await _runner.CreateThreadAsync("a", Token)).Id;
+            await using var owner = new OwnerProcess(folder.FullName, "parent", _root);
+            await owner.ReadAsync();
+            await owner.ReleaseAsync();
+            Assert.Equal("parent", await owner.ReadAsync());
+            fixture.BeforeApply = gate;
+            var abort = _runner.AbortLinkedAsync(_root, Token).AsTask();
+            await gate.Entered.WaitAsync(Deadline, Token);
+            await owner.ReleaseAsync();
+            Assert.Equal("done 1", await owner.ReadAsync());
+            await using var next = new OwnerProcess(folder.FullName, active ? "parent" : "publish", _root);
+            await next.ReadAsync();
+            await next.ReleaseAsync();
+            Assert.Equal(active ? "parent" : "done 1", await next.ReadAsync());
+            gate.Release();
+            Assert.False(await abort);
+            Assert.False((await State()).Paused);
+            if (active)
+            {
+                await next.ReleaseAsync();
+                Assert.Equal("done 1", await next.ReadAsync());
+                Assert.Equal(RunStatus.Completed, (await fixture.Store.ReadAsync(_root, Token)).Runs.Last().Status);
+            }
+            else Assert.Equal(Start, (await Next(Start)).Kind);
+        }
+        finally { gate.Release(); folder.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OperationIdsRejectOtherRootsAndKindsWithoutPoisoning(bool sqlite)
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var effects = new TwoEffects();
+        try
+        {
+            using var a = new ScriptedChatClient(Assign(), Assign(), Say("summary"));
+            using var b = new ScriptedChatClient(Effect(), Effect());
+            Guid creation = default;
+            bool Record(TaskChange c)
+            {
+                if (c.ExpectedVersion == null) creation = c.Operation;
+                return false;
+            }
+            if (sqlite)
+            {
+                var barrier = await Intercept(dir.FullName, a, b, effects);
+                barrier.Lose = Record;
+            }
+            else
+            {
+                var port = DispatchProxy.Create<IAtomicTaskStore, FaultingStore>();
+                ((FaultingStore)port).Store = _store;
+                ((FaultingStore)port).FailWrite = Record;
+                _parent = new("a", "", a);
+                var registry = new AgentRegistry([new(_parent, ["b"]), new(new AgentDefinition("b", "", b, [effects]))]);
+                _runner = AgentRunner.CreateDelegating(port, registry, [new("a", "b")], [new("a", "b")]);
+            }
+            var operation = Guid.NewGuid();
+            for (int i = 0; i < 2; i++)
+            {
+                _root = (await _runner.CreateThreadAsync("a", Token)).Id;
+                Assert.NotEqual(Guid.Empty, creation);
+                await Prompt();
+                var running = Deliver(await Next(Start));
+                await effects.Gates[i].Entered.WaitAsync(Deadline, Token);
+                effects.Gates[i].Release();
+                await running;
+                var hold = Assert.Single(await _runner.InspectTaskEffectHoldsAsync(_root, Token));
+                async Task Conflict(Guid id)
+                {
+                    await Assert.ThrowsAsync<InvalidOperationException>(() => _runner.ClearTaskEffectHoldAsync(hold, id, Token).AsTask());
+                    var current = Assert.Single(await _runner.InspectTaskEffectHoldsAsync(_root, Token));
+                    Assert.Equal(hold.ChangeSequence, current.ChangeSequence);
+                    Assert.Equal(hold.RunId, current.RunId);
+                    await _runner.ReconcileTaskDispatchAsync(Token);
+                }
+                await Conflict(creation);
+                if (i == 1) await Conflict(operation);
+                var valid = i == 0 ? operation : Guid.NewGuid();
+                Assert.True(await _runner.ClearTaskEffectHoldAsync(hold, valid, Token));
+                Assert.True(await _runner.ClearTaskEffectHoldAsync(hold, valid, Token));
+                await Assert.ThrowsAsync<InvalidOperationException>(() => _runner.ClearTaskEffectHoldAsync(hold, creation, Token).AsTask());
+            }
+            await Step(Result);
+            Assert.Empty((await State()).Pending);
+            Assert.Equal(2, effects.Count);
+        }
+        finally { foreach (var gate in effects.Gates) gate.Release(); dir.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LostRecoveryAcknowledgementSurvivesClearanceAndLaterWrites(bool fail)
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var a = new ScriptedChatClient(Assign(), Say("summary"));
+            using var b = new ScriptedChatClient();
+            var fixture = await Intercept(dir.FullName, a, b, new Probe());
+            _root = (await _runner.CreateThreadAsync("a", Token)).Id;
+            await Prompt();
+            var start = await Next(Start);
+            TaskRunObservation observed;
+            await using (var owner = new OwnerProcess(dir.FullName, "execute", _root, start.DeliveryId))
+            {
+                await owner.ReadAsync();
+                await owner.ReleaseAsync();
+                Assert.Equal("executing", await owner.ReadAsync());
+                observed = await _runner.InspectTaskRunAsync(_root, start.ToThreadId, Token);
+            }
+            fixture.Lose = c => c.Recovery != null;
+            fixture.FailProof = fail;
+            var recovery = Guid.NewGuid();
+            var original = _runner;
+            await Assert.ThrowsAsync<IOException>(() => original.RecoverTaskRunAsync(observed, recovery, Token).AsTask());
+            await DurableRoot(dir.FullName, a, b);
+            var hold = Assert.Single(await _runner.InspectTaskEffectHoldsAsync(_root, Token));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => _runner.ClearTaskEffectHoldAsync(hold, recovery, Token).AsTask());
+            var clearance = Guid.NewGuid();
+            Assert.True(await _runner.ClearTaskEffectHoldAsync(hold, clearance, Token));
+            await Step(Result);
+            fixture.FailProof = false;
+            await original.ReconcileTaskDispatchAsync(Token);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => original.RecoverTaskRunAsync(observed, clearance, Token).AsTask());
+            var settled = await original.RecoverTaskRunAsync(observed, recovery, Token);
+            Assert.Equal(RunStatus.Interrupted, settled.Status);
+            Assert.Equal(observed.RunId, settled.Id);
+            Assert.True(await original.ClearTaskEffectHoldAsync(hold, clearance, Token));
+            Assert.Empty((await original.ReadLinkedAsync(_root, Token)).Pending);
+            Assert.Single(await File.ReadAllLinesAsync(Path.Combine(dir.FullName, "effects"), Token));
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
+    public async Task FailedProofLeavesWorkerSiblingSettledAndOnlyFaultedIdQuarantined()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        var gate = new ChatBarrier();
+        try
+        {
+            using var a = new ScriptedChatClient(Detach(), Detach(), Say("first"), Say("second"));
+            using var b = new ScriptedChatClient(Effect(), Say("other"), Say("finished"));
+            var probe = new Probe(gate);
+            var fixture = await Intercept(folder.FullName, a, b, probe);
+            _root = (await _runner.CreateThreadAsync("a", Token)).Id;
+            var worker = new DelegationWorker(_runner, 2);
+            await worker.StartAsync(Token);
+            await Prompt();
+            await gate.Entered.WaitAsync(Deadline, Token);
+            fixture.Lose = c => c.Terminal?.DeliveryId != null;
+            fixture.FailProof = true;
+            await Prompt();
+            await fixture.ProofFailed.Task.WaitAsync(Deadline, Token);
+            fixture.FailProof = false;
+            gate.Release();
+            var failure = await Assert.ThrowsAsync<WorkerFaultException>(() => worker.Completion.WaitAsync(Deadline, Token));
+            Assert.Equal(fixture.Lost!.Terminal!.Id, Assert.Single(failure.Report.UnresolvedRunIds));
+            await Assert.ThrowsAsync<WorkerFaultException>(() => worker.DisposeAsync().AsTask());
+            var stored = (await fixture.Store.ReadTasksAsync(_root, Token)).Tree;
+            Assert.Equal(2, stored.Receipts.Length);
+            Assert.All(stored.Receipts, r => Assert.Equal(RunStatus.Completed, r.Status));
+            Assert.Equal(2, stored.Pending.Length);
+            await _runner.ReconcileTaskDispatchAsync(Token);
+            await using var replacement = new DelegationWorker(_runner);
+            await replacement.StartAsync(Token);
+            await Until(s => s.Receipts.Count(r => r.Delivery.Kind == Result && r.Status == RunStatus.Completed) == 2);
+            Assert.Empty((await State()).Pending);
+            Assert.Equal(1, probe.Count);
+            Assert.Equal(3, b.Requests.Length);
+        }
+        finally { gate.Release(); folder.Delete(true); }
+    }
+
+    [Fact]
+    public async Task AbortRetriesQueueConflictOnOriginalRunAndLeavesInputPaused()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        var gate = new ChatBarrier();
+        try
+        {
+            using var a = new ScriptedChatClient();
+            using var b = new ScriptedChatClient();
+            var fixture = await Intercept(folder.FullName, a, b, new Probe());
+            _root = (await _runner.CreateThreadAsync("a", Token)).Id;
+            await using var owner = new OwnerProcess(folder.FullName, "parent", _root);
+            await owner.ReadAsync();
+            await owner.ReleaseAsync();
+            Assert.Equal("parent", await owner.ReadAsync());
+            fixture.BeforeApply = gate;
+            var abort = _runner.AbortLinkedAsync(_root, Token).AsTask();
+            await gate.Entered.WaitAsync(Deadline, Token);
+            var queued = await _runner.EnqueueAsync(_parent, _root, QueuedInputKind.FollowUp, "later", cancellationToken: Token);
+            gate.Release();
+            Assert.True(await abort);
+            await owner.ReleaseAsync();
+            Assert.StartsWith("done ", await owner.ReadAsync());
+            var snapshot = await fixture.Store.ReadAsync(_root, Token);
+            Assert.Equal(RunStatus.Cancelled, Assert.Single(snapshot.Runs).Status);
+            Assert.Equal(queued, Assert.Single(snapshot.PendingInputs));
+            Assert.True((await State()).Paused);
+            Assert.False(await _runner.AbortLinkedAsync(_root, Token));
+        }
+        finally { gate.Release(); folder.Delete(true); }
     }
 }

@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("AgentFletch.IntegrationTests")]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("AgentFletch.TaskFixture")]
 
 namespace AgentFletch.Storage.Sqlite;
 

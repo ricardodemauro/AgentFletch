@@ -232,14 +232,22 @@ public sealed partial class AgentRunner(IAgentStore store)
             }
 
             bool completed = false;
-            await foreach (var item in StreamCoreAsync(effective, snapshot, claim, fromQueue, turn, token))
+            try
             {
-                if (item is RunEnded ended)
+                await foreach (var item in StreamCoreAsync(effective, snapshot, claim, fromQueue, turn, token))
                 {
-                    completed = ended.Result.Run.Status == RunStatus.Completed;
-                    resume = ended.Result.Handoff?.RunId;
+                    if (item is RunEnded ended)
+                    {
+                        completed = ended.Result.Run.Status == RunStatus.Completed;
+                        resume = ended.Result.Handoff?.RunId;
+                    }
+                    yield return item;
                 }
-                yield return item;
+            }
+            finally
+            {
+                if (turn.Linked is { } executor)
+                    await executor.Tree.EndStreamAsync(executor);
             }
             // A reserved continuation is not a queued human input.
             if (delivery != null || turn.Linked?.Control != null || resume == null && (!completed || token.IsCancellationRequested || queued == 0 ||
@@ -299,7 +307,7 @@ public sealed partial class AgentRunner(IAgentStore store)
                 {
                     // Disposed at a lifecycle event, before dispatch.
                     if (turn.Linked is { } linked)
-                        await linked.Tree.DecideAsync(() => linked.Tree.Finish(linked, run with { Status = RunStatus.Cancelled }, lease.Revision, null));
+                        await linked.Tree.DecideAsync(() => linked.Tree.Finish(linked, run with { Status = RunStatus.Cancelled }, lease.Revision, null), owner: linked);
                     else
                         await _store.CommitAsync(run with { Status = RunStatus.Cancelled }, lease.Revision, [], CancellationToken.None);
                 }
@@ -308,7 +316,7 @@ public sealed partial class AgentRunner(IAgentStore store)
                     try
                     {
                         if (turn.Linked is { } ownedRun)
-                            await ownedRun.Tree.ChangeAsync(() => ownedRun.Tree.CancelRun(ownedRun));
+                            await ownedRun.Tree.CancelAsync(ownedRun);
                         await stop.CancelAsync();
                     }
                     finally
@@ -365,7 +373,7 @@ public sealed partial class AgentRunner(IAgentStore store)
         {
             await AuthorizeAsync();
             if (run.DeliveryId is Guid delivery && run.Status == RunStatus.Running && !stop.IsCancellationRequested)
-                agent = await turn.Linked!.Tree.DecideAsync(() => turn.Linked.Tree.RecordAuthorization(delivery, turn.Linked));
+                agent = await turn.Linked!.Tree.DecideAsync(() => turn.Linked.Tree.RecordAuthorization(delivery, turn.Linked), owner: turn.Linked);
 
             while (run.Status == RunStatus.Running && !stop.IsCancellationRequested)
             {
@@ -513,7 +521,7 @@ public sealed partial class AgentRunner(IAgentStore store)
             Fail(RunFailure.Rejected);
         }
         if (turn.Linked is { } linked)
-            run = await linked.Tree.DecideAsync(() => linked.Tree.Finish(linked, run, lease.Revision, final));
+            run = await linked.Tree.DecideAsync(() => linked.Tree.Finish(linked, run, lease.Revision, final), owner: linked);
         else
             await _store.CommitAsync(run, lease.Revision, run.Status == RunStatus.Completed && final != null ? [final] : [], CancellationToken.None);
         if (run.Status != RunStatus.Completed)
@@ -546,7 +554,7 @@ public sealed partial class AgentRunner(IAgentStore store)
             try
             {
                 if (turn.Linked is { } preparing && effective.OfType<ToolCallBlock>().Any(c => _linked!.IsControl(c.Name)))
-                    await preparing.Tree.RefreshAsync();
+                    await preparing.Tree.RefreshAsync(preparing);
                 for (int i = 0; i < effective.Length; i++)
                 {
                     if (effective[i] is not ToolCallBlock call)
@@ -568,7 +576,7 @@ public sealed partial class AgentRunner(IAgentStore store)
                     var call = plan.Call;
                     var outcome = plan.Scope.Outcome;
                     if (turn.Linked is { } dispatching && _linked!.IsControl(call.Name))
-                        await dispatching.Tree.RefreshAsync();
+                        await dispatching.Tree.RefreshAsync(dispatching);
                     if (!mixed && !failed && !uncertain && !stop.IsCancellationRequested &&
                         plan.BindForDispatch(agent) is { } prepared)
                     {

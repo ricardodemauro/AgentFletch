@@ -157,7 +157,8 @@ internal sealed partial class LinkedTree
         lock (_gate)
         {
             var id = owner.Claim.Run.ThreadId;
-            if (_current == null || _active.GetValueOrDefault(id) != owner || owner.Aborted)
+            if (_current == null || _active.GetValueOrDefault(id) != owner || owner.Aborted ||
+                Snapshot(id).Thread.ActiveRunId != owner.Claim.Run.Id)
                 return;
             if (id == Root.Id)
                 Abort(signals);
@@ -167,27 +168,49 @@ internal sealed partial class LinkedTree
         }
     }
 
-    public bool Cancel(Guid? taskId, CancellationToken token, DelegationMode mode = DelegationMode.Linked)
+    internal ValueTask<bool> AbortAsync(CancellationToken token)
+    {
+        // Keep the original admission boundary across sequence conflicts.
+        // A successor can already have settled by the time we read again.
+        Guid? last = null;
+        System.Collections.Immutable.ImmutableHashSet<Guid>? attached = null;
+        return DecideAsync(() =>
+        {
+            using var signals = new PendingStops();
+            lock (_gate)
+            {
+                token.ThrowIfCancellationRequested();
+                var snapshot = Snapshot(Root.Id);
+                var latest = snapshot.Runs.LastOrDefault()?.Id;
+                if (attached == null)
+                {
+                    last = latest;
+                    attached = _image.Attached;
+                }
+                if (latest != last || !_image.Attached.IsSubsetOf(attached))
+                    return false;
+                if (_image.Paused && _image.Attached.IsEmpty &&
+                    (snapshot.Thread.ActiveRunId is not Guid active || _image.Stops.Contains(active)))
+                    return false;
+                Abort(signals);
+                Commit(stops: signals);
+            }
+            return true;
+        }, token);
+    }
+
+    public bool Cancel(Guid taskId, CancellationToken token, DelegationMode mode = DelegationMode.Linked)
     {
         using var signals = new PendingStops();
         lock (_gate)
         {
             token.ThrowIfCancellationRequested();
-            if (taskId is Guid key)
-            {
-                var node = _image.Nodes[key];
-                if (node.Link.Mode != mode)
-                    throw new InvalidOperationException("Wrong task mode.");
-                if (node.Task.Outcome != null || node.Closing != null)
-                    return false;
-                Close(node, new(Cancelled, null, null), signals);
-            }
-            else
-            {
-                if (_image.Paused && !_image.Attached.Any() && (Snapshot(Root.Id).Thread.ActiveRunId is not Guid active || _image.Stops.Contains(active)))
-                    return false;
-                Abort(signals);
-            }
+            var node = _image.Nodes[taskId];
+            if (node.Link.Mode != mode)
+                throw new InvalidOperationException("Wrong task mode.");
+            if (node.Task.Outcome != null || node.Closing != null)
+                return false;
+            Close(node, new(Cancelled, null, null), signals);
             Commit(stops: signals);
         }
         return true;

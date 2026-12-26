@@ -15,7 +15,7 @@ public sealed partial class AgentRunner
     {
         ArgumentNullException.ThrowIfNull(observation);
         var tree = Tree(observation.RootId);
-        return tree.DecideAsync(() => tree.ClearHold(observation, operationId), token);
+        return tree.DecideAsync(() => tree.ClearHold(observation, operationId), token, operation: operationId);
     }
 
     public ValueTask<TaskRunObservation> InspectTaskRunAsync(Guid rootId, Guid threadId, CancellationToken token = default)
@@ -29,7 +29,7 @@ public sealed partial class AgentRunner
     {
         ArgumentNullException.ThrowIfNull(observation);
         var tree = Tree(observation.RootId);
-        return tree.DecideAsync(() => tree.Interrupt(observation, operationId), token);
+        return tree.DecideAsync(() => tree.Interrupt(observation, operationId), token, operation: operationId);
     }
 
     public async ValueTask ReconcileTaskDispatchAsync(CancellationToken token = default)
@@ -103,8 +103,11 @@ internal sealed partial class LinkedTree
                 _image = _store.Load(Root.Id);
             var run = observation.RunId;
             var request = new TaskClearance(run, TaskEvidence.Digest(observation));
+            if (_image.Recoveries.ContainsKey(operation)) throw new InvalidOperationException("Operation ID reused.");
             if (_image.Clearances.TryGetValue(operation, out var previous))
                 return previous == request ? true : throw new InvalidOperationException("Operation ID reused.");
+            if (_store?.Committed(null, operation) == true)
+                throw new InvalidOperationException("Operation ID reused.");
             if (!_image.Owners.TryGetValue(run, out var owner) || owner.Thread != observation.ThreadId || owner.Nonce != observation.OwnerNonce)
                 throw new InvalidOperationException("Wrong run.");
             if (_image.Clearances.Values.Any(c => c.RunId == run))
@@ -139,6 +142,7 @@ internal sealed partial class LinkedTree
         var id = observation.RunId;
         var thread = observation.ThreadId;
         var before = Snapshot(thread);
+        if (_image.Clearances.ContainsKey(operation)) throw new InvalidOperationException("Operation ID reused.");
         if (_image.Recoveries.TryGetValue(operation, out var prior))
             return prior == TaskEvidence.Digest(observation) ? before.Runs.Single(x => x.Id == id) :
                 throw new InvalidOperationException("Recovery operation ID reused.");
@@ -204,14 +208,23 @@ internal sealed partial class LinkedTree
                     var snapshot = Snapshot(owner.Thread);
                     var fact = snapshot.Runs.Single(r => r.Id == run);
                     var calls = snapshot.Invocations.Where(c => c.RunId == run).ToArray();
-                    if (fact.Status == RunStatus.Running || snapshot.Thread.ActiveRunId == run || _image.Holds.Contains(run) ||
+                    if (fact.Status == RunStatus.Running || snapshot.Thread.ActiveRunId == run ||
                         calls.Length != fact.ToolCalls || calls.Any(c => c.Result == null))
+                        continue;
+                    // A proven terminal lease permits inspection and clearance.
+                    // A separate effect hold still blocks admission and dispatch.
+                    _abandoned.Remove(run);
+                    if (_image.Holds.Contains(run))
                         continue;
                     if (calls.Any(c => c.Status == InvocationStatus.Uncertain) && !_image.Clearances.Values.Any(c => c.RunId == run))
                         continue;
                     resolved.Add(run);
                 }
+                _abandoned.ExceptWith(resolved);
+                if (_abandoned.Count != 0)
+                    throw new InvalidOperationException("Unsettled task run.");
                 _uncertainWrites.Clear();
+                _proofPending = false;
             }
         }
         finally { _serial.Release(); }
