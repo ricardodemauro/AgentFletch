@@ -145,7 +145,11 @@ internal sealed class LocalTool(string name, string directory, bool audit) : ITo
             await Task.Delay(Timeout.Infinite, cancellationToken);
         }
         if (audit)
+        {
+            // Independent invocation evidence survives a killed receiving process.
+            File.AppendAllText(Path.Combine(directory, $"lookup-{context.ThreadId}"), context.CallId + "\n");
             Console.WriteLine($"Native {name} {context.ThreadId}");
+        }
         return "Peru";
     }
 }

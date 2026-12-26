@@ -24,6 +24,19 @@ internal sealed class Inspection(SqliteAgentStore store, AgentRunner runner, Gui
         (await store.ReadTasksAsync(root)).Tree.Tasks.Any(t => t.Link.RootThreadId == root &&
             t.Link.TaskId == id && t.Link.Mode == DelegationMode.Detached);
 
+    public async Task<bool> CanResume() =>
+        (await store.ReadTasksAsync(root)).Tree.Paused &&
+        (await store.ReadAsync(root, default)).Thread.ActiveRunId == null &&
+        (await runner.InspectTaskEffectHoldsAsync(root)).IsEmpty;
+
+    public async Task<bool> CanAbort()
+    {
+        var tree = (await store.ReadTasksAsync(root)).Tree;
+        return !tree.Paused && ((await store.ReadAsync(root, default)).Thread.ActiveRunId != null ||
+            tree.Tasks.Any(t => t.Link.Mode == DelegationMode.Linked && t.Outcome == null) ||
+            tree.Pending.Any(d => d.ToThreadId == root));
+    }
+
     public async Task<bool> CanPrompt(string text)
     {
         var parent = await store.ReadAsync(root, default);
@@ -76,6 +89,8 @@ internal sealed class Inspection(SqliteAgentStore store, AgentRunner runner, Gui
                 s.Thread.Id,
                 s.Thread.ActiveRunId,
                 Users = s.Messages.Count(m => m.Role == MessageRole.User),
+                Replies = s.Messages.Where(m => m.Role == MessageRole.Assistant)
+                    .SelectMany(m => m.Content.OfType<TextBlock>().Select(b => new { m.RunId, b.Text })),
                 Runs = s.Runs.Select(r => new { r.Id, r.Status, r.DeliveryId }),
                 Calls = s.Invocations.Select(i => new { i.RunId, i.Call.Name, i.Call.CallId, i.Status })
             })
@@ -89,6 +104,37 @@ internal sealed class Inspection(SqliteAgentStore store, AgentRunner runner, Gui
         foreach (var thread in state.Tree.Tasks.Select(t => t.Link.ChildThreadId).Prepend(root))
             blocked |= (await store.ReadAsync(thread, default)).Thread.ActiveRunId != null;
         return blocked;
+    }
+
+    // Explicit operator attestation after process exit. Only the single
+    // synthetic backlog result can be interrupted here. Never replay it.
+    public async Task<bool> RecoverWake(Guid run)
+    {
+        var state = await store.ReadTasksAsync(root);
+        var parent = await store.ReadAsync(root, default);
+        if (parent.Thread.ActiveRunId != run || !parent.PendingInputs.IsEmpty ||
+            state.Tree.Tasks is not [var task] || task.Brief.Objective != "backlog" ||
+            task.Link.Mode != DelegationMode.Detached || task.Link.ParentThreadId != root ||
+            task.Status != DelegationStatus.Completed || !state.Tree.Pending.IsEmpty ||
+            !(await runner.InspectTaskEffectHoldsAsync(root)).IsEmpty)
+            return false;
+
+        var child = await store.ReadAsync(task.Link.ChildThreadId, default);
+        var observation = await runner.InspectTaskRunAsync(root, root);
+        if (child.Thread.ActiveRunId != null || child.Invocations is not [var lookup] ||
+            lookup.Call.Name != "lookup" || lookup.Status != InvocationStatus.Succeeded ||
+            observation.RunId != run || !observation.Invocations.IsEmpty ||
+            observation.DeliveryId is not Guid id || !state.AuthorizedDeliveries.Contains(id) ||
+            !state.Tree.Receipts.Any(r => r.RunId == run && r.Status == RunStatus.Running &&
+                r.Delivery.DeliveryId == id && r.Delivery.Kind == DeliveryKind.Result &&
+                r.Delivery.TaskId == task.Link.TaskId && r.Delivery.ToThreadId == root &&
+                r.Delivery.Outcome == task.Outcome))
+            return false;
+        var path = Path.Combine(directory, $"lookup-{child.Thread.Id}");
+        if (!File.Exists(path) || File.ReadAllText(path) != lookup.Call.CallId + "\n")
+            return false;
+        await ApplyDecision("recover-wake", observation);
+        return true;
     }
 
     public async Task<bool> CanReconcile(string action)
@@ -111,10 +157,15 @@ internal sealed class Inspection(SqliteAgentStore store, AgentRunner runner, Gui
         if (observation.ThreadId != link.ChildThreadId || observation.Invocations.Single().Call.Name != "mark" ||
             File.ReadAllText(Path.Combine(directory, "marker")) != "Lima\n")
             throw new InvalidOperationException("Manual investigation required.");
+        await ApplyDecision(action, observation);
+    }
+
+    private async Task ApplyDecision(string action, TaskRunObservation observation)
+    {
         var operation = Guid.NewGuid();
         File.WriteAllText(Path.Combine(directory, operation + ".json"),
             JsonSerializer.Serialize(new { action, operation, observation }, Json));
-        if (action == "recover")
+        if (action is "recover" or "recover-wake")
             Console.WriteLine($"Recovery {(await runner.RecoverTaskRunAsync(observation, operation)).Status}");
         else
             Console.WriteLine($"Clear {await runner.ClearTaskEffectHoldAsync(observation, operation)}");

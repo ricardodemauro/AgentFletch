@@ -33,13 +33,25 @@ named HTTP gates promptly within the fixture's 15-second request deadline.
 | `manual`, then `fail` | Disable automatic wakes. The child gets a synthetic HTTP error. Reopen the root and use `wake DELIVERY` from status. Repeating the request returns false. |
 | `backlog`, then `queue` at Gate wake and `release wake` | A queued follow-up during a detached parent wake becomes host work with no delivery ID. |
 
+The console denies `abort` during a handoff. It targets only the delegation
+root. Use `resume` only on an idle paused root after checking for outstanding
+effects. A worker wake owns the receiving run until settlement. The host
+rechecks readiness when a delivery loses eligibility before admission.
+
 Use `quit` after work settles. Shutdown joins outstanding streams and workers.
 A cancelled request does not undo an external effect. A timeout, ambiguous
 commit or unexplained active run requires [operator review](../../docs/sqlite-store.md#durable-delegation).
-The crash experiment is restricted to a fresh, disposable, single-marker
-session. The test kills the process only after flush, waits for exit, checks
-the file, then uses `recover` and separately `clear` on reopen. These are
-operator attestations. Never clear an unresolved effect.
+Recovery commands require `--audit --open ROOT` and a trusted local owner.
+Use only in the two disposable tests after confirming the original process
+has exited and reconciling the actual local effect.
+
+- With `marker`, kill after flush. Inspect the single marker, then use
+  `recover` and separately `clear`. Never clear an unresolved effect.
+- With a single `backlog` task, kill at Gate wake. Inspect the admitted
+  result and lookup marker. Only `recover-wake RUN confirmed` for that
+  active receiving run with no tool invocations can interrupt it. This
+  command attests to exit and reconciliation. The receipt stays spent.
+  Check status, explicitly resume, then reopen again to verify no replay.
 
 ## Trust and limits
 

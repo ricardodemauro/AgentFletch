@@ -45,6 +45,7 @@ Console.WriteLine("Lima | release NAME | observe TASK | read | revoke | cancel T
 var inspection = new Inspection(store, runner, root, directory, reviewer);
 await using var worker = new DelegationWorker(runner, 2);
 using var stop = new CancellationTokenSource();
+TaskCompletionSource? hintGate = null;
 Task host = Task.CompletedTask;
 Task prompt = Task.CompletedTask;
 Guid target = root;
@@ -65,9 +66,32 @@ async Task Start()
 
 async Task Consume(IAsyncEnumerable<AgentEvent> stream, Guid visibleThread, TaskCompletionSource? admitted = null)
 {
-    bool visible = false;
-    await foreach (var e in stream)
+    // This package exposes admission conflicts as InvalidOperationException.
+    // Match only the known rejections before the first event. Never suppress
+    // a failure from an admitted run, a write, disposal or the worker.
+    await using var events = stream.GetAsyncEnumerator();
+    try
     {
+        if (!await events.MoveNextAsync())
+            return;
+    }
+    catch (InvalidOperationException error) when (admitted != null && error.Message == "Delivery is not eligible.")
+    {
+        // Pump returns to WaitForHostWorkAsync, which rescans and parks if idle.
+        Console.WriteLine("Stale host hint");
+        return;
+    }
+    catch (InvalidOperationException error) when (admitted == null && visibleThread == root &&
+        error.Message == "Incompatible parent admission.")
+    {
+        Console.WriteLine("Denied");
+        return;
+    }
+
+    bool visible = false;
+    do
+    {
+        var e = events.Current;
         if (e is RunStarted start)
         {
             admitted?.TrySetResult();
@@ -90,7 +114,7 @@ async Task Consume(IAsyncEnumerable<AgentEvent> stream, Guid visibleThread, Task
                 Console.WriteLine($"Detached {id}");
             Console.WriteLine($"End {e.RunId} {end.Result.Run.Status}");
         }
-    }
+    } while (await events.MoveNextAsync());
 }
 
 // Wait for admission before looking for another destination. A blocked child
@@ -122,6 +146,11 @@ async Task Pump(CancellationToken token)
                 await completed;
             }
             var hint = await next;
+            if (Volatile.Read(ref hintGate) is { } gate)
+            {
+                Console.WriteLine($"Gate hint {hint.DeliveryId}");
+                await gate.Task.WaitAsync(token);
+            }
             if (hint.DeliveryId == null)
                 Console.WriteLine("Host queued input");
             var stream = hint.DeliveryId is Guid id ? runner.DeliverAsync(root, id) : runner.DrainReadyAsync(lead, root);
@@ -136,6 +165,7 @@ async Task Pump(CancellationToken token)
     finally { await Task.WhenAll(running); }
 }
 
+bool quit = false;
 try
 {
     await Start();
@@ -153,7 +183,8 @@ try
             }
         }
         var line = await input;
-        if (line == null || line == "quit")
+        quit = line == "quit";
+        if (line == null || quit)
             break;
         if (line == "status" || audit && line == "audit")
         {
@@ -162,7 +193,10 @@ try
         }
         if (worker.State == WorkerState.Stopped)
         {
-            if (audit && (line is "recover" or "clear") && await inspection.CanReconcile(line))
+            if (audit && open && line.Split(' ') is ["recover-wake", var run, "confirmed"] &&
+                Guid.TryParse(run, out var receivingRun) && await inspection.RecoverWake(receivingRun))
+                await Start();
+            else if (audit && open && (line is "recover" or "clear") && await inspection.CanReconcile(line))
             {
                 await inspection.Reconcile(line);
                 await Start();
@@ -172,7 +206,10 @@ try
             continue;
         }
         if (prompt.IsCompleted)
+        {
             await prompt;
+            target = root;
+        }
         switch (line.Split(' '))
         {
             case ["transfer"] when prompt.IsCompleted:
@@ -187,15 +224,29 @@ try
             case ["join"]:
                 await prompt;
                 break;
+            case ["hold-hint"] when audit && hintGate == null:
+                Volatile.Write(ref hintGate, new(TaskCreationOptions.RunContinuationsAsynchronously));
+                break;
+            case ["release", "hint"] when audit && hintGate != null:
+                Interlocked.Exchange(ref hintGate, null)!.SetResult();
+                break;
             case ["release", var name] when scenario.Release(name):
                 break;
-            case ["queue"] when (await store.ReadAsync(root, default)).Thread.ActiveRunId != null:
-                await runner.EnqueueAsync(lead, root, QueuedInputKind.FollowUp, "queued");
+            case ["queue"] when target == root && (await store.ReadAsync(root, default)).Thread.ActiveRunId != null:
+                try { await runner.EnqueueAsync(lead, root, QueuedInputKind.FollowUp, "queued"); }
+                catch (InvalidOperationException error) when (error.Message is
+                    "Queue or owner changed." or "Expected an active thread for this agent.")
+                {
+                    Console.WriteLine("Denied");
+                }
                 break;
-            case ["abort"]:
+            case ["abort"] when target != root:
+                Console.WriteLine("Denied during handoff");
+                break;
+            case ["abort"] when await inspection.CanAbort():
                 Console.WriteLine($"Abort {await runner.AbortLinkedAsync(root)}");
                 break;
-            case ["resume"] when prompt.IsCompleted:
+            case ["resume"] when target == root && prompt.IsCompleted && await inspection.CanResume():
                 prompt = Consume(runner.DrainAsync(lead, root), root);
                 break;
             case ["manual"]:
@@ -239,3 +290,5 @@ finally
     if (!(await worker.StopAsync()).UnresolvedRunIds.IsEmpty)
         throw new InvalidOperationException("Unresolved runs.");
 }
+if (quit)
+    Console.WriteLine("Bye");
