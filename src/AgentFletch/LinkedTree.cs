@@ -45,6 +45,7 @@ internal sealed partial class LinkedTree
     private readonly Dictionary<Guid, LinkedTurn> _active = [];
     private readonly Dictionary<Guid, TaskDelivery> _pending = [];
     private readonly Dictionary<Guid, DeliveryReceipt> _receipts = [];
+    private readonly HashSet<Guid> _authorized = [];
     private readonly HashSet<Guid> _retired = [];
     private readonly Dictionary<Guid, TaskQuestion> _answered = [];
     private readonly HashSet<Guid> _attached = [];
@@ -119,6 +120,13 @@ internal sealed partial class LinkedTree
         }
     }
 
+    // Admission, successful initial run authorization and terminal status are independent facts.
+    public void RecordAuthorization(Guid deliveryId)
+    {
+        lock (_gate)
+            _authorized.Add(deliveryId);
+    }
+
     private DeliveryReceipt? QuestionReceipt(Node node) => node.Task.OpenQuestion is { } q
         ? _receipts.Values.FirstOrDefault(r => r.Delivery.Kind == DeliveryKind.Question &&
             r.Delivery.TaskId == node.Link.TaskId && r.Delivery.QuestionId == q.QuestionId)
@@ -152,11 +160,7 @@ internal sealed partial class LinkedTree
                 throw new InvalidOperationException("Incompatible parent admission.");
 
             var history = Project(id, item);
-            var effective = _policy.Configure(owner,
-                HasCapacity(episode, node?.Depth ?? 0, slots: item?.Kind == DeliveryKind.Result ? -1 : 0),
-                node != null && node.Questions < _policy.Limits.MaxQuestionsPerTask,
-                item?.Kind == DeliveryKind.Question || Children(id).Any(c => QuestionReceipt(c) != null),
-                call => ValidateControl(id, call));
+            var effective = Recipient(id, episode, item?.Kind);
             var data = item == null ? input : item.Kind == DeliveryKind.Start ? Brief(source!.Task.Brief) : Serialize(item);
             var run = data == null ? null : new Run(Guid.NewGuid(), id, data, RunStatus.Created) { DeliveryId = delivery };
             var claim = _store.Claim(id, before.Thread.Revision, run, modes, owner.Limits, token);
@@ -182,41 +186,68 @@ internal sealed partial class LinkedTree
         }
     }
 
-    private LinkedHistory Project(Guid id, TaskDelivery? item)
+    // Use the same declarations for preflight and admission, accounting for the slot
+    // released by a result and the creation charged by a proposed delegation.
+    private AgentDefinition Recipient(Guid id, Guid episode, DeliveryKind? kind, int creations = 0,
+        Guid? answered = null)
+    {
+        var node = _byThread.GetValueOrDefault(id);
+        var owner = _policy.Registry.Get(_store.Snapshot(id).Thread.AgentId).Definition;
+        return _policy.Configure(owner,
+            HasCapacity(episode, node?.Depth ?? 0, creations - (kind == DeliveryKind.Result ? 1 : 0), creations),
+            node != null && node.Questions < _policy.Limits.MaxQuestionsPerTask,
+            kind == DeliveryKind.Question || Children(id).Any(c =>
+                c.Link.TaskId != answered && QuestionReceipt(c) != null),
+            call => ValidateControl(id, call));
+    }
+
+    private string? Mandatory(Guid id, TaskDelivery? item, HashSet<Guid>? pinned = null,
+        TaskBrief? proposed = null, Guid? answered = null)
     {
         List<string> required = [];
-        ImmutableArray<AgentMessage> shared = [];
-        Dictionary<Guid, string> prior = [];
-        HashSet<Guid> pinned = [];
         if (_byThread.TryGetValue(id, out var node))
-        {
             required.Add(Assignment(node.Task.Brief));
-            var messages = _store.Snapshot(node.Link.ParentThreadId).Messages;
-            shared = [.. node.Task.SharedUserOrdinals.SelectMany(i =>
-                new[] { messages[checked((int)i)], messages[checked((int)i + 1)] })];
-        }
         foreach (var child in Children(id))
         {
             var receipt = QuestionReceipt(child);
-            if (receipt == null || receipt.Status == RunStatus.Failed && receipt.Failure == RunFailure.Rejected)
+            if (child.Link.TaskId == answered || receipt == null || !_authorized.Contains(receipt.Delivery.DeliveryId))
                 continue;
-            pinned.Add(receipt.RunId);
+            pinned?.Add(receipt.RunId);
             required.Add(Assignment(child.Task.Brief));
             required.Add(Label(Serialize(receipt.Delivery)));
         }
         if (item is { Kind: not DeliveryKind.Start })
         {
             if (item.Kind == DeliveryKind.Answer)
-                required.Add(Label(JsonSerializer.Serialize(_answered[item.QuestionId!.Value], ToolDescriptor.Json)));
+            {
+                // Before publication the question is open. Afterwards it is archived by ID.
+                var question = _answered.GetValueOrDefault(item.QuestionId!.Value) ?? _nodes[item.TaskId].Task.OpenQuestion!;
+                required.Add(Label(JsonSerializer.Serialize(question, ToolDescriptor.Json)));
+            }
             else
-                required.Add(Assignment(_nodes[item.TaskId].Task.Brief));
+                required.Add(Assignment(proposed ?? _nodes[item.TaskId].Task.Brief));
             required.Add(Label(Serialize(item)));
         }
+        return required.Count == 0 ? null : string.Join('\n', required);
+    }
+
+    private LinkedHistory Project(Guid id, TaskDelivery? item)
+    {
+        HashSet<Guid> pinned = [];
+        var mandatory = Mandatory(id, item, pinned);
+        ImmutableArray<AgentMessage> shared = [];
+        if (_byThread.TryGetValue(id, out var node))
+        {
+            var messages = _store.Snapshot(node.Link.ParentThreadId).Messages;
+            shared = [.. node.Task.SharedUserOrdinals.SelectMany(i =>
+                new[] { messages[checked((int)i)], messages[checked((int)i + 1)] })];
+        }
+        Dictionary<Guid, string> prior = [];
         foreach (var run in _store.Snapshot(id).Runs)
-            if (run.DeliveryId is Guid key && !pinned.Contains(run.Id) &&
+            if (run.DeliveryId is Guid key && _authorized.Contains(key) && !pinned.Contains(run.Id) &&
                 _receipts[key].Delivery.Kind != DeliveryKind.Start)
                 prior.Add(run.Id, Label(run.Input));
-        return new(required.Count == 0 ? null : string.Join('\n', required), shared, prior);
+        return new(mandatory, shared, prior);
     }
 
     // Called after strict descriptor binding, including on every rewritten argument set.
@@ -239,32 +270,29 @@ internal sealed partial class LinkedTree
                 var minimum = new TaskDelivery(default, default, id, long.MaxValue, DeliveryKind.Result, null,
                     null, new(Failed, null, RunFailure.Limit));
                 return ModelHistory.Available(next, Assignment(input.Brief)) >= 0 &&
-                    Fits(turn.Agent, minimum, Assignment(input.Brief));
+                    Fits(turn.Episode, minimum, input.Brief) &&
+                    (!input.ContinueParent || Fits(turn.Episode,
+                        new(default, default, id, _position + 1, DeliveryKind.ContinueParent, null, null, null), input.Brief));
             }
             if (call.Name == Ask && node != null)
             {
                 var question = call.Arguments.Deserialize<AskInput>(ToolDescriptor.Json)!;
                 ArgumentException.ThrowIfNullOrWhiteSpace(question.Text);
                 var parent = node.Link.ParentThreadId;
-                var target = _policy.Registry.Get(_store.Snapshot(parent).Thread.AgentId).Definition;
-                var next = _policy.Configure(target, HasCapacity(turn.Episode, node.Depth - 1),
-                    parent != Root.Id, true, _ => false);
                 return node.Questions < _policy.Limits.MaxQuestionsPerTask &&
-                    Fits(next, new(default, node.Link.TaskId, parent, long.MaxValue, DeliveryKind.Question,
-                        Guid.Empty, question.Text, null), Assignment(node.Task.Brief));
+                    Fits(node.Episode, new(default, node.Link.TaskId, parent, _position, DeliveryKind.Question,
+                        Guid.Empty, question.Text, null));
             }
             var reply = call.Arguments.Deserialize<AnswerInput>(ToolDescriptor.Json)!;
             ArgumentException.ThrowIfNullOrWhiteSpace(reply.Text);
             if (!CanAnswer(id, reply))
                 return false;
             var child = _nodes[reply.TaskId];
-            var recipient = _policy.Registry.Get(child.Link.TargetId).Definition;
-            var effective = _policy.Configure(recipient, HasCapacity(child.Episode, child.Depth),
-                child.Questions < _policy.Limits.MaxQuestionsPerTask,
-                Children(child.Link.ChildThreadId).Any(c => QuestionReceipt(c) != null), _ => false);
-            return Fits(effective, new(default, reply.TaskId, child.Link.ChildThreadId, long.MaxValue,
-                DeliveryKind.Answer, reply.QuestionId, reply.Text, null),
-                Assignment(child.Task.Brief) + "\n" + Label(JsonSerializer.Serialize(child.Task.OpenQuestion, ToolDescriptor.Json)));
+            return Fits(child.Episode, new(default, reply.TaskId, child.Link.ChildThreadId, _position,
+                DeliveryKind.Answer, reply.QuestionId, reply.Text, null)) &&
+                (!child.Task.ContinueParent || Fits(child.Episode,
+                    new(default, reply.TaskId, id, _position + 1, DeliveryKind.ContinueParent, null, null, null),
+                    answered: reply.TaskId));
         }
     }
 
@@ -272,11 +300,13 @@ internal sealed partial class LinkedTree
         _nodes.TryGetValue(input.TaskId, out var child) && child.Link.ParentThreadId == id &&
         child.Task.OpenQuestion?.QuestionId == input.QuestionId && QuestionReceipt(child) != null;
 
-    private static bool Fits(AgentDefinition agent, TaskDelivery delivery, string assignment)
+    private bool Fits(Guid episode, TaskDelivery delivery, TaskBrief? proposed = null, Guid? answered = null)
     {
+        var id = delivery.ToThreadId;
+        var agent = Recipient(id, episode, delivery.Kind, proposed == null ? 0 : 1, answered);
         var data = Serialize(delivery);
         return data.Length <= agent.Limits.MaxInputChars &&
             System.Text.Encoding.UTF8.GetByteCount(data) <= agent.Limits.MaxInputBytes &&
-            ModelHistory.Available(agent, assignment + "\n" + Label(data)) >= 0;
+            ModelHistory.Available(agent, Mandatory(id, delivery, proposed: proposed, answered: answered)) >= 0;
     }
 }

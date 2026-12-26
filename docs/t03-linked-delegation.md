@@ -181,7 +181,9 @@ Map the explicit snake-case key consistently in both schema and strict binding.
   Charge mandatory data, declarations, instructions and current messages first,
   then newest whole own runs and finally frozen pairs. Preserve call/result
   pairs. Preflight recipient input and context before control dispatch. Reject
-  oversized requests. Recheck on admission, fail ContextLimit before model I/O
+  oversized requests. Include the recipient's own brief, authorized open
+  questions and applicable declarations. Recheck before publication after
+  callbacks and again at admission. Fail ContextLimit before model I/O
   on mandatory context overflow. No inherited permissions or raw exceptions.
 
 ## Publication, admission and order
@@ -261,7 +263,10 @@ even if empty. Clear alone never resumes. Unrelated children remain independent.
 
 Receipts project the immutable admitted delivery and its unique receiving
 run's current status and failure, in admission order. Receipt means admission,
-even if authorization or execution fails. For an uncertain acknowledgement,
+even if authorization or execution fails. Record initial run authorization
+separately. A timeout before authorization leaves the question out of future
+model input. A later model rejection leaves the authorized question and
+both IDs available for clarification. For an uncertain acknowledgement,
 read by destination and delivery ID. A Running receipt belongs to its existing
 runner. For a failed, cancelled or interrupted reception, inspect the receipt,
 task outcome and run checkpoints, reconcile effects and resolve any uncertainty
@@ -316,8 +321,10 @@ the admission lock. Only the winner releases capacity. Retirement creates
 no receipt. Finish closing bottom-up, retaining the closing parent's own
 slot until its live parent receives the outcome or that edge too retires.
 
-Bound outcome by recipient input and context limits. Oversize becomes Failed/Limit
-with no text. Validate minimum control envelopes at configuration. Failed,
+Bound success text by recipient input and context limits. Oversize becomes
+Failed/Limit with no text. An uncertain effect always retains its text-free
+Interrupted outcome, even when the receiving run fails with ContextLimit.
+Validate minimum control envelopes at configuration. Failed,
 Cancelled and Interrupted carry no success text. A failed receiving run retains
 its receipt and outcome for explicit reconciliation.
 

@@ -780,4 +780,225 @@ public sealed class LinkedTests
         Assert.Single((await State()).Tasks[0].SharedUserOrdinals);
         Assert.DoesNotContain(b.Requests[0].Messages, m => m.Text.Contains("private"));
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task QuestionVisibilityFollowsInitialAuthorizationOnly(bool timeout)
+    {
+        const string payload = "unique clarification";
+        var reply = new Dictionary<string, object?>();
+        using var a = new ScriptedChatClient(Assign(), Say("normal response"), Reply(reply));
+        using var b = new ScriptedChatClient(Ask(payload), Say("resolved"));
+        var middleware = new AgentMiddleware(run: [async (ctx, next, stop) =>
+        {
+            if (timeout && ctx.DeliveryId != null)
+                await Task.Delay(Timeout.Infinite, stop);
+            next();
+        }], model: [(ctx, next, _) =>
+        {
+            if (ctx.Run.DeliveryId == null)
+                next();
+            return default;
+        }]);
+        await Setup(new("a", "", a, limits: new(timeout: TimeSpan.FromSeconds(1)), middleware: middleware),
+            new("b", "", b));
+        await Prompt();
+        await Step(Start);
+        var q = await Next(Question);
+        var received = await Step(Question);
+        Assert.Equal(timeout ? RunFailure.Timeout : RunFailure.Rejected, received.Failure);
+        Assert.Equal(0, received.ModelCalls);
+        Assert.Empty(await Deliver(q));
+        await Read(_runner.DrainAsync(_parent, _root, Token));
+        await Prompt("unrelated");
+        var context = string.Join("\n", a.Requests[^1].Messages.Select(m => m.Text));
+        foreach (var value in new[] { payload, q.QuestionId!.Value.ToString(), q.TaskId.ToString() })
+            Assert.Equal(!timeout, context.Contains(value, StringComparison.Ordinal));
+        Assert.Equal(WaitingForParent, (await State()).Tasks[0].Status);
+
+        // Explicit reconciliation supplies the identifiers under a new authorized turn.
+        Address(reply, q);
+        await Prompt($"Resolve {q.TaskId} / {q.QuestionId} with file B");
+        await Step(Answer);
+        Assert.Equal("resolved", (await Next(Result)).Outcome!.Text);
+    }
+
+    private static int MandatoryBytes(ChatRequest request)
+    {
+        var utf8 = System.Text.Encoding.UTF8;
+        var tools = request.Options!.Tools!.Cast<AIFunctionDeclaration>();
+        return utf8.GetByteCount(request.Messages[^1].Text) + tools.Sum(t =>
+            utf8.GetByteCount(t.Description) + utf8.GetByteCount(t.Name) + utf8.GetByteCount(t.JsonSchema.GetRawText()));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task QuestionPreflightIncludesSiblingOrIntermediateBrief(bool nested)
+    {
+        int boundary = 0;
+        foreach (int pass in new[] { 0, 1, 2 })
+        {
+            var budget = new RunLimits(maxContextBytes: pass == 0 ? 100000 : boundary - (pass - 1));
+            using var recipient = nested
+                ? new ScriptedChatClient(Assign(target: "c"), Ask("relay"))
+                : new ScriptedChatClient(Assign(), Assign(), Say("first relay"), Say("second relay"));
+            using var sender = nested
+                ? new ScriptedChatClient(Ask("second question"), Say("too big"))
+                : new ScriptedChatClient(Ask("first question"), Ask("second question"), Say("too big"));
+            using var root = new ScriptedChatClient(Assign(job: "intermediate assignment"));
+            if (nested)
+            {
+                await Setup(new("a", "", root), new("b", "", recipient, limits: budget), new("c", "", sender),
+                    new(MaxDepth: 2));
+                await Prompt();
+                await Step(Start);
+            }
+            else
+            {
+                await Setup(new("a", "", recipient, limits: budget), new("b", "", sender));
+                await Prompt();
+                await Prompt();
+                await Deliver((await State()).Eligible.MinBy(d => d.Position)!);
+                await Step(Question);
+            }
+            var run = await Step(Start);
+            var state = await State();
+            if (pass == 2)
+            {
+                Assert.DoesNotContain(state.Pending, d => d.Kind == Question);
+                var snapshot = await _store.ReadAsync(run.ThreadId, Token);
+                Assert.Equal(InvocationStatus.Rejected, Assert.Single(snapshot.Invocations).Status);
+                Assert.Null(state.Tasks[^1].OpenQuestion);
+                continue;
+            }
+            Assert.Equal(RunStatus.Completed, (await Step(Question)).Status);
+            var request = recipient.Requests[^1];
+            Assert.Contains(nested ? "intermediate assignment" : "first question", request.Messages[^1].Text);
+            Assert.Contains("second question", request.Messages[^1].Text);
+            if (pass == 0)
+                boundary = MandatoryBytes(request);
+            else
+                Assert.Equal(boundary, MandatoryBytes(request));
+        }
+    }
+
+    [Fact]
+    public async Task AnswerPreflightIncludesIntermediateParentsOpenQuestion()
+    {
+        int boundary = 0;
+        foreach (int pass in new[] { 0, 1, 2 })
+        {
+            var upstream = new Dictionary<string, object?>();
+            var downstream = new Dictionary<string, object?>();
+            using var a = new ScriptedChatClient(Assign(), Reply(upstream), Say("shorten answer"));
+            using var b = new ScriptedChatClient(Assign(target: "c"), Ask("clarify"), Reply(downstream));
+            using var c = new ScriptedChatClient(Ask("nested question"));
+            var budget = new RunLimits(maxContextBytes: pass == 0 ? 100000 : boundary - (pass - 1));
+            await Setup(new("a", "", a), new("b", "", b, limits: budget), new("c", "", c), new(MaxDepth: 2));
+            await Prompt();
+            await Step(Start);
+            await Step(Start);
+            Address(downstream, await Next(Question));
+            await Step(Question);
+            var q = await Next(Question);
+            Address(upstream, q, new string('x', 2048));
+            await Step(Question);
+            if (pass == 2)
+            {
+                var state = await State();
+                Assert.Empty(state.Pending);
+                Assert.Equal(q.QuestionId, state.Tasks[0].OpenQuestion!.QuestionId);
+                Assert.Equal(InvocationStatus.Rejected, (await _store.ReadAsync(_root, Token)).Invocations[^1].Status);
+                continue;
+            }
+            Assert.Equal(RunStatus.Completed, (await Step(Answer)).Status);
+            var request = b.Requests[^1];
+            Assert.Contains("nested question", request.Messages[^1].Text);
+            if (pass == 0)
+                boundary = MandatoryBytes(request);
+            else
+                Assert.Equal(boundary, MandatoryBytes(request));
+        }
+    }
+
+    [Fact]
+    public async Task InterruptedEffectSurvivesReducedParentBudget()
+    {
+        // A separate run measures the declaration cost with no open questions.
+        using var sizing = new ScriptedChatClient(Say("measure"));
+        var gate = new ChatBarrier();
+        var probe = new Probe(gate);
+        using var b = new ScriptedChatClient(Effect(), Ask("sibling question"));
+        var child = new AgentDefinition("b", "", b, [probe]);
+        await Setup(new("a", "", sizing), child);
+        await Prompt("x");
+        int declarations = MandatoryBytes(sizing.Requests[0]) - 1;
+        const int size = 6000;
+        using var a = new ScriptedChatClient(Assign(job: new string('x', size)), Assign(), Say("relay"));
+        await Setup(new("a", "", a, limits: new(maxContextBytes: declarations + size + 500)), child);
+        await Prompt();
+        await Prompt();
+        var starts = (await State()).Eligible.OrderBy(d => d.Position).ToArray();
+        var running = Deliver(starts[0]);
+        await gate.Entered.WaitAsync(Token);
+        try
+        {
+            await Deliver(starts[1]);
+            await Step(Question);
+            Assert.True(await _runner.CancelLinkedAsync(_root, starts[0].TaskId, Token));
+        }
+        finally { gate.Release(); }
+        await running;
+        var result = await Next(Result);
+        Assert.Equal(new TaskOutcome(Interrupted, null, null), result.Outcome);
+        Assert.Equal(Interrupted, (await State()).Tasks[0].Status);
+        Assert.Equal(InvocationStatus.Uncertain, Assert.Single((await _store.ReadAsync(starts[0].ToThreadId, Token)).Invocations).Status);
+        Assert.Equal(RunFailure.ContextLimit, (await Step(Result)).Failure);
+        Assert.Equal(Interrupted, (await State()).Receipts[^1].Delivery.Outcome!.Status);
+        Assert.Empty(await Deliver(result));
+        Assert.Empty(await Deliver(starts[0]));
+        Assert.Equal(1, probe.Count);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task QuestionBudgetRecheckedAcrossPublicationAndAdmission(bool holdPublication)
+    {
+        // Either question fits alone. Together their required text exceeds the budget.
+        var gate = new ChatBarrier();
+        using var a = new ScriptedChatClient(Assign(), Assign(job: "second"), Say("relay first"));
+        using var b = new ScriptedChatClient(Ask(new string('a', 4000)), Ask(new string('b', 4000)));
+        var middleware = new AgentMiddleware(run: [(ctx, next, _) =>
+        {
+            next(holdPublication && ctx.Input.Contains("second") ? async (_, _) => await gate.WaitAsync(Token) : null);
+            return default;
+        }]);
+        await Setup(new("a", "", a, limits: new(maxContextBytes: 8000)), new("b", "", b, middleware: middleware));
+        await Prompt();
+        await Prompt();
+        var starts = (await State()).Eligible.OrderBy(d => d.Position).ToArray();
+        await Deliver(starts[0]);
+        var second = Deliver(starts[1]);
+        if (holdPublication)
+            await gate.Entered.WaitAsync(Token);
+        else
+            await second;
+        try { Assert.Equal(RunStatus.Completed, (await Step(Question)).Status); }
+        finally { gate.Release(); }
+        var source = Assert.IsType<RunEnded>((await second)[^1]).Result.Run;
+        if (holdPublication)
+        {
+            Assert.Equal(RunFailure.Limit, source.Failure);
+            Assert.DoesNotContain((await State()).Pending, d => d.Kind == Question);
+        }
+        else
+        {
+            Assert.Equal(RunStatus.Completed, source.Status);
+            Assert.Equal(RunFailure.ContextLimit, (await Step(Question)).Failure);
+        }
+        Assert.Equal(3, a.Requests.Length);
+    }
 }

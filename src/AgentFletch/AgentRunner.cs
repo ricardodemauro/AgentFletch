@@ -344,6 +344,8 @@ public sealed partial class AgentRunner(IAgentStore store)
         try
         {
             await AuthorizeAsync();
+            if (run.DeliveryId is Guid delivery && run.Status == RunStatus.Running && !stop.IsCancellationRequested)
+                turn.Linked!.Tree.RecordAuthorization(delivery);
 
             while (run.Status == RunStatus.Running && !stop.IsCancellationRequested)
             {

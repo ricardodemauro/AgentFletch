@@ -80,6 +80,10 @@ internal sealed partial class LinkedTree
                     run = run with { Status = RunStatus.Failed, Failure = RunFailure.Limit };
                 if (control.Name == Answer && !CanAnswer(id, control.Arguments.Deserialize<AnswerInput>(ToolDescriptor.Json)!))
                     run = run with { Status = RunStatus.Failed, Failure = RunFailure.Rejected };
+                // Other threads can authorize questions while the source exits middleware.
+                // Recheck only framework constraints here, never application policy.
+                if (run.Status == RunStatus.Completed && !ValidateControl(id, control))
+                    run = run with { Status = RunStatus.Failed, Failure = RunFailure.Limit };
             }
             bool outstanding = node != null && Children(id).Any();
             if (outstanding && run.Status == RunStatus.Completed && turn.Control == null &&
@@ -222,15 +226,11 @@ internal sealed partial class LinkedTree
                 continue;
             var parentId = closing.Link.ParentThreadId;
             var result = closing.Closing!;
-            var owner = _policy.Registry.Get(_store.Snapshot(parentId).Thread.AgentId).Definition;
-            var parentNode = _byThread.GetValueOrDefault(parentId);
-            var parent = _policy.Configure(owner,
-                HasCapacity(closing.Episode, parentNode?.Depth ?? 0, slots: -1),
-                parentNode != null && parentNode.Questions < _policy.Limits.MaxQuestionsPerTask,
-                Children(parentId).Any(c => QuestionReceipt(c) != null), _ => false);
             var notice = new TaskDelivery(default, closing.Link.TaskId, parentId, _position, DeliveryKind.Result,
                 null, null, result);
-            if (!Fits(parent, notice, Assignment(closing.Task.Brief)))
+            // Only success text can be discarded to fit. An uncertain effect remains
+            // Interrupted even when the parent must reconcile a ContextLimit receipt.
+            if (result.Status == Completed && !Fits(closing.Episode, notice))
                 result = new(Failed, null, RunFailure.Limit);
             closing.Task = closing.Task with { Status = result.Status, Outcome = result };
             closing.Closing = null;
