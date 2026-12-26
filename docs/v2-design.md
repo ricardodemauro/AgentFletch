@@ -1,7 +1,7 @@
 # AgentFletch v2 design and milestones
 
 T01 implementation for #42 and #43 on accepted v1 main `f4fb879cf6e0c902fdc277871d458cc9c53e4641`.
-The T01 API below is implemented for review. T02–T06 remain proposals.
+T01 is merged. [T02](t02-handoff.md) is implemented for review. T03–T06 remain proposals.
 [V1 architecture](architecture.md) remains the contract for existing callers.
 
 ## T01 · Predefined agents (#43)
@@ -128,11 +128,13 @@ thread. Enforce configurable depth and concurrent child limits atomically before
 admission, including repeat IDs. Count ancestry across modes. Review limit scope,
 values and saturation behavior before enabling execution. No scheduler in v2.
 
-1. **T02 #44** transfers one human-facing owner at a settled turn boundary on
+1. [**T02 #44**](t02-handoff.md) transfers one human-facing owner at a settled turn boundary on
    the same thread. Persist previous owner and return only to that owner.
+   Both directions immediately admit a new run after durable source settlement.
+   Pending input blocks the switch. Default to depth one without active cycles.
    Current v1 owner checks and history projection require explicit changes here.
    Carry objective, relevant context, prior decisions, constraints and expected
-   result plus bounded approved complete turns. Never expose unrestricted history.
+   result plus up to two complete text exchanges by default on transfer only. Never expose unrestricted history.
    Test competing prompts, return, abort and interrupted effects.
 2. **T03 #45** starts a linked child with unique thread, runs and checkpoints.
    Require a task brief, optional scoped history and parent-only questions.

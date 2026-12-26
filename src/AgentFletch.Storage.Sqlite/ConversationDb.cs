@@ -5,6 +5,7 @@ namespace AgentFletch.Storage.Sqlite;
 
 internal sealed class ConversationDb(DbContextOptions<ConversationDb> options) : DbContext(options)
 {
+    public DbSet<HandoffRow> Handoffs => Set<HandoffRow>();
     public DbSet<ThreadRow> Threads => Set<ThreadRow>();
     public DbSet<RunRow> Runs => Set<RunRow>();
     public DbSet<MessageRow> Messages => Set<MessageRow>();
@@ -32,6 +33,14 @@ internal sealed class ConversationDb(DbContextOptions<ConversationDb> options) :
         call.HasOne<RunRow>().WithMany().HasForeignKey(c => c.RunId);
         call.HasIndex(c => new { c.RunId, c.Position }).IsUnique();
 
+        var change = model.Entity<HandoffRow>();
+        change.HasKey(c => new { c.ThreadId, c.RunId });
+        change.HasOne<RunRow>().WithMany().HasForeignKey(c => new { c.ThreadId, c.RunId })
+            .HasPrincipalKey(r => new { r.ThreadId, r.Id });
+        change.HasOne<InvocationRow>().WithMany().HasForeignKey(c => new { c.RunId, c.CallId });
+        run.HasIndex(r => r.ContinuationOf).IsUnique();
+        run.HasOne<HandoffRow>().WithMany().HasForeignKey(r => new { r.ThreadId, r.ContinuationOf });
+
         var queue = model.Entity<InputRow>();
         queue.HasKey(i => new { i.ThreadId, i.Position });
         queue.HasOne<ThreadRow>().WithMany().HasForeignKey(i => i.ThreadId);
@@ -53,7 +62,8 @@ internal sealed class DesignFactory : IDesignTimeDbContextFactory<ConversationDb
 internal sealed class ThreadRow
 {
     public Guid Id { get; init; }
-    public required string AgentId { get; init; }
+    public required string AgentId { get; set; }
+    public string? RootId { get; init; }
     public DateTimeOffset CreatedUtc { get; init; }
     public DateTimeOffset UpdatedUtc { get; set; }
     public long Revision { get; set; }
@@ -66,6 +76,7 @@ internal sealed class RunRow
     public Guid Id { get; init; }
     public Guid ThreadId { get; init; }
     public long Position { get; init; }
+    public Guid? ContinuationOf { get; init; }
     public required string Input { get; init; }
     public RunStatus Status { get; set; }
     public int ModelCalls { get; set; }
@@ -74,7 +85,7 @@ internal sealed class RunRow
     public long Revision { get; set; }
     public DateTimeOffset StartedUtc { get; init; }
     public DateTimeOffset? EndedUtc { get; set; }
-    public Run Snapshot() => new(Id, ThreadId, Input, Status, ModelCalls, ToolCalls, Failure);
+    public Run Snapshot() => new(Id, ThreadId, Input, Status, ModelCalls, ToolCalls, Failure) { ContinuationOf = ContinuationOf };
 }
 
 internal sealed class MessageRow
@@ -110,4 +121,17 @@ internal sealed class InputRow
     public string? CommandId { get; init; }
     public required string State { get; set; }
     public QueuedInput Snapshot() => new(Position, Kind, Text, CommandId);
+}
+
+internal sealed class HandoffRow
+{
+    public Guid ThreadId { get; init; }
+    public Guid RunId { get; init; }
+    public required string CallId { get; init; }
+    public required string FromId { get; init; }
+    public required string ToId { get; init; }
+    public bool IsReturn { get; init; }
+    public required string Ordinals { get; init; }
+    public int RemainingSwitches { get; init; }
+    public int RemainingQueuedRuns { get; init; }
 }

@@ -17,6 +17,46 @@ namespace AgentFletch.Storage.Sqlite.Migrations
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "10.0.16");
 
+            modelBuilder.Entity("AgentFletch.Storage.Sqlite.HandoffRow", b =>
+                {
+                    b.Property<Guid>("ThreadId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("RunId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CallId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("FromId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsReturn")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Ordinals")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("RemainingQueuedRuns")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("RemainingSwitches")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("ToId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("ThreadId", "RunId");
+
+                    b.HasIndex("RunId", "CallId");
+
+                    b.ToTable("Handoffs");
+                });
+
             modelBuilder.Entity("AgentFletch.Storage.Sqlite.InputRow", b =>
                 {
                     b.Property<Guid>("ThreadId")
@@ -127,6 +167,9 @@ namespace AgentFletch.Storage.Sqlite.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("ContinuationOf")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTimeOffset?>("EndedUtc")
                         .HasColumnType("TEXT");
 
@@ -160,9 +203,14 @@ namespace AgentFletch.Storage.Sqlite.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ContinuationOf")
+                        .IsUnique();
+
                     b.HasIndex("ThreadId")
                         .IsUnique()
                         .HasFilter("Status = 1");
+
+                    b.HasIndex("ThreadId", "ContinuationOf");
 
                     b.HasIndex("ThreadId", "Position")
                         .IsUnique();
@@ -191,12 +239,31 @@ namespace AgentFletch.Storage.Sqlite.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("RootId")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTimeOffset>("UpdatedUtc")
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
 
                     b.ToTable("Threads");
+                });
+
+            modelBuilder.Entity("AgentFletch.Storage.Sqlite.HandoffRow", b =>
+                {
+                    b.HasOne("AgentFletch.Storage.Sqlite.InvocationRow", null)
+                        .WithMany()
+                        .HasForeignKey("RunId", "CallId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("AgentFletch.Storage.Sqlite.RunRow", null)
+                        .WithMany()
+                        .HasForeignKey("ThreadId", "RunId")
+                        .HasPrincipalKey("ThreadId", "Id")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("AgentFletch.Storage.Sqlite.InputRow", b =>
@@ -234,6 +301,10 @@ namespace AgentFletch.Storage.Sqlite.Migrations
                         .HasForeignKey("ThreadId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("AgentFletch.Storage.Sqlite.HandoffRow", null)
+                        .WithMany()
+                        .HasForeignKey("ThreadId", "ContinuationOf");
                 });
 #pragma warning restore 612, 618
         }

@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.Json.Nodes;
 using AgentFletch.UnitTests.TestSupport;
 using Microsoft.Extensions.AI;
 
@@ -136,12 +137,36 @@ public partial class ToolLoopTests
         });
     }
 
+    [Fact]
+    public async Task PreservesWellFormedArgumentStringsAndCharacters()
+    {
+        var literal = Call("literal");
+        literal.Arguments!["input"] = '\uFFFD';
+        var scalar = Call("scalar");
+        scalar.Arguments!["input"] = JsonValue.Create("x\U0001F600");
+        using var model = new ScriptedChatClient(Round(literal, scalar), Answer());
+        var runner = new AgentRunner(_store);
+        var thread = await runner.CreateThreadAsync("id", Token);
+        var result = await runner.RunAsync(new("id", "", model, [_tool]), thread.Id, "ask", Token);
+        Assert.Equal(RunStatus.Completed, result.Run.Status);
+        Assert.Equal(["\uFFFD", "x\U0001F600"], result.Messages.SelectMany(m => m.Content)
+            .OfType<ToolResultBlock>().Select(r => r.Details!.Value.GetString()));
+        Assert.Equal(2, _tool.Calls.Count);
+    }
+
     [Theory]
     [InlineData("fragment")]
     [InlineData("mapping")]
     [InlineData("informational")]
     [InlineData("duplicate")]
     [InlineData("oversized")]
+    [InlineData("high-surrogate")]
+    [InlineData("low-surrogate")]
+    [InlineData("nested-surrogate")]
+    [InlineData("key-surrogate")]
+    [InlineData("char-surrogate")]
+    [InlineData("node-surrogate")]
+    [InlineData("nested-node-surrogate")]
     [InlineData("truncated")]
     [InlineData("fault")]
     [InlineData("wrong-finish")]
@@ -157,6 +182,13 @@ public partial class ToolLoopTests
             case "informational": call.InformationalOnly = true; break;
             case "duplicate": round = Round(call, Call("original")); break;
             case "oversized": call.Arguments!["input"] = new string('x', 65536); break;
+            case "high-surrogate": call.Arguments!["input"] = "left\ud800right"; break;
+            case "low-surrogate": call.Arguments!["input"] = "\udfff"; break;
+            case "nested-surrogate": call.Arguments!["input"] = new[] { new { value = "x\ud800" } }; break;
+            case "key-surrogate": call.Arguments!["bad\udfff"] = "value"; break;
+            case "char-surrogate": call.Arguments!["input"] = '\ud800'; break;
+            case "node-surrogate": call.Arguments!["input"] = JsonValue.Create("\ud800"); break;
+            case "nested-node-surrogate": call.Arguments!["input"] = new JsonArray(new JsonObject { ["text"] = "\udfff" }); break;
             case "truncated": round.Updates[0].FinishReason = null; break;
             case "fault": round = round with { Fault = new Exception("secret") }; break;
             case "wrong-finish": round.Updates[0].FinishReason = ChatFinishReason.Stop; break;

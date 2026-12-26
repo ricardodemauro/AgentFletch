@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.Data.Sqlite;
@@ -6,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace AgentFletch.Storage.Sqlite;
 
 /// <summary>Local file store. Use the same instance for all writes of one run.</summary>
-public sealed class SqliteAgentStore : IQueuedAgentStore
+public sealed class SqliteAgentStore : IHandoffStore
 {
     private readonly DbContextOptions<ConversationDb> _options;
     private readonly string _directory;
@@ -63,12 +64,18 @@ public sealed class SqliteAgentStore : IQueuedAgentStore
             throw new UnauthorizedAccessException("Use a private directory and database without links.");
     }
 
-    public async ValueTask<AgentThread> CreateThreadAsync(string agentId, CancellationToken cancellationToken)
+    public ValueTask<AgentThread> CreateThreadAsync(string agentId, CancellationToken cancellationToken) =>
+        CreateAsync(agentId, false, cancellationToken);
+
+    public ValueTask<AgentThread> CreateHandoffThreadAsync(string agentId, CancellationToken token) =>
+        CreateAsync(agentId, true, token);
+
+    private async ValueTask<AgentThread> CreateAsync(string agentId, bool marked, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(agentId);
         using var db = new ConversationDb(_options);
         var now = DateTimeOffset.UtcNow;
-        var row = new ThreadRow { Id = Guid.NewGuid(), AgentId = agentId, CreatedUtc = now, UpdatedUtc = now };
+        var row = new ThreadRow { Id = Guid.NewGuid(), AgentId = agentId, RootId = marked ? agentId : null, CreatedUtc = now, UpdatedUtc = now };
         db.Threads.Add(row);
         await db.SaveChangesAsync(cancellationToken);
         return row.Snapshot();
@@ -85,22 +92,49 @@ public sealed class SqliteAgentStore : IQueuedAgentStore
         using var read = ((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: true);
         db.Database.UseTransaction(read);
         var thread = await FindAsync(db, threadId, cancellationToken);
-        var runs = db.Runs.Where(r => r.ThreadId == threadId);
+        var snapshot = await SnapshotAsync(db, thread, cancellationToken);
+        read.Commit();
+        return snapshot;
+    }
+
+    private static async Task<ThreadSnapshot> SnapshotAsync(ConversationDb db, ThreadRow thread, CancellationToken cancellationToken)
+    {
+        var threadId = thread.Id;
+        var runs = db.Runs.AsNoTracking().Where(r => r.ThreadId == threadId);
         var history = await runs.OrderBy(r => r.Position).ToListAsync(cancellationToken);
-        var messages = await db.Messages.Where(m => m.ThreadId == threadId)
+        var messages = await db.Messages.AsNoTracking().Where(m => m.ThreadId == threadId)
             .OrderBy(m => m.Ordinal).ToListAsync(cancellationToken);
         var calls = await (from r in runs
-                           join c in db.ToolInvocations on r.Id equals c.RunId
+                           join c in db.ToolInvocations.AsNoTracking() on r.Id equals c.RunId
                            orderby r.Position, c.Position
                            select c).ToListAsync(cancellationToken);
         var inputs = await db.QueuedInputs.Where(i => i.ThreadId == threadId && i.State == "Pending")
             .OrderBy(i => i.Position).ToListAsync(cancellationToken);
-        read.Commit();
-        return new(thread.Snapshot(), [.. messages.Select(Transcript.Read)], [.. history.Select(r => r.Snapshot())])
+        HandoffState? state = null;
+        if (thread.RootId == null && (history.Any(r => r.ContinuationOf != null) ||
+            await db.Handoffs.AnyAsync(h => h.ThreadId == threadId, cancellationToken)))
+            throw new InvalidDataException("Missing handoff root.");
+        if (thread.RootId != null)
         {
+            var rows = await db.Handoffs.AsNoTracking().Where(h => h.ThreadId == threadId)
+                .ToDictionaryAsync(h => h.RunId, cancellationToken);
+            ImmutableArray<HandoffChange> changes = [.. history.Where(r => rows.ContainsKey(r.Id)).Select(r =>
+            {
+                var h = rows[r.Id];
+                return new HandoffChange(h.RunId, h.CallId, h.FromId, h.ToId, h.IsReturn,
+                    JsonSerializer.Deserialize<ImmutableArray<long>>(h.Ordinals), h.RemainingSwitches, h.RemainingQueuedRuns);
+            })];
+            state = new(thread.RootId, changes, changes.Length > 0 && changes[^1].RunId == history[^1].Id ? changes[^1] : null);
+        }
+        var snapshot = new ThreadSnapshot(thread.Snapshot(), [.. messages.Select(Transcript.Read)], [.. history.Select(r => r.Snapshot())])
+        {
+            Handoffs = state,
             Invocations = [.. calls.Select(Transcript.Read)],
             PendingInputs = [.. inputs.Select(i => i.Snapshot())]
         };
+        if (state != null)
+            _ = new HandoffHistory(snapshot);
+        return snapshot;
     }
 
     // This OS handle witnesses liveness across connections and processes. It is
@@ -127,7 +161,7 @@ public sealed class SqliteAgentStore : IQueuedAgentStore
         ArgumentNullException.ThrowIfNull(run);
         ArgumentException.ThrowIfNullOrWhiteSpace(run.Input);
         cancellationToken.ThrowIfCancellationRequested();
-        if (run.Id == Guid.Empty || run.Status != RunStatus.Created || run.ModelCalls != 0 ||
+        if (run.ContinuationOf != null || run.Id == Guid.Empty || run.Status != RunStatus.Created || run.ModelCalls != 0 ||
             run.ToolCalls != 0 || run.Failure != null)
             throw new ArgumentException("Expected a new run.", nameof(run));
 
@@ -138,19 +172,36 @@ public sealed class SqliteAgentStore : IQueuedAgentStore
         RunLimits limits, CancellationToken token) =>
         StartAsync(threadId, revision, null, modes, limits, token);
 
+    public ValueTask<InputClaim?> TryStartContinuationAsync(Guid threadId, Guid sourceRunId,
+        long expectedRevision, CancellationToken token) =>
+        StartAsync(threadId, expectedRevision, null, null, null, token, sourceRunId);
+
     private async ValueTask<InputClaim?> StartAsync(Guid threadId, long expectedRevision, Run? run,
-        QueueModes? modes, RunLimits? limits, CancellationToken cancellationToken)
+        QueueModes? modes, RunLimits? limits, CancellationToken cancellationToken, Guid? source = null)
     {
         using var db = new ConversationDb(_options);
         using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var thread = await FindAsync(db, threadId, cancellationToken);
+        if (source.HasValue)
+        {
+            run = HandoffHistory.Start(await SnapshotAsync(db, thread, cancellationToken), source.Value);
+            if (run == null)
+                return null;
+        }
+        else if (thread.RootId != null && await db.Handoffs.AnyAsync(h =>
+            h.ThreadId == threadId && !db.Runs.Any(r => r.ContinuationOf == h.RunId), cancellationToken))
+            throw new InvalidOperationException("Reserved continuation.");
         if (thread.Revision != expectedRevision || thread.ActiveRunId != null)
             throw new InvalidOperationException("Stale revision or busy thread.");
 
         var ordinal = await NextOrdinalAsync(db, thread.Id, cancellationToken);
         ImmutableArray<AgentMessage> inputs;
         ImmutableArray<QueuedInput> remaining = [];
-        if (run == null)
+        if (source.HasValue)
+        {
+            inputs = [];
+        }
+        else if (run == null)
         {
             var batch = Claim(db, threadId, modes!, false, limits!, out remaining);
             if (batch.IsEmpty)
@@ -167,14 +218,16 @@ public sealed class SqliteAgentStore : IQueuedAgentStore
             inputs = [new(thread.Id, run.Id, ordinal, DateTimeOffset.UtcNow,
                 MessageRole.User, [new TextBlock(run.Input)])];
         }
-        thread.ActiveRunId = run.Id;
+        thread.ActiveRunId = run!.Id;
         thread.Revision = checked(expectedRevision + 1);
-        thread.UpdatedUtc = inputs[0].CreatedUtc;
+        thread.UpdatedUtc = inputs.IsEmpty ? DateTimeOffset.UtcNow : inputs[0].CreatedUtc;
         db.Runs.Add(new RunRow
         {
             Id = run.Id,
             ThreadId = thread.Id,
-            Position = ordinal,
+            Position = checked((await db.Runs.Where(r => r.ThreadId == threadId)
+                .MaxAsync(r => (long?)r.Position, cancellationToken) ?? -1) + 1),
+            ContinuationOf = run.ContinuationOf,
             Input = run.Input,
             Status = RunStatus.Running,
             Revision = thread.Revision,
@@ -327,8 +380,18 @@ public sealed class SqliteAgentStore : IQueuedAgentStore
                     MessageRole.Tool, unresolved)]);
         }, cancellationToken);
 
+    public async ValueTask<AgentThread?> TryCommitHandoffAsync(Run completed, long expectedRevision,
+        HandoffChange change, CancellationToken token)
+    {
+        var result = await UpdateAsync(completed.ThreadId, completed.Id, expectedRevision, false,
+            (db, row, calls, ordinal) => Apply(db, row, calls, ordinal, completed, []), token,
+            handoff: (completed, change));
+        return result.Revision == expectedRevision ? null : result;
+    }
+
     private async ValueTask<AgentThread> UpdateAsync(Guid threadId, Guid runId, long revision, bool recovery,
-        Action<ConversationDb, RunRow, List<InvocationRow>, long> update, CancellationToken token, Func<bool>? unchanged = null)
+        Action<ConversationDb, RunRow, List<InvocationRow>, long> update, CancellationToken token, Func<bool>? unchanged = null,
+        (Run Run, HandoffChange Change)? handoff = null)
     {
         using var db = new ConversationDb(_options);
         using var transaction = await db.Database.BeginTransactionAsync(token);
@@ -340,6 +403,31 @@ public sealed class SqliteAgentStore : IQueuedAgentStore
         var row = await db.Runs.SingleAsync(r => r.Id == runId && r.ThreadId == threadId &&
             r.Status == RunStatus.Running && r.Revision == revision, token);
         var calls = await db.ToolInvocations.Where(c => c.RunId == runId).OrderBy(c => c.Position).ToListAsync(token);
+        if (handoff is { } request)
+        {
+            var snapshot = await SnapshotAsync(db, thread, token);
+            if (!snapshot.PendingInputs.IsEmpty)
+                return thread.Snapshot();
+            var change = request.Change;
+            var next = HandoffHistory.Publish(snapshot with
+            {
+                Thread = snapshot.Thread with { ActiveRunId = null },
+                Runs = snapshot.Runs.SetItem(snapshot.Runs.Length - 1, request.Run)
+            }, change);
+            thread.AgentId = next.Thread.AgentId;
+            db.Handoffs.Add(new HandoffRow
+            {
+                ThreadId = threadId,
+                RunId = runId,
+                CallId = change.CallId,
+                FromId = change.FromId,
+                ToId = change.ToId,
+                IsReturn = change.IsReturn,
+                Ordinals = JsonSerializer.Serialize(change.SharedUserOrdinals),
+                RemainingSwitches = change.RemainingSwitches,
+                RemainingQueuedRuns = change.RemainingQueuedRuns
+            });
+        }
         update(db, row, calls, await NextOrdinalAsync(db, threadId, token));
         if (unchanged?.Invoke() == true)
             return thread.Snapshot();
@@ -367,7 +455,7 @@ public sealed class SqliteAgentStore : IQueuedAgentStore
     private static void Apply(ConversationDb db, RunRow row, List<InvocationRow> calls, long ordinal,
         Run run, ImmutableArray<AgentMessage> messages)
     {
-        if (run.Input != row.Input || run.ModelCalls < row.ModelCalls || run.ToolCalls < row.ToolCalls ||
+        if (run.ContinuationOf != row.ContinuationOf || run.Input != row.Input || run.ModelCalls < row.ModelCalls || run.ToolCalls < row.ToolCalls ||
             !Enum.IsDefined(run.Status) || run.Status == RunStatus.Created ||
             (run.Failure is { } failure && (!Enum.IsDefined(failure) || run.Status != RunStatus.Failed)))
             throw new ArgumentException("Invalid run update.", nameof(run));

@@ -44,6 +44,14 @@ public sealed class AgentDefinition
         Limits = source.Limits;
     }
 
+    internal AgentDefinition(AgentDefinition source, IEnumerable<ITool> controls,
+        Func<ToolContext, ToolCallBlock, bool> authorize) : this(source, source.Instructions)
+    {
+        ToolRegistry = source.ToolRegistry.Concat(ToolDescriptor.Register(controls))
+            .ToFrozenDictionary(StringComparer.Ordinal);
+        AllowTool = authorize;
+    }
+
     public string Id { get; }
     public string Instructions { get; }
     public IChatClient Model { get; }
