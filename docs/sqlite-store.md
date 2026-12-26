@@ -156,6 +156,15 @@ operation. A mismatch or failed read still requires investigation. Do not
 retry blindly. Even confirmed Executing after lost acknowledgement cannot
 authorize a tool call. Inspect the run and follow the recovery procedure.
 
+For a runner enqueue or clear with unknown outcome, the affected local root
+parks fresh work and automatic steering. An existing owner can still settle.
+A direct proof lookup alone leaves that fence in place. Join streams and
+queue writes, dispose the worker if bound, then call
+`await runner.ReconcileTaskDispatchAsync(token)`. The runner checks the
+retained operation and reloads the current queue. Retry reconciliation
+after a failed read. Inspect the remaining inputs and drain eligible work
+once. Other processes have their own local fences.
+
 ### Recovering a marked run
 
 Stop affected ingress and dispatch. Keep evidence of external reconciliation

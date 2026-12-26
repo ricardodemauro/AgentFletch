@@ -173,7 +173,7 @@ internal sealed partial class LinkedTree
         _image.Nodes.Values.Count(n => n.Reserved) + slots < _policy.Limits.MaxOpenTasks &&
         _image.Nodes.Values.Count(n => n.Episode == episode) + creations < _policy.Limits.MaxTasksPerEpisode;
 
-    private bool Held => !_image.Holds.IsEmpty || _store?.Held(Root.Id) == true;
+    private bool Held => _queueChanging || _queueProof != null || !_image.Holds.IsEmpty || _store?.Held(Root.Id) == true;
     private bool CanReceive(TaskDelivery item) => _image.CanReceive(item, Snapshot(Root.Id));
 
     private TaskDelivery? First(Guid id) =>

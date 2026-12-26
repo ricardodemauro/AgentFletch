@@ -7,12 +7,68 @@ internal sealed partial class LinkedTree
     private readonly SemaphoreSlim _serial = new(1, 1);
     private readonly IPersistentTaskStore? _persistent;
     private TaskView? _view;
+    private readonly SemaphoreSlim _queueSerial = new(1, 1);
+    private TaskWriteProof? _queueProof;
+    private bool _queueChanging;
     private TaskChange? _proposal;
     private PendingStops? _pendingStops;
     private readonly Dictionary<Guid, TaskChange> _uncertainWrites = [];
     private bool _reconciling;
 
     private ThreadSnapshot Snapshot(Guid id) => _view?.Threads[id] ?? _store!.Snapshot(id);
+
+    // Serialize queue mutations with automatic steering only. In-flight
+    // settlement, stop and inspection of other roots never wait on queue I/O.
+    internal async ValueTask<T> ChangeQueueAsync<T>(Func<ValueTask<T>> write, CancellationToken token)
+    {
+        await _queueSerial.WaitAsync(token);
+        try
+        {
+            lock (_gate)
+            {
+                if (_reconciling || _dispatch?.Reconciling == true || _queueProof != null)
+                    throw new InvalidOperationException("Queue requires reconciliation.");
+                _queueChanging = true;
+            }
+            try { return await TrackQueueWriteAsync(write); }
+            finally
+            {
+                lock (_gate)
+                {
+                    _queueChanging = false;
+                    _signals.Pulse();
+                }
+            }
+        }
+        finally { _queueSerial.Release(); }
+    }
+
+    internal async ValueTask<InputClaim?> SteerAsync(Func<ValueTask<InputClaim?>> steer, CancellationToken token)
+    {
+        // A queue write can be waiting for a proof read. Leave the input
+        // pending instead of delaying the active owner's terminal commit.
+        if (!await _queueSerial.WaitAsync(0, token))
+            return null;
+        try
+        {
+            lock (_gate)
+                if (_queueProof != null)
+                    return null;
+            return await TrackQueueWriteAsync(steer);
+        }
+        finally { _queueSerial.Release(); }
+    }
+
+    private async ValueTask<T> TrackQueueWriteAsync<T>(Func<ValueTask<T>> write)
+    {
+        try { return await write(); }
+        catch (Exception error) when (error is ITaskWriteFailure { Unresolved: { } proof })
+        {
+            lock (_gate)
+                _queueProof = proof;
+            throw;
+        }
+    }
 
     internal async ValueTask InitializeAsync(bool attach, CancellationToken token)
     {

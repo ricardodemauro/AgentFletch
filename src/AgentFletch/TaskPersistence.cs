@@ -15,6 +15,14 @@ public sealed record TaskRunObservation(Guid RootId, Guid ThreadId, Guid RunId, 
 internal sealed record TaskOwner(Guid Thread, Guid Nonce, Guid Episode, long Revision, bool AtQueueCap);
 internal sealed record TaskView(TaskImage Image, ImmutableDictionary<Guid, ThreadSnapshot> Threads);
 internal sealed record TaskClearance(Guid RunId, string ObservationDigest);
+// Retain the provider's exact proof without retaining the exception or
+// introducing provider types into the runner. False means proven absence.
+internal sealed record TaskWriteProof(Guid Operation, Func<CancellationToken, ValueTask<bool>> Verify);
+internal interface ITaskWriteFailure
+{
+    TaskWriteProof? Unresolved { get; }
+}
+
 internal sealed class DispatchStoppedException : InvalidOperationException;
 
 // Durable adapters receive data only. A conflict means that no changes were made.

@@ -10,6 +10,7 @@ public sealed class LostResponse : DbTransactionInterceptor
 {
     public string? Target { get; set; }
     public bool FailRead { get; set; }
+    public bool FailNextBarrier { get; set; }
     public Func<Task>? Advance { get; set; }
     public int Proofs { get; private set; }
     private bool _lost;
@@ -32,6 +33,11 @@ public sealed class LostResponse : DbTransactionInterceptor
         DbConnection connection, TransactionStartingEventData eventData, InterceptionResult<DbTransaction> result,
         CancellationToken cancellationToken = default)
     {
+        if (FailNextBarrier)
+        {
+            FailNextBarrier = false;
+            throw new IOException("Retry proof unavailable.");
+        }
         if (_lost)
         {
             _lost = false;

@@ -7,15 +7,20 @@ public sealed record SqliteTaskWrite(Guid Operation, Guid Root, long ChangeSeque
     string Kind, Guid? Run, long? Revision, string Digest);
 
 /// <summary>Settlement requires inspection. A committed Executing marker never permits redispatch.</summary>
-public sealed class SqliteTaskWriteException : IOException
+public sealed class SqliteTaskWriteException : IOException, ITaskWriteFailure
 {
     public SqliteTaskWrite Write { get; }
     public bool? Committed { get; }
-    internal SqliteTaskWriteException(SqliteTaskWrite write, bool? committed)
+    private readonly TaskWriteProof? _proof;
+    TaskWriteProof? ITaskWriteFailure.Unresolved => _proof;
+
+    internal SqliteTaskWriteException(SqliteTaskWrite write, bool? committed, SqliteAgentStore store)
         : base("Task write acknowledgement lost. Inspect the operation before recovery.")
     {
         Write = write;
         Committed = committed;
+        if (committed == null)
+            _proof = new(write.Operation, token => store.ProveTaskWriteAsync(write, token));
     }
 }
 
@@ -89,7 +94,7 @@ public sealed partial class SqliteAgentStore
             // Return the originally computed queue/paired result only on exact proof.
             // Dispatch requires the original acknowledgement even with a matching stamp.
             if (committed != true || write.Kind == "Executing")
-                throw new SqliteTaskWriteException(write, committed);
+                throw new SqliteTaskWriteException(write, committed, this);
         }
     }
 }

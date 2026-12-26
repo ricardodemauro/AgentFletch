@@ -52,13 +52,11 @@ public sealed partial class AgentRunner
                 tree.FenceForInspection();
                 fenced.Add(tree);
             }
-            HashSet<Guid> settled = [];
             foreach (var tree in roots)
-                await tree.ReconcileAsync(settled, token);
+                await tree.ReconcileAsync(token);
             if (_dispatch != null)
                 lock (_dispatch.Gate)
                 {
-                    _dispatch.Unresolved.ExceptWith(settled);
                     if (_dispatch.Unresolved.Count != 0)
                         throw new InvalidOperationException("Unresolved task runs.");
                 }
@@ -172,8 +170,8 @@ internal sealed partial class LinkedTree
     {
         lock (_gate)
         {
-            if (_reconciling || _active.Count != 0)
-                throw new InvalidOperationException("Join active streams first.");
+            if (_reconciling || _active.Count != 0 || _queueChanging)
+                throw new InvalidOperationException("Join active streams and queue writes first.");
             _reconciling = true;
         }
     }
@@ -187,11 +185,16 @@ internal sealed partial class LinkedTree
         }
     }
 
-    internal async ValueTask ReconcileAsync(HashSet<Guid> resolved, CancellationToken token)
+    internal async ValueTask ReconcileAsync(CancellationToken token)
     {
         await _serial.WaitAsync(token);
         try
         {
+            HashSet<Guid> resolved = [];
+            // Either a proven rollback or a matching commit permits a fresh
+            // queue read. A failed proof keeps the key and the admission fence.
+            if (_queueProof is { } proof)
+                _ = await proof.Verify(token);
             foreach (var write in _uncertainWrites.Values)
             {
                 bool installed = _persistent != null ? await _persistent.ProveAsync(write) : _store!.Committed(Root.Id, write.Operation);
@@ -223,7 +226,12 @@ internal sealed partial class LinkedTree
                 _abandoned.ExceptWith(resolved);
                 if (_abandoned.Count != 0)
                     throw new InvalidOperationException("Unsettled task run.");
+                // This gate is also the worker lifecycle gate. Retire IDs here
+                // before losing the only evidence for a rolled-back admission,
+                // even if inspection of another root later fails or is cancelled.
+                _dispatch?.Unresolved.ExceptWith(resolved);
                 _uncertainWrites.Clear();
+                _queueProof = null;
                 _proofPending = false;
             }
         }

@@ -16,6 +16,7 @@ public sealed partial class LinkedTests
         internal SqliteAgentStore Store = null!;
         internal ChatBarrier? Begin;
         internal ChatBarrier? BeforeApply;
+        internal Action<Guid>? Reading;
         internal bool After;
         internal ChatBarrier? Poll;
         internal Func<TaskChange, bool>? Lose;
@@ -25,6 +26,8 @@ public sealed partial class LinkedTests
 
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
+            if (targetMethod!.Name == nameof(IPersistentTaskStore.ReadViewAsync))
+                Reading?.Invoke((Guid)args![0]!);
             if (targetMethod!.Name == nameof(IAgentStore.BeginToolAsync) && Begin != null)
                 return GateBeginAsync(targetMethod, args!);
             if (targetMethod.Name == nameof(IPersistentTaskStore.StoppedAsync) && Poll != null)
@@ -501,5 +504,72 @@ public sealed partial class LinkedTests
             Assert.False(await _runner.AbortLinkedAsync(_root, Token));
         }
         finally { gate.Release(); folder.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LaterRootFailureCannotStrandRolledBackClaim(bool cancel)
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var a = new ScriptedChatClient(Detach(), Say("observed"));
+            using var b = new ScriptedChatClient(Effect(), Say("done"));
+            var probe = new Probe();
+            var fixture = await Intercept(dir.FullName, a, b, probe);
+            await _runner.CreateThreadAsync("a", Token);
+            await _runner.CreateThreadAsync("a", Token);
+            // Discover this runner's enumeration order without relying on GUID ordering.
+            List<Guid> order = [];
+            fixture.Reading = order.Add;
+            await _runner.ReconcileTaskDispatchAsync(Token);
+            fixture.Reading = null;
+            Assert.Equal(2, order.Count);
+            _root = order[0];
+            ExecuteTaskSql(dir.FullName, "CREATE TRIGGER rollback_claim BEFORE INSERT ON Receipts BEGIN SELECT RAISE(ABORT, 'rollback'); END");
+            fixture.FailProof = true;
+            var worker = new DelegationWorker(_runner);
+            await worker.StartAsync(Token);
+            await Prompt();
+            var failed = await Assert.ThrowsAsync<WorkerFaultException>(() => worker.Completion.WaitAsync(Deadline, Token));
+            var proposed = Assert.Single(failed.Report.UnresolvedRunIds);
+            await Assert.ThrowsAsync<WorkerFaultException>(() => worker.DisposeAsync().AsTask());
+            var state = (await fixture.Store.ReadTasksAsync(_root, Token)).Tree;
+            Assert.Empty(state.Receipts);
+            var pending = Assert.Single(state.Pending);
+            Assert.Equal(Start, pending.Kind);
+            Assert.Empty(b.Requests);
+
+            ExecuteTaskSql(dir.FullName, "DROP TRIGGER rollback_claim");
+            fixture.FailProof = false;
+            using var source = CancellationTokenSource.CreateLinkedTokenSource(Token);
+            List<Guid> reads = [];
+            fixture.Reading = root =>
+            {
+                reads.Add(root);
+                if (root != order[1]) return;
+                if (cancel) source.Cancel();
+                else throw new IOException("Second root unavailable.");
+            };
+            if (cancel)
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _runner.ReconcileTaskDispatchAsync(source.Token).AsTask());
+            else
+                await Assert.ThrowsAsync<IOException>(() => _runner.ReconcileTaskDispatchAsync(source.Token).AsTask());
+            Assert.Equal(order, reads);
+            fixture.Reading = null;
+            await _runner.ReconcileTaskDispatchAsync(Token);
+            await using var replacement = new DelegationWorker(_runner);
+            await replacement.StartAsync(Token);
+            await Until(s => s.Receipts.Any(r => r.Delivery.Kind == Result && r.Status == RunStatus.Completed));
+            Assert.Empty((await replacement.StopAsync(Token)).UnresolvedRunIds);
+            var final = await State();
+            Assert.Equal([Start, Result], final.Receipts.Select(r => r.Delivery.Kind));
+            Assert.Equal(pending, final.Receipts[0].Delivery);
+            Assert.DoesNotContain(final.Receipts, r => r.RunId == proposed);
+            Assert.Equal(1, probe.Count);
+            Assert.Equal(2, b.Requests.Length);
+        }
+        finally { dir.Delete(true); }
     }
 }

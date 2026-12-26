@@ -88,8 +88,10 @@ public sealed partial class AgentRunner(IAgentStore store)
         var snapshot = await _store.ReadAsync(threadId, cancellationToken);
         if (Validate(snapshot, agent) == null && _linked == null)
             return await queue.EnqueueAsync(threadId, agent.Id, kind, input, commandId, agent.Limits, cancellationToken);
-        return await queue.EnqueueAsync(threadId, agent.Id, kind, input, commandId, agent.Limits,
+        ValueTask<QueuedInput> Write() => queue.EnqueueAsync(threadId, agent.Id, kind, input, commandId, agent.Limits,
             new(snapshot.Thread, snapshot.PendingInputs), cancellationToken);
+        return snapshot.LinkedRootId is Guid root && _store is IPersistentTaskStore
+            ? await Tree(root).ChangeQueueAsync(Write, cancellationToken) : await Write();
     }
 
     public async ValueTask<ImmutableArray<QueuedInput>> ClearQueueAsync(Guid threadId,
@@ -99,7 +101,10 @@ public sealed partial class AgentRunner(IAgentStore store)
         var snapshot = await _store.ReadAsync(threadId, cancellationToken);
         if (Validate(snapshot) == null && _linked == null)
             return await queue.ClearQueueAsync(threadId, cancellationToken);
-        return await queue.ClearQueueAsync(threadId, new(snapshot.Thread, snapshot.PendingInputs), cancellationToken);
+        ValueTask<ImmutableArray<QueuedInput>> Write() =>
+            queue.ClearQueueAsync(threadId, new(snapshot.Thread, snapshot.PendingInputs), cancellationToken);
+        return snapshot.LinkedRootId is Guid root && _store is IPersistentTaskStore
+            ? await Tree(root).ChangeQueueAsync(Write, cancellationToken) : await Write();
     }
 
     /// <summary>Explicitly start pending work on an idle thread after reconciliation.</summary>
@@ -460,8 +465,7 @@ public sealed partial class AgentRunner(IAgentStore store)
                     break;
                 }
                 if (run.ModelCalls < agent.Limits.MaxModelCalls && _store is IQueuedAgentStore queue &&
-                    await queue.SteerAsync(run, lease.Revision, final, Modes.Steering, agent.Limits,
-                        stop) is { } steering)
+                    await SteerAsync(queue) is { } steering)
                 {
                     lease = steering.Lease;
                     if (final != null)
@@ -529,6 +533,13 @@ public sealed partial class AgentRunner(IAgentStore store)
         if (final != null)
             output.Add(final);
         return new(run, [.. output]) { Usage = response?.Usage, Rejections = [.. rejected], DetachedTaskId = turn.Linked?.DetachedTaskId };
+
+        ValueTask<InputClaim?> SteerAsync(IQueuedAgentStore queue)
+        {
+            ValueTask<InputClaim?> Claim() => queue.SteerAsync(run, lease.Revision, final, Modes.Steering, agent.Limits, stop);
+            return turn.Linked is { } owner && _store is IPersistentTaskStore && owner.Tree.Root.Id == run.ThreadId
+                ? owner.Tree.SteerAsync(Claim, stop) : Claim();
+        }
 
         static RunContext[] Identities(InputClaim batch) =>
             [.. batch.Inputs.Select(m => new RunContext(m.ThreadId, m.RunId, ((TextBlock)m.Content[0]).Text))];

@@ -81,9 +81,11 @@ public sealed partial class LinkedTests
     {
         var dir = Directory.CreateTempSubdirectory();
         var gate = new ChatBarrier();
+        var secondGate = new ChatBarrier();
         try
         {
-            using var a = new ScriptedChatClient(Say("first") with { Barrier = gate }, Say("steered"));
+            using var a = new ScriptedChatClient(Say("first") with { Barrier = gate },
+                Say("again") with { Barrier = secondGate }, Say("steered"));
             using var b = new ScriptedChatClient();
             var fixture = await Intercept(dir.FullName, a, b, new Probe());
             var remote = fixture.Store;
@@ -109,9 +111,17 @@ public sealed partial class LinkedTests
             Assert.Null(error.Committed);
             Assert.True(await remote.ProveTaskWriteAsync(error.Write, Token));
             fault.FailRead = false;
+            // Independent readback does not lift the local fence.
+            await Assert.ThrowsAsync<InvalidOperationException>(() => _runner.ClearQueueAsync(_root, Token).AsTask());
+            gate.Release();
+            Assert.Equal(RunStatus.Completed, (await running).Run.Status);
+            Assert.Single(a.Requests);
+            await _runner.ReconcileTaskDispatchAsync(Token);
             var pending = await _runner.ClearQueueAsync(_root, Token);
             Assert.Equal([2L, 3L, 4L], pending.Select(q => q.Position));
             Assert.Equal(["later", "third", "later"], pending.Select(q => q.Text));
+            running = Prompt("continue");
+            await secondGate.Entered.WaitAsync(Deadline, Token);
             Assert.Equal(5, (await Send("steer once")).Position);
             fault.Target = "Steer";
             fault.Advance = async () =>
@@ -119,15 +129,90 @@ public sealed partial class LinkedTests
                 await remote.EnqueueAsync(_root, "a", QueuedInputKind.FollowUp, "later", null, _parent.Limits, Token);
                 Assert.Equal(6, Assert.Single(await remote.ClearQueueAsync(_root, Token)).Position);
             };
-            gate.Release();
+            secondGate.Release();
             Assert.Equal(RunStatus.Completed, (await running).Run.Status);
             Assert.Equal(4, fault.Proofs);
             var snapshot = await remote.ReadAsync(_root, Token);
             Assert.Empty(snapshot.PendingInputs);
-            Assert.Equal(["go", "first", "steer once", "steered"],
+            Assert.Equal(["go", "first", "continue", "again", "steer once", "steered"],
                 snapshot.Messages.Select(m => Assert.IsType<TextBlock>(Assert.Single(m.Content)).Text));
-            Assert.Equal(2, a.Requests.Length);
+            Assert.Equal(3, a.Requests.Length);
         }
-        finally { gate.Release(); dir.Delete(true); }
+        finally { gate.Release(); secondGate.Release(); dir.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData(QueuedInputKind.FollowUp, false, false)]
+    [InlineData(QueuedInputKind.Steering, false, false)]
+    [InlineData(QueuedInputKind.FollowUp, true, false)]
+    [InlineData(QueuedInputKind.Steering, false, true)]
+    public async Task UnknownQueueWriteParksInputUntilReconciliation(QueuedInputKind kind, bool clear, bool slowProof)
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var gate = new ChatBarrier();
+        var proof = new ChatBarrier();
+        try
+        {
+            using var a = new ScriptedChatClient(Say("first") with { Barrier = gate }, Say("second"));
+            using var b = new ScriptedChatClient();
+            var fixture = await Intercept(dir.FullName, a, b, new Probe());
+            var remote = fixture.Store;
+            var fault = new LostResponse { Target = clear ? "Clear" : "Enqueue", FailRead = true };
+            fixture.Store = new SqliteAgentStore(remote, fault);
+            _root = (await _runner.CreateThreadAsync("a", Token)).Id;
+            var first = Prompt();
+            await gate.Entered.WaitAsync(Deadline, Token);
+            SqliteTaskWriteException error;
+            if (clear)
+            {
+                await _runner.EnqueueAsync(_parent, _root, kind, "cancelled", cancellationToken: Token);
+                fault.Advance = async () => await remote.EnqueueAsync(_root, "a", kind,
+                    "queued", "command", _parent.Limits, Token);
+                error = await Assert.ThrowsAsync<SqliteTaskWriteException>(() => _runner.ClearQueueAsync(_root, Token).AsTask());
+            }
+            else
+            {
+                if (slowProof)
+                    fault.Advance = () => proof.WaitAsync(Token);
+                var enqueue = _runner.EnqueueAsync(_parent, _root, kind, "queued", "command", Token).AsTask();
+                if (slowProof)
+                {
+                    await proof.Entered.WaitAsync(Deadline, Token);
+                    gate.Release();
+                    Assert.Equal(RunStatus.Completed, (await first.WaitAsync(Deadline, Token)).Run.Status);
+                    Assert.Single(a.Requests);
+                    await Assert.ThrowsAsync<InvalidOperationException>(() => _runner.ReconcileTaskDispatchAsync(Token).AsTask());
+                    proof.Release();
+                }
+                error = await Assert.ThrowsAsync<SqliteTaskWriteException>(() => enqueue);
+            }
+            Assert.Null(error.Committed);
+            gate.Release();
+            Assert.Equal(RunStatus.Completed, (await first).Run.Status);
+            Assert.Single(a.Requests);
+            var snapshot = await remote.ReadAsync(_root, Token);
+            Assert.Null(snapshot.Thread.ActiveRunId);
+            Assert.Equal(RunStatus.Completed, Assert.Single(snapshot.Runs).Status);
+            var pending = Assert.Single(snapshot.PendingInputs);
+            Assert.Equal(new QueuedInput(clear ? 1 : 0, kind, "queued", "command"), pending);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Read(_runner.DrainAsync(_parent, _root, Token)));
+            var waiting = _runner.WaitForHostWorkAsync(_root, Token).AsTask();
+            Assert.False(waiting.IsCompleted);
+            fault.FailNextBarrier = true;
+            await Assert.ThrowsAsync<IOException>(() => _runner.ReconcileTaskDispatchAsync(Token).AsTask());
+            Assert.False(waiting.IsCompleted);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Prompt());
+            Assert.Equal(pending, Assert.Single((await remote.ReadAsync(_root, Token)).PendingInputs));
+            await _runner.ReconcileTaskDispatchAsync(Token);
+            await waiting.WaitAsync(Deadline, Token);
+            await Read(_runner.DrainAsync(_parent, _root, Token));
+            var final = await remote.ReadAsync(_root, Token);
+            Assert.Equal(2, final.Runs.Length);
+            Assert.Equal("queued", final.Runs.Last().Input);
+            Assert.Empty(final.PendingInputs);
+            Assert.Equal(2, a.Requests.Length);
+            Assert.True(await remote.ProveTaskWriteAsync(error.Write, Token));
+        }
+        finally { proof.Release(); gate.Release(); dir.Delete(true); }
     }
 }
