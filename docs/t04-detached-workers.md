@@ -35,7 +35,9 @@ var stop = await worker.StopAsync();
 var remaining = await store.ReadTasksAsync(root.Id);
 ```
 
-The ID never waits for child execution. The read can already see a question
+For concurrent producers, start the [host loop](#host-readiness) for each
+root before accepting input. Cancel its wait and join its owned streams
+at shutdown. The ID never waits for child execution. The read can already see a question
 or terminal status. For streaming, use RunEnded.Result.DetachedTaskId.
 The trusted app reads the parent run and final messages by receipt RunId
 through store.ReadAsync. Apply ordinary human access checks before display.
@@ -53,6 +55,7 @@ false and has no scheduling meaning for detached rows.
 // AgentFletch
 public sealed record DetachedRoute(string SourceId, string TargetId, int MaxHistoryExchanges = 0);
 public sealed record WakePolicy(bool Completion = true, bool Clarification = true);
+public sealed record HostWork(Guid RootThreadId, Guid? DeliveryId);
 public sealed record TaskState(long Version, WakePolicy Wake, LinkedState Tree,
     ImmutableArray<Guid> RequestedWakes, ImmutableArray<Guid> AuthorizedDeliveries,
     ImmutableArray<Guid> RetiredDeliveries);
@@ -70,6 +73,9 @@ public static AgentRunner CreateDelegating(IDelegationTaskStore store, AgentRegi
     LinkedLimits? limits = null, IEnumerable<HandoffRoute>? handoffs = null,
     int maxHandoffDepth = 1, int maxSwitchesPerEpisode = 8);
 public ValueTask<AgentThread> CreateHandoffRootAsync(string agentId, CancellationToken token = default);
+public ValueTask<HostWork> WaitForHostWorkAsync(Guid rootThreadId, CancellationToken token = default);
+public IAsyncEnumerable<AgentEvent> DrainReadyAsync(AgentDefinition agent, Guid rootThreadId,
+    CancellationToken token = default);
 public ValueTask<LinkedTask> GetDetachedAsync(Guid rootThreadId, Guid taskId,
     CancellationToken token = default);
 public ValueTask<bool> CancelDetachedAsync(Guid rootThreadId, Guid taskId,
@@ -91,6 +97,11 @@ public ValueTask<ITaskObservation> ObserveAsync(Guid rootThreadId, Guid taskId,
 // AgentFletch.Workers (optional .NET 10 library referencing AgentFletch only)
 public enum WorkerState { Stopped, Running, Stopping, Faulted, Disposed }
 public sealed record WorkerStop(ImmutableArray<Guid> UnresolvedRunIds);
+public sealed class WorkerFaultException : InvalidOperationException
+{
+    public WorkerStop Report { get; }
+    internal WorkerFaultException(WorkerStop report);
+}
 public sealed class DelegationWorker : IAsyncDisposable
 {
     public DelegationWorker(AgentRunner runner, int maxConcurrency = 4);
@@ -211,6 +222,27 @@ Reuse T03 strict `ask_parent` and `answer_child` inputs. Never match by
 text, target or recency. Ambiguous human replies stay with the parent.
 A lost answer race fails the source Rejected. No implicit external effect retry.
 
+### Shared answer authorization
+
+Correct the shared [LinkedTree](../src/AgentFletch/LinkedTree.cs) migration
+for CreateLinked and CreateDelegating. Recipient currently accepts a Question
+kind or any question receipt and CanAnswer checks receipt existence. Instead
+use one predicate for both modes. Require the live direct child in
+WaitingForParent with that open question, a Question receipt matching root,
+task, question, destination parent and receiving run's DeliveryId, and a
+committed successful initial authorization for that exact delivery.
+A different authorized sibling cannot grant access.
+
+Before authorization, reserve declaration bytes during preflight but expose
+no answer capability for the incoming question. After RecordAuthorization,
+rebuild the effective declaration before the first model request. Declare
+answer_child only if at least one question qualifies. Validate the selected
+pair before invocation including after rewrites, at dispatch and again in
+the settlement transaction. A stale selection publishes nothing. A later
+model failure preserves successful initial authorization. Denial or timeout
+before authorization never qualifies, even on fresh turns with known IDs.
+Keep denied questions out of history and cancel explicitly for recovery.
+
 ## Task storage and transaction boundary
 
 Move the authoritative dictionaries in [LinkedTree](../src/AgentFletch/LinkedTree.cs)
@@ -228,19 +260,30 @@ internal interface IAtomicTaskStore : IDelegationTaskStore
 }
 internal sealed record TaskImage(TaskState State, ImmutableArray<ThreadSnapshot> Threads,
     ImmutableArray<TaskLedger> Ledger, long NextPosition);
+internal sealed record AnswerRecord(TaskQuestion Question, Guid QuestionDeliveryId,
+    Guid ParentRunId, string CallId, TaskDelivery Answer);
 internal sealed record TaskLedger(Guid TaskId, Guid EpisodeId, int Depth, bool Reserved,
-    bool Attached, TaskOutcome? ClosingOutcome, ImmutableArray<TaskQuestion> Answered,
+    bool Attached, TaskOutcome? ClosingOutcome, ImmutableArray<AnswerRecord> Answered,
     ImmutableArray<AgentMessage> FrozenHistory);
 internal sealed record TaskChange(Guid RootId, TaskImage? Expected, TaskImage Next);
 ```
 
-Images describe logical read/write sets. Providers can fetch and update only
+Images describe logical read/write sets. No full-tree copy is required.
+Providers can fetch and update only
 affected rows with equivalent predicates. Expected null means insert-only
 root. Otherwise compare tree version plus all read thread revisions, owners,
 active leases, actual queue contents and positions (queue writes can leave
 revision unchanged). Increment tree version once per committed tree change.
 Use monotonic positions and preserve creation, publication and receipt order.
-Retain spent IDs, answers via Answer payloads, episode counts via all ledger
+At answer commit append one immutable AnswerRecord keyed by task and question
+in the same change that closes the question and enqueues Answer. Preserve
+original question text and ID, authorized Question delivery ID, answering
+parent run and call, and the exact Answer including text, delivery ID,
+position, task/question IDs and child destination. Admission or retirement
+never removes the archive. Retirement creates no receipt. Keep this ledger
+internal and independent of pending items and receipt retention.
+
+Retain spent IDs, episode counts via all ledger
 rows including terminal ones, authorization separately from admission, and
 closing state until descendant settlement. Runtime tokens, callbacks, worker
 permits and signals remain process-local. Keep a closing task's intended
@@ -277,6 +320,35 @@ ownership, restart discovery and migration require T05 review.
   checkpoints. Emit no unconfirmed event. Quarantine unresolved ownership.
   A committed Running receipt never authorizes starting another invocation.
 
+## Host readiness
+
+The app runs one cancellable loop per authorized delegation root. Await
+WaitForHostWorkAsync, then fully consume the indicated runner stream.
+A null DeliveryId selects DrainReadyAsync for idle, unpaused human backlog.
+Otherwise call DeliverAsync for the eligible purely linked ID. Resolve mode
+by the first edge below this root. Exclude worker-owned heads without skipping
+ahead at that destination. Choose fairly among eligible destinations using
+T03 order within each. A paused root cannot drain or receive, but independent
+eligible linked children still progress. No wait result reserves work.
+
+Register a root-local waiter and scan current eligibility under the same
+admission gate. If ready, unregister and return immediately. Otherwise sleep
+on that registration. Every eligibility-changing commit, including queue-only
+writes, worker and app settlement, pause, recovery, cancellation and policy
+changes, advances a root-local generation and detaches registered waiters
+under the gate. Complete their signals outside it. On signal register and
+rescan before sleeping again. Coalesce changes by reading current state.
+Cancel only this registration on wait cancellation. Never depend on observing
+RunEnded, polling, another prompt or the worker consuming host work.
+
+DrainReadyAsync uses the existing queued EpisodeAsync path with automatic
+resume disabled. Recheck owner, lease, actual queue and pause at every claim
+under the gate. If readiness vanished, end without mutation. Only explicit
+DrainAsync after reconciliation may clear pause. After every settlement,
+empty claim or lost admission race, loop back through registration and rescan.
+If a stream is still draining, changes remain discoverable on the next scan.
+Propagate genuine failures for inspection. Never retry an admitted run.
+
 ## Scheduling and recovery
 
 1. A single worker binds exclusively to one delegating runner across roots
@@ -297,7 +369,7 @@ ownership, restart discovery and migration require T05 review.
    claim. Consume events under normal backpressure. No second model loop.
 3. Recompute T03 eligibility atomically at claim. Preserve v1 active steering
    boundaries. At idle root, pending human steering then follow-up via
-   [DrainAsync](streaming.md#steering-and-follow-up) precede notices, then
+   [queued input](streaming.md#steering-and-follow-up) using DrainReadyAsync precede notices, then
    oldest eligible position across both modes, then new prompt. The app drains
    any human backlog left at a control or delivery boundary and drives pure
    linked heads. The worker never drains human input. A prior prompt win
@@ -362,20 +434,33 @@ ownership, restart discovery and migration require T05 review.
   without reopening admission or declaring shutdown safe. An uncooperative
   tool keeps the lease, permit and stop pending until settled or safely
   quarantined. Use explicit task cancellation to request earlier child stop.
-- On dispatcher failure close admission, join outstanding runs and fault
-  Completion and StopAsync with a sanitized InvalidOperationException.
-  On known quarantine return distinct unresolved worker run IDs for this
-  generation, including Interrupted effects even if the Run says Cancelled.
-  Either case leaves Faulted and prevents restart on this binding. Inspect
-  retained state and reconcile externally. Never reclaim by age. Empty
-  report and no active worker runs yields Stopped, restartable with the
-  same runner and store. This says nothing about unfinished logical tasks
-  or app-owned leases. DisposeAsync joins stop, releases the binding after
-  quiescence and permanently closes the instance. Surface faults or nonempty
-  reports on disposal as InvalidOperationException. Preserve quarantine in
-  the runner across disposal and reject rebinding while unresolved.
-- After disposal reject StartAsync with ObjectDisposedException. Repeated
-  disposal and stop observe the original completion. The app stops ingress and joins its streams before releasing clients or
+- Serialize binding, StartAsync, stop, disposal and quarantine on one
+  lifecycle gate. Acquire exclusive runner binding at construction and keep
+  it across clean stops. Before its first await DisposeAsync permanently
+  fences start on this instance, closes generation admission and retains the
+  binding while joining stop. A start winning first is included in that stop.
+  A losing start throws ObjectDisposedException. Publish Disposed and release
+  the binding together only after all owned runs settle or quarantine.
+  A replacement during disposal fails immediately. Preserve unresolved IDs
+  on the runner before release and reject replacement while any remain.
+- At the first known quarantine or dispatcher fault close worker claims and
+  detach publication immediately under the same fence, even before permit
+  return. Enter Stopping and join all admitted runs. Accumulate distinct
+  unresolved run IDs in ascending GUID order including Interrupted effects
+  even if the Run says Cancelled. Do not clear IDs on fault or disposal.
+- With neither fault nor unresolved IDs, Completion and StopAsync return an
+  empty report. Unless disposing, the worker returns to Stopped and may restart.
+  Quarantine alone yields Faulted and a nonempty WorkerStop. Dispatcher
+  failure takes precedence, sets Faulted and faults both tasks with
+  WorkerFaultException carrying the complete report even on simultaneous
+  quarantine. Use a fixed message
+  "Worker dispatch failed." with no inner exception or provider data.
+  Faulted forbids restart. Inspect and reconcile externally. Never reclaim
+  by age. Disposal propagates that same fault or throws InvalidOperationException
+  for quarantine alone with the report still available through Completion.
+  Repeated disposal joins the same disposal task. Stop after disposal observes
+  the sealed generation's Completion. Worker stop does not settle app leases.
+- The app stops ingress and joins its streams before releasing clients or
   tools. Losing the in-memory store loses pending work and deduplication.
   Exactly one logical admission per delivery within that store provides
   no exactly-once guarantee for external effects. Keep Pending → Executing
@@ -394,14 +479,21 @@ and the [v1 contracts](architecture.md) as regressions.
 |---|---|
 | Submit and continue | Gate child. Obtain identical ID from RunAsync and equivalent streaming fixture at source settlement, unique thread and Start, no parent lease. Finish independent parent work, then see one idle same-root wake and final result. Recover lost submission response by source key. |
 | Two simultaneous completions | Release two reviewers at a barrier with parent busy and again idle. One receipt per Result in committed position order, distinct receiving runs, peak one parent lease. Race successful and losing prompt, follow-up, steering, conditional clear and pure linked head. Verify actual input order, no dropped or fabricated rows. |
+| Host readiness | Auto wake commits pure linked Start or leaves a follow-up. Force commit before registration, between scan and await, and during an app stream. Without another prompt, app alone consumes each once. Race abort after readiness and verify no implicit resume. Cancel wait and re-register, including a foreign root control. |
+| Parked parent | Intermediate B asks upstream while older descendant notices accumulate. Verify only the exact later Answer can resume Ready B, then deferred eligible notices retain FIFO order in WaitingForChild. Run inside a detached subtree with one permit. |
 | Backpressure | Multiple roots, permits one and two, nested linked child under detached task, same target and self-grant. Peak worker streams bounded, no permit held while waiting, other roots progress. Race last slot across modes. Retire or receive exactly once and refill. |
 | Policy toggles | Independently disable completion and clarification, then both. Read retained status and question, submit ordinary prompt, request one wake twice and re-enable backlog. Race disable against claim and pause. Check order, no duplicate delivery, slot release and no hidden context leak. |
+| Disabled capacity | Fill MaxOpenTasks with disabled terminal Results. Verify another delegation cannot publish. Request one wake while stopped, confirm prompt rejection without append even after disabling again. Restart, claim once, free exactly one slot and refill. |
+| Retired answer | Stop worker after authorized Question, commit parent answer while stopped, cancel before claim and restart. Assert exact immutable Question and Answer correlation and text remain internally, spent ID, no Answer receipt and zero resumed calls. |
+| Authorization | In linked and detached modes deny Question, reconcile and start a fresh parent turn with exact IDs. Check missing declaration, then enable a sibling question and attempt a rewritten denied pair. Zero Answer publications or child restarts. Race a valid answer with cancellation at settlement. |
 | Clarification | Two identical questions from distinct tasks. Relay through parent, answer B then A. Check mandatory IDs, unchanged task/thread, fresh run and one Answer each. Reject undelivered, swapped, duplicate and stale replies, including cancellation during callbacks. |
 | Abort and recovery | Run two detached tasks and attached linked work, queue human input, abort root including during Question wake. Only attached work stops. Clear leaves pause. Explicit empty and nonempty drains restore processing in order. Repeat with cap, failure and stream disposal. |
 | Explicit cancellation | Cancel by ID before Start, during a gated tool, while waiting and against final settlement. Check bool, sibling isolation, bottom-up closure, invalidated notices, retained receipts, no dummy run and one terminal outcome. |
 | Admission failure | Fail before commit, after commit before acknowledgment, at authorization, context preflight and model routing. Assert pending versus consumed, authorization visibility, zero denied calls, pause and manual recovery. Replay spent IDs before and after later turns. |
 | Effects | Fail callbacks before publication, exceed result size, timeout, lose terminal acknowledgment and quarantine a tool. Inspect executing checkpoint, paired committed results, Interrupted precedence and zero second invocations. |
 | Lifetime | No start, double start, second binding, stop versus publish/claim, idle stop, busy stop with ignored cancellation, cancelled stop wait, dispatcher fault and unresolved effects. Check Completion, leases and disposal. Restart cleanly with pending Start, Answer and Result and no missed signal. |
+| Disposal fence | Race start against disposal both ways. Gate a draining run and attempt replacement before and after release. Verify one binding, no escaping generation, repeated joins and clean replacement only after disposal. |
+| Combined failure | Race dispatcher failure with quarantine in both orders while another run drains. Verify immediate admission closure, sanitized fault with every unresolved ID through stop, completion and disposal, and rejected replacement after disposal. |
 | Authority and history | Unknown, reverse, rewritten or ungranted route, mixed control batch, collision, depth, question and episode limits. Verify zero forbidden effects. Inspect isolated target tools/skills, frozen whole exchanges, brief exactly once, UTF-8 fit and overflow. |
 | Scope | Observe one authorized task while sibling and foreign root change. Reject substituted IDs, child prompt, queue, drain and Pi attachment. No writable handle or sibling/transcript leakage. |
 | Composition and store | One runner, separate handoff and delegation roots, simultaneous linked and detached tasks. Reject mixed markers, wrong runner, detached child spawning detached work, manual worker claim and unsupported provider without writes. Inject stale revision, queue-only change and stale owner. |
