@@ -38,9 +38,9 @@ public sealed partial class AgentRunner
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(detached);
-        if (store is not IAtomicTaskStore capable || handoffs != null && store is not IHandoffStore)
+        if (store is not (IAtomicTaskStore or IPersistentTaskStore) || handoffs != null && store is not IHandoffStore)
             throw new NotSupportedException("Atomic delegation and requested handoff capabilities required.");
-        return new(capable, new LinkedPolicy(registry, linked, limits ?? new(), detached),
+        return new(store, new LinkedPolicy(registry, linked, limits ?? new(), detached),
             handoffs == null ? null : new(registry, handoffs, maxHandoffDepth, maxSwitchesPerEpisode));
     }
 
@@ -70,36 +70,45 @@ public sealed partial class AgentRunner
         return EpisodeAsync(agent, rootThreadId, null, token, readyOnly: true);
     }
 
-    public ValueTask<LinkedTask> GetDetachedAsync(Guid rootThreadId, Guid taskId, CancellationToken token = default) =>
-        ValueTask.FromResult(Delegating(rootThreadId, taskId).Lookup(taskId, null, token));
+    public ValueTask<LinkedTask> GetDetachedAsync(Guid rootThreadId, Guid taskId, CancellationToken token = default)
+    {
+        var tree = Delegating(rootThreadId, taskId);
+        return tree.DecideAsync(() => tree.Lookup(taskId, null, token), token, taskId);
+    }
 
-    public ValueTask<bool> CancelDetachedAsync(Guid rootThreadId, Guid taskId, CancellationToken token = default) =>
-        ValueTask.FromResult(Delegating(rootThreadId, taskId).Cancel(taskId, token, DelegationMode.Detached));
+    public ValueTask<bool> CancelDetachedAsync(Guid rootThreadId, Guid taskId, CancellationToken token = default)
+    {
+        var tree = Delegating(rootThreadId, taskId);
+        return tree.DecideAsync(() => tree.Cancel(taskId, token, DelegationMode.Detached), token, taskId);
+    }
 
     public ValueTask SetWakeAsync(Guid rootThreadId, WakePolicy policy, CancellationToken token = default)
     {
         ArgumentNullException.ThrowIfNull(policy);
-        Delegating(rootThreadId).SetWake(policy, token);
-        return ValueTask.CompletedTask;
+        var tree = Delegating(rootThreadId);
+        return tree.ChangeAsync(() => tree.SetWake(policy, token), token);
     }
 
-    public ValueTask<bool> RequestWakeAsync(Guid rootThreadId, Guid deliveryId, CancellationToken token = default) =>
-        ValueTask.FromResult(Delegating(rootThreadId, deliveryId).RequestWake(deliveryId, token));
+    public ValueTask<bool> RequestWakeAsync(Guid rootThreadId, Guid deliveryId, CancellationToken token = default)
+    {
+        var tree = Delegating(rootThreadId, deliveryId);
+        return tree.DecideAsync(() => tree.RequestWake(deliveryId, token), token, deliveryId);
+    }
 
-    public ValueTask<ITaskObservation> ObserveAsync(Guid rootThreadId, Guid taskId,
+    public async ValueTask<ITaskObservation> ObserveAsync(Guid rootThreadId, Guid taskId,
         Guid childThreadId, CancellationToken token = default)
     {
         var tree = Tree(rootThreadId, taskId);
-        _ = tree.Lookup(taskId, childThreadId, token);
-        return ValueTask.FromResult<ITaskObservation>(new Observation(tree, taskId, childThreadId));
+        _ = await tree.DecideAsync(() => tree.Lookup(taskId, childThreadId, token), token, taskId);
+        return new Observation(tree, taskId, childThreadId);
     }
 
     private sealed class Observation(LinkedTree tree, Guid id, Guid child) : ITaskObservation
     {
-        public ValueTask<TaskObservation> ReadAsync(CancellationToken token = default)
+        public async ValueTask<TaskObservation> ReadAsync(CancellationToken token = default)
         {
-            var task = tree.Lookup(id, child, token);
-            return ValueTask.FromResult(new TaskObservation(id, child, task.Status, task.OpenQuestion, task.Outcome));
+            var task = await tree.DecideAsync(() => tree.Lookup(id, child, token), token);
+            return new TaskObservation(id, child, task.Status, task.OpenQuestion, task.Outcome);
         }
     }
 
@@ -109,21 +118,35 @@ public sealed partial class AgentRunner
         while (true)
         {
             Task signal;
+            LinkedTree[] roots;
+            int first;
             lock (dispatch.Gate)
             {
                 if (dispatch.Generation != generation)
                     return null;
-                var roots = _roots.Values.ToArray();
-                for (int i = 0; i < roots.Length; i++)
-                {
-                    dispatch.Cursor %= roots.Length;
-                    var tree = roots[dispatch.Cursor++];
-                    if (tree.NextWorker() is Guid id)
-                        return (tree.Root.Id, id);
-                }
+                roots = _roots.Values.ToArray();
+                first = roots.Length == 0 ? 0 : dispatch.Cursor % roots.Length;
                 signal = dispatch.Signal.Wait;
             }
-            await signal.ConfigureAwait(false);
+            for (int i = 0; i < roots.Length; i++)
+            {
+                var index = (first + i) % roots.Length;
+                var tree = roots[index];
+                if (await tree.DecideAsync(() =>
+                {
+                    lock (dispatch.Gate)
+                        return dispatch.Generation == generation ? tree.NextWorker() : null;
+                }, readiness: true) is Guid id)
+                {
+                    lock (dispatch.Gate)
+                        dispatch.Cursor = index + 1;
+                    return (tree.Root.Id, id);
+                }
+            }
+            if (_store is IPersistentTaskStore)
+                await Task.WhenAny(signal, Task.Delay(500));
+            else
+                await signal.ConfigureAwait(false);
         }
     }
 

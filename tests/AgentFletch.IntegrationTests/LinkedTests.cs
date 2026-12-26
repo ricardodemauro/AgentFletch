@@ -386,6 +386,7 @@ public sealed partial class LinkedTests
         Assert.Equal(Interrupted, closed.Tasks[1].Status);
         Assert.Equal("saved", closed.Tasks[2].Outcome!.Text);
         Assert.Equal(Cancelled, Assert.Single(closed.Pending).Outcome!.Status);
+        await ClearInterruptedAsync();
         Assert.Equal(1, probe.Count);
         await Step(Result);
         await Prompt();
@@ -495,7 +496,10 @@ public sealed partial class LinkedTests
         try
         {
             var sqlite = await SqliteAgentStore.OpenAsync(folder.FullName, Token);
-            Assert.Throws<NotSupportedException>(() => AgentRunner.CreateLinked(sqlite, registry, [new("a", "b")]));
+            var persistent = AgentRunner.CreateLinked(sqlite, registry, [new("a", "b")]);
+            var unmarked = await sqlite.CreateThreadAsync("a", Token);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => persistent.AttachTaskRootAsync(unmarked.Id, Token).AsTask());
+            await Assert.ThrowsAsync<NotSupportedException>(() => second.AttachTaskRootAsync(_root, Token).AsTask());
         }
         finally { folder.Delete(true); }
     }
@@ -959,6 +963,7 @@ public sealed partial class LinkedTests
         }
         finally { gate.Release(); }
         await running;
+        await ClearInterruptedAsync();
         var result = await Next(Result);
         Assert.Equal(new TaskOutcome(Interrupted, null, null), result.Outcome);
         Assert.Equal(Interrupted, (await State()).Tasks[0].Status);

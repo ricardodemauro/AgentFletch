@@ -208,6 +208,8 @@ public sealed partial class InMemoryAgentStore : IHandoffStore, IAtomicTaskStore
                 current.Invocations[index].Status != InvocationStatus.Pending)
                 throw new InvalidOperationException("Expected the next pending call.");
 
+            if (current.LinkedRootId is Guid root && _trees[root].Image.Stops.Contains(runId))
+                throw new DispatchStoppedException();
             var executing = current.Invocations[index] with
             {
                 Status = InvocationStatus.Executing,
@@ -220,6 +222,7 @@ public sealed partial class InMemoryAgentStore : IHandoffStore, IAtomicTaskStore
             };
             cancellationToken.ThrowIfCancellationRequested();
             conversation.Snapshot = next;
+            QueueChanged(current);
             return ValueTask.FromResult(next.Thread);
         }
     }
@@ -297,6 +300,14 @@ public sealed partial class InMemoryAgentStore : IHandoffStore, IAtomicTaskStore
             var next = Advance(current, run, expectedRevision, messages);
             cancellationToken.ThrowIfCancellationRequested();
             conversation.Snapshot = next;
+            QueueChanged(current);
+            if (current.LinkedRootId is Guid root && next.Invocations.Any(c =>
+                c.RunId == run.Id && c.Status == InvocationStatus.Uncertain))
+            {
+                var tree = _trees[root];
+                tree.Image = tree.Image with { Holds = tree.Image.Holds.Add(run.Id) };
+                tree.Signals.Pulse();
+            }
             return ValueTask.FromResult(next.Thread);
         }
     }

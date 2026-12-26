@@ -30,7 +30,7 @@ public sealed class DelegationWorker : IAsyncDisposable
         _dispatch = runner.Dispatch;
         lock (_dispatch.Gate)
         {
-            if (_dispatch.Bound || _dispatch.Unresolved.Count != 0)
+            if (_dispatch.Reconciling || _dispatch.Bound || _dispatch.Unresolved.Count != 0)
                 throw new InvalidOperationException("Worker already bound or unresolved.");
             _dispatch.Bound = true;
         }
@@ -102,6 +102,7 @@ public sealed class DelegationWorker : IAsyncDisposable
     {
         await Task.WhenAll(Enumerable.Range(0, _maxConcurrency)
             .Select(_ => Task.Run(() => ConsumeAsync(generation)))).ConfigureAwait(false);
+        await _dispatch.JoinWrites().ConfigureAwait(false);
         lock (_dispatch.Gate)
         {
             var report = new WorkerStop([.. _dispatch.Unresolved.Order()]);

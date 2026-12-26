@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace AgentFletch.Storage.Sqlite;
 
 /// <summary>Local file store. Use the same instance for all writes of one run.</summary>
-public sealed class SqliteAgentStore : IHandoffStore
+public sealed partial class SqliteAgentStore : IHandoffStore
 {
     private readonly DbContextOptions<ConversationDb> _options;
     private readonly string _directory;
@@ -53,7 +53,7 @@ public sealed class SqliteAgentStore : IHandoffStore
         CheckPrivate(file, fileMode);
         var store = new SqliteAgentStore(directory, file);
         using var db = new ConversationDb(store._options);
-        await db.Database.MigrateAsync(cancellationToken);
+        await MigrateAsync(db, cancellationToken);
         return store;
     }
 
@@ -126,9 +126,14 @@ public sealed class SqliteAgentStore : IHandoffStore
             })];
             state = new(thread.RootId, changes, changes.Length > 0 && changes[^1].RunId == history[^1].Id ? changes[^1] : null);
         }
-        var snapshot = new ThreadSnapshot(thread.Snapshot(), [.. messages.Select(Transcript.Read)], [.. history.Select(r => r.Snapshot())])
+        var root = await db.TaskMembers.Where(m => m.Thread == threadId).Select(m => (Guid?)m.Root).SingleOrDefaultAsync(cancellationToken);
+        var deliveries = await db.Receipts.Where(r => r.Destination == threadId).ToDictionaryAsync(r => r.Run, r => r.Delivery, cancellationToken);
+        if (root != null && state != null)
+            throw new InvalidDataException("Mixed thread markers.");
+        var snapshot = new ThreadSnapshot(thread.Snapshot(), [.. messages.Select(Transcript.Read)], [.. history.Select(r => r.Snapshot() with { DeliveryId = deliveries.TryGetValue(r.Id, out var id) ? id : null })])
         {
             Handoffs = state,
+            LinkedRootId = root,
             Invocations = [.. calls.Select(Transcript.Read)],
             PendingInputs = [.. inputs.Select(i => i.Snapshot())]
         };
@@ -182,6 +187,8 @@ public sealed class SqliteAgentStore : IHandoffStore
         using var db = new ConversationDb(_options);
         using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var thread = await FindAsync(db, threadId, cancellationToken);
+        if (await db.TaskMembers.AnyAsync(m => m.Thread == threadId, cancellationToken))
+            throw new InvalidOperationException("Delegation admission required.");
         if (source.HasValue)
         {
             run = HandoffHistory.Start(await SnapshotAsync(db, thread, cancellationToken), source.Value);
@@ -288,6 +295,7 @@ public sealed class SqliteAgentStore : IHandoffStore
         ImmutableArray<QueuedInput> snapshot = [.. pending.Select(i => i.Snapshot())];
         condition?.Check(thread.Snapshot(), snapshot);
         InputQueue.CheckAppend(snapshot, item, limits);
+        await MarkQueueAsync(db, threadId, "Enqueue", item, token);
         db.QueuedInputs.Add(new InputRow
         {
             ThreadId = threadId,
@@ -314,6 +322,7 @@ public sealed class SqliteAgentStore : IHandoffStore
         var rows = await Pending(db, threadId).ToListAsync(token);
         ImmutableArray<QueuedInput> snapshot = [.. rows.Select(i => i.Snapshot())];
         condition?.Check(thread.Snapshot(), snapshot);
+        await MarkQueueAsync(db, threadId, "Clear", snapshot, token);
         foreach (var row in rows)
             row.State = "Cleared";
         await db.SaveChangesAsync(token);
@@ -333,7 +342,7 @@ public sealed class SqliteAgentStore : IHandoffStore
             if (batch.IsEmpty)
                 return;
             InputQueue.CheckBoundary(run, final, calls.Any(c => c.Result == null));
-            Apply(db, row, calls, ordinal, run, final == null ? [] : [final]);
+            Apply(db, row, calls, ordinal, CheckpointRun(db, run), final == null ? [] : [final]);
             inputs = InputQueue.Messages(batch, run, ordinal + (final == null ? 0 : 1));
             db.Messages.AddRange(inputs.Select(Transcript.Write));
         }, token, () => inputs.IsEmpty);
@@ -350,6 +359,8 @@ public sealed class SqliteAgentStore : IHandoffStore
             var next = calls.FirstOrDefault(c => c.Result is null);
             if (next == null || next.Status != InvocationStatus.Pending || next.CallId != callId)
                 throw new InvalidOperationException("Expected the next pending call.");
+            if (db.TaskRuns.Local.Any(r => r.Run == runId && r.StopRequested))
+                throw new DispatchStoppedException();
             next.StartedUtc = DateTimeOffset.UtcNow;
             next.Status = InvocationStatus.Executing;
         }, cancellationToken);
@@ -362,7 +373,19 @@ public sealed class SqliteAgentStore : IHandoffStore
         if (messages.IsDefault)
             throw new ArgumentException("Expected initialized messages.", nameof(messages));
         return UpdateAsync(run.ThreadId, run.Id, expectedRevision, false,
-            (db, row, calls, ordinal) => Apply(db, row, calls, ordinal, run, messages), cancellationToken);
+            (db, row, calls, ordinal) =>
+            {
+                Apply(db, row, calls, ordinal, CheckpointRun(db, run), messages);
+            }, cancellationToken);
+    }
+
+    private static Run CheckpointRun(ConversationDb db, Run run)
+    {
+        if (!db.TaskRuns.Local.Any(r => r.Run == run.Id))
+            return run;
+        if (run.Status != RunStatus.Running || db.Receipts.Where(r => r.Run == run.Id).Select(r => (Guid?)r.Delivery).SingleOrDefault() != run.DeliveryId)
+            throw new InvalidOperationException("Delegation settlement required.");
+        return run with { DeliveryId = null };
     }
 
     /// <summary>Only after stopping the original process and settling or safely
@@ -399,6 +422,13 @@ public sealed class SqliteAgentStore : IHandoffStore
         if (thread.Revision != revision || thread.ActiveRunId != runId || (!recovery && !_owners.ContainsKey(runId)))
             throw new InvalidOperationException("Stale revision or missing lease.");
 
+        var task = await db.TaskRuns.SingleOrDefaultAsync(r => r.Run == runId, token);
+        if (task != null)
+        {
+            if (recovery || handoff != null)
+                throw new InvalidOperationException("Delegation settlement required.");
+            RequireOwner(task);
+        }
         using var exclusive = recovery ? Acquire(runId) : null;
         var row = await db.Runs.SingleAsync(r => r.Id == runId && r.ThreadId == threadId &&
             r.Status == RunStatus.Running && r.Revision == revision, token);
@@ -437,6 +467,11 @@ public sealed class SqliteAgentStore : IHandoffStore
         {
             row.EndedUtc = thread.UpdatedUtc;
             thread.ActiveRunId = null;
+        }
+        if (task != null)
+        {
+            task.EffectHold |= calls.Any(c => c.Status == InvocationStatus.Uncertain);
+            await MarkAsync(db, task.Root, "Checkpoint", new { row, calls, Messages = db.Messages.Local.ToArray() }, token, runId, row.Revision);
         }
         // Both original revision and active run ID participate in EF's UPDATE predicate.
         await db.SaveChangesAsync(token);

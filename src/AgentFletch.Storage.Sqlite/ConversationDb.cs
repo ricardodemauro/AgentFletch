@@ -1,9 +1,11 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("AgentFletch.IntegrationTests")]
+
 namespace AgentFletch.Storage.Sqlite;
 
-internal sealed class ConversationDb(DbContextOptions<ConversationDb> options) : DbContext(options)
+internal sealed partial class ConversationDb(DbContextOptions<ConversationDb> options) : DbContext(options)
 {
     public DbSet<HandoffRow> Handoffs => Set<HandoffRow>();
     public DbSet<ThreadRow> Threads => Set<ThreadRow>();
@@ -14,6 +16,7 @@ internal sealed class ConversationDb(DbContextOptions<ConversationDb> options) :
 
     protected override void OnModelCreating(ModelBuilder model)
     {
+        ConfigureTasks(model);
         var thread = model.Entity<ThreadRow>();
         thread.Property(t => t.Revision).IsConcurrencyToken();
         thread.Property(t => t.ActiveRunId).IsConcurrencyToken();

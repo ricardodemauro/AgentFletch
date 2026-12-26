@@ -1,10 +1,12 @@
 # T05 · Durable delegation and recovery
 
-Design proposal for [#47](https://github.com/ricardodemauro/AgentFletch/issues/47)
+Implementation under review for [#47](https://github.com/ricardodemauro/AgentFletch/issues/47)
 under [#42](https://github.com/ricardodemauro/AgentFletch/issues/42).
 Base `de602aed84b7905b8e64107ca6ee73fb7da6bb4c`
 ([main CI](https://github.com/ricardodemauro/AgentFletch/actions/runs/52011251726)).
-Independent design review is pending. All changes and tests below are proposed.
+Independent design review passed at [f4d00fb](https://github.com/ricardodemauro/AgentFletch/commit/f4d00fbf7f142d741c9813b95fe4db1070feae21).
+See the [application and operator guide](sqlite-store.md#durable-delegation).
+The acceptance matrix remains the review checklist.
 
 A reviewer finishes while the lead is busy. The process dies before the lead
 sees the result. On restart the application can find the original task and
@@ -26,7 +28,7 @@ The app keeps its authorized root IDs, configuration and external recovery
 evidence. A trusted local operator can list root IDs in the private database
 if creation acknowledgement was lost. Never auto-attach every tenant.
 
-1. Recreate the registry, routes and limits. Call proposed
+1. Recreate the registry, routes and limits. Call
    `AgentRunner.AttachTaskRootAsync(Guid rootId, CancellationToken token)`
    on a linked or delegating runner. Load and validate the persisted mode,
    root agent, exact ordinal route sets with history ceilings, grants needed
@@ -58,21 +60,24 @@ new wire types or changes to ordinary and handoff roots.
 
 ## Boundary between decisions and I/O
 
-[TaskStorage](../src/AgentFletch/TaskStorage.cs) currently takes TaskSignals
+[TaskStorage](../src/AgentFletch/TaskStorage.cs) on the in-memory path takes TaskSignals
 and synchronous snapshots. [LinkedTree](../src/AgentFletch/LinkedTree.cs)
-also uses the installed object reference to infer commit. Neither survives a
+checks operation IDs for installation. Process-local signals cannot cross a
 second connection. Retain IDelegationTaskStore as the public read and queue
-contract. Replace the internal atomic port for both adapters along these lines
-(all methods take a cancellation token).
+contract. Use the shared [decision path](../src/AgentFletch/TaskDecisions.cs) for both
+adapters. In-memory operations can complete synchronously under the local
+gate. The [durable port](../src/AgentFletch/TaskPersistence.cs) takes immutable
+values and never receives that gate or the local signals. The operations
+below describe responsibilities across the runner and adapter.
 
 | Internal operation | Contract |
 |---|---|
-| ReadAsync(root, selection) | One immutable view of root, ledger, deliveries, active owners and requested conversation snapshots, with root version, change sequence, revisions and queue observations. Include foreign correlation check when needed. |
-| ApplyAsync(change) | One conditional unit with fresh operation ID, expected facts, typed transition, exact proposed rows and optional claim, terminal, final or new thread. Return committed stamp or definite conflict. Surface definite failure and unknown outcome distinctly. |
-| ProveAsync(operationId, expected) | Fresh authoritative read returning matching durable evidence and current state, definite absence after writer resolution, or unknown. |
-| WaitForChangeAsync(root, observedSequence) | Cancellable hint to reread. A waiter never owns a delivery. Coalesce across attached roots for worker scans. |
-| InspectHoldsAsync(root) | Both adapters return immutable per-run evidence and a consistent root sequence. Clear one hold through ApplyAsync and verify it through ProveAsync. |
-| RecoverAsync(observation, decision) | Optional durable capability for conditional interruption of an abandoned run with adapter-specific exclusive ownership proof. |
+| ReadViewAsync(root, token) | One immutable view of root, ledger, deliveries, active owners and requested conversation snapshots, with root version, change sequence, revisions and queue observations. Include foreign correlation check when needed. |
+| ApplyAsync(change) | One conditional unit with fresh operation ID, expected facts, typed transition, exact proposed rows and optional claim, terminal, final or new thread. Return true on commit or false on definite conflict. Surface definite failure and unknown outcome distinctly. |
+| ProveAsync(change) | Check matching durable evidence or definitive absence after writer resolution. Throw on unknown. Reload current state independently. |
+| SequenceAsync and StoppedAsync | Cancellable hint to reread. A waiter never owns a delivery. Coalesce across attached roots for worker scans. |
+| InspectTaskEffectHoldsAsync(root) | Both adapters return immutable per-run evidence and a consistent root sequence. Clear one hold through ApplyAsync and verify it through ProveAsync. |
+| RecoverTaskRunAsync(observation, operationId, token) | Optional durable capability for conditional interruption of an abandoned run with adapter-specific exclusive ownership proof. |
 
 Keep the immutable TaskImage as a logical projection. Extract only the pure
 transition calculations from LinkedTree and [LinkedSettlement](../src/AgentFletch/LinkedSettlement.cs).
@@ -116,7 +121,7 @@ partial schema or corruption. No EnsureCreated, silent repair or destructive
 downgrade. Restore an offline backup for rollback. Apply the existing
 [private local directory rules](sqlite-store.md) to all files and backups.
 
-Proposed physical layout follows. IDs use the existing GUID mapping. Use
+Physical layout follows. IDs use the existing GUID mapping. Use
 binary ordinal strings, explicit stable integer enum codes, checked nonnegative
 64-bit positions and counters, 0/1 flags, required fields unless conditional
 or marked optional. Use restrictive foreign keys and retain spent rows.
@@ -295,8 +300,8 @@ another process.
 Register local waiters before scanning. Compare observed sequence again
 before sleeping. Pulse after commit, attachment, permit return and lifecycle
 changes. For SQLite only, also re-read the durable sequence on a bounded
-cancellable interval while waiting (proposed maximum one second between
-checks when storage responds). This explicitly relaxes T04's no-polling
+cancellable interval while waiting (500 ms for readiness and 250 ms for shared
+active stop checks, plus storage latency). This explicitly relaxes T04's no-polling
 implementation for cross-process discovery. A writer may die after commit
 before any signal. Coalesce reads per attached root with waiters or active
 stop observers, rescan on change and unconditionally at startup. Cancel
@@ -350,7 +355,7 @@ A raced ready-only or worker attempt returns empty. Spent IDs stay spent.
 Signal on hold and clearance commits. Recompute normal eligibility only
 after the last hold clears. A paused root still needs explicit drain.
 
-Proposed trusted AgentRunner operations for linked and delegating runners
+Trusted AgentRunner operations for linked and delegating runners
 use the same store port. They remain available while worker admission is
 closed. Never expose them on observation handles or transports.
 
@@ -424,7 +429,7 @@ existing behavior.
    the original process exited and reconcile remote effects or establish
    safe external quarantine. Keep operator evidence in the app. If uncertain,
    leave blocked. Age, PID, cancellation and a missing file are insufficient.
-2. Proposed SQLite `RecoverTaskRunAsync(observation, token)` takes the inspected values plus a fresh
+2. AgentRunner on SQLite exposes `RecoverTaskRunAsync(observation, operationId, token)`. It takes the inspected values plus a fresh
    operation ID. Calling it explicitly attests to the checks above. It requires
    a matching root and exclusive acquisition of that run's file. Refuse
    a live handle. Re-read and compare all observed ownership and version
@@ -476,7 +481,7 @@ counts. Timeouts bound test hangs only.
 | Lifecycle and budgets | Race stop, disposal and generation replacement on both sides of registration. Check permit return, mixed fault and quarantine reports, capacity lost at settlement, counts after reopen, upstream Answer priority, context limits, scope and foreign runner rejection. |
 | Migration and parity | Upgrade empty, initial and handoff databases with active V1 leases, queued and historical rows. Reopen repeatedly. Verify unchanged V1 snapshots and recovery, constraints via invalid inserts, drift rejection and no pending model changes. Compare shared projections including ordered sets, attachments, archives and receipt authorization. |
 
-Require independent design approval before runtime work, then independent
+Require independent
 exact-head implementation review and [full CI](../.github/workflows/ci.yml)
 including audited graph, dependency boundaries, migration drift, isolated
 packages and pinned Pi parity. Keep #47 open through verified merge and

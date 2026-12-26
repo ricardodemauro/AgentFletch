@@ -37,9 +37,9 @@ internal sealed partial class LinkedTree
     private readonly TaskSignals _signals;
     private Lock _gate => _signals.Gate;
     private readonly WorkerDispatch? _dispatch;
-    private readonly IAtomicTaskStore _store;
+    private readonly IAtomicTaskStore? _store;
     private readonly LinkedPolicy _policy;
-    private readonly Dictionary<Guid, LinkedTurn> _active = [];
+    private Dictionary<Guid, LinkedTurn> _active = [];
     private TaskImage? _current = new();
     private TaskImage _image
     {
@@ -54,12 +54,37 @@ internal sealed partial class LinkedTree
     }
 
     private void Commit(ThreadSnapshot? before = null, InputClaim? claim = null, Run? terminal = null,
-        AgentMessage? final = null, AgentThread? create = null, PendingStops? stops = null)
+        AgentMessage? final = null, AgentThread? create = null, PendingStops? stops = null,
+        Guid? authorization = null, Guid? operation = null, TaskRunObservation? clearance = null,
+        TaskRunObservation? recovery = null, System.Collections.Immutable.ImmutableArray<AgentMessage> pairs = default)
     {
-        var next = _image with { Version = checked(_image.Version + 1) };
+        if (_store != null && _store.Held(Root.Id) && clearance == null)
+            _image = _image with { Holds = _image.Holds.Union(_store.Load(Root.Id).Holds) };
+        var next = _image with { Version = checked(_image.Version + 1), Sequence = checked((_store?.Sequence(Root.Id) ?? _image.Sequence) + 1) };
+        if (terminal != null)
+        {
+            var owner = next.Owners[terminal.Id];
+            next = next with { Owners = next.Owners.SetItem(terminal.Id, owner with { Revision = checked(before!.Thread.Revision + 1) }) };
+        }
+        var change = new TaskChange(Root.Id, _image.Version, next, before, claim, terminal, final, create)
+        {
+            Previous = _view?.Image,
+            Authorization = authorization,
+            Recovery = recovery,
+            Clearance = clearance,
+            Operation = operation ?? Guid.NewGuid(),
+            InterruptedPairs = pairs.IsDefault ? [] : pairs
+        };
+        if (_persistent != null)
+        {
+            _proposal = change;
+            _pendingStops = stops;
+            _image = next;
+            return;
+        }
         try
         {
-            if (!_store.TryCommit(new(Root.Id, _image.Version, next, before, claim, terminal, final, create), _signals))
+            if (!_store!.TryCommit(change, _signals))
                 throw new InvalidOperationException("Stale task transition.");
             _image = next;
         }
@@ -77,9 +102,10 @@ internal sealed partial class LinkedTree
             // read must also wake parked hosts and fence the proposed lease,
             // which may never have made it as far as RunStarted.
             _current = null;
+            _uncertainWrites[change.Operation] = change;
             try
             {
-                _image = _store.Load(Root.Id);
+                _image = _store!.Load(Root.Id);
             }
             catch
             {
@@ -89,12 +115,10 @@ internal sealed partial class LinkedTree
                 throw;
             }
 
-            // The in-memory adapter installs this exact immutable image in
-            // the same commit as the receiving thread and all task outcomes.
-            if (ReferenceEquals(_image, next))
+            if (_store!.Committed(Root.Id, change.Operation))
             {
                 stops?.Confirm();
-                if (worker && terminal != null && Settled(terminal, before!, final))
+                if (worker && terminal != null && Settled(terminal, before!, final, _image))
                     throw new SettledDeliveryException(terminal.Id, error);
             }
             if (worker && claim != null && _image.Receipts.ContainsKey(delivery!.Value))
@@ -104,14 +128,15 @@ internal sealed partial class LinkedTree
         stops?.Confirm();
     }
 
-    private bool Settled(Run run, ThreadSnapshot before, AgentMessage? final)
+    private bool Settled(Run run, ThreadSnapshot before, AgentMessage? final, TaskImage installed)
     {
-        var receipt = _image.Receipts[run.DeliveryId!.Value];
-        var current = _store.Snapshot(run.ThreadId);
+        var receipt = installed.Receipts[run.DeliveryId!.Value];
+        var current = Snapshot(run.ThreadId);
         if (receipt.RunId != run.Id || receipt.Status != run.Status || receipt.Failure != run.Failure ||
-            current.Thread.ActiveRunId != null || current.Thread.Revision != before.Thread.Revision + 1 ||
-            current.Runs[^1] != run || run.Status == RunStatus.Interrupted ||
-            final != null && current.Messages[^1] != final)
+            current.Thread.ActiveRunId == run.Id || installed.Owners[run.Id].Revision != before.Thread.Revision + 1 ||
+            !current.Runs.Contains(run) || run.Status == RunStatus.Interrupted ||
+            final != null && !current.Messages.Any(m => m.Ordinal == final.Ordinal && m.RunId == run.Id &&
+                m.CreatedUtc == final.CreatedUtc && m.Content.Cast<TextBlock>().Select(t => t.Text).SequenceEqual(final.Content.Cast<TextBlock>().Select(t => t.Text))))
             return false;
         var calls = current.Invocations.Where(i => i.RunId == run.Id).ToArray();
         return calls.Length == run.ToolCalls && calls.All(i =>
@@ -123,16 +148,15 @@ internal sealed partial class LinkedTree
 
     public AgentThread Root { get; }
 
-    public LinkedTree(IAtomicTaskStore store, LinkedPolicy policy, string agentId, WorkerDispatch? dispatch)
+    public LinkedTree(IDelegationTaskStore store, LinkedPolicy policy, string agentId, WorkerDispatch? dispatch, Guid? rootId = null)
     {
-        _store = store;
+        _store = store as IAtomicTaskStore;
+        _persistent = store as IPersistentTaskStore;
         _policy = policy;
         _dispatch = dispatch;
         _signals = new(dispatch);
         policy.CheckNames(policy.Registry.Get(agentId).Definition);
-        Root = new(Guid.NewGuid(), agentId, 0, null);
-        if (!_store.TryCommit(new(Root.Id, null, _image, Create: Root), _signals))
-            throw new InvalidOperationException("Duplicate root.");
+        Root = new(rootId ?? Guid.NewGuid(), agentId, 0, null);
     }
 
     private IEnumerable<TaskLedger> Children(Guid parent) =>
@@ -143,7 +167,8 @@ internal sealed partial class LinkedTree
         _image.Nodes.Values.Count(n => n.Reserved) + slots < _policy.Limits.MaxOpenTasks &&
         _image.Nodes.Values.Count(n => n.Episode == episode) + creations < _policy.Limits.MaxTasksPerEpisode;
 
-    private bool CanReceive(TaskDelivery item) => _image.CanReceive(item, _store.Snapshot(Root.Id));
+    private bool Held => !_image.Holds.IsEmpty || _store?.Held(Root.Id) == true;
+    private bool CanReceive(TaskDelivery item) => _image.CanReceive(item, Snapshot(Root.Id));
 
     private TaskDelivery? First(Guid id) =>
         _image.Pending.Values.Where(d => d.ToThreadId == id && CanReceive(d)).MinBy(d => d.Position);
@@ -160,7 +185,8 @@ internal sealed partial class LinkedTree
         lock (_gate)
         {
             token.ThrowIfCancellationRequested();
-            return _image.Read(_store.Snapshot(Root.Id)).Tree;
+            var state = _image.Read(Snapshot(Root.Id)).Tree;
+            return Held ? state with { Eligible = [] } : state;
         }
     }
 
@@ -173,8 +199,10 @@ internal sealed partial class LinkedTree
             if (receipt.RunId != turn.Claim.Run.Id || turn.Claim.Run.DeliveryId != deliveryId ||
                 _active.GetValueOrDefault(receipt.Delivery.ToThreadId) != turn)
                 throw new InvalidOperationException("Unowned delivery.");
+            if (_image.Stops.Contains(receipt.RunId))
+                throw new DispatchStoppedException();
             _image = _image with { Authorized = _image.Authorized.Add(deliveryId) };
-            Commit();
+            Commit(authorization: receipt.RunId);
             var item = _image.Receipts[deliveryId].Delivery;
             return item.Kind == DeliveryKind.Question
                 ? Recipient(item.ToThreadId, turn.Episode, null, generation: turn.Generation)
@@ -194,6 +222,13 @@ internal sealed partial class LinkedTree
         lock (_gate)
         {
             token.ThrowIfCancellationRequested();
+            if (_reconciling || _dispatch?.Reconciling == true || Held)
+            {
+                if (generation != null || readyOnly || previousEpisode != null ||
+                    delivery is Guid spent && (_image.Receipts.ContainsKey(spent) || _image.Retired.Contains(spent)))
+                    return null;
+                throw new InvalidOperationException("Admission requires reconciliation.");
+            }
             TaskDelivery? item = null;
             if (delivery is Guid key)
             {
@@ -211,7 +246,7 @@ internal sealed partial class LinkedTree
                     throw new InvalidOperationException("Delivery is not eligible.");
             }
             var id = item?.ToThreadId ?? Root.Id;
-            var before = _store.Snapshot(id);
+            var before = Snapshot(id);
             var owner = _policy.Registry.Get(before.Thread.AgentId).Definition;
             var node = _image.Owner(id);
             var source = item == null ? null : _image.Nodes[item.TaskId];
@@ -263,6 +298,11 @@ internal sealed partial class LinkedTree
                 if (node != null)
                     Update(node.Set(Running));
             }
+            _image = _image with
+            {
+                Owners = _image.Owners.Add(claim.Run.Id,
+                new(id, Guid.NewGuid(), episode, claim.Lease.Revision, atQueueCap))
+            };
             Commit(before, claim);
             var turn = new LinkedTurn(this, before, claim, effective, history, episode, atQueueCap)
             { Generation = currentGeneration, WorkerOwned = generation != null };
@@ -277,7 +317,7 @@ internal sealed partial class LinkedTree
         Guid? answered = null, object? generation = null, bool preflight = false)
     {
         var node = _image.Owner(id);
-        var owner = _policy.Registry.Get(_store.Snapshot(id).Thread.AgentId).Definition;
+        var owner = _policy.Registry.Get(Snapshot(id).Thread.AgentId).Definition;
         return _policy.Configure(owner,
             HasCapacity(episode, node?.Depth ?? 0, creations - (kind == DeliveryKind.Result ? 1 : 0), creations),
             node != null && node.Questions < _policy.Limits.MaxQuestionsPerTask,
@@ -322,7 +362,7 @@ internal sealed partial class LinkedTree
         var mandatory = Mandatory(id, item, pinned);
         var shared = _image.Owner(id)?.FrozenHistory ?? [];
         Dictionary<Guid, string> prior = [];
-        foreach (var run in _store.Snapshot(id).Runs)
+        foreach (var run in Snapshot(id).Runs)
             if (run.DeliveryId is Guid key && _image.Authorized.Contains(key) && !pinned.Contains(run.Id) &&
                 _image.Receipts[key].Delivery.Kind != DeliveryKind.Start)
                 prior.Add(run.Id, Label(run.Input));

@@ -12,7 +12,7 @@ internal sealed partial class LinkedTree
             ? node.Link.ChildThreadId : node.Link.ParentThreadId;
         var item = new TaskDelivery(Guid.NewGuid(), node.Link.TaskId, target, _image.NextPosition, kind,
             question, text, kind == DeliveryKind.Result ? node.Task.Outcome : null);
-        _image = _image with { Pending = _image.Pending.Add(item.DeliveryId, item), NextPosition = _image.NextPosition + 1 };
+        _image = _image with { Pending = _image.Pending.Add(item.DeliveryId, item), NextPosition = checked(_image.NextPosition + 1), Published = _image.Published.Add(item.DeliveryId, item) };
         return item;
     }
 
@@ -25,6 +25,7 @@ internal sealed partial class LinkedTree
         {
             var input = call.Arguments.Deserialize<AskInput>(ToolDescriptor.Json)!;
             var question = new TaskQuestion(Guid.NewGuid(), input.Text);
+            _image = _image with { Questions = _image.Questions.Add(question.QuestionId, (run.Id, call.CallId)) };
             Update(parent!.Set(WaitingForParent, question) with { Questions = parent.Questions + 1 });
             Enqueue(parent!, DeliveryKind.Question, question.QuestionId, question.Text);
             return null;
@@ -81,15 +82,17 @@ internal sealed partial class LinkedTree
         {
             var id = run.ThreadId;
             var node = _image.Owner(id);
-            var snapshot = _store.Snapshot(id);
+            var snapshot = Snapshot(id);
             if (_active[id] != turn || snapshot.Thread.ActiveRunId != run.Id || snapshot.Thread.Revision != revision)
                 throw new InvalidOperationException("Lost linked lease.");
-            if (turn.Aborted)
+            turn.DetachedTaskId = null;
+            if (turn.Aborted || _image.Stops.Contains(run.Id))
                 run = run with { Status = RunStatus.Cancelled, Failure = null };
             if (run.Status == RunStatus.Completed && turn.Control is { } control)
             {
                 var invocation = snapshot.Invocations[^1];
-                if (invocation.RunId != run.Id || invocation.Call != control ||
+                if (invocation.RunId != run.Id || invocation.Call.Name != control.Name || invocation.Call.CallId != control.CallId ||
+                    invocation.Call.Arguments.GetRawText() != control.Arguments.GetRawText() ||
                     invocation.Status != InvocationStatus.Succeeded)
                     throw new InvalidOperationException("Missing control checkpoint.");
                 if (control.Name is LinkedPolicy.Delegate or Detach && !HasCapacity(turn.Episode, node?.Depth ?? 0))
@@ -110,6 +113,8 @@ internal sealed partial class LinkedTree
             AgentThread? created = null;
             _active.Remove(id);
             bool uncertain = snapshot.Invocations.Any(i => i.RunId == run.Id && i.Status == InvocationStatus.Uncertain);
+            if (uncertain)
+                _image = _image with { Holds = _image.Holds.Add(run.Id) };
             if (turn.WorkerOwned && (run.Status == RunStatus.Interrupted || uncertain))
                 _dispatch!.Quarantine(run.Id);
             if (run.DeliveryId is Guid delivery)
@@ -118,7 +123,7 @@ internal sealed partial class LinkedTree
                 _image = _image with { Receipts = _image.Receipts.SetItem(delivery, receipt) };
             }
             if (node == null && (run.Status != RunStatus.Completed ||
-                turn.AtQueueCap && !_store.Snapshot(id).PendingInputs.IsEmpty))
+                turn.AtQueueCap && !Snapshot(id).PendingInputs.IsEmpty))
                 _image = _image with { Paused = true };
             if (run.Status == RunStatus.Completed && turn.Control != null)
                 created = Publish(turn, node, turn.Control);
@@ -138,7 +143,7 @@ internal sealed partial class LinkedTree
                     RunStatus.Failed => new(Failed, null, run.Failure),
                     _ => new(Cancelled, null, null)
                 };
-                Close(node, outcome, signals);
+                Close(node, outcome, signals, id);
             }
             Commit(snapshot, terminal: run, final: run.Status == RunStatus.Completed ? final : null, create: created, stops: signals);
         }
@@ -179,7 +184,7 @@ internal sealed partial class LinkedTree
             }
             else
             {
-                if (_image.Paused && !_image.Attached.Any() && (!_active.TryGetValue(Root.Id, out var active) || active.Aborted))
+                if (_image.Paused && !_image.Attached.Any() && (Snapshot(Root.Id).Thread.ActiveRunId is not Guid active || _image.Stops.Contains(active)))
                     return false;
                 Abort(signals);
             }
@@ -227,13 +232,15 @@ internal sealed partial class LinkedTree
 
     private void Stop(Guid id, PendingStops signals)
     {
+        if (Snapshot(id).Thread.ActiveRunId is Guid active)
+            _image = _image with { Stops = _image.Stops.Add(active) };
         if (_active.TryGetValue(id, out var turn) && !turn.Aborted)
             signals.Add(turn);
     }
 
     // Close descendants before publishing their parent. Active tools keep their leases.
     // An outstanding result owns exactly one slot until its receipt or retirement.
-    private void Close(TaskLedger node, TaskOutcome outcome, PendingStops signals)
+    private void Close(TaskLedger node, TaskOutcome outcome, PendingStops signals, Guid? settling = null)
     {
         var stack = new Stack<TaskLedger>();
         stack.Push(node);
@@ -244,7 +251,8 @@ internal sealed partial class LinkedTree
             var reason = current == node ? outcome : current.Closing ?? new(Cancelled, null, null);
             Update(current.Set(Cancelling) with { Closing = reason });
             _image = _image with { Attached = _image.Attached.Remove(current.Link.TaskId) };
-            Stop(current.Link.ChildThreadId, signals);
+            if (current.Link.ChildThreadId != settling)
+                Stop(current.Link.ChildThreadId, signals);
             foreach (var item in _image.Pending.Values.Where(d => d.ToThreadId == current.Link.ChildThreadId ||
                 d.TaskId == current.Link.TaskId && (d.Kind != DeliveryKind.ContinueParent || outcome.Status == Cancelled)).ToArray())
             {
@@ -263,7 +271,7 @@ internal sealed partial class LinkedTree
         // Creation order is topological. A later settlement can also finish its waiting ancestors.
         foreach (var closing in _image.CreationOrder.Reverse().Select(id => _image.Nodes[id]).Where(n => n.Closing != null))
         {
-            if (_active.ContainsKey(closing.Link.ChildThreadId) || Children(closing.Link.ChildThreadId).Any())
+            if (closing.Link.ChildThreadId != settling && Snapshot(closing.Link.ChildThreadId).Thread.ActiveRunId != null || Children(closing.Link.ChildThreadId).Any())
                 continue;
             var parentId = closing.Link.ParentThreadId;
             var result = closing.Closing!;
