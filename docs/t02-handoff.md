@@ -1,10 +1,10 @@
 # T02 · Same-thread transfer and return
 
-Design for [#44](https://github.com/ricardodemauro/AgentFletch/issues/44) under
+Implementation for [#44](https://github.com/ricardodemauro/AgentFletch/issues/44) under
 [#42](https://github.com/ricardodemauro/AgentFletch/issues/42). Review baseline
-`99733de349b9cf9056daac1b40bca20d93c86333`. **Proposal only.** The
+`99733de349b9cf9056daac1b40bca20d93c86333`. Reviewed design in `9ea5fb16c3da7eb495ff2fc683ee6b5a65201a59`. The
 [v1 architecture](architecture.md) and [T01 registry](v2-design.md) still describe
-the shipped interfaces. No child thread, worker, background continuation or new wire API.
+the existing interfaces. No child thread, worker, background continuation or new wire API.
 
 ## Approved behavior
 
@@ -19,7 +19,7 @@ its own history and a return brief. Default depth is one. Never revisit an activ
 ancestor. Unclaimed human input blocks the switch and stays with its owner until
 explicit drain or clear. The mechanics below are for independent review.
 
-## Proposed C# surface
+## C# surface
 
 All additions in AgentFletch. Retain the original constructors, overloads,
 positional record members, events, IAgentStore and IQueuedAgentStore. Signatures
@@ -224,7 +224,21 @@ stream. Never resume on open or as a side effect of a human prompt. If another
 caller wins admission during a live episode, the original stream throws
 InvalidOperationException after source RunEnded. It must not claim the winner's
 events or report the source as the recipient result. Hosts should resume only
-after reconciling a stopped consumer.
+after reconciling a stopped consumer. Event order is local to a single stream.
+An explicit resume can win after publication but before another reader has
+observed RunEnded. There is no cross-consumer event barrier.
+
+For example, after confirming that the original reader stopped, use the durable
+source key. Handle a pending human queue separately via DrainAsync or ClearQueueAsync.
+
+```csharp
+var recovered = await store.ReadAsync(thread.Id, default);
+if (recovered.Handoffs?.Pending is { } pending)
+{
+    await foreach (var item in runner.ResumeHandoffAsync(thread.Id, pending.RunId))
+        Render(item);
+}
+```
 
 ## Input, limits and observable ordering
 
@@ -237,11 +251,13 @@ after reconciling a stopped consumer.
   On configuration mismatch leave the reservation intact for host correction.
   Use one initial RunContext with that input and source ID even though
   claim.Inputs is empty. Run authorization, model routing and tool policy use
-  recipient middleware only. Subsequent real steering gets normal identities.
+  recipient middleware only. If authorization fails before model I/O, later
+  prompts cannot resurrect the rejected brief or its imported exchanges.
+  Subsequent real steering gets normal identities.
 - Each recipient gets fresh RunLimits, timeout, call IDs, retry eligibility,
   output and context budgets. The episode token spans all runs. The original
   admission token ends at first acceptance. Use a separate switch budget
-  (proposed default eight) because depth alone permits endless push/pop.
+  (default eight) because depth alone permits endless push/pop.
   Count both directions. At zero omit both controls and reject forged calls
   before dispatch. The final recipient still gets its turn. A new human
   episode can return later. Never reset the switch count on automatic queue
@@ -249,6 +265,8 @@ after reconciling a stopped consumer.
   decrement on queued starts only and clamp to each new owner's limit.
   Persist both remaining counts with each change after charging the switch.
   Resume from these counts clamped to current limits, never replenished.
+  Always check the handoff reservation before testing queue exhaustion. A
+  switch on the final allowed queued run still starts one recipient.
 - For a fully read stream the order is source tool settlement, source RunEnded,
   recipient RunStarted, ordinary assistant events, recipient RunEnded. No
   QueueChanged, User MessageEnded or fake usage for continuation admission.
@@ -273,19 +291,26 @@ after reconciling a stopped consumer.
 
 ## Durable ownership and model visibility
 
+The runner validates trusted registry entries, grants, route ceilings, depth,
+budgets and middleware. The stores verify the durable chain, effective call and
+result, counters, revision, lease and queue under their own atomic write boundary.
+They share core's internal HandoffHistory and HandoffInput with the SQLite
+adapter through InternalsVisibleTo. Neither store calls host policy. Closed
+frames are validated from durable facts without requiring obsolete registry
+entries. A custom store must preserve these invariants.
+
 Add a nullable root ID to the thread and one append-only change row per switch
 (key thread ID + source run ID, matching invocation by run and call ID, ordinal
 agent IDs, return flag, budgets and ordered shared user ordinals as validated
 JSON). Add nullable ContinuationOf on runs with a unique non-null reference to
 the source change in the same thread. Existing rows default to null. Preserve
-existing positions. SqliteAgentStore.StartAsync currently takes Position from
-the next message ordinal and time from inputs[0]. A cancelled continuation can
+existing positions. The v1 SQLite start used the next message ordinal as run position
+and took admission time from the first input. A cancelled continuation can
 write zero messages. Allocate all new run positions independently as checked
 max prior thread position + 1 (first zero), use admission UTC and keep message
 ordinals contiguous from message count. In memory append to Runs independently
 of Messages. Handle empty runs in history and recovery. No copied transcript,
-model clients,
-workspace, permissions or instructions in change rows. The effective brief
+model clients, workspace, permissions or instructions in change rows. The effective brief
 is already stored in the correlated assistant call. Keep EF migration, indexes,
 foreign keys and snapshot in Storage.Sqlite. Read changes together with the
 ordinary snapshot ordered by run position. Use equivalent immutable values under
@@ -314,13 +339,16 @@ separate projection for ModelHistory.Select, leaving global ordinals untouched.
   parent model session or shared mutable conversation cache. The host must use
   stateless or frame-isolated clients and authorize brief content in tool policy.
   Text can itself disclose sensitive data. Filtering roles cannot prevent that.
-- Count exchanges, not runs. In earlier Completed runs of the source frame,
+- Count each eligible exchange separately. In earlier Completed runs of the source frame,
   select adjacent single user-text and final assistant-text messages with no
   intervening call or result. Exclude grouped user batches, partial responses,
   tool-bearing runs, continuation runs and the entire live control run. Multiple
   complete exchanges separated by steering in one eligible run count separately.
   Scan newest first, skip ineligible runs and freeze the selected user ordinals
-  at commit. Revalidate each pair, frame, order and ceiling on read. Return
+  at commit. Revalidate each pair, frame and order on read. Before admission
+  compare both the frozen count and any explicit request against the current
+  route ceiling, even when fewer pairs were available. A larger ceiling or
+  default cannot expand the frozen set. Explicit zero stays zero. Return
   imports zero exchanges. Never forward another frame's imported history.
 - Project selected pairs chronologically, then the restored frame's own history
   using v1 guard filtering and whole call/result pairs. For each selected prior
@@ -341,8 +369,11 @@ separate projection for ModelHistory.Select, leaving global ordinals untouched.
 
 ## Implementation acceptance matrix
 
-These are future tests. Use scripted IChatClient, gated native tools, recorded
-requests and the public runner on **both** stores unless explicitly scoped.
+[HandoffTests](../tests/AgentFletch.IntegrationTests/HandoffTests.cs) exercises the
+public runner, gated native tools and recorded model requests on **both** stores
+unless scoped to SQLite. [RestartTests](../tests/AgentFletch.IntegrationTests/RestartTests.cs)
+kills a process at five handoff boundaries. The [isolated package consumer](../tests/PackageConsumer/Program.cs)
+also drives a same-thread round trip with a local model.
 
 | Scenario | Required observations |
 |---|---|
@@ -354,6 +385,7 @@ requests and the public runner on **both** stores unless explicitly scoped.
 | Nested and duplicate return | Depth two, pop to immediate owner only. Replay same commit, stale lease, repeated call ID and root return. No double pop. A new call by a restored nested owner is a distinct request. |
 | Prompt and queue races | Gate terminal transaction on each side of enqueue, clear, competing start and stale writer. Assert FIFO positions, one winner, no lost input, explicit drain after conflict or abort and progress on another thread. |
 | Cancellation and failure | Abort, timeout, early disposal, callback failure and blocked external tool. Assert lease retention, invocation counts, uncertain result, paused queue, no replay. Inject commit failure and lost acknowledgement. Check snapshot against event order. |
+| Review regressions | Race the live stream at RunEnded against two concurrent resumes. Check the loser reports no recipient events. Verify last queued switch, zero and reduced grants on reopen, empty-input authorization denial, routing, and spent keys after return or recovery. |
 | Reserved admission | Stop after source commit, race two resumes, automatic start and both prompt paths. Assert one lease, one recipient execution, no duplicate events and no claim by clear or drain. Retry spent key after later switches. |
 | Partial stream and storage | Dispose at source RunEnded and recipient RunStarted. Cancel before and after each commit. Lose acknowledgement on either write, reconcile actual state and verify zero-message cancellation followed by a new run without position collision. |
 | Restore | Recreate runner over same store. SQLite also migrate v1, reopen across processes, crash at Pending, Executing, settled request and committed switch, verify exclusive recovery and rollback. Compare owner, frame history and grants. Reject corrupted state, removed route and v1 bypass. |

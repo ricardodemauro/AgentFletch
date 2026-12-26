@@ -4,24 +4,30 @@ using System.Collections.Immutable;
 namespace AgentFletch;
 
 /// <summary>Ephemeral conversation history and run leases scoped to this store instance.</summary>
-public sealed class InMemoryAgentStore : IQueuedAgentStore
+public sealed class InMemoryAgentStore : IHandoffStore
 {
-    private sealed class Conversation(AgentThread thread)
+    private sealed class Conversation(AgentThread thread, bool marked)
     {
         public long NextPosition;
         public readonly Lock Gate = new();
-        public ThreadSnapshot Snapshot = new(thread, [], []);
+        public ThreadSnapshot Snapshot = new(thread, [], []) { Handoffs = marked ? new(thread.AgentId, [], null) : null };
     }
 
     private readonly ConcurrentDictionary<Guid, Conversation> _threads = new();
     private readonly ConcurrentDictionary<Guid, Guid> _runOwners = new();
 
-    public ValueTask<AgentThread> CreateThreadAsync(string agentId, CancellationToken cancellationToken)
+    public ValueTask<AgentThread> CreateThreadAsync(string agentId, CancellationToken cancellationToken) =>
+        Create(agentId, false, cancellationToken);
+
+    public ValueTask<AgentThread> CreateHandoffThreadAsync(string agentId, CancellationToken token) =>
+        Create(agentId, true, token);
+
+    private ValueTask<AgentThread> Create(string agentId, bool marked, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(agentId);
         var thread = new AgentThread(Guid.NewGuid(), agentId, 0, null);
         cancellationToken.ThrowIfCancellationRequested();
-        if (!_threads.TryAdd(thread.Id, new Conversation(thread)))
+        if (!_threads.TryAdd(thread.Id, new Conversation(thread, marked)))
             throw new InvalidOperationException("Duplicate thread ID.");
 
         return ValueTask.FromResult(thread);
@@ -43,7 +49,7 @@ public sealed class InMemoryAgentStore : IQueuedAgentStore
         ArgumentNullException.ThrowIfNull(run);
         ArgumentException.ThrowIfNullOrWhiteSpace(run.Input);
         cancellationToken.ThrowIfCancellationRequested();
-        if (run.Id == Guid.Empty || run.Status != RunStatus.Created || run.Failure != null ||
+        if (run.ContinuationOf != null || run.Id == Guid.Empty || run.Status != RunStatus.Created || run.Failure != null ||
             run.ModelCalls != 0 || run.ToolCalls != 0)
             throw new ArgumentException("Expected a new run with a nonempty ID.", nameof(run));
 
@@ -54,20 +60,53 @@ public sealed class InMemoryAgentStore : IQueuedAgentStore
         RunLimits limits, CancellationToken token) =>
         ValueTask.FromResult(Start(threadId, revision, null, modes, limits, token));
 
+    public ValueTask<InputClaim?> TryStartContinuationAsync(Guid threadId, Guid sourceRunId,
+        long expectedRevision, CancellationToken token) =>
+        ValueTask.FromResult(Start(threadId, expectedRevision, null, null, null, token, sourceRunId));
+
+    public ValueTask<AgentThread?> TryCommitHandoffAsync(Run completed, long expectedRevision,
+        HandoffChange change, CancellationToken token)
+    {
+        var conversation = _threads[completed.ThreadId];
+        lock (conversation.Gate)
+        {
+            token.ThrowIfCancellationRequested();
+            var current = conversation.Snapshot;
+            if (current.Thread.Revision != expectedRevision || current.Thread.ActiveRunId != completed.Id)
+                throw new InvalidOperationException("Stale revision or missing lease.");
+            if (!current.PendingInputs.IsEmpty)
+                return ValueTask.FromResult<AgentThread?>(null);
+            var next = HandoffHistory.Publish(Advance(current, completed, expectedRevision, []), change);
+            token.ThrowIfCancellationRequested();
+            conversation.Snapshot = next;
+            return ValueTask.FromResult<AgentThread?>(next.Thread);
+        }
+    }
+
     private InputClaim? Start(Guid threadId, long revision, Run? run, QueueModes? modes,
-        RunLimits? limits, CancellationToken token)
+        RunLimits? limits, CancellationToken token, Guid? source = null)
     {
         var conversation = _threads[threadId];
         lock (conversation.Gate)
         {
             token.ThrowIfCancellationRequested();
             var current = conversation.Snapshot;
+            if (source.HasValue)
+            {
+                run = HandoffHistory.Start(current, source.Value);
+                if (run == null)
+                    return null;
+            }
+            else if (current.Handoffs?.Pending != null)
+                throw new InvalidOperationException("Reserved continuation.");
             if (current.Thread.Revision != revision || current.Thread.ActiveRunId != null)
                 throw new InvalidOperationException("Stale revision or busy thread.");
 
             var pending = current.PendingInputs;
             ImmutableArray<AgentMessage> inputs;
-            if (run == null)
+            if (source.HasValue)
+                inputs = [];
+            else if (run == null)
             {
                 var batch = InputQueue.Select(pending, modes!, false, limits!);
                 if (batch.IsEmpty)
@@ -84,12 +123,13 @@ public sealed class InMemoryAgentStore : IQueuedAgentStore
                     MessageRole.User, [new TextBlock(run.Input)])];
             }
 
-            run = run with { Status = RunStatus.Running };
+            run = run! with { Status = RunStatus.Running };
             var next = current with
             {
                 Thread = current.Thread with { Revision = checked(revision + 1), ActiveRunId = run.Id },
                 Messages = current.Messages.AddRange(inputs),
                 Runs = current.Runs.Add(run),
+                Handoffs = current.Handoffs is { } state ? state with { Pending = null } : null,
                 PendingInputs = pending
             };
             token.ThrowIfCancellationRequested();
@@ -275,7 +315,7 @@ public sealed class InMemoryAgentStore : IQueuedAgentStore
         ImmutableArray<AgentMessage> messages)
     {
         var owner = current.Runs[^1];
-        if (run.Input != owner.Input || run.ModelCalls < owner.ModelCalls || run.ToolCalls < owner.ToolCalls ||
+        if (run.ContinuationOf != owner.ContinuationOf || run.Input != owner.Input || run.ModelCalls < owner.ModelCalls || run.ToolCalls < owner.ToolCalls ||
             run.Status is not (RunStatus.Running or RunStatus.Completed or RunStatus.Failed or
                 RunStatus.Cancelled or RunStatus.Interrupted) ||
             (run.Failure is { } failure && (!Enum.IsDefined(failure) || run.Status != RunStatus.Failed)))

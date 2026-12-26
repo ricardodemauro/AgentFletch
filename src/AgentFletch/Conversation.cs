@@ -11,7 +11,10 @@ public enum RunStatus { Created, Running, Completed, Failed, Cancelled, Interrup
 public enum RunFailure { Model, Tool, Limit, Timeout, Rejected, Storage, ContextLimit }
 
 public sealed record Run(Guid Id, Guid ThreadId, string Input, RunStatus Status,
-    int ModelCalls = 0, int ToolCalls = 0, RunFailure? Failure = null);
+    int ModelCalls = 0, int ToolCalls = 0, RunFailure? Failure = null)
+{
+    public Guid? ContinuationOf { get; init; }
+}
 
 public enum MessageRole { User, Assistant, Tool }
 
@@ -19,6 +22,7 @@ public sealed record TokenUsage(long? InputTokens, long? OutputTokens, long? Tot
 
 public sealed record RunResult(Run Run, ImmutableArray<AgentMessage> Messages)
 {
+    public HandoffChange? Handoff { get; init; }
     public TokenUsage? Usage { get; init; }
     public ImmutableArray<ToolRejected> Rejections { get; init; } = [];
 }
@@ -32,6 +36,7 @@ public sealed record ToolInvocation(Guid RunId, ToolCallBlock Call, InvocationSt
 public sealed record ThreadSnapshot(AgentThread Thread, ImmutableArray<AgentMessage> Messages,
     ImmutableArray<Run> Runs)
 {
+    public HandoffState? Handoffs { get; init; }
     public ImmutableArray<ToolInvocation> Invocations { get; init; } = [];
 
     /// <summary>Pending inputs in FIFO order.</summary>

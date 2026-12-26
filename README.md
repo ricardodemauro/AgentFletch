@@ -22,7 +22,7 @@ manual installation, package contents and known limits. No provider account requ
 
 ## Predefined agents
 
-The [v2 registry guide](docs/v2-design.md) shows how to select skills, declare permitted targets and supply optional workspace metadata. The application still creates and runs each thread.
+The [v2 registry guide](docs/v2-design.md) shows how to select skills, declare permitted targets and supply optional workspace metadata. Use the opt-in [same-thread handoff API](docs/t02-handoff.md) for immediate transfer and return between registered agents. The application still creates and runs each thread.
 
 ## V1 design
 

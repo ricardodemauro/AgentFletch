@@ -32,8 +32,37 @@ public class RestartTests
         throw new TimeoutException("Parent did not stop the child.");
     }
 
-    private sealed class StopAtCheckpoint(SqliteAgentStore store, string directory, string phase) : IAgentStore
+    private sealed class StopAtCheckpoint(SqliteAgentStore store, string directory, string phase) : IHandoffStore
     {
+        public ValueTask<AgentThread> CreateHandoffThreadAsync(string agentId, CancellationToken token) =>
+            store.CreateHandoffThreadAsync(agentId, token);
+        public async ValueTask<AgentThread?> TryCommitHandoffAsync(Run run, long revision, HandoffChange change, CancellationToken token)
+        {
+            var thread = await store.TryCommitHandoffAsync(run, revision, change, token);
+            if (phase == "published")
+                await PauseAsync(directory);
+            return thread;
+        }
+        public async ValueTask<InputClaim?> TryStartContinuationAsync(Guid id, Guid source, long revision, CancellationToken token)
+        {
+            var claim = await store.TryStartContinuationAsync(id, source, revision, token);
+            if (phase == "admitted")
+                await PauseAsync(directory);
+            return claim;
+        }
+        public ValueTask<InputClaim?> StartNextAsync(Guid id, long revision, QueueModes modes, RunLimits limits, CancellationToken token) =>
+            store.StartNextAsync(id, revision, modes, limits, token);
+        public ValueTask<InputClaim?> SteerAsync(Run run, long revision, AgentMessage? final, QueueMode mode, RunLimits limits, CancellationToken token) =>
+            store.SteerAsync(run, revision, final, mode, limits, token);
+        public ValueTask<QueuedInput> EnqueueAsync(Guid id, string agent, QueuedInputKind kind, string text, string? command,
+            RunLimits limits, CancellationToken token) => store.EnqueueAsync(id, agent, kind, text, command, limits, token);
+        public ValueTask<QueuedInput> EnqueueAsync(Guid id, string agent, QueuedInputKind kind, string text, string? command,
+            RunLimits limits, QueueCondition condition, CancellationToken token) =>
+            store.EnqueueAsync(id, agent, kind, text, command, limits, condition, token);
+        public ValueTask<ImmutableArray<QueuedInput>> ClearQueueAsync(Guid id, CancellationToken token) =>
+            store.ClearQueueAsync(id, token);
+        public ValueTask<ImmutableArray<QueuedInput>> ClearQueueAsync(Guid id, QueueCondition condition, CancellationToken token) =>
+            store.ClearQueueAsync(id, condition, token);
         public ValueTask<AgentThread> CreateThreadAsync(string agentId, CancellationToken token) =>
             store.CreateThreadAsync(agentId, token);
         public ValueTask<ThreadSnapshot> ReadAsync(Guid threadId, CancellationToken token) =>
@@ -45,7 +74,10 @@ public class RestartTests
         {
             if (phase == "pending")
                 await PauseAsync(directory);
-            return await store.BeginToolAsync(threadId, runId, revision, callId, token);
+            var lease = await store.BeginToolAsync(threadId, runId, revision, callId, token);
+            if (phase == "dispatch")
+                await PauseAsync(directory);
+            return lease;
         }
 
         public async ValueTask<AgentThread> CommitAsync(Run run, long revision,
@@ -132,6 +164,103 @@ public class RestartTests
     }
 
     [Fact(Timeout = 120000)]
+    public async Task HandoffCrashDoesNotRepeatAdmission()
+    {
+        var token = TestContext.Current.CancellationToken;
+        if (Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_CHILD") is { } child)
+        {
+            var args = child.Split('|', 3);
+            var store = await SqliteAgentStore.OpenAsync(args[2], token);
+            using var model = new ScriptedChatClient(new ChatScript([new ChatResponseUpdate(ChatRole.Assistant,
+                [new FunctionCallContent("switch", "transfer_to_agent", new Dictionary<string, object?>
+                {
+                    ["targetId"] = "b",
+                    ["brief"] = new { objective = "go", relevantContext = "x", priorDecisions = "none", constraints = "local", expectedResult = "ok" }
+                })]) { FinishReason = ChatFinishReason.ToolCalls }]));
+            var a = new AgentDefinition("a", "", model);
+            var registry = new AgentRegistry([new(a, ["b"]), new(new("b", "", model))]);
+            var runner = new AgentRunner(new StopAtCheckpoint(store, args[2], args[0]), registry, [new("a", "b")]);
+            await runner.RunAsync(a, Guid.Parse(args[1]), "go", token);
+            Assert.Fail("Missed crash point.");
+        }
+
+        foreach (var phase in new[] { "pending", "dispatch", "result", "published", "admitted" })
+        {
+            var folder = Directory.CreateTempSubdirectory();
+            try
+            {
+                var store = await SqliteAgentStore.OpenAsync(folder.FullName, token);
+                var id = (await store.CreateHandoffThreadAsync("a", token)).Id;
+                using var process = StartChild(folder.FullName, phase, id, nameof(HandoffCrashDoesNotRepeatAdmission));
+                var output = process.StandardOutput.ReadToEndAsync(token);
+                try
+                {
+                    while (!File.Exists(Path.Combine(folder.FullName, "ready")))
+                    {
+                        if (process.HasExited)
+                            Assert.Fail(await output);
+                        await Task.Delay(25, token);
+                    }
+                    var live = await store.ReadAsync(id, token);
+                    if (live.Thread.ActiveRunId is Guid active)
+                        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                            store.RecoverInterruptedRunAsync(id, active, live.Thread.Revision, token).AsTask());
+                }
+                finally
+                {
+                    if (!process.HasExited)
+                        process.Kill();
+                    await process.WaitForExitAsync(CancellationToken.None);
+                }
+                var reopened = await SqliteAgentStore.OpenAsync(folder.FullName, token);
+                var before = await reopened.ReadAsync(id, token);
+                var source = before.Runs[0].Id;
+                if (before.Thread.ActiveRunId is Guid abandoned)
+                    await reopened.RecoverInterruptedRunAsync(id, abandoned, before.Thread.Revision, token);
+                var after = await reopened.ReadAsync(id, token);
+                Assert.Null(after.Thread.ActiveRunId);
+                Assert.Equal(phase switch
+                {
+                    "pending" => InvocationStatus.Rejected,
+                    "dispatch" => InvocationStatus.Uncertain,
+                    _ => InvocationStatus.Succeeded
+                }, Assert.Single(after.Invocations).Status);
+                using var client = new ScriptedChatClient(new ChatScript([new ChatResponseUpdate(ChatRole.Assistant, "ok")
+                    { FinishReason = ChatFinishReason.Stop }]));
+                var registry = new AgentRegistry([new(new("a", "", client), ["b"]), new(new("b", "", client))]);
+                var runner = new AgentRunner(reopened, registry, [new("a", "b")]);
+                if (phase is "published" or "admitted")
+                {
+                    Assert.Equal("b", after.Thread.AgentId);
+                    Assert.Equal(phase == "published", after.Handoffs!.Pending != null);
+                    var events = await runner.ResumeHandoffAsync(id, source, token).ToListAsync(token);
+                    Assert.Equal(phase == "published" ? 1 : 0, events.OfType<RunStarted>().Count());
+                    Assert.Empty(await runner.ResumeHandoffAsync(id, source, token).ToListAsync(token));
+                    Assert.Equal(2, (await reopened.ReadAsync(id, token)).Runs.Length);
+                }
+                else
+                {
+                    Assert.Equal("a", after.Thread.AgentId);
+                    Assert.Empty(after.Handoffs!.Changes);
+                    await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                        runner.ResumeHandoffAsync(id, source, token).ToListAsync(token).AsTask());
+                }
+                Assert.Equal(phase == "published" ? 1 : 0, client.Requests.Length);
+            }
+            finally { folder.Delete(true); }
+        }
+    }
+
+    private static Process StartChild(string directory, string phase, Guid id, string method) =>
+        Process.Start(new ProcessStartInfo("dotnet")
+        {
+            ArgumentList = { typeof(RestartTests).Assembly.Location, "-method", $"{typeof(RestartTests).FullName}.{method}" },
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            Environment = { ["AGENTFLETCH_TEST_CHILD"] = $"{phase}|{id}|{directory}" }
+        })!;
+
+    [Fact(Timeout = 120000)]
     public async Task RecoveryRequiresDeadOwnerAndNeverReplays()
     {
         // Run just this test in a child, with the same installed runtime and fixture.
@@ -155,15 +284,7 @@ public class RestartTests
     {
         var store = await SqliteAgentStore.OpenAsync(directory, Token);
         var thread = await store.CreateThreadAsync("id", Token);
-        var start = new ProcessStartInfo("dotnet")
-        {
-            ArgumentList = { typeof(RestartTests).Assembly.Location, "-method",
-                $"{typeof(RestartTests).FullName}.{nameof(RecoveryRequiresDeadOwnerAndNeverReplays)}" },
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            Environment = { ["AGENTFLETCH_TEST_CHILD"] = $"{phase}|{thread.Id}|{directory}" }
-        };
-        using var process = Process.Start(start)!;
+        using var process = StartChild(directory, phase, thread.Id, nameof(RecoveryRequiresDeadOwnerAndNeverReplays));
         var output = process.StandardOutput.ReadToEndAsync(Token);
         ThreadSnapshot active;
         try

@@ -9,6 +9,7 @@ public sealed class RunContext(Guid threadId, Guid runId, string input)
 {
     public Guid ThreadId { get; } = threadId;
     public Guid RunId { get; } = runId;
+    public Guid? ContinuationOf { get; init; }
     public string Input { get; } = input;
 }
 

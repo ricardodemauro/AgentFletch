@@ -1,7 +1,7 @@
 # AgentFletch v2 design and milestones
 
 T01 implementation for #42 and #43 on accepted v1 main `f4fb879cf6e0c902fdc277871d458cc9c53e4641`.
-The T01 API below is implemented for review. T02–T06 remain proposals.
+T01 is merged. [T02](t02-handoff.md) is implemented for review. T03–T06 remain proposals.
 [V1 architecture](architecture.md) remains the contract for existing callers.
 
 ## T01 · Predefined agents (#43)

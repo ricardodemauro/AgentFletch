@@ -79,6 +79,23 @@ Console.WriteLine("Middleware denial paired with zero invocations.");
 
 var path = args.Single();
 var store = await SqliteAgentStore.OpenAsync(path, token);
+using (var offline = new HandoffClient())
+{
+    var lead = new AgentDefinition("lead", "", offline);
+    var specialist = new AgentDefinition("reviewer", "", offline);
+    var agents = new AgentRegistry([new(lead, ["reviewer"]), new(specialist)]);
+    var runner = new AgentRunner(store, agents, [new("lead", "reviewer")]);
+    var thread = await runner.CreateThreadAsync("lead", token);
+    var last = await runner.RunAsync(lead, thread.Id, "request review", token);
+    var state = await (await SqliteAgentStore.OpenAsync(path, token)).ReadAsync(thread.Id, token);
+    if (last.Run.Status != RunStatus.Completed || last.Run.ContinuationOf != state.Runs[1].Id ||
+        state.Runs.Length != 3 || state.Thread.AgentId != "lead" || state.Thread.ActiveRunId != null ||
+        state.Handoffs is not { Pending: null, Changes.Length: 2 } ||
+        state.Messages.Count(m => m.Role == MessageRole.User) != 1)
+        throw new InvalidOperationException("Unexpected same-thread handoff result.");
+    Console.WriteLine("Transfer → immediate review → return via installed packages passed.");
+}
+
 var session = await new AgentRunner(store).CreateThreadAsync("fixture", token);
 await Transport.Pipe(server.Endpoint, path, session.Id, token);
 
@@ -151,4 +168,39 @@ file sealed class Lookup : ITool<Query, string>
         cancellationToken.ThrowIfCancellationRequested();
         return ValueTask.FromResult(input.City == "Lima" ? "Peru" : "unknown");
     }
+}
+
+file sealed class HandoffClient : IChatClient
+{
+    private int _calls;
+    public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages,
+        ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
+    public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
+        ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        await Task.Yield();
+        cancellationToken.ThrowIfCancellationRequested();
+        if (++_calls == 3)
+        {
+            yield return new(ChatRole.Assistant, "done") { FinishReason = ChatFinishReason.Stop };
+            yield break;
+        }
+        var action = _calls == 1 ? "transfer_to_agent" : "return_to_agent";
+        if (options?.Tools?.Single().Name != action)
+            throw new InvalidOperationException("Wrong control exposed.");
+        Dictionary<string, object?> args = new()
+        {
+            ["brief"] = new { objective = "review", relevantContext = "local", priorDecisions = "none",
+                constraints = "offline", expectedResult = "reply" }
+        };
+        if (_calls == 1)
+            args["targetId"] = "reviewer";
+        yield return new(ChatRole.Assistant, [new FunctionCallContent("call", action, args)])
+        { FinishReason = ChatFinishReason.ToolCalls };
+    }
+
+    public object? GetService(Type serviceType, object? serviceKey = null) => null;
+    public void Dispose() { }
 }
