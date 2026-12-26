@@ -20,6 +20,10 @@ a loopback HTTP model and drives both transports on one durable thread. See the
 [quickstarts and local candidate notes](docs/local-candidate.md) for expected output,
 manual installation, package contents and known limits. No provider account required.
 
+## Predefined agents
+
+The [v2 registry guide](docs/v2-design.md) shows how to select skills, declare permitted targets and supply optional workspace metadata. The application still creates and runs each thread.
+
 ## V1 design
 
 - [Architecture and proposed public API](docs/architecture.md)

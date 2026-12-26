@@ -15,6 +15,7 @@ public sealed class AgentDefinition
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         ArgumentNullException.ThrowIfNull(instructions);
         ArgumentNullException.ThrowIfNull(model);
+        Original = this;
         Id = id;
         Instructions = instructions;
         Model = model;
@@ -24,6 +25,23 @@ public sealed class AgentDefinition
         AllowTool = allowTool;
         Middleware = middleware ?? new();
         ToolRegistry = ToolDescriptor.Register(Tools);
+    }
+
+    // Keep re-registration independent of previously selected skills. Reusing the
+    // descriptors also avoids running application tool metadata code a second time.
+    internal AgentDefinition Original { get; }
+
+    internal AgentDefinition(AgentDefinition source, string instructions)
+    {
+        Original = source.Original;
+        Id = source.Id;
+        Instructions = instructions;
+        Model = source.Model;
+        Tools = source.Tools;
+        ToolRegistry = source.ToolRegistry;
+        AllowTool = source.AllowTool;
+        Middleware = source.Middleware;
+        Limits = source.Limits;
     }
 
     public string Id { get; }
