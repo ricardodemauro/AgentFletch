@@ -41,8 +41,8 @@ if creation acknowledgement was lost. Never auto-attach every tenant.
    durable attachment through an optional internal capability, throwing
    NotSupportedException where unavailable.
 3. Read ReadTasksAsync and ReadAsync for root and child IDs, including
-   active runs, pending inputs and unresolved effects. Inspect before starting
-   workers or serving. Use the explicit recovery procedure below for abandoned
+   active runs and pending inputs. Inspect effect holds separately on both
+   stores via the runner before starting workers or serving. Use the explicit recovery procedure below for abandoned
    runs. Opening and attaching never interrupt, unpause, claim or run tools.
 4. For pure linked work use DeliverAsync. On delegating runners start the
    optional DelegationWorker and the app's WaitForHostWorkAsync loop for
@@ -71,7 +71,8 @@ contract. Replace the internal atomic port for both adapters along these lines
 | ApplyAsync(change) | One conditional unit with fresh operation ID, expected facts, typed transition, exact proposed rows and optional claim, terminal, final or new thread. Return committed stamp or definite conflict. Surface definite failure and unknown outcome distinctly. |
 | ProveAsync(operationId, expected) | Fresh authoritative read returning matching durable evidence and current state, definite absence after writer resolution, or unknown. |
 | WaitForChangeAsync(root, observedSequence) | Cancellable hint to reread. A waiter never owns a delivery. Coalesce across attached roots for worker scans. |
-| RecoverAsync(observation, decision) | Optional durable capability for a conditional interruption or explicit effect clearance, with adapter-specific exclusive ownership proof. |
+| InspectHoldsAsync(root) | Both adapters return immutable per-run evidence and a consistent root sequence. Clear one hold through ApplyAsync and verify it through ProveAsync. |
+| RecoverAsync(observation, decision) | Optional durable capability for conditional interruption of an abandoned run with adapter-specific exclusive ownership proof. |
 
 Keep the immutable TaskImage as a logical projection. Extract only the pure
 transition calculations from LinkedTree and [LinkedSettlement](../src/AgentFletch/LinkedSettlement.cs).
@@ -131,7 +132,7 @@ or marked optional. Use restrictive foreign keys and retain spent rows.
 | Deliveries | Delivery PK, Root, Task, Destination, Position, Kind, Question?, Text?, State (Pending, Consumed, Retired), Requested. Unique (Root, Position), (Destination, Delivery), filtered unique (Task, Kind) for Start and Result, filtered unique (Task, Question, Kind) for Question and Answer. Index (Root, State, Destination, Position). Result joins immutable terminal Tasks for outcome. |
 | Receipts | Delivery PK, Destination, Run unique, Root, Admission, Authorized. FK (Destination, Delivery) → Deliveries, (Destination, Run) → Runs, Run → TaskRuns. Unique (Root, Admission). Project Run.DeliveryId by this join and receipt status/failure from Runs. |
 | Answers | Question PK, Task, QuestionDelivery unique → Receipts, ParentRun, CallId, AnswerDelivery unique → Deliveries. Unique (ParentRun, CallId). Join Questions and immutable delivery fields for the full AnswerRecord, including both texts and original position even after retirement. |
-| TaskCommits | Operation PK, Root, ChangeSequence, Version, Kind, Run?, Revision?, Digest. Unique (Root, ChangeSequence). Append only. Digest binds the canonical typed write set including expected facts and generated IDs to this operation. For recovery retain the observation digest separately in an optional ObservationDigest column. |
+| TaskCommits | Operation PK, Root, ChangeSequence, Version, Kind, Run?, Revision?, Digest. Unique (Root, ChangeSequence). Append only. Digest binds the canonical typed write set including expected facts and generated IDs to this operation. Require ObservationDigest for recovery and clearance, null otherwise. Filtered unique (Root, Run) for Kind = ClearEffectHold. Each run can incur one hold and one clearance. |
 
 Reference TaskRoots for every Root, Tasks for every Task, and scope parent
 task, task, destination and both thread endpoints by composite root keys
@@ -150,8 +151,20 @@ history. No pruning or replay from a log in this slice.
 
 ## Transaction rules
 
-Insert the root thread, root and membership together at version and sequence
-zero. Each subsequent marked write compares the observed sequence and
+Allocate a fresh root ID and operation ID before submission. Insert the root
+thread, root, membership and CreateRoot stamp together at version and change
+sequence **zero**. Bind the stamp to the original factory, policy, agent,
+initial counters and IDs. On lost acknowledgement verify the stamp and
+immutable membership by ID even if later writes advanced the root. Return
+the original root identity on exact repeat. Reject conflicting reuse. Never
+allocate a second root to resolve an unknown outcome. Keep these IDs available
+to the trusted caller on error. After a crash the operator can look up the
+creation stamp by root ID.
+
+TaskCommits is evidence only. Read current state from the owning tables.
+Never replay a stamp as a command. In memory keep equivalent proof for the
+store lifetime, including operation IDs and original decisions.
+Each subsequent marked write compares the observed sequence and
 increments it once, including queue-only writes and checkpoints. Increment
 TaskState.Version once per T04 tree change, independent of conversation
 revision. Append the matching TaskCommits record in the same transaction.
@@ -240,8 +253,21 @@ runs alone. Persist StopRequested on each targeted active run in the same
 transaction. Never target a successor. Signal matching local tokens only
 after proof. Other owners watch that run's stop bit even while inside a tool.
 A claimed parent wake can finish but cannot answer an invalidated question.
-Prevent new effect starts and control publication after a committed stop.
-Already dispatched work must settle or be safely quarantined.
+A committed stop bars later Executing transitions and control publication.
+The ordering point for each tool is the **Executing commit**, which irrevocably
+authorizes that owner to dispatch that call once. Check StopRequested in
+the same transaction as Pending → Executing. Recheck after any conflict.
+
+- Stop commits first. Leave the call uninvoked, pair Pending with rejection
+  and settle cancellation. No ToolStarted or external effect for that call.
+- Executing commits first. Stop is cooperative. Even if ToolStarted is
+  backpressured or the owner has yet to enter native code, actual invocation
+  can begin after the stop commits and before cancellation reaches the owner.
+  Observe cancellation before invocation where possible. Keep the lease
+  through settlement or safe quarantine. Treat an unproven result as
+  uncertain even if the tool may never have started. Neither an event nor a
+  stop acknowledgement proves the outcome. A lost Executing acknowledgement
+  never authorizes dispatch by readback or a replacement owner.
 
 ### Dispatch and change discovery
 
@@ -300,17 +326,97 @@ Database predicates and file ownership are both required.
 
 Write Pending with the assistant call, then Executing under owner, revision
 and stop checks **before** tool dispatch. Pair result and transcript together.
-On known uncertain execution, close local worker admission immediately,
-persist EffectHold with the uncertain checkpoint and retain it at settlement.
-While held, block fresh dispatch on that root across processes, including
-delivery of the interrupted outcome. Allow inspection, cancellations and
-settlement of already admitted runs. This additional durable safety fence
-is distinct from queue pause. A crash before the checkpoint leaves an active
-lease and Executing evidence. The hold starts at commit. Independent work
-admitted before that point cannot be recalled. The app must isolate shared
-resources even during this window. Never treat a blocked or slow owner as dead.
+For a worker-owned uncertain effect, immediately close that local worker
+generation as in T04. For every uncertain effect, persist EffectHold with
+the uncertain checkpoint and retain it at settlement.
 
-### Explicit operator procedure
+### Shared hold inspection and clearance
+
+On **both** stores a hold belongs to a run and blocks fresh admissions across
+its root. The first hold takes effect at commit. A crash before the checkpoint
+leaves an active lease and Executing evidence. The app must isolate shared
+resources even during this window. Independent runs admitted earlier can
+continue, checkpoint, settle or incur their own holds. Allow cancellation,
+recovery, inspection and queue maintenance. Keep pending positions,
+reservations, wake requests and pause unchanged by hold or clearance alone.
+
+While any hold exists on the root, project empty Eligible in TaskState.Tree and
+ReadLinkedAsync, including child destinations. Exclude that root from worker
+scans and host readiness, including human backlog. Park on the normal change
+wait instead of repeatedly returning blocked work. Other roots remain
+eligible. Recheck absence of holds in every admission transaction. Explicit
+prompt, pending delivery and DrainAsync fail busy without unpausing.
+A raced ready-only or worker attempt returns empty. Spent IDs stay spent.
+Signal on hold and clearance commits. Recompute normal eligibility only
+after the last hold clears. A paused root still needs explicit drain.
+
+Proposed trusted AgentRunner operations for linked and delegating runners
+use the same store port. They remain available while worker admission is
+closed. Never expose them on observation handles or transports.
+
+1. `InspectTaskEffectHoldsAsync(rootId, token)` returns all held runs in GUID
+   order with root, thread, run, owner nonce, root version and change sequence,
+   run revision, status, receipt ID if present and ordered invocation evidence
+   (call IDs, statuses and paired results). Inspect active holds too. Only
+   terminal runs with released ownership and complete pairs can be cleared.
+2. The app verifies external settlement or safe quarantine and records its
+   evidence. Calling `ClearTaskEffectHoldAsync(observation, operationId, token)`
+   explicitly attests to this decision. Retain the observation and fresh
+   operation ID for retries. Check authority and root first. Under serialization
+   check for the operation stamp **before** comparing current versions.
+   A matching ClearEffectHold stamp for the same root, run and canonical
+   observation digest returns the original true, even after later writes,
+   without another write or pulse. Reject any other use of that operation ID.
+3. For a new operation require exact run membership. If that run's hold is
+   already cleared as proven by its clearance stamp, return false without writes. Reject a never-held run,
+   a stale observation of a still-held run or an active owner. Compare all
+   observed facts, including change sequence, and clear just that run's bit.
+   Advance version and sequence once and append the clearance stamp in that
+   commit. Preserve Interrupted, Uncertain, receipt, pause and every other
+   hold. Return true. Reinspect before clearing another run. On lost
+   acknowledgement apply the failure matrix and retry only the identical
+   request after writer resolution. Unknown proof keeps local quarantine.
+   A stamp for one run can never discharge another.
+
+### Returning the runner to service
+
+Store clearance and local ownership are separate. Keep the original
+in-memory runner and binding to its roots. A pure linked runner can resume
+on that same instance after verified clearance and local settlement. If a
+proof read failed, use the reconciliation operation below on the same runner
+to refresh fenced roots even when there was no worker.
+For a faulted worker, retain the original Completion, disposal failure and
+unresolved report. Join its streams and dispose it before replacement.
+Disposal alone never clears quarantine.
+
+Provide `AgentRunner.ReconcileTaskDispatchAsync(token)` on both stores.
+Under the lifecycle gate require no bound worker, generation, registered
+writes, active local streams or outstanding local effect execution. Fence
+new local admissions and binding during reconciliation. Outside the gate
+refresh fenced roots and read authoritative evidence for each locally
+unresolved ID across all attached roots. Require proven rollback with no execution or exact terminal
+settlement and lease release, including a matching clearance stamp for each
+held effect. A cleared uncertain run retains its historical uncertainty.
+An unknown commit, missing evidence or still-owned run stays unresolved.
+Recheck the local generation and quiescence under the gate, retire only
+proven IDs, restore access to reconciled snapshots and signal waiters.
+Always release the temporary fence. Never reset the old worker. Only an
+empty unresolved set permits binding a replacement to that runner. Repeat
+safely after further evidence becomes available. SQLite may instead attach
+a fresh runner after operator recovery. Every fresh claim still checks the
+current store holds, including holds created by another process.
+
+This deliberately changes T03 immediate delivery after an uncertain effect
+and adds an explicit exit from T04 worker quarantine. Keep all prior
+pre-clearance rejection and reporting assertions. In
+`InterruptedEffectSurvivesReducedParentBudget` and
+`ClosureRetiresSiblingResultAndWaitsForGrandchild`, assert pending but
+ineligible work first, reconcile the affected run, then exercise the original
+same-runner delivery, context, closure and invocation-count assertions.
+Ordinary pause, clean failures and independent in-flight work retain their
+existing behavior.
+
+### Explicit SQLite operator procedure for abandoned runs
 
 1. Stop affected ingress and dispatch. Inspect each active run separately.
    Record root, thread, run, nonce, revision, tree version, sequence, receipt
@@ -335,13 +441,10 @@ resources even during this window. Never treat a blocked or slow owner as dead.
    active descendants leased and signalling their targeted stops. Retain
    pending human positions. Preserve a concurrently running parent, sibling
    or independent detached child. A result waits for its destination.
-4. Persist EffectHold on recovered uncertain effects too. After explicit
-   reconciliation, proposed `ClearTaskEffectHoldAsync(observation, token)`
-   compares the exact terminal run and fresh sequence and records clearance
-   once. Never erase uncertainty, reset receipts or clear pause. Reinspect
-   all holds before dispatch. Use a fresh runner after quarantine. Explicitly
-   drain paused roots. A denied open question stays hidden and can be
-   cancelled. An authorized one can be answered in a fresh parent turn.
+4. Persist EffectHold on recovered uncertain effects in the interruption
+   transaction too. Follow the shared clearance and runner procedure above.
+   Explicitly drain paused roots. A denied open question stays hidden and can
+   be cancelled. An authorized one can be answered in a fresh parent turn.
 
 ## Acceptance gate for implementation
 
@@ -364,6 +467,9 @@ counts. Timeouts bound test hangs only.
 | Clarification | Exit while waiting before and after authorization, after denial and after answer publication. Two identical sibling questions, swapped IDs, rewritten denial, stale answer and cancellation race. Only exact authorized pair resumes same child once. Retire an Answer and verify complete archive without receipt. |
 | Competing owners | Hold a live process inside a gated tool. Attempt stale revision, forged nonce, same-process second store, cross-process recovery and duplicate claim. Zero second effects. Kill owner, recover once, reject old writes and repeat recovery after successor admission. |
 | Independent runs | Keep parent alive while child dies and reverse. Repeat with running grandchild, closing ancestor and detached sibling. Assert exact surviving leases, targeted stops, no premature result, one release per reservation and unrelated root progress during blocked storage reads. |
+| Shared holds and binding | On each store admit two gated siblings before either becomes uncertain. Pause the root with detached siblings, settle both, inspect two holds and verify empty eligibility, parked host and worker with no spin, cancellation still available and unrelated root progress. Reject active clearance. Clear one, reject stale second observation, repeat first with same and different IDs, then clear second from fresh evidence. Assert no premature wake or implicit unpause. Explicitly drain and deliver each result once. Repeat unpaused, including a waiter that wakes on last clearance. Verify same in-memory runner, failed replacement before disposal and reconciliation, surviving unknown IDs and successful replacement after proof. |
+| Stop versus dispatch | In separate SQLite processes gate immediately before Executing, commit stop remotely and verify zero invocations and paired rejection. Reverse the order with a barrier after Executing before native entry. Delay stop observation and ToolStarted, commit remote stop, then allow one late invocation. Also deliver cancellation before entry. Assert lease retention, exact external count, settlement or uncertainty and zero replay after restart in both schedules. |
+| Creation and clearance evidence | Drop acknowledgement at sequence zero and at clearance. Advance the root, reopen SQLite and repeat by original IDs. Assert one root, one clearance stamp, original outcomes, unchanged later holds and no extra sequence increment. Reject changed payload under reused ID. Repeat with rollback and failed proof reads on both adapters. |
 | Effect boundaries | Kill at Pending, Executing before invocation, after external append, after paired result and after successful control before settlement. Inspect exact pairs and interruption, zero replay, no phantom publication. Exercise hanging tool, shutdown, hold clearance and reduced parent budget. |
 | Transaction faults | Inject rollback and lost acknowledgements for creation, claim before RunStarted, authorization, cancellation, checkpoint, settlement and recovery. Fail proof read, then allow later legitimate writes before proof. Check stamps, no half rows, correct worker fault IDs, confirmed stops only and no duplicate events. |
 | Queue and wake | Race queue-only changes, prompt, cap, abort, clear and empty drain. Toggle both flags and request one ID while stopped. Kill writer before pulse. Park remote host, worker and cancellation observer. Verify rescan, priority, no lost wake, no skipped head and no blocked sibling on ordinary pause. |
