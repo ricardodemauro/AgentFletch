@@ -23,7 +23,9 @@ public sealed record LinkedLimits(int MaxDepth = 1, int MaxOpenTasks = 4,
     int MaxTasksPerEpisode = 8, int MaxQuestionsPerTask = 4);
 public sealed record TaskBrief(string Objective, string RelevantContext, string PriorDecisions,
     string Constraints, string ExpectedResult);
-public sealed record TaskLink(Guid TaskId, Guid ParentThreadId, Guid ParentRunId,
+public enum DelegationMode { Linked }
+public sealed record TaskLink(Guid TaskId, DelegationMode Mode, Guid RootThreadId,
+    Guid? ParentTaskId, Guid ParentThreadId, Guid ParentRunId,
     string CallId, Guid ChildThreadId, string TargetId);
 public enum DelegationStatus { Ready, Running, WaitingForParent, WaitingForChild,
     Cancelling, Completed, Failed, Cancelled, Interrupted }
@@ -35,8 +37,11 @@ public sealed record TaskDelivery(Guid DeliveryId, Guid TaskId, Guid ToThreadId,
 public sealed record LinkedTask(TaskLink Link, bool ContinueParent, TaskBrief Brief,
     ImmutableArray<long> SharedUserOrdinals, DelegationStatus Status,
     TaskQuestion? OpenQuestion, TaskOutcome? Outcome);
+public sealed record DeliveryReceipt(TaskDelivery Delivery, Guid RunId,
+    RunStatus Status, RunFailure? Failure);
 public sealed record LinkedState(bool Paused, ImmutableArray<LinkedTask> Tasks,
-    ImmutableArray<TaskDelivery> Pending);
+    ImmutableArray<TaskDelivery> Pending, ImmutableArray<TaskDelivery> Eligible,
+    ImmutableArray<DeliveryReceipt> Receipts);
 
 public interface ILinkedReader
 {
@@ -44,7 +49,7 @@ public interface ILinkedReader
 }
 
 // AgentRunner implements ILinkedReader
-public static AgentRunner CreateLinked(InMemoryAgentStore store, AgentRegistry registry,
+public static AgentRunner CreateLinked(IQueuedAgentStore store, AgentRegistry registry,
     IEnumerable<LinkedRoute> routes, LinkedLimits? limits = null);
 public IAsyncEnumerable<AgentEvent> DeliverAsync(Guid rootThreadId, Guid deliveryId,
     CancellationToken cancellationToken = default);
@@ -58,15 +63,22 @@ public Guid? DeliveryId { get; init; }
 public Guid? LinkedRootId { get; init; }
 ```
 
-**Scope for review.** Propose a single in-memory consistency boundary for T03.
+CreateLinked requires an optional atomic linked-store capability. Check it
+before creating any thread and throw NotSupportedException if absent. Keep
+the capability internal through T03. Only InMemoryAgentStore implements it.
+It coordinates publication, admission and closure with existing thread writes
+under one lock. Never attach a separate task dictionary to an arbitrary store.
 Bind one linked runner to the store's marked roots and cancellation handles.
 CreateThreadAsync marks a registered root with its own ID. Mark children with
 that same root. Only the bound runner can admit work there. Check mode and
 exact registered definition on every entry, including queue operations.
 Reject child prompts, steering, drain and Pi attachment. Ordinary, fixed Pi
 and [T02](t02-handoff.md) runners reject marked threads and vice versa.
-Keep same-thread switches disabled on linked roots pending a decision on
-routing across owner changes. Existing v1 and T02 threads keep their behavior.
+T03 keeps handoff and linked roots separate. Existing v1 and T02 paths stay
+unchanged. Later compose optional capabilities on the same AgentRunner.
+An owner switch must wait for active links and pending notices to clear or
+require explicit reconciliation with the original owner. Never silently
+retarget a child reply. Combined routing remains out of scope here.
 
 ReadLinkedAsync on a non-linked runner throws InvalidOperationException.
 Task snapshots follow creation order. Pending is ordered by destination GUID
@@ -74,11 +86,13 @@ then position. Start and ContinueParent carry only routing fields. Question
 and Answer carry QuestionId and Text, Result carries Outcome only. Unused
 nullable fields are null. Resolve the brief by task ID from the frozen link.
 
-Keep TaskLink, status, question, outcome and delivery storage-neutral. T04
-can add detached policy and a task store, T05 can persist atomic operations
-with thread writes. No EF task rows, host, service, timers or restart guarantee
-here. Losing the in-memory store loses links and receipts. Never reconstruct
-or replay work from a successful tool message alone.
+Task IDs are unique across modes. Freeze the originating thread/run/call,
+root and immediate ParentTaskId (null for a root delegation). Validate that
+the preceding link owns the parent thread and shares the root. Derive depth
+by following this chain. Mode is Linked throughout T03. T04 adds Detached,
+Workers and a dedicated task store using the same identity, lineage, delivery
+and receipt rules. T05 adds durability. No host, timers, EF task rows or restart
+guarantee here. Losing the store loses receipts. Never infer work from a tool message.
 
 ReadLinkedAsync returns an immutable root-tree snapshot for the trusted app.
 Default human view shows parent output, status and final outcome. For optional
@@ -151,18 +165,24 @@ Map the explicit snake-case key consistently in both schema and strict binding.
 2. Source stream emits assistant MessageEnded, ToolStarted, ToolEnded, tool MessageEnded and RunEnded after their
    respective commits. No invented final assistant event. A control ends this
    episode stream. RunAsync returns its last actual run, never a child result.
-   The app reads Pending after settlement, starts DeliverAsync for the oldest
-   eligible item per destination, consumes each stream fully, and checks again
-   after each completion or human turn. It may await distinct threads concurrently.
+   The app reads Eligible after settlement, starts DeliverAsync for each
+   listed delivery ID, consumes each stream fully, and checks again
+   after each completion or human turn. Drain eligible queued human
+   input first, as below. It may await distinct threads concurrently.
    Stop when only human input or explicit recovery can progress. No background
    loop inside the library. A stopped consumer can rediscover unclaimed items.
 3. Allocate fresh GUIDs once and monotonic positions per destination at publication.
-   Under the same lock check root, relationship, recipient, head position,
+   Under the same lock check root, relationship, recipient, oldest eligible position,
    idle lease, pause and revision. Insert receipt (destination, delivery ID,
    new run ID), remove pending item, record Running run with DeliveryId and
    acquire lease atomically. Increment recipient revision once. Use an empty
-   InputClaim.Inputs with a real RunContext. No User row, QueueChanged or
-   ContinuationOf. Emit RunStarted, normal content/tool events, RunError on
+   InputClaim.Inputs. For every delivery kind create exactly one initial
+   RunContext with recipient thread ID, new run ID, serialized input and
+   DeliveryId. Invoke normal run authorization before any model call and
+   normal model-routing middleware on each attempt using that context.
+   Denial settles Failed/Rejected with zero model or tool calls. Exclude
+   denied input from future history. No synthetic transcript row, User
+   event, QueueChanged or ContinuationOf. Emit RunStarted, normal content/tool events, RunError on
    failure where applicable, then RunEnded after terminal commit. Ordering is
    by commit across streams. A reader need not already have seen RunEnded.
 4. Consumed or invalidated delivery IDs yield an empty stream even after later
@@ -172,16 +192,52 @@ Map the explicit snake-case key consistently in both schema and strict binding.
    missing acknowledgement. On uncertain writes propagate the error, inspect
    receipts and leases, emit no unconfirmed lifecycle event and never replay
    model output or tool effects.
-5. Keep notifications separate from PendingInputs. During a run accept normal
-   conditional root queue writes. Apply steering at v1 safe boundaries except
-   after a successful control, which settles first. At idle, drain already queued
-   steering then follow-up before notifications via DrainAsync. A pending
-   delivery reserves priority over a fresh prompt. If the prompt wins the lock
-   first, delivery waits until settlement. Reject losing prompts before append.
-   ClearQueueAsync cannot erase deliveries. Pause automatic admission on abort,
-   failure, interruption or queue cap. Explicit root DrainAsync after reconciliation
-   clears pause even if empty. Clear alone never resumes. Pause blocks root
-   admissions except recovery, leaving unrelated child execution independent.
+## Eligible work and receipts
+
+ReadLinkedAsync computes Pending, Eligible and Receipts in one consistent
+read. Eligible contains at most one item per destination, the lowest position
+that passes both tables below and the queue rules. Recompute inside every
+admission transaction. A snapshot reserves nothing. Deferred items retain
+their positions. Never require an ineligible head to drain first.
+
+| Destination state (always idle) | Permitted deliveries |
+|---|---|
+| Unpaused root | ContinueParent, Question or Result from its own direct links. |
+| Ready | Only its own Start on first admission or its exact Answer after the corresponding upstream reply. |
+| WaitingForParent | None until answer publication changes the task to Ready. Older descendant notices retain their positions while the required Answer takes priority. |
+| WaitingForChild | ContinueParent, Question or Result from direct children, including deferred notices. |
+| Running, closing, Cancelling or terminal | None. Closure retires unreachable work. |
+
+| Notice | Additional condition |
+|---|---|
+| Start or Answer | Match the unique initial reservation or archived task/question reply respectively. |
+| ContinueParent | Unspent true continuation for a committed delegate or answer, unless cancelled. |
+| Question | Sender still WaitingForParent with that exact open question. |
+| Result | Sender terminal with that outcome and outstanding reservation. |
+
+Serialize root prompt, queue mutations, pause, publication and delivery claims
+under the same lock. During a run apply normal conditional queue writes and
+v1 steering boundaries except that a successful control settles first.
+At idle, already queued steering then follow-up take precedence via DrainAsync,
+then the oldest eligible notification, then a new prompt. A deferred notice
+blocks neither human work nor an eligible answer. If a prompt wins before
+publication, delivery waits. Losing prompts append nothing. Queue writes
+must check the actual queue and lease even when revision is unchanged.
+ClearQueueAsync only clears human input. Abort, failure, interruption and
+queue cap pause admission on the affected root until explicit DrainAsync after reconciliation,
+even if empty. Clear alone never resumes. Unrelated children remain independent.
+
+Receipts project the immutable admitted delivery and its unique receiving
+run's current status and failure, in admission order. Receipt means admission,
+even if authorization or execution fails. For an uncertain acknowledgement,
+read by destination and delivery ID. A Running receipt belongs to its existing
+runner. For a failed, cancelled or interrupted reception, inspect the receipt,
+task outcome and run checkpoints, reconcile effects and resolve any uncertainty
+before explicit drain. The app can present a retained result directly or start
+a fresh authorized parent turn after queued work to address a still-open
+question by ID. A denied payload never enters context automatically. A failed
+intermediate recipient follows subtree closure below. Never requeue a consumed
+notice, repeat its run or restart the child.
 
 ## Relationship state machine
 
@@ -191,29 +247,43 @@ Map the explicit snake-case key consistently in both schema and strict binding.
 | Ready | Start or Answer admitted | Running on the same child thread with fresh run ID. |
 | Running | Ask | WaitingForParent, no lease, one open question and one Question delivery. |
 | WaitingForParent | Question admitted | Still waiting. Parent can answer from context or relay in ordinary assistant text and end its run. Only a parent control can route the human reply. |
-| WaitingForParent | Answer committed | Ready, archive question and answer together, close question, enqueue one Answer. Parent returns to waiting for false, gets another ContinueParent for true. |
-| Running | Delegate a descendant | WaitingForChild after parent settlement. ContinueParent, descendant Question or Result admission returns this intermediate parent to Running. |
-| Running | Clean final child response without a control | Completed with final assistant text only. |
+| WaitingForParent | Answer committed | Ready, archive question and answer together, close question, enqueue one Answer. Settle the answering parent in the same commit as below. |
+| Running | Delegate or answer a descendant | Intermediate parent ends its run, releases lease and becomes WaitingForChild. Use the direct child’s ContinueParent flag. For false no self-wake. For true enqueue one ContinueParent. Root follows the same wake rule without a task status. |
+| WaitingForChild | Eligible direct-child notice admitted | Running on a fresh run, retaining any other deferred notices. |
+| Running | Clean final child response after all descendant results received | Completed with final assistant text only. |
 | Running | Failure, timeout or uncertain effect | Failed with RunFailure (Timeout on deadline), or Interrupted when effects remain uncertain. |
 | Any nonterminal | Linked cancellation | Cancelling, then Cancelled after safe settlement or Interrupted if uncertain. |
 | Any terminal | Duplicate delivery, stale answer or cancellation | Immutable. No additional result, lease or execution. |
 
 Waiting belongs to the link. A false link blocks spontaneous continuation,
 never an eligible notification, queued input or new human turn on the root.
-Only one open question per task. Keep delivered unanswered questions with IDs
+Only one open question per task. Keep authorized unanswered questions with IDs
 in the parent's mandatory context on later turns, including after a failed
-answer run. Never match by agent, text, order or most recent question.
+answer run. After denied Question reception, the app must reconcile by
+ID under fresh authorization or cancel that task. Never match by agent, text, order or most recent question.
 Ambiguous human input stays with the parent for clarification. Nested parents
 can ask their own parent under a distinct ID and answer down one edge at a time.
 
-Propose that an intermediate child must settle its descendants and receive
-their results before finalizing. Hold an early final response as a completed
-run in WaitingForChild, require a new synthesis after the last Result.
-On failure or cancellation stop linked descendants first and suppress wakes
-to a closing parent. Terminal task state and its single Result are published
-together. Result reception releases capacity and wakes the parent once even
-on failure. Invalidate any unclaimed ContinueParent for that task on terminal
-publication only if superseded by cancellation. Parent decides how to present it. No child transcript forwarding.
+A final response while descendants remain outstanding ends the run in
+WaitingForChild. Require fresh synthesis after the last Result. If all
+remaining children already await delivered questions with no pending wake,
+an intermediate parent must answer or ask upstream. Reject an otherwise
+stranded final as Failed/Rejected and close the subtree.
+
+Each task reserves one slot through terminal publication until its Result
+is admitted or retired. Publish outcome and one Result together for a live
+parent, including on failure. Never forward a child transcript. A failed root turn pauses the root for recovery and leaves it open.
+At intermediate task closure (failure, cancellation or interruption), atomically mark the subtree
+closing, retire all undeliverable notices to closing recipients, invalidate
+their IDs and request cancellation of unfinished descendants. Preserve
+completed outcomes and receipts. For every pending Result retired, release
+its sender's slot in that transaction. Descendants settling later commit
+their outcome and retire the Result immediately if the recipient is closing.
+Use a single outstanding → received or retired transition per task under
+the admission lock. Only the winner releases capacity. Retirement creates
+no receipt. Finish closing bottom-up, retaining the closing parent's own
+slot until its live parent receives the outcome or that edge too retires.
+
 Bound outcome by recipient input and context limits. Oversize becomes Failed/Limit
 with no text. Validate minimum control envelopes at configuration. Failed,
 Cancelled and Interrupted carry no success text. A failed receiving run retains
@@ -251,18 +321,22 @@ the public runner, snapshots and invocation counters. No sleeps or live provider
 | Default wait | Omit flag. At parent RunEnded assert Completed, null active lease, no next parent model call. Drive Start → Question → Answer → Result. Verify per-stream order, new runs, stable threads, one final outcome and no fake input. |
 | Two reviewers | Start A and B concurrently from one definition with true. Gate both asking “Which file?” and “Which file first?”. Relay both, reply only to B's exact question ID. Assert only B resumes on its original thread, A stays idle with its question open. Crossed IDs, duplicate B reply before and after completion cause zero starts. Then answer A and verify separate histories, counters and results. |
 | Parent continues | Hold child tool, complete independent parent work. Finish child while parent busy. Race new prompt against Result in both orders. Assert one lease per thread, one receipt, losing prompt absent or winning prompt preserved. |
-| Sequencing | Race two readers of Question and Result, retry after receipt before acknowledgement, dispose at RunStarted, retry after later turns. Verify one wake each, FIFO per recipient, no repeated effect, no unconfirmed events on failed commit. |
+| Sequencing | Race two readers of Question and Result, retry after receipt before acknowledgement, dispose at RunStarted, retry after later turns. Verify one wake each, FIFO among eligible notices per recipient, no repeated effect, no unconfirmed events on failed commit. |
 | Control boundaries | Cancel before publication, fail after-call callback, race answer with cancellation, stop after source RunEnded. Verify request alone never creates work, committed Start remains discoverable, stale answers cannot revive it. |
 | Permissions and limits | Denied route, denied rewrite, mixed batch, explicit self grant, depth two, last capacity slot raced, question and creation caps. Check declarations, rejection pairs, zero unauthorized child calls and exact counters. |
 | Projection | Inspect real model inputs on Start and Answer. Test zero, one, excess, grouped inputs, unrelated/tool runs, changed parent history, UTF-8 exact fit and overflow. Brief once, whole approved pairs only, target policy only. |
-| Nested work | Intermediate child relays upward then answers downward. Verify distinct IDs, early final deferral, final synthesis and one result per edge. |
+| Nested ordering | At depth two, B relays C’s question to root. Sibling D finishes while B waits. Assert Pending retains D’s older Result, Eligible selects only the later Answer to B. Deliver it, answer C, verify B idle in WaitingForChild, then D’s Result before any true continuation. Exercise false and true, distinct IDs, early final deferral and new synthesis after C settles. |
+| Closure | Cancel B with D completed awaiting receipt and C running. Verify D’s outcome retained, no orphan notices or false receipts, late C settlement retires once. Race D receipt against closure in both orders, repeat cancel and refill every freed slot. |
+| Queue and reconciliation | Race enqueue, prompt and delivery. Confirm steering then follow-up precede notices. Fail root reception after claim, inspect receipt and retained result through ReadLinkedAsync, reconcile and drain explicitly. No redelivery, repeated run or child effect. |
+| Empty claims | Capture one valid initial RunContext per delivery kind and verify model routing to a distinct fake client. Deny a delivery and assert Failed/Rejected receipt, no model/tool calls, synthetic transcript rows or later history leak. |
+| Store boundary | Unsupported queue store fails at construction without writes. Inspect nested root, mode, parent task and origin IDs through snapshots. Keep existing handoff and linked modes separate. |
 | Failure | Model failure, deadline, oversized result and uncertain tool each produce the specified outcome once. Failed parent reception never replays child work. |
 | Abort and queues | Gate uncooperative tool with linked grandchild, queue steering and follow-up, abort while waiting and during work. Check retained lease, paused queue, clear/abort interleaving, explicit drain, no automatic replay. Use an unrelated detached fixture with a cancellation counter of zero. |
 | Specific cancel | During unrelated parent work cancel one true task by ID. Confirm sibling and parent progress. Race final commit in both orders and retry cancellation. |
 | Compatibility | Reject direct child input and wrong mode. Check scoped observer isolation. Keep ConsumerTests, CoreDependencyTests, QueueTests, HandoffTests, RestartTests, PiTests, package and terminal fixtures green with identical stdio/WebSocket wire behavior. |
 
-Review the app-driven admission model, in-memory boundary, mode separation,
-limits and nested completion rule before implementation. Require a separate
+Re-review this exact design head independently and obtain explicit approval
+before implementation. Require a separate
 independent exact-head implementation review, fixes and re-review, owner or
 authorized approval, [full CI](../.github/workflows/ci.yml) and verified merged
 main before T04. This draft neither closes #45 nor authorizes runtime work.
