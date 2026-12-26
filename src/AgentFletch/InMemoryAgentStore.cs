@@ -4,7 +4,7 @@ using System.Collections.Immutable;
 namespace AgentFletch;
 
 /// <summary>Ephemeral conversation history and run leases scoped to this store instance.</summary>
-public sealed partial class InMemoryAgentStore : IHandoffStore, ILinkedStore
+public sealed partial class InMemoryAgentStore : IHandoffStore, IAtomicTaskStore
 {
     private sealed class Conversation(AgentThread thread, bool marked, Lock? gate = null)
     {
@@ -84,14 +84,14 @@ public sealed partial class InMemoryAgentStore : IHandoffStore, ILinkedStore
     }
 
     private InputClaim? Start(Guid threadId, long revision, Run? run, QueueModes? modes,
-        RunLimits? limits, CancellationToken token, Guid? source = null, bool linked = false)
+        RunLimits? limits, CancellationToken token, Guid? source = null)
     {
         var conversation = _threads[threadId];
         lock (conversation.Gate)
         {
             token.ThrowIfCancellationRequested();
             var current = conversation.Snapshot;
-            if ((current.LinkedRootId != null) != linked)
+            if (current.LinkedRootId != null)
                 throw new InvalidOperationException("Incompatible admission mode.");
             if (source.HasValue)
             {
@@ -104,43 +104,26 @@ public sealed partial class InMemoryAgentStore : IHandoffStore, ILinkedStore
             if (current.Thread.Revision != revision || current.Thread.ActiveRunId != null)
                 throw new InvalidOperationException("Stale revision or busy thread.");
 
-            var pending = current.PendingInputs;
-            ImmutableArray<AgentMessage> inputs;
-            if (source.HasValue || run?.DeliveryId != null)
-                inputs = [];
-            else if (run == null)
-            {
-                var batch = InputQueue.Select(pending, modes!, false, limits!);
-                if (batch.IsEmpty)
-                    return null;
-                run = new(Guid.NewGuid(), threadId, batch[0].Text, RunStatus.Created);
-                inputs = InputQueue.Messages(batch, run, current.Messages.Length);
-                pending = pending.RemoveRange(batch);
-            }
-            else
-            {
-                if (!pending.IsEmpty)
-                    throw new InvalidOperationException("Drain or clear pending inputs first.");
-                inputs = [new(threadId, run.Id, current.Messages.Length, DateTimeOffset.UtcNow,
-                    MessageRole.User, [new TextBlock(run.Input)])];
-            }
-
-            run = run! with { Status = RunStatus.Running };
-            var next = current with
-            {
-                Thread = current.Thread with { Revision = checked(revision + 1), ActiveRunId = run.Id },
-                Messages = current.Messages.AddRange(inputs),
-                Runs = current.Runs.Add(run),
-                Handoffs = current.Handoffs is { } state ? state with { Pending = null } : null,
-                PendingInputs = pending
-            };
+            var claim = RunAdmission.Prepare(current, run, modes, limits);
+            if (claim == null)
+                return null;
+            var next = ApplyClaim(current, claim);
             token.ThrowIfCancellationRequested();
-            if (!_runOwners.TryAdd(run.Id, threadId))
+            if (!_runOwners.TryAdd(claim.Run.Id, threadId))
                 throw new InvalidOperationException("Run ID already used.");
             conversation.Snapshot = next;
-            return new(next.Thread, run, inputs, pending);
+            return claim;
         }
     }
+
+    private static ThreadSnapshot ApplyClaim(ThreadSnapshot current, InputClaim claim) => current with
+    {
+        Thread = claim.Lease,
+        Messages = current.Messages.AddRange(claim.Inputs),
+        Runs = current.Runs.Add(claim.Run),
+        Handoffs = current.Handoffs is { } state ? state with { Pending = null } : null,
+        PendingInputs = claim.Remaining
+    };
 
     public ValueTask<QueuedInput> EnqueueAsync(Guid threadId, string agentId, QueuedInputKind kind,
         string text, string? commandId, RunLimits limits, CancellationToken token) =>
@@ -161,6 +144,7 @@ public sealed partial class InMemoryAgentStore : IHandoffStore, ILinkedStore
             token.ThrowIfCancellationRequested();
             conversation.NextPosition = checked(item.Position + 1);
             conversation.Snapshot = current with { PendingInputs = current.PendingInputs.Add(item) };
+            QueueChanged(current);
             return ValueTask.FromResult(item);
         }
     }
@@ -177,6 +161,7 @@ public sealed partial class InMemoryAgentStore : IHandoffStore, ILinkedStore
             var current = conversation.Snapshot;
             condition?.Check(current.Thread, current.PendingInputs);
             conversation.Snapshot = current with { PendingInputs = [] };
+            QueueChanged(current);
             return ValueTask.FromResult(current.PendingInputs);
         }
     }
@@ -202,6 +187,7 @@ public sealed partial class InMemoryAgentStore : IHandoffStore, ILinkedStore
             next = next with { Messages = next.Messages.AddRange(inputs), PendingInputs = remaining };
             token.ThrowIfCancellationRequested();
             conversation.Snapshot = next;
+            QueueChanged(current);
             return ValueTask.FromResult<InputClaim?>(new(next.Thread, run, inputs, remaining));
         }
     }

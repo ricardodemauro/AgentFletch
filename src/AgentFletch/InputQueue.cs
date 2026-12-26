@@ -106,3 +106,35 @@ public static class InputQueue
         [.. batch.Select(i => new AgentMessage(run.ThreadId, run.Id, ordinal++, DateTimeOffset.UtcNow,
             MessageRole.User, [new TextBlock(i.Text)]))];
 }
+
+internal static class RunAdmission
+{
+    internal static InputClaim? Prepare(ThreadSnapshot current, Run? run, QueueModes? modes, RunLimits? limits)
+    {
+        var threadId = current.Thread.Id;
+        var pending = current.PendingInputs;
+        ImmutableArray<AgentMessage> inputs;
+        if (run?.ContinuationOf != null || run?.DeliveryId != null)
+            inputs = [];
+        else if (run == null)
+        {
+            var batch = InputQueue.Select(pending, modes!, false, limits!);
+            if (batch.IsEmpty)
+                return null;
+            run = new(Guid.NewGuid(), threadId, batch[0].Text, RunStatus.Created);
+            inputs = InputQueue.Messages(batch, run, current.Messages.Length);
+            pending = pending.RemoveRange(batch);
+        }
+        else
+        {
+            if (!pending.IsEmpty)
+                throw new InvalidOperationException("Drain or clear pending inputs first.");
+            inputs = [new(threadId, run.Id, current.Messages.Length, DateTimeOffset.UtcNow,
+                MessageRole.User, [new TextBlock(run.Input)])];
+        }
+
+        run = run! with { Status = RunStatus.Running };
+        var lease = current.Thread with { Revision = checked(current.Thread.Revision + 1), ActiveRunId = run.Id };
+        return new(lease, run, inputs, pending);
+    }
+}

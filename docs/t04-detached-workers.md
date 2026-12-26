@@ -1,9 +1,10 @@
 # T04 · Detached tasks and parent wake-up
 
-Design proposal for [#46](https://github.com/ricardodemauro/AgentFletch/issues/46)
+Implementation under review for [#46](https://github.com/ricardodemauro/AgentFletch/issues/46)
 under [#42](https://github.com/ricardodemauro/AgentFletch/issues/42).
 Base `999dc3da66a75d99850e53628a83008f2c6e2e81` ([main CI](https://github.com/ricardodemauro/AgentFletch/actions/runs/52005089109)).
-All additions below await independent review. No runtime change in this draft.
+Independent design review passed at [68d0a0a](https://github.com/ricardodemauro/AgentFletch/commit/68d0a0ab35c14baf12488c0cf2d512e9fc5c7cf6).
+Independent implementation review and exact-head approval remain required.
 
 A lead assigns a review, gets a task ID at commit and can end the conversation
 turn. A human can keep working with the lead while the reviewer runs. The
@@ -17,6 +18,9 @@ Use the [registry example](v2-design.md) and an app-supplied scripted lead
 that calls `detach_task` once. This example assumes no queued human input.
 
 ```csharp
+using AgentFletch;
+using AgentFletch.Workers;
+
 var store = new InMemoryAgentStore();
 var runner = AgentRunner.CreateDelegating(store, registry,
     linked: [new LinkedRoute("lead", "reviewer")],
@@ -43,7 +47,7 @@ The trusted app reads the parent run and final messages by receipt RunId
 through store.ReadAsync. Apply ordinary human access checks before display.
 A paused or busy root requires the recovery rules below.
 
-## Proposed public surface
+## Public surface
 
 Signatures omit bodies. All existing constructors, positional members, queue
 and conversation interfaces remain. Add Detached after Linked in DelegationMode.
@@ -136,11 +140,8 @@ even if the caller missed the response.
 
 ## Composition and migration
 
-- Keep one AgentRunner. Extend [EpisodeAsync](../src/AgentFletch/AgentRunner.cs)
-  to select policy from the stored thread marker and bound runner on **every**
-  entry, including queue access, resume and delivery. Today Validate and
-  EpisodeAsync branch on runner-wide fields. Simply setting both fields would
-  reject valid roots or claim with the wrong policy. All modes share
+- [AgentRunner](../src/AgentFletch/AgentRunner.cs) selects policy from the stored thread marker and bound runner on **every**
+  entry, including queue access, resume and delivery. All modes share
   StreamCoreAsync, ExecuteAsync, middleware, checkpoints and terminal events.
 - CreateThreadAsync on this factory creates a marked delegation root allowing
   both linked and detached routes. ReadLinkedAsync projects TaskState.Tree
@@ -224,10 +225,9 @@ A lost answer race fails the source Rejected. No implicit external effect retry.
 
 ### Shared answer authorization
 
-Correct the shared [LinkedTree](../src/AgentFletch/LinkedTree.cs) migration
-for CreateLinked and CreateDelegating. Recipient currently accepts a Question
-kind or any question receipt and CanAnswer checks receipt existence. Instead
-use one predicate for both modes. Require the live direct child in
+[LinkedTree](../src/AgentFletch/LinkedTree.cs) now uses one authorization
+predicate for CreateLinked and CreateDelegating. This corrects T03's
+receipt-only answer check. Require the live direct child in
 WaitingForParent with that open question, a Question receipt matching root,
 task, question, destination parent and receiving run's DeliveryId, and a
 committed successful initial authorization for that exact delivery.
@@ -245,32 +245,31 @@ Keep denied questions out of history and cancel explicitly for recovery.
 
 ## Task storage and transaction boundary
 
-Move the authoritative dictionaries in [LinkedTree](../src/AgentFletch/LinkedTree.cs)
-and [settlement](../src/AgentFletch/LinkedSettlement.cs) behind a dedicated
-core store contract for both modes. Keep transition logic in core. The public
-store exposes consistent snapshots to the trusted host. Reserve mutations for
-the runner. Proposed internal provider port, accessible to the storage adapter
-through the existing friend boundary. Use immutable data-only records.
+The [task store](../src/AgentFletch/TaskStorage.cs) owns one immutable
+TaskImage per root. Both modes use the same transition logic in core.
+The trusted app can read snapshots. Only the internal adapter can commit
+a versioned change. The in-memory port is synchronous so no operation
+suspends inside the admission gate. Its immutable collections share unchanged
+pages. TaskSignals carries process-local synchronization separately from
+the stored data. The approved public API is unchanged.
 
 ```csharp
 internal interface IAtomicTaskStore : IDelegationTaskStore
 {
-    ValueTask<TaskImage> LoadAsync(Guid rootId, CancellationToken token);
-    ValueTask<bool> TryCommitAsync(TaskChange change, CancellationToken token);
+    TaskImage Load(Guid rootId);
+    ThreadSnapshot Snapshot(Guid id);
+    bool TryCommit(TaskChange change, TaskSignals signals);
 }
-internal sealed record TaskImage(TaskState State, ImmutableArray<ThreadSnapshot> Threads,
-    ImmutableArray<TaskLedger> Ledger, long NextPosition);
+internal sealed record TaskChange(Guid RootId, long? ExpectedVersion, TaskImage Next,
+    ThreadSnapshot? Expected = null, InputClaim? Claim = null, Run? Terminal = null,
+    AgentMessage? Final = null, AgentThread? Create = null);
 internal sealed record AnswerRecord(TaskQuestion Question, Guid QuestionDeliveryId,
     Guid ParentRunId, string CallId, TaskDelivery Answer);
-internal sealed record TaskLedger(Guid TaskId, Guid EpisodeId, int Depth, bool Reserved,
-    bool Attached, TaskOutcome? ClosingOutcome, ImmutableArray<AnswerRecord> Answered,
-    ImmutableArray<AgentMessage> FrozenHistory);
-internal sealed record TaskChange(Guid RootId, TaskImage? Expected, TaskImage Next);
 ```
 
 Images describe logical read/write sets. No full-tree copy is required.
 Providers can fetch and update only
-affected rows with equivalent predicates. Expected null means insert-only
+affected rows with equivalent predicates. ExpectedVersion null means insert-only
 root. Otherwise compare tree version plus all read thread revisions, owners,
 active leases, actual queue contents and positions (queue writes can leave
 revision unchanged). Increment tree version once per committed tree change.
@@ -287,13 +286,16 @@ Retain spent IDs, episode counts via all ledger
 rows including terminal ones, authorization separately from admission, and
 closing state until descendant settlement. Runtime tokens, callbacks, worker
 permits and signals remain process-local. Keep a closing task's intended
-outcome in ClosingOutcome until finalization, hidden from public outcome reads until
+outcome in TaskLedger.Closing until finalization, hidden from public outcome reads until
 terminal. Never reconstruct intent from transcript text.
 
-InMemoryAgentStore shares one short root gate with conversation, tool and
-[queue](in-memory-store.md) writes. Prepare immutable deltas before install.
+InMemoryAgentStore shares a short admission gate with conversation, tool and
+[queue](in-memory-store.md) writes. Delegating roots bound to one runner
+share its worker lifecycle gate so stop and publication are ordered. Plain
+linked roots retain their per-root gates. Model and tool work runs concurrently
+outside the gate. Prepare immutable deltas before install.
 No await, client code, signal callback or external I/O under that gate.
-Replace T03's lock-specific Add/Claim/Finish dependency for task roots.
+A single conditional commit replaces T03's separate Add/Claim/Finish calls.
 Require the atomic port at factory creation. No independent second store.
 SQLite remains unsupported here. T05 can implement the same conditional
 changes with short transactions, unique keys and owner fencing. Cross-process
@@ -336,7 +338,7 @@ admission gate. If ready, unregister and return immediately. Otherwise sleep
 on that registration. Every eligibility-changing commit, including queue-only
 writes, worker and app settlement, pause, recovery, cancellation and policy
 changes, advances a root-local generation and detaches registered waiters
-under the gate. Complete their signals outside it. On signal register and
+under the gate. Queue waiter continuations asynchronously. On signal register and
 rescan before sleeping again. Coalesce changes by reading current state.
 Cancel only this registration on wait cancellation. Never depend on observing
 RunEnded, polling, another prompt or the worker consuming host work.
@@ -353,10 +355,10 @@ Propagate genuine failures for inspection. Never retry an admitted run.
 
 1. A single worker binds exclusively to one delegating runner across roots
    through a narrow internal core dispatch port (friend access for Workers).
-   Core has no Worker assembly reference. Start registers a coalescing signal
-   before scanning all bound roots. Signal on publication, settlement,
+   Core has no Worker assembly reference. Each consumer scans and registers
+   its coalescing wait in one critical section. Signal on publication, settlement,
    admission release, queue mutation, cancellation, policy change, drain and
-   permit return. Use a generation counter and one pending signal. Scan until
+   permit return. Each turn of the signal uses a fresh completion source. Scan until
    no eligible work or permit, then wait only if generation is unchanged.
    Always rescan on restart. No polling, timer or unbounded per-task work list.
 2. Rotate roots and destinations round-robin among ready candidates. Reserve
@@ -499,9 +501,13 @@ and the [v1 contracts](architecture.md) as regressions.
 | Composition and store | One runner, separate handoff and delegation roots, simultaneous linked and detached tasks. Reject mixed markers, wrong runner, detached child spawning detached work, manual worker claim and unsupported provider without writes. Inject stale revision, queue-only change and stale owner. |
 | Compatibility | Existing constructors and consumer, dependency, handoff, linked, queue, restart, migration and package checks pass. Preserve frozen Pi v1.11.0 stdio and WebSocket records, terminal behavior and core dependency direction. |
 
-Require independent exact-head design review before runtime work and separate
-implementation review, fixes and re-review before approval. Follow [CI](../.github/workflows/ci.yml)
-and verify merged main before advancing. This proposal leaves #46 open.
+[Worker tests](../tests/AgentFletch.IntegrationTests/WorkerTests.cs)
+exercise the optional [worker](../src/AgentFletch.Workers/DelegationWorker.cs)
+through the public runner with gated fixtures. Store fault tests inject
+failures on either side of a real in-memory commit. The shared linked
+tests cover control, projection, cancellation and nested ordering rules.
+Require independent implementation review, fixes and re-review before approval. Follow [CI](../.github/workflows/ci.yml)
+and verify merged main before advancing. This draft leaves #46 open.
 No hosting requirement, new dependency or version, Pi wire type, resource
 manager or timed scheduling. EF Core SQLite durability belongs to #47 and
 the final package-only CLI and architecture gate to #48.

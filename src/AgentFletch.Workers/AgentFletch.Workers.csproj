@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Application-controlled detached task execution for AgentFletch.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AgentFletch/AgentFletch.csproj" />
+  </ItemGroup>
+</Project>

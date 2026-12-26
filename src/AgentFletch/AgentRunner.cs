@@ -20,14 +20,16 @@ public sealed partial class AgentRunner(IAgentStore store)
 
     private HandoffHistory? Validate(ThreadSnapshot snapshot, AgentDefinition? agent = null)
     {
-        if (_linked != null)
+        if (_linked != null && snapshot.LinkedRootId != null)
         {
-            if (snapshot.LinkedRootId != snapshot.Thread.Id || agent != null &&
+            if (snapshot.Handoffs != null || snapshot.LinkedRootId != snapshot.Thread.Id || agent != null &&
                 agent != _linked.Registry.Get(snapshot.Thread.AgentId).Definition)
                 throw new InvalidOperationException("Expected registered root owner.");
             _ = Tree(snapshot.Thread.Id);
+            return null;
         }
-        if (_linked == null && snapshot.LinkedRootId != null || (snapshot.Handoffs is null) != (_policy is null) ||
+        if (snapshot.LinkedRootId != null || _linked != null && !_handoffRoots.ContainsKey(snapshot.Thread.Id) ||
+            (snapshot.Handoffs is null) != (_policy is null) ||
             agent != null && snapshot.Thread.AgentId != agent.Id)
             throw new InvalidOperationException("Incompatible thread or owner.");
         return _policy?.Validate(snapshot, agent ?? _policy.Registry.Get(snapshot.Thread.AgentId).Definition);
@@ -124,7 +126,7 @@ public sealed partial class AgentRunner(IAgentStore store)
 
     private async IAsyncEnumerable<AgentEvent> EpisodeAsync(AgentDefinition? agent, Guid threadId,
         string? input, [EnumeratorCancellation] CancellationToken token, CancellationToken admissionToken = default,
-        Guid? resume = null, Guid? delivery = null)
+        Guid? resume = null, Guid? delivery = null, object? generation = null, bool readyOnly = false)
     {
         token.ThrowIfCancellationRequested();
         Guid? previous = null;
@@ -142,7 +144,7 @@ public sealed partial class AgentRunner(IAgentStore store)
             var snapshot = await _store.ReadAsync(threadId, readToken);
             if (resume is Guid source)
             {
-                if (snapshot.Handoffs == null)
+                if (snapshot.Handoffs == null || _linked != null && !_handoffRoots.ContainsKey(threadId))
                     throw new InvalidOperationException("Expected handoff thread.");
                 if (snapshot.Runs.Any(r => r.ContinuationOf == source))
                 {
@@ -164,14 +166,14 @@ public sealed partial class AgentRunner(IAgentStore store)
             InputClaim claim;
             AgentDefinition effective;
             bool fromQueue;
-            if (_linked != null)
+            if (_linked != null && snapshot.LinkedRootId != null)
             {
                 Validate(snapshot, agent);
                 fromQueue = input == null && delivery == null;
                 if (fromQueue)
                     queued--;
                 var linked = Tree(threadId).Admit(agent, input, delivery, snapshot.Thread.Revision,
-                    episode, Modes, queued == 0, startToken);
+                    episode, Modes, queued == 0, startToken, generation, readyOnly);
                 if (linked == null)
                     yield break;
                 turn = new(null) { Linked = linked };
@@ -345,7 +347,7 @@ public sealed partial class AgentRunner(IAgentStore store)
         {
             await AuthorizeAsync();
             if (run.DeliveryId is Guid delivery && run.Status == RunStatus.Running && !stop.IsCancellationRequested)
-                turn.Linked!.Tree.RecordAuthorization(delivery);
+                agent = turn.Linked!.Tree.RecordAuthorization(delivery, turn.Linked);
 
             while (run.Status == RunStatus.Running && !stop.IsCancellationRequested)
             {
@@ -496,7 +498,7 @@ public sealed partial class AgentRunner(IAgentStore store)
             final = null;
         if (final != null)
             output.Add(final);
-        return new(run, [.. output]) { Usage = response?.Usage, Rejections = [.. rejected] };
+        return new(run, [.. output]) { Usage = response?.Usage, Rejections = [.. rejected], DetachedTaskId = turn.Linked?.DetachedTaskId };
 
         static RunContext[] Identities(InputClaim batch) =>
             [.. batch.Inputs.Select(m => new RunContext(m.ThreadId, m.RunId, ((TextBlock)m.Content[0]).Text))];
@@ -536,7 +538,7 @@ public sealed partial class AgentRunner(IAgentStore store)
                 await CheckpointAsync(Message(MessageRole.Assistant, effective));
                 bool mixed = plans.Count > 1 && plans.Any(p =>
                     turn.History != null && HandoffPolicy.IsControl(p.Call.Name) ||
-                    turn.Linked != null && LinkedPolicy.IsControl(p.Call.Name));
+                    turn.Linked != null && _linked!.IsControl(p.Call.Name));
                 foreach (var plan in plans)
                 {
                     var call = plan.Call;
@@ -548,7 +550,7 @@ public sealed partial class AgentRunner(IAgentStore store)
                         uncertain = result.IsError;
                         if (!uncertain && turn.History != null && HandoffPolicy.IsControl(call.Name))
                             requested = turn.Proposal;
-                        if (!uncertain && turn.Linked != null && LinkedPolicy.IsControl(call.Name))
+                        if (!uncertain && turn.Linked != null && _linked!.IsControl(call.Name))
                             turn.Linked.Control = call;
                         var ended = new ToolEnded(run.Id, call.CallId, result.Text, result.IsError);
                         await CheckpointAsync(Message(MessageRole.Tool, [result]), ended);
@@ -597,7 +599,10 @@ public sealed partial class AgentRunner(IAgentStore store)
             catch (Exception)
             {
                 dispatch.TrySetResult(false);
-                // A fault in the tool or its output serializer can follow a side effect.
+                // Fence worker admission before checkpoint I/O or after-call
+                // middleware can delay reporting an uncertain external effect.
+                if (turn.Linked?.WorkerOwned == true)
+                    Dispatch.Quarantine(run.Id);
                 return new(call.CallId, call.Name, "Tool outcome uncertain. Do not retry.", true);
             }
         }

@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 
 namespace AgentFletch;
 
+internal sealed record DetachInput(string TargetId, TaskBrief Brief, int HistoryExchanges = 0);
 internal sealed record DelegateInput(string TargetId, TaskBrief Brief, int HistoryExchanges = 0,
     [property: JsonPropertyName("continue_parent")] bool ContinueParent = false);
 internal sealed record AskInput(string Text);
@@ -11,8 +12,11 @@ internal sealed record AnswerInput(Guid TaskId, Guid QuestionId, string Text);
 
 internal sealed class LinkedPolicy
 {
+    internal const string Detach = "detach_task";
     internal const string Delegate = "delegate_task", Ask = "ask_parent", Answer = "answer_child";
     private readonly Dictionary<(string, string), LinkedRoute> _routes = [];
+    private readonly Dictionary<(string, string), LinkedRoute> _detached = [];
+    public bool Delegating { get; }
     private static readonly JsonSerializerOptions Json = new()
     {
         // Delivery payloads have recipient limits, independent of the tool result codec.
@@ -22,7 +26,7 @@ internal sealed class LinkedPolicy
     public AgentRegistry Registry { get; }
     public LinkedLimits Limits { get; }
 
-    public LinkedPolicy(AgentRegistry registry, IEnumerable<LinkedRoute> routes, LinkedLimits limits)
+    public LinkedPolicy(AgentRegistry registry, IEnumerable<LinkedRoute> routes, LinkedLimits limits, IEnumerable<DetachedRoute>? detached = null)
     {
         Registry = registry ?? throw new ArgumentNullException(nameof(registry));
         ArgumentNullException.ThrowIfNull(routes);
@@ -30,12 +34,21 @@ internal sealed class LinkedPolicy
             limits.MaxQuestionsPerTask <= 0)
             throw new ArgumentOutOfRangeException(nameof(limits));
         Limits = limits;
+        Delegating = detached != null;
         foreach (var route in routes)
+            Register(route, _routes);
+        foreach (var route in detached ?? [])
+        {
+            ArgumentNullException.ThrowIfNull(route);
+            Register(new(route.SourceId, route.TargetId, route.MaxHistoryExchanges), _detached);
+        }
+
+        void Register(LinkedRoute route, Dictionary<(string, string), LinkedRoute> map)
         {
             ArgumentNullException.ThrowIfNull(route);
             if (route.MaxHistoryExchanges < 0 ||
                 !registry.TryResolveTarget(route.SourceId, route.TargetId, out var target) ||
-                !_routes.TryAdd((route.SourceId, route.TargetId), route))
+                !map.TryAdd((route.SourceId, route.TargetId), route))
                 throw new ArgumentException("Invalid linked route.", nameof(routes));
             var source = registry.Get(route.SourceId).Definition;
             CheckNames(source);
@@ -48,8 +61,8 @@ internal sealed class LinkedPolicy
         }
     }
 
-    public static bool IsControl(string name) => name is Delegate or Ask or Answer;
-    public static void CheckNames(AgentDefinition owner)
+    public bool IsControl(string name) => name is Delegate or Ask or Answer || Delegating && name == Detach;
+    public void CheckNames(AgentDefinition owner)
     {
         if (owner.ToolRegistry.Keys.Any(IsControl))
             throw new ArgumentException("Reserved linked control name.");
@@ -64,7 +77,8 @@ internal sealed class LinkedPolicy
     {
         var input = call.Arguments.Deserialize<DelegateInput>(Json)!;
         var b = input.Brief;
-        if (!_routes.TryGetValue((source, input.TargetId), out var route) ||
+        var routes = call.Name == Detach ? _detached : _routes;
+        if (!routes.TryGetValue((source, input.TargetId), out var route) ||
             !Registry.TryResolveTarget(source, input.TargetId, out _) ||
             input.HistoryExchanges < 0 || input.HistoryExchanges > route.MaxHistoryExchanges ||
             new[] { b.Objective, b.RelevantContext, b.PriorDecisions, b.Constraints, b.ExpectedResult }
@@ -74,7 +88,7 @@ internal sealed class LinkedPolicy
     }
 
     public AgentDefinition Configure(AgentDefinition owner, bool mayDelegate, bool mayAsk, bool mayAnswer,
-        Func<ToolCallBlock, bool> allowed)
+        Func<ToolCallBlock, bool> allowed, bool mayDetach = false)
     {
         List<ITool> tools = [];
         if (mayDelegate)
@@ -84,6 +98,14 @@ internal sealed class LinkedPolicy
             if (targets.Length > 0)
                 tools.Add(new ControlTool<DelegateInput>(Delegate,
                     "Delegate a task. Omit continue_parent to wait. Routes: " + JsonSerializer.Serialize(targets, Json)));
+        }
+        if (mayDelegate && mayDetach)
+        {
+            var targets = _detached.Values.Where(r => r.SourceId == owner.Id)
+                .Select(r => new { r.TargetId, r.MaxHistoryExchanges }).ToArray();
+            if (targets.Length > 0)
+                tools.Add(new ControlTool<DetachInput>(Detach,
+                    "Start an independent task. Routes: " + JsonSerializer.Serialize(targets, Json)));
         }
         if (mayAsk)
             tools.Add(new ControlTool<AskInput>(Ask, "Ask your parent a blocking question."));

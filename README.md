@@ -22,7 +22,9 @@ manual installation, package contents and known limits. No provider account requ
 
 ## Predefined agents
 
-The [v2 registry guide](docs/v2-design.md) shows how to select skills, declare permitted targets and supply optional workspace metadata. Use the opt-in [same-thread handoff API](docs/t02-handoff.md) for immediate transfer and return between registered agents. The application still creates and runs each thread.
+The [v2 registry guide](docs/v2-design.md) shows how to select skills, declare permitted targets and supply optional workspace metadata. Use the opt-in [same-thread handoff API](docs/t02-handoff.md) for immediate transfer and return between registered agents. For child threads, see [linked delegation](docs/t03-linked-delegation.md) and
+[detached tasks](docs/t04-detached-workers.md). The optional AgentFletch.Workers
+library runs detached tasks in memory. The application starts and stops the worker.
 
 ## V1 design
 

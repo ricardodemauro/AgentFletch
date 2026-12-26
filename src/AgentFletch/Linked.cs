@@ -8,7 +8,7 @@ public sealed record LinkedLimits(int MaxDepth = 1, int MaxOpenTasks = 4,
     int MaxTasksPerEpisode = 8, int MaxQuestionsPerTask = 4);
 public sealed record TaskBrief(string Objective, string RelevantContext, string PriorDecisions,
     string Constraints, string ExpectedResult);
-public enum DelegationMode { Linked }
+public enum DelegationMode { Linked, Detached }
 public sealed record TaskLink(Guid TaskId, DelegationMode Mode, Guid RootThreadId,
     Guid? ParentTaskId, Guid ParentThreadId, Guid ParentRunId,
     string CallId, Guid ChildThreadId, string TargetId);
@@ -41,20 +41,26 @@ public sealed partial class AgentRunner : ILinkedReader
     private readonly LinkedPolicy? _linked;
     private readonly ConcurrentDictionary<Guid, LinkedTree> _roots = new();
 
-    private AgentRunner(ILinkedStore store, LinkedPolicy policy) : this(store) => _linked = policy;
+    private AgentRunner(IAtomicTaskStore store, LinkedPolicy policy, HandoffPolicy? handoff = null) : this(store)
+    {
+        _linked = policy;
+        _policy = handoff;
+        if (policy.Delegating)
+            _dispatch = new();
+    }
 
     public static AgentRunner CreateLinked(IQueuedAgentStore store, AgentRegistry registry,
         IEnumerable<LinkedRoute> routes, LinkedLimits? limits = null)
     {
         ArgumentNullException.ThrowIfNull(store);
-        if (store is not ILinkedStore capable)
+        if (store is not IAtomicTaskStore capable)
             throw new NotSupportedException("Atomic linked admissions required.");
         return new(capable, new LinkedPolicy(registry, routes, limits ?? new()));
     }
 
     private AgentThread CreateRoot(string agentId)
     {
-        var tree = new LinkedTree((ILinkedStore)_store, _linked!, agentId);
+        var tree = new LinkedTree((IAtomicTaskStore)_store, _linked!, agentId, _dispatch);
         _roots.TryAdd(tree.Root.Id, tree);
         return tree.Root;
     }
@@ -82,37 +88,4 @@ public sealed partial class AgentRunner : ILinkedReader
 
     public ValueTask<bool> AbortLinkedAsync(Guid rootThreadId, CancellationToken cancellationToken = default) =>
         ValueTask.FromResult(Tree(rootThreadId).Cancel(null, cancellationToken));
-}
-
-// Only called under the tree's gate, shared with conversation checkpoints and queue writes.
-internal interface ILinkedStore : IQueuedAgentStore
-{
-    void Add(AgentThread thread, Guid root, Lock gate);
-    ThreadSnapshot Snapshot(Guid id);
-    InputClaim? Claim(Guid id, long revision, Run? run, QueueModes modes, RunLimits limits, CancellationToken token);
-    void Finish(Run run, long revision, AgentMessage? final);
-}
-
-public sealed partial class InMemoryAgentStore
-{
-    void ILinkedStore.Add(AgentThread thread, Guid root, Lock gate)
-    {
-        var conversation = new Conversation(thread, false, gate);
-        conversation.Snapshot = conversation.Snapshot with { LinkedRootId = root };
-        if (!_threads.TryAdd(thread.Id, conversation))
-            throw new InvalidOperationException("Duplicate thread ID.");
-    }
-
-    ThreadSnapshot ILinkedStore.Snapshot(Guid id) => _threads[id].Snapshot;
-
-    InputClaim? ILinkedStore.Claim(Guid id, long revision, Run? run, QueueModes modes, RunLimits limits, CancellationToken token)
-        => Start(id, revision, run, modes, limits, token, linked: true);
-
-    void ILinkedStore.Finish(Run run, long revision, AgentMessage? final)
-    {
-        var conversation = _threads[run.ThreadId];
-        if (conversation.Snapshot.Thread.ActiveRunId != run.Id || conversation.Snapshot.Thread.Revision != revision)
-            throw new InvalidOperationException("Stale linked settlement.");
-        conversation.Snapshot = Advance(conversation.Snapshot, run, revision, final == null ? [] : [final]);
-    }
 }
