@@ -23,6 +23,18 @@ public class AgentRegistryTests : IDisposable
         return file;
     }
 
+    [Theory]
+    [InlineData(0xD800, false)]
+    [InlineData(0xDC00, false)]
+    [InlineData(0xD800, true)]
+    [InlineData(0xDC00, true)]
+    public void RejectsUnpairedSurrogatesAtRegistration(int codeUnit, bool grant)
+    {
+        var malformed = "a" + (char)codeUnit;
+        var definition = new AgentDefinition(grant ? "lead" : malformed, "", _model);
+        Assert.ThrowsAny<ArgumentException>(() => new AgentRegistration(definition, grant ? [malformed] : []));
+    }
+
     [Fact]
     public void RegistrySnapshotsDirectGrantsAndWorkspaceOnly()
     {

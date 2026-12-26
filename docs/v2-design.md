@@ -58,6 +58,9 @@ public bool TryResolveTarget(string sourceId, string targetId,
 ```
 
 - Snapshot inputs at construction. Use ordinal IDs matching AgentRunner.EpisodeAsync.
+  Registered agent IDs and target grants must be well-formed UTF-16. Registration
+  rejects unpaired surrogates before UTF-8 persistence can turn them into another
+  agent's ID. Supplementary characters and literal U+FFFD remain distinct.
   Reject blank, duplicate and unknown configured IDs, including dangling grants.
   Get throws KeyNotFoundException on unknown ID. Failed resolution returns false
   and null for unknown or denied IDs. No implicit self, reverse or transitive grant.

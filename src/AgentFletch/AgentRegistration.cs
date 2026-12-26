@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text;
 
 namespace AgentFletch;
 
@@ -31,13 +32,19 @@ public sealed class AgentWorkspace
 /// <summary>Immutable application grants for a predefined agent. Omitted lists grant nothing.</summary>
 public sealed class AgentRegistration
 {
+    // Lossy UTF-8 conversion could turn an invalid owner or target into a different registered ID.
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+
     public AgentRegistration(AgentDefinition definition,
         IEnumerable<string>? allowedTargets = null, IEnumerable<string>? allowedSkills = null,
         string? skillRoot = null, AgentWorkspace? workspace = null)
     {
         ArgumentNullException.ThrowIfNull(definition);
+        StrictUtf8.GetByteCount(definition.Id);
         Definition = definition;
         AllowedTargets = Snapshot(allowedTargets, nameof(allowedTargets));
+        foreach (var id in AllowedTargets)
+            StrictUtf8.GetByteCount(id);
         AllowedSkills = Snapshot(allowedSkills, nameof(allowedSkills));
         foreach (var id in AllowedSkills)
             AgentSkills.ValidateId(id);

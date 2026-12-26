@@ -413,6 +413,49 @@ public class ToolPreflightTests : IDisposable
         Assert.Equal(2, model.Requests.Length);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RegisteredUnicodeOwnersKeepDistinctGrants(bool durable)
+    {
+        const string emoji = "a😀";
+        const string replacement = "a\uFFFD";
+        using var model = new ScriptedChatClient(Answer(), Answer());
+        var registry = new AgentRegistry([
+            new(new("lead", "", model), [emoji]),
+            new(new(emoji, "", model)),
+            new(new(replacement, "", model), ["lead"])
+        ]);
+        var store = await StoreAsync(durable);
+        var first = await store.CreateThreadAsync(emoji, Token);
+        var second = await store.CreateThreadAsync(replacement, Token);
+        if (durable)
+            store = await StoreAsync(true);
+        var runner = new AgentRunner(store);
+        foreach (var (thread, other) in new[] { (first, second), (second, first) })
+        {
+            var before = await store.ReadAsync(thread.Id, Token);
+            var owner = before.Thread.AgentId;
+            Assert.Equal(thread.AgentId, owner);
+            Assert.Equal(owner == emoji, registry.TryResolveTarget("lead", owner, out _));
+            Assert.Equal(owner == replacement, registry.TryResolveTarget(owner, "lead", out _));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                runner.RunAsync(registry.Get(other.AgentId).Definition, thread.Id, "wrong", Token));
+            var rejected = await store.ReadAsync(thread.Id, Token);
+            Assert.Equal(before.Thread, rejected.Thread);
+            Assert.Empty(rejected.Runs);
+            Assert.Empty(rejected.Messages);
+            Assert.Empty(rejected.Invocations);
+            Assert.Empty(rejected.PendingInputs);
+            var result = await runner.RunAsync(registry.Get(owner).Definition, thread.Id, "right", Token);
+            Assert.Equal(RunStatus.Completed, result.Run.Status);
+            var saved = await store.ReadAsync(thread.Id, Token);
+            Assert.Equal(owner, saved.Thread.AgentId);
+            Assert.Equal(result.Run.Id, Assert.Single(saved.Runs).Id);
+        }
+        Assert.Equal(2, model.Requests.Length);
+    }
+
     [Theory(Timeout = 30000)]
     [InlineData(false)]
     [InlineData(true)]
