@@ -1,7 +1,7 @@
 # AgentFletch v2 design and milestones
 
 T01 implementation for #42 and #43 on accepted v1 main `f4fb879cf6e0c902fdc277871d458cc9c53e4641`.
-T01 and [T02](t02-handoff.md) are merged. [T03](t03-linked-delegation.md) is implemented for review. T04–T06 remain proposals.
+T01 and [T02](t02-handoff.md) are merged. [T03](t03-linked-delegation.md) is merged. [T04](t04-detached-workers.md) is in design review. T05–T06 remain proposals.
 [V1 architecture](architecture.md) remains the contract for existing callers.
 
 ## T01 · Predefined agents (#43)
@@ -142,7 +142,7 @@ values and saturation behavior before enabling execution. No scheduler in v2.
    while waiting. A question or result can resume the parent. Correlate answers
    to the same task and child. Test both paths, duplicates, failure and cancellation.
    The default is to wait. Abort follows active links only.
-3. **T04 #46** adds optional AgentFletch.Workers referencing core, with app-owned
+3. [**T04 #46**](t04-detached-workers.md) adds optional AgentFletch.Workers referencing core, with app-owned
    start/stop, no mandatory hosting or DI. Detached submission immediately returns
    a stable task ID. Parent may finish. Configure completion and clarification wakes
    separately. Serialize busy-parent delivery, admit an idle parent once and respect
