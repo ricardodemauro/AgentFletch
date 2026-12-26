@@ -192,8 +192,14 @@ file sealed class HandoffClient : IChatClient
             throw new InvalidOperationException("Wrong control exposed.");
         Dictionary<string, object?> args = new()
         {
-            ["brief"] = new { objective = "review", relevantContext = "local", priorDecisions = "none",
-                constraints = "offline", expectedResult = "reply" }
+            ["brief"] = new
+            {
+                objective = "review",
+                relevantContext = "local",
+                priorDecisions = "none",
+                constraints = "offline",
+                expectedResult = "reply"
+            }
         };
         if (_calls == 1)
             args["targetId"] = "reviewer";
