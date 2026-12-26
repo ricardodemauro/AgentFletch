@@ -1,0 +1,126 @@
+"""Build and exercise disposable local candidates from an audited solution restore."""
+import json
+import shutil
+import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+VERSION = "1.0.0-local.16"
+PINS = {e.get("Include"): e.get("Version") for e in
+        ET.parse(ROOT / "Directory.Packages.props").iter("PackageVersion")}
+CORE = "AgentFletch"
+SQL = CORE + ".Storage.Sqlite"
+PI = CORE + ".Protocol"
+AI = "Microsoft.Extensions.AI.Abstractions"
+EF = "Microsoft.EntityFrameworkCore.Sqlite"
+PACKAGES = {CORE: {AI: PINS[AI]}, PI: {CORE: VERSION}, SQL: {CORE: VERSION, EF: PINS[EF]}}
+
+
+def check(condition, detail):
+    if not condition:
+        raise RuntimeError(str(detail))
+
+
+def dotnet(directory, *args):
+    print("+ dotnet", *args, flush=True)
+    subprocess.run(["dotnet", *args], cwd=directory, check=True, timeout=180)
+
+
+def audit(feed):
+    check(sorted(p.name for p in feed.iterdir()) ==
+          sorted(f"{name}.{VERSION}.nupkg" for name in PACKAGES), "Unexpected package set")
+    for name, expected in PACKAGES.items():
+        with zipfile.ZipFile(feed / f"{name}.{VERSION}.nupkg") as package:
+            files = ["_rels/.rels", "[Content_Types].xml", f"{name}.nuspec", "LICENSE",
+                     "README.md", f"lib/net10.0/{name}.dll",
+                     "package/services/metadata/core-properties/nuget.psmdcp"]
+            check(sorted(package.namelist()) == sorted(files), package.namelist())
+            for entry in files:
+                payload = package.read(entry).replace(b"\0", b"")
+                check(str(ROOT / "src").encode() not in payload, f"Local source path in {entry}")
+                check(b"fixture-only" not in payload, f"Fixture credential in {entry}")
+            for entry in ["LICENSE", "README.md"]:
+                source = ROOT / ("src/README.md" if entry == "README.md" else entry)
+                check(package.read(entry) == source.read_bytes(), entry)
+            meta = ET.fromstring(package.read(f"{name}.nuspec")).find("{*}metadata")
+            for key, value in {"id": name, "version": VERSION, "license": "Apache-2.0",
+                               "readme": "README.md"}.items():
+                check(meta.findtext("{*}" + key) == value, (name, key))
+            group, = meta.findall(".//{*}group")
+            check(group.get("targetFramework") == "net10.0", name)
+            deps = sorted((d.get("id"), d.get("version")) for d in group)
+            check(deps == sorted(expected.items()), deps)
+            print(name, deps)
+
+
+def consumer(work, name, references, sources):
+    project = work / name
+    dotnet(work, "new", "console", "--framework", "net10.0", "--no-restore", "-o", name)
+    for src in sources:
+        shutil.copy(ROOT / src, project)
+    csproj = project / f"{name}.csproj"
+    tree = ET.parse(csproj)
+    items = ET.SubElement(tree.getroot(), "ItemGroup")
+    if name == "Fixture":
+        ET.SubElement(items, "FrameworkReference", Include="Microsoft.AspNetCore.App")
+    for package in references:
+        version = VERSION if package in PACKAGES else PINS[package]
+        ET.SubElement(items, "PackageReference", Include=package, Version=f"[{version}]")
+    tree.write(csproj)
+    dotnet(project, "restore", "--configfile", str(work / "NuGet.Config"),
+           "--packages", str(work / "cache"), "-warnaserror", "-p:NuGetAuditMode=all")
+    assets = json.loads((project / "obj/project.assets.json").read_text())
+    libraries = assets["libraries"]
+    check(all(v["type"] == "package" for v in libraries.values()), "Project dependency")
+    for package in PACKAGES:
+        if package in references or package == CORE:
+            file = f"{package}.{VERSION}.nupkg"
+            cached = work / "cache" / libraries[f"{package}/{VERSION}"]["path"] / file.lower()
+            check(cached.read_bytes() == (work / "feed" / file).read_bytes(), file)
+    if name == "Standalone":
+        check(set(libraries) == {f"{CORE}/{VERSION}", f"{AI}/{PINS[AI]}"}, libraries.keys())
+    if name == "Sqlite":
+        check(f"{EF}/{PINS[EF]}" in libraries, "Missing provider")
+        check(not any(key.startswith((PI, "OpenAI/", "Microsoft.Extensions.AI.OpenAI/"))
+                      for key in libraries), "Unexpected adapter")
+    for key, info in libraries.items():
+        folder = work / "cache" / info["path"]
+        license_id = ET.parse(next(folder.glob("*.nuspec"))).findtext(".//{*}license")
+        notices = [f for f in info["files"] if "notice" in f.lower()]
+        print(key, license_id, *notices)
+        check(license_id in ("MIT", "Apache-2.0"), key)
+        check(not key.startswith("Microsoft.EntityFrameworkCore.Design/"), key)
+    dotnet(project, "build", "-c", "Release", "--no-restore", "-warnaserror")
+    dotnet(project, "format", "--no-restore", "--verify-no-changes")
+    dotnet(project, "run", "-c", "Release", "--no-build", "--", str(work / (name + "-state")))
+
+
+with tempfile.TemporaryDirectory() as temp:
+    work = Path(temp)
+    feed = work / "feed"
+    dotnet(ROOT, "pack", "AgentFletch.slnx", "-c", "Release", "--no-restore", "-warnaserror",
+           f"-p:Version={VERSION}", "-p:GenerateRuntimeConfigurationFiles=false", "-o", str(feed))
+    audit(feed)
+    (work / "NuGet.Config").write_text("""<configuration>
+  <packageSources>
+    <clear />
+    <add key="local" value="./feed" />
+    <add key="nuget" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+  <packageSourceMapping>
+    <packageSource key="local"><package pattern="AgentFletch*" /></packageSource>
+    <packageSource key="nuget"><package pattern="*" /></packageSource>
+  </packageSourceMapping>
+</configuration>""")
+    consumer(work, "Standalone", [CORE], [
+        "samples/Standalone/Program.cs", "samples/AgentFletch.Stdio/EchoClient.cs"])
+    consumer(work, "Sqlite", [SQL], [
+        "samples/Sqlite/Program.cs", "samples/AgentFletch.Stdio/EchoClient.cs"])
+    consumer(work, "Fixture", [*PACKAGES, "Microsoft.Extensions.AI.OpenAI", "OpenAI"], [
+        "tests/PackageConsumer/Program.cs", "tests/PackageConsumer/Transport.cs",
+        "tests/AgentFletch.ChatFixture/ChatServer.cs", "tests/AgentFletch.ChatFixture/Completion.cs",
+        "tests/AgentFletch.ChatFixtureTests/Loopback.cs", "samples/AgentFletch.Stdio/StdioHost.cs",
+        "samples/AgentFletch.WebSockets/LoopbackHost.cs", "samples/AgentFletch.WebSockets/SocketTransport.cs"])

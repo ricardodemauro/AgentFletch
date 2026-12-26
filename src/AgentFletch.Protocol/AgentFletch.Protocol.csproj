@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Optional Pi v1.11.0 text subset and session dispatcher for AgentFletch.</Description>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../AgentFletch/AgentFletch.csproj" />
   </ItemGroup>

@@ -1,0 +1,20 @@
+# AgentFletch local candidate
+
+For .NET 10 use AgentFletch with an application-owned Microsoft.Extensions.AI.IChatClient.
+Keep automatic tool invocation disabled. Add AgentFletch.Storage.Sqlite for private local
+persistence or AgentFletch.Protocol for the Pi v1.11.0 text subset. Both depend on core.
+
+```csharp
+using AgentFletch;
+
+var agent = new AgentDefinition("demo", "Answer briefly.", chatClient);
+var runner = new AgentRunner(new InMemoryAgentStore());
+var thread = await runner.CreateThreadAsync(agent.Id, token);
+var result = await runner.RunAsync(agent, thread.Id, "Hello", token);
+Console.WriteLine(result.Run.Status);
+```
+
+Supply chatClient and a cancellation token. Inspect terminal status before using
+the answer. Cancellation cannot reverse tool effects. Keep secrets out of history.
+See the [repository](https://github.com/ricardodemauro/AgentFletch) for runnable
+examples, storage recovery and transport limits. For local validation only.

@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Local EF Core SQLite conversation storage for AgentFletch.</Description>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../AgentFletch/AgentFletch.csproj" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />

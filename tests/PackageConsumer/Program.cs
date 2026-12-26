@@ -1,0 +1,145 @@
+using System.Diagnostics;
+using AgentFletch;
+using AgentFletch.ChatFixture;
+using AgentFletch.ChatFixtureTests;
+using AgentFletch.Protocol;
+using AgentFletch.Stdio;
+using AgentFletch.Storage.Sqlite;
+using Microsoft.Extensions.AI;
+
+using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+var token = deadline.Token;
+if (args is ["stdio", var endpoint, var directory, var id])
+{
+    using var connection = Loopback.Connect(new Uri(endpoint));
+    using var client = Loopback.Adapt(connection);
+    var database = await SqliteAgentStore.OpenAsync(directory, token);
+    var lookup = new Lookup();
+    var exit = await StdioHost.RunAsync(Dispatcher(database, client, lookup), Guid.Parse(id));
+    return lookup.Calls == 1 ? exit : 1;
+}
+
+CheckApi(typeof(AgentRunner), ["Microsoft.Extensions.AI.Abstractions"]);
+CheckApi(typeof(PiDispatcher), ["AgentFletch"]);
+CheckApi(typeof(SqliteAgentStore), ["AgentFletch", "Microsoft.Data.Sqlite", "Microsoft.EntityFrameworkCore",
+    "Microsoft.EntityFrameworkCore.Abstractions", "Microsoft.EntityFrameworkCore.Relational",
+    "Microsoft.EntityFrameworkCore.Sqlite"]);
+
+const int repetitions = 10;
+// One warm-up, ten timed, one denial, then one per transport.
+var replies = Enumerable.Range(0, repetitions + 4)
+    .SelectMany(_ => new Step[] { new(Reply.Tool), new(Reply.Text) });
+await using var server = await ChatServer.StartAsync(replies, token);
+using var http = Loopback.Connect(server.Endpoint);
+using var model = Loopback.Adapt(http);
+
+for (int i = 0; i <= repetitions + 1; i++)
+{
+    var allowed = i <= repetitions;
+    var tool = new Lookup();
+    var runner = new AgentRunner(new InMemoryAgentStore());
+    var agent = CreateAgent(model, tool, allowed);
+    var thread = await runner.CreateThreadAsync(agent.Id, token);
+    var clockStart = Stopwatch.GetTimestamp();
+    TimeSpan? first = null;
+    string text = "";
+    Run? run = null;
+    TimeSpan elapsed = default;
+    await foreach (var item in runner.StreamAsync(agent, thread.Id, "city", token))
+    {
+        if (item is TextDelta { Text.Length: > 0 } delta)
+        {
+            first ??= Stopwatch.GetElapsedTime(clockStart);
+            text += delta.Text;
+        }
+        if (item is RunEnded end)
+        {
+            elapsed = Stopwatch.GetElapsedTime(clockStart);
+            run = end.Result.Run;
+        }
+    }
+    if (run is not { Status: RunStatus.Completed, ModelCalls: 2 } || text != "Hello world" ||
+        first == null || tool.Calls != (allowed ? 1 : 0) || server.Requests.Length != 2 * (i + 1))
+        throw new InvalidOperationException("Unexpected streaming run.");
+    CheckReply(server, allowed);
+    if (allowed && i > 0)
+        Console.WriteLine(FormattableString.Invariant(
+            $"run={i} tool_ms={Stopwatch.GetElapsedTime(clockStart, tool.Start).TotalMilliseconds:F3} text_ms={first.Value.TotalMilliseconds:F3} end_ms={elapsed.TotalMilliseconds:F3} model={run.ModelCalls} invoked={tool.Calls}"));
+}
+Console.WriteLine("Middleware denial paired with zero invocations.");
+
+var path = args.Single();
+var store = await SqliteAgentStore.OpenAsync(path, token);
+var session = await new AgentRunner(store).CreateThreadAsync("fixture", token);
+await Transport.Pipe(server.Endpoint, path, session.Id, token);
+
+var reopened = await SqliteAgentStore.OpenAsync(path, token);
+await CheckHistory(reopened, session.Id, 1, token);
+CheckReply(server, true);
+var socketTool = new Lookup();
+await Transport.Socket(Dispatcher(reopened, model, socketTool), session.Id, token);
+await CheckHistory(await SqliteAgentStore.OpenAsync(path, token), session.Id, 2, token);
+CheckReply(server, true);
+if (socketTool.Calls != 1 || server.Requests.Length != 2 * (repetitions + 4))
+    throw new InvalidOperationException("Unexpected transport calls.");
+Console.WriteLine("stdio → SQLite restart → WebSocket → reopen passed.");
+return 0;
+
+static void CheckApi(Type entryPoint, string[] allowed)
+{
+    var assembly = entryPoint.Assembly;
+    var dependencies = assembly.GetReferencedAssemblies().Select(a => a.Name!)
+        .Where(name => !name.StartsWith("System.", StringComparison.Ordinal)).ToArray();
+    if (dependencies.Except(allowed).Any())
+        throw new InvalidOperationException($"Unexpected references from {entryPoint}: {string.Join(", ", dependencies)}");
+    Console.WriteLine($"{assembly.GetName().Name} exports: {string.Join(", ", assembly.GetExportedTypes().Select(t => t.Name).Order())}");
+}
+
+static PiDispatcher Dispatcher(IQueuedAgentStore store, IChatClient model, Lookup tool) =>
+    new(store, CreateAgent(model, tool, true), new("openai-completions", "fixture", ChatServer.Model));
+
+static AgentDefinition CreateAgent(IChatClient model, Lookup tool, bool allowed) =>
+    new("fixture", "", model, [tool], limits: new(2, 1, TimeSpan.FromSeconds(10)),
+        middleware: new(tool: [(context, next, token) =>
+        {
+            token.ThrowIfCancellationRequested();
+            if (allowed && context.Call.Name == "lookup")
+                next();
+            return default;
+        }]));
+
+static void CheckReply(ChatServer server, bool allowed)
+{
+    var reply = server.Requests[^1].GetProperty("messages").EnumerateArray().Last();
+    if (reply.GetProperty("tool_call_id").GetString() != "call_fixture" ||
+        reply.GetProperty("content").GetString() != (allowed ? "\"Peru\"" : "Tool request rejected."))
+        throw new InvalidOperationException("Unexpected tool result on HTTP.");
+}
+
+static async Task CheckHistory(SqliteAgentStore store, Guid id, int count, CancellationToken token)
+{
+    var snapshot = await store.ReadAsync(id, token);
+    if (snapshot.Thread.ActiveRunId != null || snapshot.Runs.Length != count ||
+        snapshot.Messages.Length != count * 4 || snapshot.Invocations.Length != count ||
+        snapshot.Invocations.Any(i => i.Status != InvocationStatus.Succeeded) ||
+        snapshot.Runs.Any(r => r is not { Status: RunStatus.Completed, ModelCalls: 2, ToolCalls: 1 }))
+        throw new InvalidOperationException("Inconsistent SQLite history.");
+}
+
+file sealed record Query(string City);
+
+file sealed class Lookup : ITool<Query, string>
+{
+    public string Name => "lookup";
+    public string Description => "Look up a country.";
+    public int Calls;
+    public long Start;
+
+    public ValueTask<string> ExecuteAsync(Query input, ToolContext context, CancellationToken cancellationToken)
+    {
+        Interlocked.Exchange(ref Start, Stopwatch.GetTimestamp());
+        Interlocked.Increment(ref Calls);
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(input.City == "Lima" ? "Peru" : "unknown");
+    }
+}

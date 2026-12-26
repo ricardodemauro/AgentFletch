@@ -17,7 +17,7 @@ Pi uses JSONL records: commands, responses, and asynchronous session events; its
 
 ## Command compatibility matrix
 
-Required rows and both mode setters are implemented. Client-supplied command IDs are optional strings, but clients should use unique IDs for concurrent requests. Correlate responses by the same ID rather than ordering. Only one response per command; a successful command response is not a successful agent run.
+The following matrix freezes the local candidate subset. Required rows and both mode setters are implemented. Client-supplied command IDs are optional strings, but clients should use unique IDs for concurrent requests. Correlate responses by the same ID rather than ordering. Only one response per command; a successful command response is not a successful agent run.
 
 | Existing Pi command | v1 treatment | Behavior |
 |---|---|---|
@@ -30,12 +30,14 @@ Required rows and both mode setters are implemented. Client-supplied command IDs
 | get_messages | Required | Return authorized active conversation as the existing AgentMessage shape. No raw provider objects, credentials, checkpoint internals or hidden instructions. |
 | new_session | Required, no parentSession | On idle with host permission, create a new thread and bind it. The fixed-session WebSocket sample denies this command. Preserve previous history. Reject parentSession branch semantics, not silently ignore. |
 | set_steering_mode, set_follow_up_mode | Required supporting commands | Support the existing all/one-at-a-time values and report actual settings in get_state. Default one-at-a-time unless compatibility tests establish otherwise. |
-| get_last_assistant_text | Optional after required commands | Exact existing response shape; no additional protocol type. |
+| get_last_assistant_text | Unsupported | Returns a failed response. Read get_messages instead. |
 | set_model, cycle_model, get_available_models, thinking configuration | Deferred | Provider chosen in the host's AgentDefinition. Do not claim control unavailable through configured IChatClient. |
 | switch_session, fork, clone, get_entries, get_tree, export_html | Deferred | SQLite-backed state does not expose Pi filesystem session paths/branch tree. Authorized host attachment handles opening an existing thread. |
 | compact, auto retry controls, extension UI, bash, arbitrary slash commands, skill/template expansion, other Pi commands | Deferred | Return an explicit failure with the existing response format, rather than inventing new events or silently executing. |
 
 This adapter accepts omitted images or an empty array. Nonempty images, nulls in optional fields, unknown properties and slash commands fail explicitly. Standalone steer and follow_up require an active run. Images and extensions are not silently accepted; adding support is a scope decision. A host with a multimodal IChatClient is not sufficient evidence of compatible image serialization.
+
+[SessionCommandsTests](../tests/AgentFletch.ChatFixtureTests/SessionCommandsTests.cs) exercises both values of each mode, omitted IDs, unsupported images and commands, idle queue rejection and session creation policy through both transports. The stdio host allows a fresh session. The socket remains bound to its authorized thread.
 
 An illustrative exchange (synthetic payload, not a full trace):
 
@@ -58,7 +60,7 @@ The actual host also emits the required message, queue and terminal records. Req
 | turn_start, turn_end | Model response and its associated tool results; preserve Pi message shape. |
 | message_start, message_update, message_end | Start, delta and final message. Use assistantMessageEvent and contentIndex for delta blocks; message_end is authoritative. |
 | tool_execution_start, tool_execution_end | Actual registered tool call lifecycle correlated by toolCallId. Return compatible content/details and isError; duration only for real execution. |
-| tool_execution_update | Emit only if a tool supplies real partial results; no fabricated progress. |
+| tool_execution_update | Unsupported. The typed tool contract returns a single result. |
 | queue_update | Full current steering/follow-up queues when changed, using existing field names. |
 | agent_end | A low-level run ended. The session emits messages and willRetry=false. Model retries finish inside the run. Queued work may still continue. |
 | agent_settled | Authoritative session-level idle signal, no pending automatic continuation; aborted reflects the actual terminal outcome. |

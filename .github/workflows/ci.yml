@@ -28,3 +28,6 @@ jobs:
       - run: dotnet build --no-restore -warnaserror
       - run: dotnet test --no-build
       - run: dotnet format AgentFletch.slnx --verify-no-changes --no-restore
+      - run: dotnet ef migrations has-pending-model-changes --project src/AgentFletch.Storage.Sqlite --no-build
+      - name: Pack and run isolated .NET 10 consumers
+        run: python3 scripts/verify-packages.py

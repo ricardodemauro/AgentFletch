@@ -85,3 +85,27 @@ Claimed input already belongs to the transcript and cannot be cleared or claimed
 again. Opening and recovering leave pending positions untouched. Explicitly
 [drain or clear](streaming.md#steering-and-follow-up) after reconciliation.
 Queue text and command correlation are sensitive plaintext too.
+
+## Adding another EF Core provider
+
+SQLite is the first durable implementation. For a different database, start a separate adapter
+that references core and the approved EF provider. Implement [IAgentStore](../src/AgentFletch/Conversation.cs)
+for the runner and [IQueuedAgentStore](../src/AgentFletch/InputQueue.cs) for Pi or queued work.
+Pass the instance to AgentRunner and PiDispatcher through their constructors.
+
+1. Use [ConversationDb](../src/AgentFletch.Storage.Sqlite/ConversationDb.cs) as a mapping reference.
+   Give the new provider its own context, design-time factory and migration history. Verify its
+   UTC representation, key lengths, filtered unique index for one active run and ordered
+   message, invocation and queue constraints against a real database.
+2. Compare revision and active owner in each run transaction. Serialize queue mutations with
+   the observed queue and QueueCondition. Commit intent before external I/O, then pair results
+   with transcript updates. Never retry external effects on a transaction conflict.
+3. Replace SQLite file ownership with a provider-specific exclusive ownership and recovery
+   mechanism. Prove a stale writer cannot commit and the old executor is stopped or quarantined
+   before recovery. A timestamp alone cannot establish that a tool stopped.
+4. Port the [integration cases](../tests/AgentFletch.IntegrationTests) to disposable databases
+   with independent connections and processes. Include migration drift, stale writes, competing
+   starts, rollback, queue races and death around tool execution before enabling the adapter.
+
+Changing only UseSqlite would leave SQLite-specific locking, SQL and migration assumptions.
+No second provider is implemented or tested.
