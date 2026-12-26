@@ -43,8 +43,8 @@ def audit(feed, source, commit):
                 check(str(source / "src").encode() not in payload, f"Local source path in {entry}")
                 check(b"fixture-only" not in payload, f"Fixture credential in {entry}")
             for entry in ["LICENSE", "README.md"]:
-                source = ROOT / ("src/README.md" if entry == "README.md" else entry)
-                check(package.read(entry) == source.read_bytes(), entry)
+                manifest_path = source / ("src/README.md" if entry == "README.md" else entry)
+                check(package.read(entry) == manifest_path.read_bytes(), entry)
             meta = ET.fromstring(package.read(f"{name}.nuspec")).find("{*}metadata")
             if commit:
                 check(meta.find("{*}repository").get("commit") == commit, "Wrong candidate commit")
@@ -122,9 +122,24 @@ def pack(work, source, commit=None):
 </configuration>""")
 
 
+def check_snapshot_mismatch(work):
+    other = work / "other-source"
+    (other / "src").mkdir(parents=True)
+    shutil.copy(ROOT / "LICENSE", other)
+    (other / "src/README.md").write_bytes(b"different checkout")
+    try:
+        audit(work / "feed", other, None)
+    except RuntimeError as error:
+        if str(error) != "README.md":
+            raise
+    else:
+        raise AssertionError("Audit accepted a different checkout's README")
+
+
 def verify(temp):
     work = Path(temp)
     pack(work, ROOT)
+    check_snapshot_mismatch(work)
     consumer(work, "Standalone", [CORE], [
         "samples/Standalone/Program.cs", "samples/AgentFletch.Stdio/EchoClient.cs"])
     consumer(work, "Sqlite", [SQL], [
