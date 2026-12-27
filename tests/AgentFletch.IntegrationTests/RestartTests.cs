@@ -8,7 +8,7 @@ using Microsoft.Extensions.AI;
 
 namespace AgentFletch.IntegrationTests;
 
-public class RestartTests
+public partial class RestartTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
@@ -83,6 +83,11 @@ public class RestartTests
         public async ValueTask<AgentThread> CommitAsync(Run run, long revision,
             ImmutableArray<AgentMessage> messages, CancellationToken token)
         {
+            if (phase == "filesystem" && messages.Any(m => m.Role == MessageRole.Tool))
+            {
+                Assert.False(Assert.Single(messages.SelectMany(m => m.Content).OfType<ToolResultBlock>()).IsError);
+                await PauseAsync(directory);
+            }
             var thread = await store.CommitAsync(run, revision, messages, token);
             if (phase == "result" && messages.Any(m => m.Role == MessageRole.Tool))
                 await PauseAsync(directory);

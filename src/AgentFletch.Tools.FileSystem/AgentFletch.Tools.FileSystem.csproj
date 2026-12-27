@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Opt-in filesystem tools for isolated Linux workspaces.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AgentFletch/AgentFletch.csproj" />
+    <InternalsVisibleTo Include="AgentFletch.UnitTests" />
+    <InternalsVisibleTo Include="AgentFletch.IntegrationTests" />
+  </ItemGroup>
+</Project>

@@ -18,7 +18,8 @@ PI = CORE + ".Protocol"
 AI = "Microsoft.Extensions.AI.Abstractions"
 EF = "Microsoft.EntityFrameworkCore.Sqlite"
 PACKAGES = {CORE: {AI: PINS[AI]}, PI: {CORE: VERSION}, SQL: {CORE: VERSION, EF: PINS[EF]}}
-CURRENT_PACKAGES = {**PACKAGES, CORE + ".Workers": {CORE: VERSION}}
+FS = CORE + ".Tools.FileSystem"
+CURRENT_PACKAGES = {**PACKAGES, CORE + ".Workers": {CORE: VERSION}, FS: {CORE: VERSION}}
 
 
 def check(condition, detail):
@@ -82,8 +83,9 @@ def consumer(work, name, references, sources):
 
 
 def build(work, project, name, references):
-    cache = work / ("delegation-cache" if name == "Delegation" else "cache")
-    if name == "Delegation":
+    isolated = name in ("Delegation", "FileSystem")
+    cache = work / (name.lower() + "-cache" if isolated else "cache")
+    if isolated:
         check(not cache.exists(), "Expected fresh cache")
     dotnet(project, "restore", "--configfile", str(work / "NuGet.Config"),
            "--packages", str(cache), "-warnaserror", "-p:NuGetAuditMode=all")
@@ -101,6 +103,8 @@ def build(work, project, name, references):
               {CORE, SQL, CORE + ".Workers"}, "Unexpected CLI library graph")
         for name_pin in ("Microsoft.Extensions.AI.OpenAI", "OpenAI", AI, EF):
             check(f"{name_pin}/{PINS[name_pin]}" in libraries, name_pin)
+    if name == "FileSystem":
+        check(set(libraries) == {f"{FS}/{VERSION}", f"{CORE}/{VERSION}", f"{AI}/{PINS[AI]}"}, libraries.keys())
     if name == "Standalone":
         check(set(libraries) == {f"{CORE}/{VERSION}", f"{AI}/{PINS[AI]}"}, libraries.keys())
     if name == "Sqlite":
@@ -157,11 +161,13 @@ def verify(temp):
     work = Path(temp)
     pack(work, ROOT)
     check_snapshot_mismatch(work)
+    consumer(work, "FileSystem", [FS], [
+        "tests/FileSystemConsumer/Program.cs", "tests/FileSystemConsumer/EditingTask.cs"])
     consumer(work, "Standalone", [CORE], [
         "samples/Standalone/Program.cs", "samples/AgentFletch.Stdio/EchoClient.cs"])
     consumer(work, "Sqlite", [SQL], [
         "samples/Sqlite/Program.cs", "samples/AgentFletch.Stdio/EchoClient.cs"])
-    consumer(work, "Fixture", [*CURRENT_PACKAGES, "Microsoft.Extensions.AI.OpenAI", "OpenAI"], [
+    consumer(work, "Fixture", [*PACKAGES, CORE + ".Workers", "Microsoft.Extensions.AI.OpenAI", "OpenAI"], [
         "tests/PackageConsumer/Program.cs", "tests/PackageConsumer/Transport.cs",
         "tests/AgentFletch.ChatFixture/ChatServer.cs", "tests/AgentFletch.ChatFixture/Completion.cs",
         "tests/AgentFletch.ChatFixtureTests/Loopback.cs", "samples/AgentFletch.Stdio/StdioHost.cs",

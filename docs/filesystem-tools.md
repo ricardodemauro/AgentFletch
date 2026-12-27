@@ -1,12 +1,35 @@
 # Opt-in filesystem tools
 
-Design draft for [#58](https://github.com/ricardodemauro/AgentFletch/issues/58) at `6eb97858d914c79a35b91cfad66900eb635011d6`. Independent design review is required before implementation.
+[Design review #59](https://github.com/ricardodemauro/AgentFletch/pull/59) passed at `a7fb74d486e8f554fadb20c6735ed9175bd1179d`. The optional package for [#58](https://github.com/ricardodemauro/AgentFletch/issues/58) currently supports isolated local Linux directories only.
+
+## Register tools
+
+With the local `AgentFletch.Tools.FileSystem` package and a caller-supplied `IChatClient model`, pass existing absolute directories for `projectPath` and `referencePath`.
+
+```csharp
+using AgentFletch;
+using AgentFletch.Tools.FileSystem;
+
+var workspace = new AgentWorkspace(projectPath, [referencePath]);
+var tools = FileSystemTools.Create(workspace, [
+    new FileGrant("project", projectPath, Writable: true),
+    new FileGrant("reference", referencePath)
+]);
+var agent = new AgentDefinition("editor", "Check every edit by reading it back.", model, tools);
+var registration = new AgentRegistration(agent, workspace: workspace);
+```
+
+Use the normalized paths from the workspace if the input paths have trailing separators. No grants returns no tools. Read-only sets omit mutation tools. Use up to 32 distinct aliases of 1–32 ASCII letters, digits, hyphens or underscores. Pass a `FileLimits` instance to lower file, result, depth, entry, scan or hit ceilings. Result budgets must allow at least 256 bytes. Discovery conservatively reports truncation when a budget is reached. It sorts the collected subset and does not promise which files are visited first.
+
+Linux support requires a local, case-sensitive UTF-8 filesystem, libc `statx` with mount IDs and `renameat2` for publication. The package uses .NET interop with these OS primitives to reject special files before opening them and prevent copy fallback. No third-party native library is shipped. Other platforms throw `PlatformNotSupportedException` at grant binding. Never grant pseudo-filesystems, network mounts, untrusted trees or directories with aliases. Use private ordinary data files without custom ACLs or extended metadata. Replacement requires an owner-readable, owner-writable, single-link file without execute or special bits. Publication replaces its inode with a private file (at most 0600), so existing group permissions, ACLs and extended attributes are not retained. Atomic visibility does not guarantee power-loss durability. A crash may leave a hidden staging file for host cleanup.
+
+Run `python3 scripts/verify-packages.py` after the solution restore to exercise the [scripted temporary-project task](../tests/FileSystemConsumer/EditingTask.cs) through a clean package consumer.
 
 A useful first task is to find a stale command in a project guide, correct it and write a short change note. The five capabilities take inspiration from the [Claude Code tool list](https://code.claude.com/docs/en/hooks). The contracts below are native to AgentFletch.
 
 ## Composition and authority
 
-Add an optional .NET 10 project under `src/AgentFletch.Tools.FileSystem/` referencing only `AgentFletch`. Core has no dependency on it. Use BCL APIs and existing test infrastructure, with no new third-party dependencies or version changes. Keep five small sealed C# tools implementing `ITool<TInput,TOutput>` with typed records, a shared internal root resolver and a shared bounded text reader and commit helper. Keep the [existing runner](streaming.md), middleware, checkpoints and Pi messages unchanged.
+Add an optional .NET 10 project under `src/AgentFletch.Tools.FileSystem/` referencing only `AgentFletch`. Core has no dependency on it. Use .NET APIs, the Linux primitives above and existing test infrastructure, with no new third-party dependencies or version changes. Keep five small sealed C# tools implementing `ITool<TInput,TOutput>` with typed records, a shared internal root resolver and a shared bounded text reader and commit helper. Keep the [existing runner](streaming.md), middleware, checkpoints and Pi messages unchanged.
 
 The host binds a fresh set of tools to each opted-in agent through `AgentDefinition.tools`. Map opaque root names to explicit grants on existing local directories from its [AgentWorkspace](v2-design.md) (`Root` or `SharedRoots`). Metadata alone grants nothing. Snapshot grants immutably at construction because `ToolContext` has no agent ID. Never share instances across agents. Advertise only opaque root names and allowed modes in tool descriptions. Require read permission for all tools and additional write permission for mutations. Granted shared roots default to read-only even when the primary root is writable. Reject duplicate or overlapping grants that could widen access. No ambient current directory, caller grants inherited by specialists or model-selected physical roots. The app owns shared resource coordination across agents, processes and other writers.
 
@@ -22,7 +45,7 @@ Use short snake_case tool names and camelCase JSON fields. Every call requires a
 | `edit_file` | `path, oldText, newText, expectedRevision, [occurrence]` | Nonempty exact ordinal old text. Without `occurrence`, require exactly one starting position, counting overlaps (`aa` in `aaa` is ambiguous). With a positive one-based `occurrence`, count left to right, advancing past each entire match. Reject missing, ambiguous or out-of-range selection. Replace once. |
 | `write_file` | `path, mode, content, [expectedRevision]` | Validate `mode` as a case-sensitive string (core rejects enums). Require explicit `create` for absent targets with no revision or `overwrite` for existing targets with a matching revision. Parent must exist. |
 
-These proposed ceilings apply per call. Hosts may lower them.
+These ceilings apply per call. Hosts may lower them.
 
 - Strict UTF-8 text only, reject NUL, malformed input and binary data detected by these checks. Cap each source and final file at 1 MiB, the entire serialized request at the existing 64 KiB core limit, paths and patterns at 512 UTF-8 bytes and search literals at 1 KiB.
 - Walk at most 12 levels and 2,000 entries including excluded entries, scan at most 8 MiB and return at most 100 discovery results. Measure the complete UTF-8 JSON result after core escaping, including metadata and truncation flags, against 32 KiB. Reserve space for these fields and check mutation receipts before staging. Stop at a boundary, sort collected paths ordinally, report counts, skips and truncation. Skip unsupported text during search without exposing denied names. Fail an oversized single read line explicitly so pagination always progresses.

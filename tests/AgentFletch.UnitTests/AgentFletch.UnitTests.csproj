@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <ProjectReference Include="../../src/AgentFletch.Tools.FileSystem/AgentFletch.Tools.FileSystem.csproj" />
     <ProjectReference Include="../../src/AgentFletch/AgentFletch.csproj" />
   </ItemGroup>
 </Project>
