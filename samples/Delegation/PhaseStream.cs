@@ -161,7 +161,11 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
         if (wire.IsOllama)
             Check(choice.EnumerateObject().All(p => p.Name is "index" or "delta" or "finish_reason" or "logprobs") &&
                 delta.EnumerateObject().All(p => p.Name is "role" or "content" or "reasoning" or "reasoning_content" or "tool_calls"));
-        if (delta.TryGetProperty("content", out var text) && text.GetString()?.Length > 0) wire.Fragments++;
+        if (delta.TryGetProperty("content", out var text) && text.GetString()?.Length > 0)
+        {
+            wire.Fragments++;
+            if (ledger.Route.Pi) wire.PiText.Append(text.GetString());
+        }
         if (delta.TryGetProperty("tool_calls", out var calls))
         {
             wire.Stage = "model-proposal";

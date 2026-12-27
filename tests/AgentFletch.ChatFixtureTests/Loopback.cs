@@ -37,7 +37,7 @@ internal static class Loopback
         };
     }
 
-    public static IChatClient Adapt(HttpClient http)
+    public static IChatClient Adapt(HttpClient http, string model = ChatServer.Model)
     {
         Validate(http.BaseAddress!);
         var options = new OpenAIClientOptions
@@ -46,7 +46,7 @@ internal static class Loopback
             Transport = new HttpClientPipelineTransport(http),
             RetryPolicy = new ClientRetryPolicy(0)
         };
-        return new ChatClient(ChatServer.Model, new ApiKeyCredential("fixture-only"), options).AsIChatClient();
+        return new ChatClient(model, new ApiKeyCredential("fixture-only"), options).AsIChatClient();
     }
 }
 

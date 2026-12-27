@@ -6,7 +6,9 @@ using System.Text;
 using AgentFletch;
 using AgentFletch.ChatFixture;
 using AgentFletch.ChatFixtureTests;
+using AgentFletch.Protocol;
 using AgentFletch.Stdio;
+using Microsoft.Extensions.AI;
 using AgentFletch.Storage.Sqlite;
 using AgentFletch.WebSockets;
 
@@ -15,11 +17,32 @@ try
     // The launcher prepares a private disposable directory per build.
     var directory = Path.Combine(AppContext.BaseDirectory, "state");
     var store = await SqliteAgentStore.OpenAsync(directory);
+    // The acceptance driver supplies only a short-lived loopback capability.
+    var acceptance = args.FirstOrDefault() == "--phase-b";
+    if (acceptance)
+    {
+        if (Environment.GetEnvironmentVariable("OLLAMA_API_KEY") != null || Environment.GetEnvironmentVariable("OPENROUTER_API_KEY") != null)
+            throw new InvalidOperationException();
+        args = args[1..];
+    }
+    var relay = acceptance ? new Uri(Environment.GetEnvironmentVariable("PHASE_B_ENDPOINT")!) : null;
+    IChatClient Adapt(HttpClient http)
+    {
+        if (!acceptance) return Loopback.Adapt(http);
+        http.DefaultRequestHeaders.Add("X-Phase-B", Environment.GetEnvironmentVariable("PHASE_B_LOCAL") ?? throw new InvalidDataException());
+        http.Timeout = TimeSpan.FromSeconds(85);
+        return Loopback.Adapt(http, "gpt-oss:120b");
+    }
+    PiDispatcher Host(IChatClient model) => acceptance
+        ? new(store, new("terminal", "", model, limits: new(1, 0, TimeSpan.FromSeconds(90), maxInputChars: 512)),
+            new("openai-completions", "ollama", "gpt-oss:120b"))
+        : Scenario.Host(store, model, directory);
+
     if (args is ["--host", var endpoint, var thread])
     {
-        using var connection = Loopback.Connect(new Uri(endpoint));
-        using var adapter = Loopback.Adapt(connection);
-        return await StdioHost.RunAsync(Scenario.Host(store, adapter, directory), Guid.Parse(thread));
+        using var connection = Loopback.Connect(relay ?? new Uri(endpoint));
+        using var adapter = Adapt(connection);
+        return await StdioHost.RunAsync(Host(adapter), Guid.Parse(thread));
     }
 
     var socketMode = args.Contains("--ws");
@@ -36,21 +59,22 @@ try
         throw new InvalidOperationException();
 
     var scenario = new Scenario();
-    await using var server = await ChatServer.StartAsync([], route: scenario.Route);
+    await using var server = acceptance ? null : await ChatServer.StartAsync([], route: scenario.Route);
+    var backend = relay ?? server!.Endpoint;
     var terminal = new Terminal(store, snapshot, scenario, server, trace);
     var version = typeof(AgentRunner).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
     Console.WriteLine($"AgentFletch {version}");
-    Console.WriteLine($"{(socketMode ? "WebSocket" : "stdio")}   |   local HTTP mock + SQLite");
+    Console.WriteLine($"{(socketMode ? "WebSocket" : "stdio")}   |   {(acceptance ? "Phase B" : "local HTTP mock")} + SQLite");
     Console.WriteLine($"Thread {id}");
-    Console.WriteLine("Try lookup Lima, recall, write, deny or slow. Synthetic input only.");
+    if (!acceptance) Console.WriteLine("Try lookup Lima, recall, write, deny or slow. Synthetic input only.");
     Console.WriteLine("/steer TEXT   /follow TEXT   /release   /clear   /abort   /state   /history   /quit");
 
     if (socketMode)
     {
-        using var http = Loopback.Connect(server.Endpoint);
-        using var model = Loopback.Adapt(http);
+        using var http = Loopback.Connect(backend);
+        using var model = Adapt(http);
         var secret = RandomNumberGenerator.GetBytes(32);
-        await using var host = await LoopbackHost.StartAsync(Scenario.Host(store, model, directory), id, secret, default);
+        await using var host = await LoopbackHost.StartAsync(Host(model), id, secret, default);
         using var socket = new ClientWebSocket();
         socket.Options.Proxy = null;
         socket.Options.SetRequestHeader("Authorization", "Bearer " + Convert.ToBase64String(secret));
@@ -77,12 +101,14 @@ try
         return 0;
     }
 
-    using var child = Process.Start(new ProcessStartInfo("dotnet")
+    var start = new ProcessStartInfo("dotnet")
     {
-        ArgumentList = { typeof(Terminal).Assembly.Location, "--host", server.Endpoint.AbsoluteUri, id.ToString() },
+        ArgumentList = { typeof(Terminal).Assembly.Location, "--host", backend.AbsoluteUri, id.ToString() },
         RedirectStandardInput = true,
         RedirectStandardOutput = true
-    })!;
+    };
+    if (acceptance) start.ArgumentList.Insert(1, "--phase-b");
+    using var child = Process.Start(start)!;
     try
     {
         await terminal.RunAsync(async () => await child.StandardOutput.ReadLineAsync() ?? throw new EndOfStreamException(),

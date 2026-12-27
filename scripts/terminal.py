@@ -18,6 +18,10 @@ def prepare(work, commit=BASE, fixture=ROOT):
     subprocess.run(["git", "checkout", "--detach", commit], cwd=source, check=True)
     packages.dotnet(source, "restore", "AgentFletch.slnx", "-warnaserror", "-p:NuGetAuditMode=all")
     packages.pack(work, source, commit, frozen=commit == BASE)
+    return stage(work, fixture)
+
+
+def stage(work, fixture=ROOT):
     project = work / "samples/Terminal"
     for path in [fixture / "samples/Terminal/Terminal.csproj", *(fixture / "samples/Terminal").glob("*.cs"),
                  fixture / "tests/AgentFletch.ChatFixture/ChatServer.cs",

@@ -34,6 +34,37 @@ internal sealed class PhaseFixture
     private string Provider => Ollama ? "Ollama" : Paid ? "CoreWeave" : "Google AI Studio";
     private string Slug => Ollama ? "ollama.com" : Paid ? "coreweave/fp4" : "google-ai-studio";
 
+    internal static async Task Pi(string terminal, string hash)
+    {
+        Check(!PhaseB.Answer("143 crates for test", "test", false) && !PhaseB.Answer("43 crates for test", "test", true) &&
+            !PhaseB.Answer("35 crates for other", "test", true));
+        var fixture = new PhaseFixture { phase = new(), fault = "ollama-pi" };
+        var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseKestrel().UseUrls("http://127.0.0.1:0");
+        await using var app = builder.Build();
+        app.Run(fixture.Handle);
+        await app.StartAsync();
+        fixture.Address = new(app.Urls.Single());
+        string path = Path.GetTempFileName();
+        try
+        {
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            var approval = new PhaseApproval(Build, OllamaModel, "ollama.com", "Ollama", fixture.Address,
+                DateTimeOffset.UtcNow.AddMinutes(5), 0.05m, "offline", true, true, false, Evidence with { PriorReservedUsd = 0m }, hash);
+            File.WriteAllText(path, JsonSerializer.Serialize(approval));
+            try { using var wrong = new PhaseLedger(path, OllamaModel); throw new Exception("Phase mismatch"); }
+            catch (InvalidDataException) { }
+            using var ledger = new PhaseLedger(path, OllamaModel, hash);
+            using var wire = new PhaseWire(fixture.phase, ledger, fixture);
+            await new PhaseB(terminal, wire).Run();
+            Check(fixture.gets == 2 && fixture.posts == 2);
+            try { ledger.Reserve(false); throw new Exception("Third terminal request accepted"); }
+            catch (InvalidDataException) { }
+        }
+        finally { File.Delete(path); }
+    }
+
     internal static async Task Verify()
     {
         var fixture = new PhaseFixture();
@@ -475,7 +506,7 @@ internal sealed class PhaseFixture
         }
         else
         {
-            await Frame(new { content = "The shipment is ready. " });
+            await Frame(new { content = fault == "ollama-pi" ? (posts == 1 ? "43 crates in shipment " : "35 crates remain in shipment ") : "The shipment is ready. " });
             if (posts == 1)
             {
                 await phase.FirstDelta.Task.WaitAsync(TimeSpan.FromSeconds(5), token);

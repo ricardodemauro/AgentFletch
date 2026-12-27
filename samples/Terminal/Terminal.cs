@@ -2,7 +2,7 @@ using System.Text.Json;
 using AgentFletch;
 using AgentFletch.ChatFixture;
 
-internal sealed class Terminal(IAgentStore store, ThreadSnapshot initial, Scenario scenario, ChatServer server, bool trace)
+internal sealed class Terminal(IAgentStore store, ThreadSnapshot initial, Scenario scenario, ChatServer? server, bool trace)
 {
     private bool _busy;
     private int _seen = initial.Runs.Length;
@@ -153,7 +153,7 @@ internal sealed class Terminal(IAgentStore store, ThreadSnapshot initial, Scenar
                 if (_uncertain)
                     Warn();
                 _busy = false;
-                Console.WriteLine($"Idle   messages={state.Messages.Length} pending={state.PendingInputs.Length} requests={server.Requests.Length}");
+                Console.WriteLine($"Idle   messages={state.Messages.Length} pending={state.PendingInputs.Length} requests={server?.Requests.Length.ToString() ?? "external"}");
                 break;
         }
     }
