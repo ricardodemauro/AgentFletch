@@ -78,6 +78,12 @@ def consumer(work, name, references, sources):
     build(work, project, name, references)
     if name == "Delegation":
         return project
+    if name == "SearchWeb":
+        from search_web_test import verify_process
+        shutil.copytree(ROOT / "samples/SearchWeb/skills", project / "bin/Release/net10.0/skills")
+        dotnet(project, "run", "-c", "Release", "--no-build")
+        verify_process(project / "bin/Release/net10.0")
+        return
     dotnet(project, "run", "-c", "Release", "--no-build", "--", str(work / (name + "-state")))
 
 
@@ -101,7 +107,7 @@ def build(work, project, name, references):
               {CORE, SQL, CORE + ".Workers"}, "Unexpected CLI library graph")
         for name_pin in ("Microsoft.Extensions.AI.OpenAI", "OpenAI", AI, EF):
             check(f"{name_pin}/{PINS[name_pin]}" in libraries, name_pin)
-    if name == "Standalone":
+    if name in ("Standalone", "SearchWeb"):
         check(set(libraries) == {f"{CORE}/{VERSION}", f"{AI}/{PINS[AI]}"}, libraries.keys())
     if name == "Sqlite":
         check(f"{EF}/{PINS[EF]}" in libraries, "Missing provider")
@@ -159,6 +165,8 @@ def verify(temp):
     check_snapshot_mismatch(work)
     consumer(work, "Standalone", [CORE], [
         "samples/Standalone/Program.cs", "samples/AgentFletch.Stdio/EchoClient.cs"])
+    consumer(work, "SearchWeb", [CORE], [
+        "samples/SearchWeb/Program.cs", "samples/SearchWeb/SearchTool.cs"])
     consumer(work, "Sqlite", [SQL], [
         "samples/Sqlite/Program.cs", "samples/AgentFletch.Stdio/EchoClient.cs"])
     consumer(work, "Fixture", [*CURRENT_PACKAGES, "Microsoft.Extensions.AI.OpenAI", "OpenAI"], [
