@@ -70,6 +70,9 @@ def consumer(work, name, references, sources):
     csproj = project / f"{name}.csproj"
     tree = ET.parse(csproj)
     items = ET.SubElement(tree.getroot(), "ItemGroup")
+    if name == "SkillCreator":
+        shutil.copy(ROOT / "samples/SkillCreator/search-contract.json", project)
+        ET.SubElement(items, "EmbeddedResource", Include="search-contract.json", LogicalName="search-contract.json")
     if name in ("Fixture", "Delegation"):
         ET.SubElement(items, "FrameworkReference", Include="Microsoft.AspNetCore.App")
     for package in references:
@@ -180,7 +183,7 @@ def verify(temp):
         "tests/FileSystemConsumer/Program.cs", "tests/FileSystemConsumer/EditingTask.cs"])
     consumer(work, "Standalone", [CORE], [
         "samples/Standalone/Program.cs", "samples/AgentFletch.Stdio/EchoClient.cs"])
-    consumer(work, "SkillCreator", [FS], ["samples/SkillCreator/Program.cs"])
+    consumer(work, "SkillCreator", [FS], ["samples/SkillCreator/Program.cs", "samples/SkillCreator/Authoring.cs"])
     consumer(work, "FetchPage", [CORE], ["samples/FetchPage/Program.cs", "samples/FetchPage/FetchPage.cs"])
     consumer(work, "SearchWeb", [CORE], [
         "samples/SearchWeb/Program.cs", "samples/SearchWeb/SearchTool.cs",

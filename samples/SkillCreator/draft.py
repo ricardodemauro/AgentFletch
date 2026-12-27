@@ -1,6 +1,8 @@
 """Reserve or validate a skill draft in a private, stable Linux host directory."""
 import argparse
 import hashlib
+import json
+from pathlib import Path
 import os
 import re
 import stat
@@ -50,6 +52,36 @@ def check_text(name, data):
         require(any(line.strip() for line in lines[start+1:end]), "empty section")
 
 
+def unique_object(pairs):
+    obj = dict(pairs)
+    require(len(obj) == len(pairs), "duplicate example field")
+    return obj
+
+
+def check_search_examples(data):
+    """Compare data, never execute examples. Prose still needs independent review."""
+    text = data.decode("utf-8")
+    examples = text.partition("\n## Example\n")[2].partition("\n## Failures\n")[0]
+    blocks = re.findall(r"^ *```json *\n(.*?)^ *``` *$", examples, re.M | re.S | re.I)
+    require(len(blocks) == 3, "expected request, success and challenge JSON blocks")
+    contract = json.loads(Path(__file__).with_name("search-contract.json").read_bytes())
+    for key, block in zip(("request", "success", "challenge"), blocks):
+        try:
+            value = json.loads(block, object_pairs_hook=unique_object)
+        except (json.JSONDecodeError, RecursionError):
+            raise ValueError("invalid example JSON") from None
+        require(value == contract[key], f"incorrect search_web {key} example")
+        if key == "request":
+            require(type(value["limit"]) is int, "search limit must be an integer")
+    tests = text.partition("\n## Tests\n")[2]
+    require(all(re.search(rf"\b{code}\b", tests) for code in (200, 202)), "missing HTTP fixture coverage")
+    # Reject explicit reversals. Negation, omitted context and other free prose
+    # still require the host's independent review before registration.
+    require(not re.search(r"\b(?:HTTP\s+)?202\s+(?:is|means|indicates|signals|returns)\s+"
+                          r"(?:a\s+)?(?:success(?:ful)?|valid hits)\b", text, re.I),
+            "contradictory challenge guidance")
+
+
 def draft(action, root, name):
     require(len(name) <= 64 and SLUG.fullmatch(name), "invalid skill name")
     with private_directory(root) as parent:
@@ -71,6 +103,8 @@ def draft(action, root, name):
                 data = file.read(MAX_BYTES + 1)
                 require(len(data) == opened.st_size <= MAX_BYTES, "oversized or changed draft")
                 check_text(name, data)
+                if name == "ddgs-docs":
+                    check_search_examples(data)
                 return hashlib.sha256(data).hexdigest()
         finally:
             os.close(child)

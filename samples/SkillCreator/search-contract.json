@@ -1,0 +1,5 @@
+{
+  "request": {"query":".NET 10 Microsoft official documentation","limit":3},
+  "success": {"hits":[{"title":"Fixture","url":"https://example.org/test","snippet":"Synthetic"}],"error":null},
+  "challenge": {"hits":[],"error":"Access challenge (HTTP 202)"}
+}

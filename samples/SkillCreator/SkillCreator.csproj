@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/AgentFletch.Tools.FileSystem/AgentFletch.Tools.FileSystem.csproj" />
+    <EmbeddedResource Include="search-contract.json" LogicalName="search-contract.json" />
     <None Update="skills/skill-creator/SKILL.md;example.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
