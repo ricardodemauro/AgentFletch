@@ -1,4 +1,4 @@
-# Free-model acceptance through the Delegation console
+# Opt-in live model acceptance through the Delegation console
 
 Draft for [#56](https://github.com/ricardodemauro/AgentFletch/issues/56).
 Baseline [6eb97858d914c79a35b91cfad66900eb635011d6](https://github.com/ricardodemauro/AgentFletch/actions/runs/52029255693).
@@ -16,7 +16,7 @@ configured. After the documented audited restore, use
 first invocation, with an illustrative previously probed ID subject to fresh checks:
 
 ```sh
-dotnet "<printed-path>/Delegation.dll" --live-openrouter --model liquid/lfm-3-1.7b:free --case smoke
+dotnet "<printed-path>/Delegation.dll" --live openrouter-free --model liquid/lfm-3-1.7b:free --case smoke
 ```
 
 Require all three options exactly once and a known case. Reject mixed modes,
@@ -52,7 +52,23 @@ paths, credentials, old transcripts or production data.
   No file, shell, network or provider-hosted tool access. Treat all generated
   text and task data as untrusted. Never execute a reply as console input.
 
-## Enforce zero price before sending
+## Select one provider policy per process
+
+The only default is the fixture. The standard live example selects
+`openrouter-free`. The other proposed live invocation is
+`dotnet "<printed-path>/Delegation.dll" --live ollama-cloud --model <exact-cloud-id> --case smoke`.
+Select an immutable sample policy by this closed list before constructing
+the shared adapter. Bind one host, proxy placeholder, request allowlist
+and response validator. Do not load the other provider's credentials.
+No dynamic URLs, cross-provider retries, automatic comparisons or fallback.
+Both use the same prompts, role grants, public API calls and case assertions.
+
+The common transport rules are managed proxy only, exact destination,
+zero retries, capped JSON and SSE, exact returned model, clean completion,
+validated frames before tool execution and the shared budget below. Each
+policy independently constrains wire fields and accounting. No new SDK.
+
+### OpenRouter free
 
 The spend budget is **$0**. All conditions below are mandatory. A model name,
 a successful earlier probe or a balance check alone cannot authorize a call.
@@ -117,11 +133,52 @@ a successful earlier probe or a balance check alone cannot authorize a call.
    Post-response checks detect violations and cannot reverse a charge.
    If routing controls or provider accounting cannot be trusted, do not run.
 
+### Ollama Cloud within an existing allowance
+
+Use the [direct cloud API](https://docs.ollama.com/quickstart) at
+https://ollama.com/v1 through the normal managed HTTPS proxy. Require
+the host-scoped OLLAMA_API_KEY HTTP network-secret placeholder. Never read
+the real key. Permit only POST https://ollama.com/v1/chat/completions.
+No local daemon, OpenRouter intermediary, hosted search, other endpoint,
+external tool or extra routing field. Require an explicit available cloud
+model with documented tool, context and streaming support. Check the
+[compatible request fields](https://docs.ollama.com/api/openai-compatibility)
+against the actual adapter output. Use only max_completion_tokens capped
+at 512 including reasoning, stream and usage reporting, with the shared
+text and function allowlist. Reject a second limit or OpenRouter fields.
+
+Before sending, require operator verification of the current plan, remaining
+included allowance, model rates, shared usage and a hard stop before paid
+overflow. [Ollama pricing](https://ollama.com/pricing) describes possible
+drawdown of purchased credits after included usage. Disable automatic
+top-ups and require no accessible paid overflow, pay-as-you-go or upgrades.
+Reserve a conservative upper bound against included usage per request
+using the full model context and output cap. Respect any tighter plan
+limits. Skip if coverage or isolation cannot be verified. Stop on quota
+or rate responses without retrying. No assumption of zero charge.
+
+Validate returned usage against the reservation and record token counts.
+Do not send provider.max_price or require OpenRouter cost or is_byok
+fields. Mark unavailable monetary data unknown. Require proof of quota
+safety independently. Missing required metering stops the campaign.
+
+### Paid OpenRouter is disabled
+
+A balance or earlier successful call grants no spending permission. No
+paid CLI selection in the initial implementation. A future distinct
+policy requires separate explicit authorization for an exact model,
+expiration, maximum USD per call and aggregate USD ceiling. Never relax
+the free validator. Require enforceable account spending limits, reviewed
+rate ceilings for every billable dimension and atomic worst-case reservation
+before each POST (full context, generated tokens, fees and rounding).
+Reconcile actual charges before proceeding. Retain ambiguous reservations
+and stop on any uncertainty. No BYOK, top-ups, plugins or fallback.
+
 ## Run budget and evidence
 
 Start with smoke only. Each proposed stage below is a ceiling on completion
 POST attempts. Reserve before dispatch, including failures. Allow at most
-one catalog GET per attempt, no parallel network calls, one worker consumer,
+one OpenRouter catalog GET per attempt, no parallel network calls, one worker consumer,
 one child at a time, two ownership switches and eight tool calls per case.
 Use one shared stop latch across all destinations and an aggregate driver
 ledger across processes. Cap each request at 32 KiB of JSON and 512 generated
@@ -129,7 +186,7 @@ tokens using the verified supported wire field. Limit context by runner byte
 budget and catalog context, check reported counts after each turn. Bound
 catalog to 16 MiB and SSE to 256 KiB. Allow 10 seconds per GET, 45 seconds
 per POST including body, 3 minutes per case and 12 minutes overall.
-The campaign ceiling is 25 POSTs, 25 GETs and 12,800 generated tokens.
+Across selected providers combined, the campaign ceiling is 25 POSTs, 25 GETs and 12,800 generated tokens.
 Input bytes bound payload size, not exact billed tokens. No unattended
 restarts, retries, model comparison or replenishment of exhausted budgets.
 
@@ -156,7 +213,7 @@ before releasing the network permit, cancel pending work, join streams and
 worker, check unresolved runs and preserve private state for review if needed.
 Never resume automatically. Remove disposable data after reconciliation.
 
-Emit only case, SHA and package hashes, approved model ID and match flag,
+Emit only provider mode, case, SHA and package hashes, approved model ID and match flag,
 local correlation ordinals, counts, elapsed time, known tool names and
 outcome codes, reported token totals and cost when available. Mark absent
 values unknown. Suppress raw exceptions, tracing, headers, bodies, prompts,
@@ -186,7 +243,8 @@ handler with synthetic SSE. Capture final bytes for each destination.
 Prove zero sends on invalid selection, missing proxy, price or schema drift,
 duplicate fields, unsupported tools, routing injection and exhausted limits.
 Exercise redirects, 402, 429, 5xx, partial streams, cancellation, model
-mismatch, missing cost, BYOK and competing worker sends. Assert no retry,
+mismatch, missing required accounting, BYOK, wrong host or secret scope,
+Ollama paid spillover, unavailable quota, disabled paid selection and competing worker sends. Assert no retry,
 no unvalidated tool execution, no subsequent send and no sentinel secret
 or header in output. Keep fake transport inaccessible from live arguments.
 Run the full [CI workflow](../.github/workflows/ci.yml), including the
