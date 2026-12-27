@@ -16,7 +16,7 @@ internal sealed class PhaseC1(string reference)
     private readonly List<(string Id, JsonElement Args)> proposals = [];
     internal static string Name(int n) => n == 1 ? "transfer_to_agent" : "return_to_agent";
 
-    internal static async Task<int> Start(bool offline)
+    internal static async Task<int> Start(bool offline, bool diagnostic)
     {
         if (offline)
         {
@@ -25,12 +25,12 @@ internal sealed class PhaseC1(string reference)
         }
         try
         {
-            using var ledger = PhaseLedger.Open(OllamaModel, handoff: true);
+            using var ledger = PhaseLedger.Open(OllamaModel, handoff: true, diagnostic: diagnostic);
             using var wire = new PhaseWire(new(), ledger);
             try { await wire.Phase.Run(wire); }
             catch
             {
-                Console.Error.WriteLine($"Stopped stage={wire.Stage} request={wire.Number}");
+                Console.Error.WriteLine($"Stopped stage={wire.Stage} request={wire.Number} {wire.Transfer!.Report}");
                 throw;
             }
             return 0;
@@ -42,22 +42,73 @@ internal sealed class PhaseC1(string reference)
         }
     }
 
+    // Only fixed categories may cross the diagnostic boundary.
+    internal enum Gate
+    {
+        None, FragmentCount, Index, FunctionShape, CallId, ToolType, ToolName, RepeatedIdentity, ArgumentFragment,
+        StreamBoundary, FinishReason, MissingCall, ArgumentsJson, DuplicateCall, Target,
+        History, ExtraArgument, BriefObject, BriefSize, Objective, RelevantContext,
+        PriorDecisions, Constraints, ExpectedResult, ExtraBriefField, Ticket, Code, Validated
+    }
+
+    internal enum Reason { Invalid, Missing, WrongType, Blank, Limit, Mismatch, Passed }
+    internal Gate Field { get; private set; }
+    internal Reason Detail { get; private set; }
+    internal bool NoDispatch { get; private set; }
+    internal string Report => $"schema=c1-v1 gate={Field} reason={Detail} no_dispatch_verified={NoDispatch}";
+
+    internal void At(Gate field, Reason reason = Reason.Invalid) => (Field, Detail) = (field, reason);
+
+    private JsonElement Required(JsonElement parent, string name, Gate field, JsonValueKind kind)
+    {
+        At(field, Reason.Missing);
+        Check(parent.TryGetProperty(name, out var value));
+        At(field, Reason.WrongType);
+        Check(value.ValueKind == kind);
+        return value;
+    }
+
     internal void Propose(int n, string id, JsonElement args, string text)
     {
+        At(Gate.DuplicateCall);
         Check(n == proposals.Count + 1 && n <= 2 && proposals.All(p => p.Id != id));
+        At(Gate.ArgumentsJson, Reason.WrongType);
+        Check(args.ValueKind == JsonValueKind.Object);
         if (n == 1)
-            Check(args.GetProperty("targetId").ValueEquals("reviewer") &&
-                (!args.TryGetProperty("historyExchanges", out var count) || count.GetInt32() == 0) &&
-                args.EnumerateObject().All(p => p.Name is "targetId" or "historyExchanges" or "brief"));
-        else Check(args.EnumerateObject().Single().Name == "brief");
-        var brief = args.GetProperty("brief");
-        Check(Encoding.UTF8.GetByteCount(brief.GetRawText()) <= 768 && brief.EnumerateObject().Count() == 5);
-        foreach (var field in new[] { "objective", "relevantContext", "priorDecisions", "constraints", "expectedResult" })
-            Check(!string.IsNullOrWhiteSpace(brief.GetProperty(field).GetString()));
+        {
+            var target = Required(args, "targetId", Gate.Target, JsonValueKind.String);
+            At(Gate.Target, Reason.Mismatch);
+            Check(target.ValueEquals("reviewer"));
+            if (args.TryGetProperty("historyExchanges", out var count))
+            {
+                At(Gate.History, Reason.WrongType);
+                int history = count.GetInt32();
+                At(Gate.History, Reason.Limit);
+                Check(history == 0);
+            }
+        }
+        At(Gate.ExtraArgument);
+        Check(args.EnumerateObject().All(p => p.Name == "brief" || n == 1 && p.Name is "targetId" or "historyExchanges"));
+        var brief = Required(args, "brief", Gate.BriefObject, JsonValueKind.Object);
+        At(Gate.BriefSize, Reason.Limit);
+        Check(Encoding.UTF8.GetByteCount(brief.GetRawText()) <= 768);
+        foreach (var (name, field) in new[] { ("objective", Gate.Objective), ("relevantContext", Gate.RelevantContext),
+            ("priorDecisions", Gate.PriorDecisions), ("constraints", Gate.Constraints), ("expectedResult", Gate.ExpectedResult) })
+        {
+            var value = Required(brief, name, field, JsonValueKind.String);
+            At(field, Reason.Blank);
+            Check(!string.IsNullOrWhiteSpace(value.GetString()));
+        }
+        At(Gate.ExtraBriefField);
+        Check(brief.EnumerateObject().Count() == 5);
         string context = brief.GetProperty("relevantContext").GetString()!;
-        Check(context.Contains(ticket) && (n == 1 ? !brief.GetRawText().Contains(code) : context.Contains(code)));
+        At(Gate.Ticket, Reason.Mismatch);
+        Check(context.Contains(ticket));
+        At(Gate.Code, Reason.Mismatch);
+        Check(n == 1 ? !brief.GetRawText().Contains(code) : context.Contains(code));
         if (n == 1) leadText = text;
         proposals.Add((id, args));
+        At(Gate.Validated, Reason.Passed);
     }
 
     internal void Compare(int n, JsonElement args) => Check(JsonElement.DeepEquals(proposals[n - 1].Args, args));
@@ -117,6 +168,17 @@ internal sealed class PhaseC1(string reference)
             token.ThrowIfCancellationRequested();
             var state = await (await SqliteAgentStore.OpenAsync(directory.FullName, token)).ReadAsync(thread, token);
             var runs = state.Runs;
+            if (wire.Diagnostic || wire.Stage == "model-proposal")
+            {
+                NoDispatch = state.Thread.Id == thread && state.Thread.ActiveRunId == null &&
+                    runs.Length == wire.Number && runs[^1] is { Status: RunStatus.Failed, ToolCalls: 0 } &&
+                    state.Thread.AgentId == (wire.Number == 2 ? "reviewer" : "lead") &&
+                    state.Handoffs is { Pending: null } && state.Handoffs.Changes.Length == wire.Number - 1 &&
+                    state.Invocations.All(v => v.RunId != runs[^1].Id) &&
+                    !events.Any(e => e.RunId == runs[^1].Id && e is ToolStarted or ToolEnded);
+                Check(NoDispatch);
+                throw new InvalidDataException();
+            }
             var ids = runs.Select(r => r.Id).ToArray();
             Check(wire.Number == 3 && proposals.Count == 2 && runs.Length == 3 && ids.Distinct().Count() == 3 &&
                 state.Thread.Id == thread && state.Thread.AgentId == "lead" && state.Thread.ActiveRunId == null &&

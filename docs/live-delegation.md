@@ -270,3 +270,13 @@ answer containing both values. Reopen SQLite and correlate three completed
 runs, both switches and invocation results on the original thread. Keep
 queue races in the deterministic HandoffTests, including
 PendingHumanInputBlocksPublicationUnlessCleared.
+
+For a separately approved, single-proposal diagnostic use `--phase C1-probe`
+with a private `~/.agentfletch-c1-probe` approval, Handoff and Diagnostic
+true, MaxUsd 0.025. This mode stops with a nonzero exit even for a valid
+proposal. It buffers the response and withholds it from the SDK to prevent
+dispatch. A valid probe reconciles before stopping. If validation stops
+before a receipt, inspect settled account deltas separately without replay.
+The c1-v1 diagnostic reports fixed validation categories and whether the
+failed run showed zero dispatch after SQLite reopen. A passed proposal
+alone cannot establish C1 acceptance.

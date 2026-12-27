@@ -11,11 +11,11 @@ using static PhaseA;
 // truncate it here. Any write consumes approval, including a partial write.
 internal sealed record PhaseApproval(string Build, string Model, string Slug, string Provider,
     Uri Proxy, DateTimeOffset Until, decimal MaxUsd, string ReviewReference,
-    bool NoApplicableByok, bool NoEnforcedExtras, bool ManagedHostPlaceholder, OllamaApproval? Evidence = null, string? TerminalBuild = null, bool Handoff = false)
+    bool NoApplicableByok, bool NoEnforcedExtras, bool ManagedHostPlaceholder, OllamaApproval? Evidence = null, string? TerminalBuild = null, bool Handoff = false, bool Diagnostic = false)
 {
     internal bool IsOllama => Model == OllamaModel;
     internal bool Pi => TerminalBuild != null;
-    internal int PostLimit => Handoff ? 3 : Pi ? 2 : 4;
+    internal int PostLimit => Diagnostic ? 1 : Handoff ? 3 : Pi ? 2 : 4;
     internal decimal Prior => Pi || Handoff ? 0m : OllamaPhase.Prior;
     internal bool Paid => Model == PaidModel;
     internal decimal Prompt => Paid ? 0.03m : 0m;
@@ -33,11 +33,11 @@ internal sealed class PhaseLedger : IDisposable
     private int receipts, reads;
     private decimal reserved, spent;
 
-    internal static PhaseLedger Open(string model, string? terminalBuild = null, bool handoff = false)
+    internal static PhaseLedger Open(string model, string? terminalBuild = null, bool handoff = false, bool diagnostic = false)
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         Check(Path.IsPathFullyQualified(home));
-        var ledger = new PhaseLedger(Path.Combine(home, handoff ? ".agentfletch-phase-c1" : terminalBuild == null ? ".agentfletch-phase-a" : ".agentfletch-phase-b"), model, terminalBuild, handoff);
+        var ledger = new PhaseLedger(Path.Combine(home, diagnostic ? ".agentfletch-c1-probe" : handoff ? ".agentfletch-phase-c1" : terminalBuild == null ? ".agentfletch-phase-a" : ".agentfletch-phase-b"), model, terminalBuild, handoff, diagnostic);
         try
         {
             foreach (var url in new[] { ledger.Route.Catalog, ledger.Route.IsOllama ? OllamaPhase.Completion : PhaseWire.Completion })
@@ -47,7 +47,7 @@ internal sealed class PhaseLedger : IDisposable
         catch { ledger.Dispose(); throw; }
     }
 
-    internal PhaseLedger(string path, string model, string? terminalBuild = null, bool handoff = false)
+    internal PhaseLedger(string path, string model, string? terminalBuild = null, bool handoff = false, bool diagnostic = false)
     {
         file = new(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         try
@@ -57,7 +57,7 @@ internal sealed class PhaseLedger : IDisposable
             var bytes = new byte[file.Length];
             file.ReadExactly(bytes);
             Route = PhaseWire.Parse(bytes).Deserialize<PhaseApproval>()!;
-            Check(Route.Handoff == handoff && (!handoff || Route.IsOllama && !Route.Pi) &&
+            Check(Route.Diagnostic == diagnostic && (!diagnostic || handoff) && Route.Handoff == handoff && (!handoff || Route.IsOllama && !Route.Pi) &&
                 Route.TerminalBuild == terminalBuild && (!Route.Pi || Route.IsOllama) &&
                 Route.Build == Build && Route.Model == model && Route.MaxUsd == Route.Reserve * Route.PostLimit + (Route.IsOllama ? Route.Prior : 0m) &&
                 (Route.IsOllama ? OllamaPhase.Approved(Route) : Route.ManagedHostPlaceholder &&
@@ -144,6 +144,7 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
     internal string Credential { get; } = fixture != null ? "fixture-only" : ledger.Route.IsOllama ? "unused" :
         Environment.GetEnvironmentVariable("OPENROUTER_API_KEY") ?? throw new InvalidOperationException();
     internal int PostLimit => ledger.Route.PostLimit;
+    internal bool Diagnostic => ledger.Route.Diagnostic;
     internal PhaseC1? Transfer { get; } = ledger.Route.Handoff ? new(phase.Reference) : null;
     internal string ExpectedTool => Transfer == null ? Tool : PhaseC1.Name(Number);
     internal bool Lookup => Transfer != null ? Number is 1 or 2 : !ledger.Route.Pi && Number == PostLimit - 1;
@@ -438,6 +439,13 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
             var reader = new PhaseStream(this, ledger, start);
             Settled = reader.Pump(upstream, deadline);
             if (Transfer != null || !ledger.Route.Pi && Number >= PostLimit - 1) await Settled;
+            // A probe never delivers the buffered proposal to the SDK or runner.
+            if (Diagnostic)
+            {
+                await Reconcile(token);
+                Stage = "probe-validated";
+                throw new InvalidDataException();
+            }
             var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(reader.Output) };
             response.Content.Headers.ContentType = new("text/event-stream");
             stopped = false;

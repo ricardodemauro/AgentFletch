@@ -6,6 +6,8 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using static PhaseA;
+using Gate = PhaseC1.Gate;
+using Reason = PhaseC1.Reason;
 
 internal sealed class PhaseFixture
 {
@@ -83,7 +85,7 @@ internal sealed class PhaseFixture
         finally { File.Delete(path); }
     }
 
-    private static async Task HandoffCase(string mode, int expected)
+    private static async Task HandoffCase(string mode, int expected, Gate gate = Gate.None, Reason reason = Reason.Invalid, bool probe = false)
     {
         var fixture = new PhaseFixture { phase = new(), fault = mode };
         var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
@@ -98,17 +100,34 @@ internal sealed class PhaseFixture
         {
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             var approval = new PhaseApproval(Build, OllamaModel, "ollama.com", "Ollama", fixture.Address,
-                DateTimeOffset.UtcNow.AddMinutes(5), 0.075m, "offline", true, true, false, Evidence with { PriorReservedUsd = 0m }, Handoff: true);
+                DateTimeOffset.UtcNow.AddMinutes(5), probe ? 0.025m : 0.075m, "offline", true, true, false, Evidence with { PriorReservedUsd = 0m }, Handoff: true, Diagnostic: probe);
             File.WriteAllText(path, JsonSerializer.Serialize(approval));
             try { using var wrong = new PhaseLedger(path, OllamaModel); throw new Exception("Phase mismatch"); }
             catch (InvalidDataException) { }
-            using var ledger = new PhaseLedger(path, OllamaModel, handoff: true);
+            if (probe)
+            {
+                try { using var wrong = new PhaseLedger(path, OllamaModel, handoff: true); throw new Exception("Probe reused"); }
+                catch (InvalidDataException) { }
+            }
+            using var ledger = new PhaseLedger(path, OllamaModel, handoff: true, diagnostic: probe);
             using var wire = new PhaseWire(fixture.phase, ledger, fixture);
             bool passed = false;
             try { await fixture.phase.Run(wire); passed = true; }
             catch (InvalidDataException) when (mode != "ollama-c1")
             {
-                Check(wire.Stage == (expected == 3 ? "answer" : "model-proposal"));
+                Check(wire.Stage == (expected == 3 ? "answer" : gate == Gate.Validated ? "probe-validated" : "model-proposal"));
+                if (gate != Gate.None)
+                {
+                    var transfer = wire.Transfer!;
+                    Check(transfer.Field == gate && transfer.Detail == reason && transfer.NoDispatch);
+                    Check(transfer.Report == $"schema=c1-v1 gate={gate} reason={reason} no_dispatch_verified=True");
+                }
+                if (probe)
+                {
+                    Check(wire.PostLimit == 1);
+                    try { ledger.Reserve(false); throw new Exception("Second probe admitted"); }
+                    catch (InvalidDataException) { }
+                }
             }
             Check(passed == (mode == "ollama-c1") && fixture.posts == expected && fixture.gets == expected);
             if (!passed) return;
@@ -121,9 +140,17 @@ internal sealed class PhaseFixture
     internal static async Task Handoff()
     {
         await HandoffCase("ollama-c1", 3);
-        await HandoffCase("ollama-c1-target", 1);
-        await HandoffCase("ollama-c1-id", 2);
-        await HandoffCase("ollama-c1-context", 2);
+        await HandoffCase("ollama-c1-target", 1, Gate.Target, Reason.Mismatch);
+        await HandoffCase("ollama-c1-probe", 1, Gate.Validated, Reason.Passed, true);
+        await HandoffCase("ollama-c1-empty", 1, Gate.PriorDecisions, Reason.Blank, true);
+        await HandoffCase("ollama-c1-absent", 1, Gate.PriorDecisions, Reason.Missing, true);
+        await HandoffCase("ollama-c1-string", 1, Gate.BriefObject, Reason.WrongType, true);
+        await HandoffCase("ollama-c1-repeated", 1, Gate.RepeatedIdentity, probe: true);
+        await HandoffCase("ollama-c1-history", 1, Gate.History, Reason.Limit, true);
+        await HandoffCase("ollama-c1-bad-json", 1, Gate.ArgumentsJson, probe: true);
+        await HandoffCase("ollama-c1-stop", 1, Gate.FinishReason, probe: true);
+        await HandoffCase("ollama-c1-id", 2, Gate.DuplicateCall);
+        await HandoffCase("ollama-c1-context", 2, Gate.Code, Reason.Mismatch);
         await HandoffCase("ollama-c1-answer", 3);
     }
 
@@ -570,15 +597,19 @@ internal sealed class PhaseFixture
                 {
                     objective = "approve",
                     relevantContext = posts == 1 || fault == "ollama-c1-context" ? ticket : answer,
-                    priorDecisions = "none",
+                    priorDecisions = fault == "ollama-c1-empty" ? "" : "none",
                     constraints = "local",
                     expectedResult = "code"
                 };
-                string args = posts == 1 ? JsonSerializer.Serialize(new { targetId = fault == "ollama-c1-target" ? "other" : "reviewer", brief, historyExchanges = 0 })
+                string args = posts == 1 ? JsonSerializer.Serialize(new { targetId = fault == "ollama-c1-target" ? "other" : "reviewer", brief, historyExchanges = fault == "ollama-c1-history" ? 1 : 0 })
                     : JsonSerializer.Serialize(new { brief });
+                if (fault == "ollama-c1-absent") args = args.Replace("priorDecisions", Sentinel);
+                if (fault == "ollama-c1-string") args = JsonSerializer.Serialize(new { targetId = "reviewer", brief = JsonSerializer.Serialize(brief) });
+                if (fault == "ollama-c1-bad-json") args = args[..^1];
                 string id = fault == "ollama-c1-id" ? "call_1" : $"call_{posts}";
                 var first = new { index = 0, id, type = "function", function = new { name = PhaseC1.Name(posts), arguments = args[..10] } };
                 await Frame(new { tool_calls = new[] { first } });
+                if (fault == "ollama-c1-repeated") await Frame(new { tool_calls = new[] { first } });
                 await Frame(new { tool_calls = new[] { new { index = 0, function = new { arguments = args[10..] } } } });
             }
             else await Frame(new { content = fault == "ollama-c1-answer" ? ticket : answer });
@@ -607,7 +638,7 @@ internal sealed class PhaseFixture
             if (pi) tail = fault == "ollama-pi-wrong" ? "143 crates." : posts == 1 ? "43 crates." : "35 crates.";
             await Frame(new { content = tail });
         }
-        await Frame(new { }, lookup ? "tool_calls" : fault == "finish" ? "length" : "stop");
+        await Frame(new { }, fault == "ollama-c1-stop" ? "stop" : lookup ? "tool_calls" : fault == "finish" ? "length" : "stop");
         await Frame(null);
         if (fault == "conflict" && posts == 3) await Frame(null, generated: 3);
         await response.WriteAsync(fault == "truncated" ? "data: [DONE]\n" : "data: [DONE]\n\n", token);

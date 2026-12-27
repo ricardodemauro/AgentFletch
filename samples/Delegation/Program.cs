@@ -4,9 +4,9 @@ using AgentFletch.ChatFixtureTests;
 using AgentFletch.Storage.Sqlite;
 using AgentFletch.Workers;
 
-if (args is ["--phase-c1-test"] or ["--live", "ollama", "--model", PhaseA.OllamaModel, "--phase", "C1"])
+if (args is ["--phase-c1-test"] or ["--live", "ollama", "--model", PhaseA.OllamaModel, "--phase", "C1" or "C1-probe"])
 {
-    Environment.ExitCode = await PhaseC1.Start(args.Length == 1);
+    Environment.ExitCode = await PhaseC1.Start(args.Length == 1, args[^1] == "C1-probe");
     return;
 }
 
