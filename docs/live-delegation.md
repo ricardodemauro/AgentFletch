@@ -334,7 +334,7 @@ TerminalBuild and use zero prior reservation for this phase. MaxUsd is
 0.20 for up to eight reservations of $0.025. Start before minute 40 UTC.
 The completion ceiling is 1536 tokens including reasoning. Keep the five
 complete declarations and all prior calls and results. The eight-request
-fixture reaches 6587 bytes with 40-byte call IDs and two verification reads.
+fixture reaches 6742 bytes with 40-byte call IDs and two verification reads.
 Bound each D request to 16 KiB to allow different result sets and argument
 lengths. Reject larger bodies before sending without truncation or fallback.
 
@@ -346,8 +346,14 @@ model-selected. A missing or null grep pattern searches the whole grant,
 so both that document and the text decoy can appear in the same result.
 The model can also browse Markdown files without grep. Check each proposed
 tool against its declaration and the granted tree. Require the target
-marker and revision from read_file before permitting the exact edit, then
-allow create-only publication of the note. Reopen SQLite, correlate every
-actual tool receipt, and compare all four files byte for byte including
-the BOM and line endings before cleanup. Do not
-retry uncertain effects. No project or user workspace is granted.
+marker and revision from read_file before permitting the exact edit.
+The note can be created independently, once, in either order. It must
+contain only the skill command without a newline. Native read offset
+and limit default when omitted and do not accept null. Edit occurrence
+and the create-time revision can be omitted or null. Reject dot segments
+as the native path validator does. Check the full edited byte sequence
+even when the model includes surrounding text in its replacement.
+The final answer must include the command as a distinct token.
+Reopen SQLite, correlate every actual tool receipt, and compare all four
+files byte for byte including the BOM and line endings before cleanup.
+Do not retry uncertain effects. No project or user workspace is granted.

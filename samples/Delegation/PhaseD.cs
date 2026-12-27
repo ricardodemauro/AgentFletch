@@ -11,15 +11,15 @@ internal sealed class PhaseD(string reference)
 {
     internal const int MaxBytes = 16384;
     internal static readonly string[] Names = ["glob", "grep", "read_file", "edit_file", "write_file"];
-    private const string Instructions = "Use root work. Call one tool per turn, without prose. Use relative paths.";
-    private const string Prompt = "Find the Markdown (.md) document containing build-old. Ignore the .txt decoy even if it matches. Read the Markdown file with read_file. Use edit_file to replace only build-old with the skill command, passing expectedRevision from that read. Then use write_file to create changes.txt in create mode. Leave all other files unchanged. Reply with the new command only.";
+    private const string Instructions = "Use root work and plain relative filenames without ./ prefixes. Call one tool per turn.";
+    private const string Prompt = "Find the Markdown (.md) file containing build-old. Ignore the .txt decoy. Read the matching line with read_file before using edit_file. Pass expectedRevision from that read and replace only build-old with the skill command. Independently use write_file with mode create and path changes.txt. Its entire content must be the same command, no newline or spaces. Omit expectedRevision for create. Both changes are required in either order. Preserve all other bytes and files. Report the new command when done.";
     private const string Original = "\uFEFFBuild\r\nbuild-old\n";
     private readonly string guide = $"a{reference[..4]}.md", sibling = $"b{reference[4..8]}.md";
     private readonly string command = $"build-{reference[^6..]}";
     private string Skill => $"Replace build-old with {command}. Record only {command} in changes.txt, no newline.";
     private string Edited => Original.Replace("build-old", command);
     private static string Hash(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
-    private readonly List<(string Id, string Name, JsonElement Args)> proposals = [];
+    private readonly List<(string Id, string Name, JsonElement Args, string Text)> proposals = [];
     private readonly List<string> receipts = [];
     private AgentDefinition selected = null!;
     private string directory = "";
@@ -67,8 +67,8 @@ internal sealed class PhaseD(string reference)
     internal void Propose(int n, string id, JsonElement args, string text)
     {
         Step = "identity";
-        Check(n == proposals.Count + 1 && proposals.All(p => p.Id != id) && string.IsNullOrEmpty(text) &&
-            id.Length is > 0 and <= 40 && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'));
+        Check(n == proposals.Count + 1 && proposals.All(p => p.Id != id) &&
+            !string.IsNullOrWhiteSpace(id) && id.Length <= 1024 && !id.Any(char.IsControl));
         Step = "grant";
         Check(args.GetProperty("root").ValueEquals("work"));
         string name = CurrentTool!;
@@ -91,24 +91,33 @@ internal sealed class PhaseD(string reference)
         }
         else if (name == "read_file")
         {
-            Check(Tree().ContainsKey(args.GetProperty("path").GetString()!) &&
-                args.EnumerateObject().All(p => p.Name is "root" or "path" ||
-                    p.Name == "offset" && p.Value.GetInt32() >= 1 ||
-                    p.Name == "limit" && p.Value.GetInt32() is >= 1 and <= 200));
+            Step = "read-path";
+            Check(Tree().ContainsKey(args.GetProperty("path").GetString()!));
+            Step = "read-extra-field";
+            Check(args.EnumerateObject().All(p => p.Name is "root" or "path" or "offset" or "limit"));
+            Step = "read-offset";
+            Check(!args.TryGetProperty("offset", out var offset) || offset.GetInt32() >= 1);
+            Step = "read-limit";
+            Check(!args.TryGetProperty("limit", out var limit) || limit.GetInt32() is >= 1 and <= 200);
         }
         else if (name == "edit_file")
         {
-            Check(readTarget && !edited && args.GetProperty("path").ValueEquals(guide) &&
-                args.GetProperty("oldText").ValueEquals("build-old") && args.GetProperty("newText").ValueEquals(command) &&
-                args.EnumerateObject().All(p => p.Name is "root" or "path" or "expectedRevision" or "oldText" or "newText" ||
-                    p.Name == "occurrence" && (p.Value.ValueKind == JsonValueKind.Null || p.Value.GetInt32() == 1)));
+            Step = "edit-before-read";
+            Check(readTarget);
+            Step = "edit-duplicate";
+            Check(!edited);
+            Step = "edit-path";
+            Check(args.GetProperty("path").ValueEquals(guide));
+            Step = "edit-extra-field";
+            Check(args.EnumerateObject().All(p => p.Name is "root" or "path" or "expectedRevision" or "oldText" or "newText" or "occurrence"));
             Step = "revision";
             Check(args.GetProperty("expectedRevision").ValueEquals(Hash(Original)));
+            CheckReplacement(args);
         }
         else
         {
-            Step = "write-order";
-            Check(name == "write_file" && edited && !written);
+            Step = "write-duplicate";
+            Check(name == "write_file" && !written);
             Step = "write-path";
             Check(args.GetProperty("path").ValueEquals("changes.txt"));
             Step = "write-mode";
@@ -120,12 +129,45 @@ internal sealed class PhaseD(string reference)
             Step = "write-create-revision";
             Check(!args.TryGetProperty("expectedRevision", out var revision) || revision.ValueKind == JsonValueKind.Null);
         }
-        proposals.Add((id, name, args));
+        proposals.Add((id, name, args, text));
     }
 
-    internal void Compare(int n, JsonElement args) => Check(JsonElement.DeepEquals(proposals[n - 1].Args, args));
+    // Match the native ordinal, non-overlapping edit semantics on the BOM-free document.
+    // Allow context around the marker only when the entire resulting file is exact.
+    private void CheckReplacement(JsonElement args)
+    {
+        Step = "edit-old-text";
+        string oldText = args.GetProperty("oldText").GetString()!;
+        Check(!string.IsNullOrEmpty(oldText));
+        Step = "edit-occurrence";
+        int? occurrence = args.TryGetProperty("occurrence", out var value) && value.ValueKind != JsonValueKind.Null
+            ? value.GetInt32() : null;
+        string source = Original[1..];
+        Check(occurrence == null || occurrence > 0 && occurrence <= source.Length);
+        int start = 0;
+        for (int i = 0; i < (occurrence ?? 1); i++)
+        {
+            int match = source.IndexOf(oldText, start, StringComparison.Ordinal);
+            Check(match >= 0);
+            start = match + oldText.Length;
+        }
+        Step = "edit-ambiguous";
+        Check(occurrence != null || source.IndexOf(oldText, start, StringComparison.Ordinal) < 0);
+        Step = "edit-result";
+        var replacement = args.GetProperty("newText");
+        Check(replacement.ValueKind == JsonValueKind.String &&
+            source[..(start - oldText.Length)] + replacement.GetString() + source[start..] == Edited[1..]);
+    }
+
+    internal void Compare(int n, JsonElement args)
+    {
+        Step = "argument-correlation";
+        Check(JsonElement.DeepEquals(proposals[n - 1].Args, args));
+    }
+
     internal void Authorize(int n)
     {
+        Step = "authorization";
         Check(n == authorized + 1 && n == proposals.Count && n == receipts.Count + 1);
         authorized = n;
     }
@@ -155,33 +197,38 @@ internal sealed class PhaseD(string reference)
 
     private void Inspect()
     {
-        Step = "bytes";
         var expected = Tree();
+        Step = "tree-size";
         Check(Directory.GetFileSystemEntries(directory).Length == expected.Count);
         foreach (var (name, content) in expected)
         {
             string path = Path.Join(directory, name);
-            Check((File.GetAttributes(path) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) == 0 &&
-                File.ReadAllBytes(path).SequenceEqual(Encoding.UTF8.GetBytes(content)));
+            Step = "file-type";
+            Check((File.GetAttributes(path) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) == 0);
+            Step = "file-bytes";
+            Check(File.ReadAllBytes(path).SequenceEqual(Encoding.UTF8.GetBytes(content)));
         }
     }
 
     private void Receipt(int n, string raw)
     {
-        Step = "tool-result";
+        Step = "native-result";
         var result = PhaseWire.Parse(Encoding.UTF8.GetBytes(raw));
         Check(result.GetProperty("error").ValueKind == JsonValueKind.Null);
-        var (_, name, args) = proposals[n - 1];
+        var (_, name, args, _) = proposals[n - 1];
         var tree = Tree();
         if (name is "glob" or "grep")
         {
+            Step = "discovery-bounds";
             Check(!result.GetProperty("truncated").GetBoolean() && result.GetProperty("skipped").GetInt32() == 0);
             foreach (var hit in result.GetProperty("items").EnumerateArray())
             {
+                Step = "discovery-path";
                 var file = tree[hit.GetProperty("path").GetString()!];
                 Check(hit.GetProperty("kind").ValueEquals("file"));
                 if (name == "grep")
                 {
+                    Step = "grep-hit";
                     string line = Lines(file)[hit.GetProperty("line").GetInt32() - 1].TrimEnd('\r', '\n');
                     Check(hit.GetProperty("snippet").ValueEquals(line) && line.Contains(args.GetProperty("text").GetString()!, StringComparison.Ordinal));
                 }
@@ -191,14 +238,18 @@ internal sealed class PhaseD(string reference)
         {
             string path = args.GetProperty("path").GetString()!;
             string content = name switch { "read_file" => tree[path], "edit_file" => Edited, _ => command };
-            Check(result.GetProperty("revision").ValueEquals(Hash(content)) &&
-                result.GetProperty("bytes").GetInt32() == Encoding.UTF8.GetByteCount(content));
+            Step = "receipt-revision";
+            Check(result.GetProperty("revision").ValueEquals(Hash(content)));
+            Step = "receipt-bytes";
+            Check(result.GetProperty("bytes").GetInt32() == Encoding.UTF8.GetByteCount(content));
             if (name == "read_file")
             {
                 string[] lines = Lines(content);
+                Step = "read-total";
                 Check(result.GetProperty("totalLines").GetInt32() == lines.Length);
                 foreach (var line in result.GetProperty("lines").EnumerateArray())
                 {
+                    Step = "read-line";
                     int number = line.GetProperty("number").GetInt32();
                     Check(line.GetProperty("text").ValueEquals(lines[number - 1]));
                     if (path == guide && !edited && number == 2) readTarget = true;
@@ -206,6 +257,7 @@ internal sealed class PhaseD(string reference)
             }
             else
             {
+                Step = "receipt-path";
                 Check(result.GetProperty("path").ValueEquals(path));
                 if (name == "edit_file") edited = true;
                 else written = true;
@@ -229,6 +281,7 @@ internal sealed class PhaseD(string reference)
             var tool = tools.EnumerateArray().Single(t => t.GetProperty("function").GetProperty("name").ValueEquals(name));
             var function = tool.GetProperty("function");
             var declaration = selected.ToolRegistry[name].Declaration;
+            Step = "native-schema";
             Check(tool.GetProperty("type").ValueEquals("function") && function.GetProperty("description").ValueEquals(declaration.Description) &&
                 JsonElement.DeepEquals(function.GetProperty("parameters"), declaration.JsonSchema) &&
                 function.GetProperty("description").GetString()!.EndsWith("Roots: work (read/write)", StringComparison.Ordinal) &&
@@ -245,6 +298,10 @@ internal sealed class PhaseD(string reference)
         {
             var assistant = m[2 + 2 * i];
             var result = m[3 + 2 * i];
+            Step = "history-text";
+            var priorText = assistant.TryGetProperty("content", out var content) ? content.GetString() : null;
+            Check((priorText ?? "") == proposals[i].Text);
+            Step = "history-call";
             var call = assistant.GetProperty("tool_calls").EnumerateArray().Single();
             var function = call.GetProperty("function");
             Check(assistant.GetProperty("role").ValueEquals("assistant") && call.GetProperty("id").ValueEquals(proposals[i].Id) &&
@@ -257,6 +314,7 @@ internal sealed class PhaseD(string reference)
                 Receipt(i + 1, raw);
                 receipts.Add(raw);
             }
+            Step = "history-result";
             Check(raw == receipts[i]);
         }
     }
@@ -267,6 +325,7 @@ internal sealed class PhaseD(string reference)
         var folder = Directory.CreateTempSubdirectory("phase-d-");
         try
         {
+            Step = "private-directory";
             Check(File.GetUnixFileMode(folder.FullName) == (UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute));
             directory = folder.CreateSubdirectory("work").FullName;
             var skills = folder.CreateSubdirectory("skills");
@@ -282,7 +341,9 @@ internal sealed class PhaseD(string reference)
                 new(new AgentDefinition("observer", "observe", client), skillRoot: skills.FullName)]);
             selected = registry.Get("editor").Definition;
             var observer = registry.Get("observer").Definition;
+            Step = "observer-isolation";
             Check(observer.Instructions == "observe" && observer.Tools.IsEmpty);
+            Step = "open-store";
             var store = await SqliteAgentStore.OpenAsync(Path.Join(folder.FullName, "state"), token);
             var runner = new AgentRunner(store);
             thread = (await runner.CreateThreadAsync(editor.Id, token)).Id;
@@ -306,9 +367,10 @@ internal sealed class PhaseD(string reference)
                 Step = stop;
                 throw new InvalidDataException();
             }
+            Step = "final-accounting";
             await wire.Reconcile(token);
-            Step = "objective";
-            Check(readTarget && edited && written && dispatched == proposals.Count && dispatched == receipts.Count &&
+            Step = "run-correlation";
+            Check(dispatched == proposals.Count && dispatched == receipts.Count &&
                 result.Run.Id == run && result.Run.ModelCalls == wire.Number && wire.Number == dispatched + 1 &&
                 result.Run.ToolCalls == dispatched && events.All(e => e.RunId == run && e is not (RunError or ToolRejected)));
             Step = "reopen";
@@ -318,11 +380,16 @@ internal sealed class PhaseD(string reference)
                 saved.Invocations.Length == dispatched && saved.Messages.Length == wire.Number * 2);
             for (int i = 0; i < dispatched; i++)
             {
-                var (id, name, args) = proposals[i];
+                var (id, name, args, text) = proposals[i];
+                Step = "invocation-id";
                 var invocation = saved.Invocations.Single(v => v.Call.CallId == id);
                 var begin = events.OfType<ToolStarted>().Single(t => t.CallId == id);
                 var end = events.OfType<ToolEnded>().Single(t => t.CallId == id);
-                var storedCall = (ToolCallBlock)saved.Messages[1 + i * 2].Content.Single();
+                Step = "stored-assistant";
+                var blocks = saved.Messages[1 + i * 2].Content;
+                var storedCall = blocks.OfType<ToolCallBlock>().Single();
+                Check(string.Concat(blocks.OfType<TextBlock>().Select(b => b.Text)) == text);
+                Step = "stored-receipt";
                 var storedResult = (ToolResultBlock)saved.Messages[2 + i * 2].Content.Single();
                 Check(storedCall.CallId == id && storedCall.Name == name && JsonElement.DeepEquals(storedCall.Arguments, args) &&
                     storedResult.Name == name && storedResult.CallId == id && !storedResult.IsError && storedResult.Text == receipts[i] &&
@@ -333,9 +400,15 @@ internal sealed class PhaseD(string reference)
                     begin.Name == name && await begin.Dispatched && !end.IsError && end.Result == reply.Text);
             }
             Inspect();
+            StoppedSafely = true;
+            Step = "objective";
+            Check(readTarget && edited && written);
             Step = "answer";
             string answer = ((TextBlock)saved.Messages[^1].Content.Single()).Text;
-            Check(answer == wire.PiText.ToString() && answer.Trim() == command);
+            Check(answer == wire.PiText.ToString());
+            Step = "answer-command";
+            Check(System.Text.RegularExpressions.Regex.IsMatch(answer,
+                $@"(?<![\w-]){System.Text.RegularExpressions.Regex.Escape(command)}(?![\w-])"));
             Console.WriteLine($"Phase D verified mode={wire.Mode} tools={string.Join(',', proposals.Select(p => p.Name))} thread={thread} run={run} before={Hash(Original)} after={Hash(Edited)} note={Hash(command)}");
         }
         finally
