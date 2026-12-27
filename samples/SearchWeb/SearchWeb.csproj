@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/AgentFletch/AgentFletch.csproj" />
+    <None Update="skills/search-web/SKILL.md;search.py" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
