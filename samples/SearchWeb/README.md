@@ -20,7 +20,53 @@ The mock reads the returned JSON and cites its titles and URLs. The offline
 answer `Offline example https://example.org/docs` is synthetic. This exercises
 binding and delivery. It cannot measure how a real model follows instructions.
 
-## Optional live smoke
+## Ollama web search with offline HTTP
+
+Run this command from the repository root after restore.
+
+```bash
+dotnet run --project samples/SearchWeb --no-restore -- --ollama-fixture
+```
+
+The first check calls the typed tool directly with a terminal HTTP handler
+that has no network transport. It verifies the POST body, result mapping,
+size limits, rejection of unsafe URLs, non-success statuses, timeout handling
+and cancellation. A fresh handler then serves exactly one synthetic request
+through the existing researcher, guest and skill registry. Expect
+`Synthetic guide https://example.org/guide`. The package verifier runs both
+offline modes. Neither mode reads a key, contacts Ollama or launches Python.
+
+### Host integration prerequisites
+
+[Ollama web search](https://docs.ollama.com/api/web-search) requires bearer
+authorization. There is no live Ollama CLI switch. Before enabling this in a
+trusted application, confirm the account allowance, current pricing and
+permission to send the approved public query. The administrator must provision
+a dedicated HTTP(S) proxy with a gateway that injects the managed authorization
+header only for `POST https://ollama.com/api/web_search`. An ordinary CONNECT
+proxy alone cannot add this header inside TLS. Use the host trust store for
+normal TLS validation. Keep search disabled if any prerequisite is unavailable.
+
+After those checks, in a host using these sample sources, select exactly one
+tool when constructing the agent. Here `approvedProxy` is the administrator's
+trusted proxy URI, without credentials, and `model` is the host's IChatClient.
+
+```csharp
+using var tool = new OllamaSearchTool(".NET 10 Microsoft official documentation", approvedProxy);
+var agent = new AgentDefinition("researcher", "Research", model, [tool], limits: new(maxToolCalls: 1));
+var registry = new AgentRegistry([new(agent, allowedSkills: ["search-web"])], skillRoot);
+// Run registry.Get("researcher").Definition before disposing the tool.
+```
+
+The adapter owns a dedicated .NET HttpClient with explicit proxy routing,
+redirects and cookies disabled, and no application retries. The model controls
+only the approved query and a limit of one to three. A 12-second deadline
+covers headers and body. The adapter accepts up to 32 KiB of JSON, maps
+title, URL and content to the same untrusted hit format, and strips query
+strings and fragments. One malformed result invalidates the entire batch. The application never switches providers on failure.
+The fixtures cannot verify live gateway authorization, cost or real retrieval.
+
+## Optional live DDGS smoke
 
 Use a dedicated trusted environment outside the checkout. Tested with CPython
 3.12 on Linux. The unittest command uses fake HTTP responses and the installed
