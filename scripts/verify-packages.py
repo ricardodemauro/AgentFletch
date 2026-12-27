@@ -83,6 +83,7 @@ def consumer(work, name, references, sources):
         from search_web_test import verify_process
         shutil.copytree(ROOT / "samples/SearchWeb/skills", project / "bin/Release/net10.0/skills")
         dotnet(project, "run", "-c", "Release", "--no-build")
+        dotnet(project, "run", "-c", "Release", "--no-build", "--", "--ollama-fixture")
         verify_process(project / "bin/Release/net10.0")
         return
     dotnet(project, "run", "-c", "Release", "--no-build", "--", str(work / (name + "-state")))
@@ -172,7 +173,8 @@ def verify(temp):
     consumer(work, "Standalone", [CORE], [
         "samples/Standalone/Program.cs", "samples/AgentFletch.Stdio/EchoClient.cs"])
     consumer(work, "SearchWeb", [CORE], [
-        "samples/SearchWeb/Program.cs", "samples/SearchWeb/SearchTool.cs"])
+        "samples/SearchWeb/Program.cs", "samples/SearchWeb/SearchTool.cs",
+        "samples/SearchWeb/OllamaSearchTool.cs", "samples/SearchWeb/OllamaFixture.cs"])
     consumer(work, "Sqlite", [SQL], [
         "samples/Sqlite/Program.cs", "samples/AgentFletch.Stdio/EchoClient.cs"])
     consumer(work, "Fixture", [*PACKAGES, CORE + ".Workers", "Microsoft.Extensions.AI.OpenAI", "OpenAI"], [

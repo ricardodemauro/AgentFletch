@@ -2,14 +2,15 @@ using System.Text.Json;
 using AgentFletch;
 using Microsoft.Extensions.AI;
 
-if (args.Length != 0 && (args is not ["--live", var path] || !Path.IsPathFullyQualified(path)))
+bool ollamaFixture = args is ["--ollama-fixture"];
+if (!ollamaFixture && args.Length != 0 && (args is not ["--live", var path] || !Path.IsPathFullyQualified(path)))
 {
-    Console.Error.WriteLine("Usage: SearchWeb [--live /absolute/path/to/venv/bin/python]");
+    Console.Error.WriteLine("Usage: SearchWeb [--ollama-fixture | --live /absolute/path/to/venv/bin/python]");
     return 2;
 }
 
-var transport = args.Length == 0 ? null : SearchTransport.FromHost(args[1]);
-if (args.Length != 0 && transport == null)
+var transport = args.Length == 2 ? SearchTransport.FromHost(args[1]) : null;
+if (args.Length == 2 && transport == null)
 {
     Console.Error.WriteLine("Required HTTPS_PROXY or SSL_CERT_FILE missing, conflicting or invalid.");
     return 2;
@@ -20,7 +21,11 @@ using var stop = new CancellationTokenSource();
 const string query = ".NET 10 Microsoft official documentation";
 var root = Path.Combine(AppContext.BaseDirectory, "skills");
 var skill = File.ReadAllText(Path.Combine(root, "search-web", "SKILL.md"));
-var tool = new SearchTool(query, transport);
+if (ollamaFixture)
+    await OllamaFixture.VerifyAsync(query);
+var fixture = ollamaFixture ? new OllamaFixture(query) : null;
+using var ollama = fixture == null ? null : new OllamaSearchTool(query, fixture);
+SearchTool tool = ollama is null ? new DdgsSearchTool(query, transport) : ollama;
 using var researcher = new MockChat($"Research\n\n## Skill: search-web\n{skill}", true);
 using var guest = new MockChat("Research", false);
 var registry = new AgentRegistry([
@@ -29,14 +34,15 @@ var registry = new AgentRegistry([
 ], root);
 var runner = new AgentRunner(new InMemoryAgentStore());
 
-Console.WriteLine($"Mock model | {(args.Length == 0 ? "offline fixture" : "live DDGS")} | {query}");
+var mode = ollamaFixture ? "offline Ollama HTTP fixture" : transport == null ? "offline fixture" : "live DDGS";
+Console.WriteLine($"Mock model | {mode} | {query}");
 await Run("guest", query, "Tool request rejected.");
 await Run("researcher", new string('x', 161), "Tool request rejected.");
 await Run("researcher", query, "Tool request rejected.", 4);
 if (tool.Calls != 0)
     throw new InvalidOperationException("Rejected calls reached the tool.");
 
-if (transport == null)
+if (args.Length == 0)
 {
     researcher.Limit = 3;
     researcher.Repeat = true;
@@ -63,6 +69,8 @@ if (stop.IsCancellationRequested)
     return 130;
 if (tool.Calls != previousCalls + 1 || (args.Length == 0 && answer != "Offline example https://example.org/docs"))
     throw new InvalidOperationException("Unexpected search result.");
+if (fixture != null && (fixture.Calls != 1 || answer != "Synthetic guide https://example.org/guide"))
+    throw new InvalidOperationException("Unexpected Ollama fixture result.");
 return researcher.Failed ? 1 : 0;
 
 async Task<string> Run(string id, string text, string? expected, int limit = 3)
