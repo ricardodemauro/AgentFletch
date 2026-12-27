@@ -36,6 +36,27 @@ public sealed class FileSystemTests : IDisposable
         Call(agent, "edit_file", new { root = "r", path = "a", expectedRevision = revision, oldText = "aa", newText = "X", occurrence });
 
     [Fact]
+    public void StatxRequiresSizeEvenWhenInodeIsAvailable()
+    {
+        // A real kernel can supply extra fields. Simulate both minimal responses.
+        var rejected = Assert.Throws<Rejected>(() => Linux.RequireFields(0x110F));
+        Assert.Equal("unsupported", rejected.Message);
+        Linux.RequireFields(0x120F);
+    }
+
+    [Fact]
+    public async Task KernelSizeControlsReadLimitInBytes()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        File.WriteAllBytes(Target, "éé"u8.ToArray());
+        Assert.Equal(4L, Linux.Inspect(Target).Size);
+        Assert.Equal("limit_exceeded", Error(await Read(Agent(new(FileBytes: 3)))));
+        var page = await Read(Agent(new(FileBytes: 4)));
+        Assert.Null(Error(page));
+        Assert.Equal(4, page.GetProperty("bytes").GetInt32());
+    }
+
+    [Fact]
     public async Task GrantsAreExplicitAndImmutable()
     {
         Assert.Empty(FileSystemTools.Create(new(Root), []));

@@ -18,7 +18,16 @@ internal static class Linux
     }
 
     private const int Current = -100, NoFollow = 0x100, NoAutomount = 0x800;
-    private const uint Fields = 0x110F; // mount ID, size, uid, link count, mode, type
+    // linux/stat.h. Use the same mask for the request and the returned field check.
+    private const uint StatxType = 0x0001, StatxMode = 0x0002, StatxNlink = 0x0004,
+        StatxUid = 0x0008, StatxSize = 0x0200, StatxMntId = 0x1000;
+    private const uint Fields = StatxType | StatxMode | StatxNlink | StatxUid | StatxSize | StatxMntId;
+
+    internal static void RequireFields(uint mask)
+    {
+        if ((mask & Fields) != Fields)
+            throw new Rejected("unsupported");
+    }
 
     [DllImport("libc", SetLastError = true)]
     private static extern int statx(int fd, string path, int flags, uint mask, out Stat info);
@@ -44,8 +53,7 @@ internal static class Linux
                 _ => "denied"
             });
         }
-        if ((info.Mask & Fields) != Fields)
-            throw new Rejected("unsupported");
+        RequireFields(info.Mask);
         bool directory = (info.Mode & 0xF000) == 0x4000;
         if (!directory && ((info.Mode & 0xF000) != 0x8000 || info.Links != 1))
             throw new Rejected("denied");
