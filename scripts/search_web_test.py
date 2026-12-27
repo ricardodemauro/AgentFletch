@@ -50,6 +50,8 @@ time.sleep(30)
         ({"hits": [dict(hit, title="canary\n")]}, 1, invalid),
         ({"hits": [dict(hit, url="https://canary@example.org/")]}, 1, invalid),
         ({"hits": [dict(hit, url="javascript:canary")]}, 1, invalid),
+        ({"hits": [dict(hit, url="https://example.org:443/docs")]}, 1, invalid),
+        ({"hits": [dict(hit, url="http://example.org:80/docs")]}, 1, invalid),
         ({"hits": [dict(hit, url="https://example.org/?canary")]}, 1, invalid),
     ]:
         response.write_text(json.dumps(payload))

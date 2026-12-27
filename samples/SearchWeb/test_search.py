@@ -4,6 +4,7 @@ import ssl
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.parse import quote
 
 import primp
 
@@ -44,7 +45,7 @@ class SearchTests(unittest.TestCase):
     def test_response_categories_without_retry(self, context, client):
         request = client.return_value.request
         for status, page, expected in [
-            (202, '<form action="/anomaly.js">canary', "Access challenge (HTTP 202)"),
+            (202, '<form action="//duckduckgo.com/anomaly.js?x=test">canary', "Access challenge (HTTP 202)"),
             (200, '<script src="/anomaly.js">', "Access challenge (HTTP 200)"),
             (202, "", "Unexpected HTTP 202"),
             (403, "canary", "Unexpected HTTP 403"),
@@ -68,6 +69,32 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(search(dict(query="Docs", limit=3)), {
             "hits": [dict(title="Docs", url="https://example.org/docs", snippet="Snippet")]})
         client.return_value.request.assert_called_once()
+
+    @patch("ddgs.http_client.primp.Client")
+    @patch("search.ssl.create_default_context")
+    def test_preserve_url_boundaries_through_parser(self, context, client):
+        request = client.return_value.request
+        wrapper = "//duckduckgo.com/l/?uddg="
+        for href, expected in [
+            (wrapper + quote("https://example.org&user@actual.invalid/doc", safe=""), None),
+            (wrapper + quote("https://example.org/A&B", safe=""), "https://example.org/A&B"),
+            ("https:" + wrapper + "https%3A%2F%2Fexample.org%2FA%26B&amp;rut=hash", "https://example.org/A&B"),
+            (wrapper + "https%3A%2F%2Fexample.org%2F%FF", None),
+            (wrapper + "https%3A%2F%2Fexample.org%2F%2", None),
+            (wrapper + quote("https://example.org/A%26B", safe=""), "https://example.org/A%26B"),
+            (wrapper + "https%3A%2F%2Fexample.org&amp;uddg=https%3A%2F%2Fother.invalid", None),
+            (wrapper + "https%3A%2F%2Fexample.org&amp;user@actual.invalid/doc", None),
+            (wrapper + "https%3A%2F%2Fexample.org%3A443%2Fdoc", None),
+            ("https://example.org/anomaly.js", "https://example.org/anomaly.js"),
+        ]:
+            with self.subTest(href=href):
+                page = f'<div class="body"><h2>Docs</h2><a href="{href}">Snippet</a></div>'
+                request.return_value = SimpleNamespace(status_code=200, content=b"", text=page)
+                reply = search(dict(query="Docs", limit=1))
+                if expected is None:
+                    self.assertEqual(reply, {"error": "No usable results"})
+                else:
+                    self.assertEqual(reply, {"hits": [dict(title="Docs", url=expected, snippet="Snippet")]})
 
     @patch("ddgs.http_client.primp.Client")
     def test_required_route(self, client):

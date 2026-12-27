@@ -106,7 +106,10 @@ native Python wheels out of NuGet at the cost of startup time. The
 on fallback and its DuckDuckGo HTML backend ignores the safesearch argument.
 The script narrows engine selection, requests safesearch on, explicitly sends
 strict kp=1 and disables redirects. Filtering depends on the service. Recheck
-the private engine hook and HTTP contract before changing the pin.
+the private engine hook, result normalizers and HTTP contract before changing
+the pin. The sample preserves raw hrefs so it can isolate the single encoded
+uddg value before decoding once. It rejects ambiguous wrappers and explicit
+ports, including HTTP 80 and HTTPS 443.
 
 ## Definition of done
 

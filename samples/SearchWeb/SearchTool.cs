@@ -129,5 +129,7 @@ internal sealed class SearchTool(string approvedQuery, SearchTransport? transpor
         !hit.Title.Any(char.IsControl) && !hit.Snippet.Any(char.IsControl) &&
         !hit.Url.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || c is '\\' or '<' or '>' or '"') &&
         Uri.TryCreate(hit.Url, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http" &&
-        uri.UserInfo == "" && uri.IsDefaultPort && uri.Query == "" && uri.Fragment == "";
+        // Uri normalizes explicit default ports away. Check the original authority too.
+        Regex.IsMatch(hit.Url, @"\Ahttps?://(?:\[[^\]]+\]|[^:/?#@]+)(?:/|\z)", RegexOptions.IgnoreCase) &&
+        uri.UserInfo == "" && uri.Query == "" && uri.Fragment == "";
 }

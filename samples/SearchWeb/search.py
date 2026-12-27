@@ -4,16 +4,31 @@ import os
 import re
 import ssl
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import primp
 from ddgs.ddgs import DDGS
 from ddgs.engines.duckduckgo import Duckduckgo
 from ddgs.exceptions import DDGSException, TimeoutException
+from ddgs.results import TextResult
+
+
+class RawLinkResult(TextResult):
+    # Preserve query delimiters until we have isolated the encoded destination.
+    # Keep DDGS text normalization without changing its shared class dictionary.
+    _normalizers = {k: v for k, v in TextResult._normalizers.items() if k != "href"}
 
 
 class StrictDuck(Duckduckgo):
+    result_type = RawLinkResult
     failure = None
+
+    def is_challenge(self, page):
+        if "anomaly.js" not in page:
+            return False
+        tree = self.extract_tree(page)
+        return any(re.fullmatch(r"(?:(?:https:)?//duckduckgo[.]com)?/anomaly[.]js(?:[?].*)?", src)
+                   for src in tree.xpath("//form/@action | //script/@src"))
 
     def request(self, method, url, *, data):
         # 9.16.1 ignores safesearch in Duckduckgo.build_payload.
@@ -36,7 +51,7 @@ class StrictDuck(Duckduckgo):
         status = response.status_code
         if status == 429:
             self.failure = "Rate limited (HTTP 429)"
-        elif status in (200, 202) and "anomaly.js" in response.text:
+        elif status in (200, 202) and self.is_challenge(response.text):
             self.failure = f"Access challenge (HTTP {status})"
         elif status != 200:
             self.failure = f"Unexpected HTTP {status}"
@@ -70,13 +85,18 @@ def sanitize(rows, limit):
     for row in rows[:limit]:
         title = clean(row["title"], 160)
         url = row["href"]
-        # DDGS 9.16.1 has already unquoted href once. Never fetch the wrapper.
+        if len(url) > 4096:
+            continue
+        # Accept a single encoded target with only the optional tracking hash.
         if url.startswith(("//duckduckgo.com/l/?", "https://duckduckgo.com/l/?")):
-            targets = [part[5:] for part in url.split("?", 1)[1].split("&")
-                       if part.startswith("uddg=")]
-            if len(targets) != 1:
+            match = re.fullmatch(r"uddg=((?:[a-zA-Z0-9._~-]|%[a-fA-F0-9]{2})+)(?:&rut=[a-zA-Z0-9_-]+)?",
+                                 url.split("?", 1)[1])
+            if not match:
                 continue
-            url = targets[0]
+            try:
+                url = unquote(match[1], errors="strict")
+            except UnicodeDecodeError:
+                continue
         if not title or len(url) > 1024 or any(
                 not c.isprintable() or c in ' <>"\\' for c in url):
             continue
@@ -84,6 +104,7 @@ def sanitize(rows, limit):
             parts = urlsplit(url)
             if (parts.scheme not in ("http", "https") or not parts.hostname
                     or parts.username is not None or parts.port is not None
+                    or "%" in parts.netloc or parts.netloc.endswith(":")
                     or (parts.hostname == "duckduckgo.com" and parts.path == "/l/")):
                 continue
         except ValueError:
