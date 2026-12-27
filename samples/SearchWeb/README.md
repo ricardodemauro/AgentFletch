@@ -64,6 +64,31 @@ Read output as plain text. Exit 1 indicates search failure and 2 invalid CLI
 usage or missing host settings. Ctrl+C during search cancels the runner and
 exits 130 after cleanup. Stop on network failure or rate limiting.
 
+## Diagnose one search
+
+The same command works on a trusted Linux workstation with a separate
+administrator-managed launch profile. Have the administrator supply the
+workstation's approved HTTPS_PROXY and SSL_CERT_FILE in that profile.
+Keep it outside the repository and never load it into a managed session.
+The client always requires the two settings. A workstation without an
+approved route can run the offline sample. There is no direct mode switch.
+
+| Observation | Interpretation |
+| --- | --- |
+| Missing host settings or invalid required transport | Check the host profile and PEM bundle before any search. |
+| DNS, TLS, connection or timeout failure | The client reports the category when the transport supplies one. A generic connection error cannot pinpoint a certificate problem. |
+| Access challenge, rate limit or unexpected HTTP status | Stop. An access response cannot establish whether matching pages exist. |
+| Unrecognized results page | HTTP 200 arrived but DDGS could not extract records and the expected empty-results marker was absent. |
+| No results or no usable results | The page signaled an empty result set or every returned link failed validation. |
+
+The managed probe for [#63](https://github.com/ricardodemauro/AgentFletch/issues/63)
+received HTTP 202 with a challenge marker and no result links. Successful
+retrieval on this route remains unverified. The tests use synthetic responses.
+They check extraction of DuckDuckGo-wrapped links without visiting them,
+credential rejection and result handling through the packaged runner.
+The script never retries with another engine. Treat diagnostics as hints
+because the HTML format and challenge markers may change.
+
 ## Dependency inventory and trade-offs
 
 The [base DDGS distribution](https://pypi.org/project/ddgs/9.16.1/) is
@@ -73,7 +98,7 @@ MIT licensed. The pinned Linux installation has three required dependencies.
 | --- | --- | --- | --- | --- |
 | click | 8.1.8 | 8.5.1 | BSD-3-Clause | Required CLI support |
 | lxml | 4.9.4 | 6.2.1 | BSD-3-Clause | HTML parsing |
-| primp | 1.3.1 | 2.0.3 | MIT | HTTP client |
+| primp | 1.3.1 | 2.0.3 | MIT | HTTP client and typed error classification |
 
 No extras, DHT, provider plugins or paid APIs. The optional process keeps
 native Python wheels out of NuGet at the cost of startup time. The
@@ -81,7 +106,10 @@ native Python wheels out of NuGet at the cost of startup time. The
 on fallback and its DuckDuckGo HTML backend ignores the safesearch argument.
 The script narrows engine selection, requests safesearch on, explicitly sends
 strict kp=1 and disables redirects. Filtering depends on the service. Recheck
-the private engine hook and HTTP contract before changing the pin.
+the private engine hook, result normalizers and HTTP contract before changing
+the pin. The sample preserves raw hrefs so it can isolate the single encoded
+uddg value before decoding once. It rejects ambiguous wrappers and explicit
+ports, including HTTP 80 and HTTPS 443.
 
 ## Definition of done
 

@@ -1,4 +1,5 @@
 """Exercise a disposable packaged consumer with a sleeping child. No DDGS import."""
+import json
 import os
 from pathlib import Path
 import signal
@@ -17,6 +18,10 @@ assert set(os.environ) <= {"SEARCH_PROXY", "SEARCH_CA", "LC_CTYPE"}
 assert os.environ["SEARCH_PROXY"] == "http://route.invalid:8080"
 assert os.environ["SEARCH_CA"] == os.path.abspath("search.py")
 assert "canary" not in sys.stdin.read()
+if os.path.exists("synthetic.json"):
+    with open("synthetic.json") as response:
+        print(response.read())
+    sys.exit(0)
 with open("ready", "w") as ready:
     ready.write(str(os.getpid()))
 time.sleep(30)
@@ -32,6 +37,30 @@ time.sleep(30)
         run = subprocess.run(cmd, env={**env, **change}, capture_output=True, timeout=10)
         if run.returncode != 2 or b"canary" in run.stdout + run.stderr or ready.exists():
             raise AssertionError("Unsafe transport accepted or disclosed")
+
+    # Cross the real child-process and runner boundaries with synthetic JSON.
+    hit = dict(title="Fixture", url="https://example.org/test", snippet="Synthetic")
+    response = output / "synthetic.json"
+    invalid = b"Invalid search results"
+    for payload, code, expected in [
+        ({"hits": [hit]}, 0, b"Fixture https://example.org/test"),
+        ({"error": "Access challenge (HTTP 202)"}, 1, b"Access challenge (HTTP 202)"),
+        ({"error": "canary"}, 1, invalid),
+        ({"hits": [hit] * 4}, 1, invalid),
+        ({"hits": [dict(hit, title="canary\n")]}, 1, invalid),
+        ({"hits": [dict(hit, url="https://canary@example.org/")]}, 1, invalid),
+        ({"hits": [dict(hit, url="javascript:canary")]}, 1, invalid),
+        ({"hits": [dict(hit, url="https://example.org:443/docs")]}, 1, invalid),
+        ({"hits": [dict(hit, url="http://example.org:80/docs")]}, 1, invalid),
+        ({"hits": [dict(hit, url="https://example.org/?canary")]}, 1, invalid),
+    ]:
+        response.write_text(json.dumps(payload))
+        run = subprocess.run(cmd, env=env, capture_output=True, timeout=10)
+        if (run.returncode != code or not run.stdout.rstrip().endswith(expected)
+                or b"canary" in run.stdout + run.stderr):
+            raise AssertionError("Incorrect synthetic result handling")
+    response.unlink()
+    print("PASS: synthetic child results, citation, challenge and malformed payloads")
 
     for cancel in (True, False):
         with subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
