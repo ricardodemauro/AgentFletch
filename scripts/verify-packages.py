@@ -112,7 +112,7 @@ def build(work, project, name, references):
             check(f"{name_pin}/{PINS[name_pin]}" in libraries, name_pin)
     if name == "FileSystem":
         check(set(libraries) == {f"{FS}/{VERSION}", f"{CORE}/{VERSION}", f"{AI}/{PINS[AI]}"}, libraries.keys())
-    if name in ("Standalone", "SearchWeb"):
+    if name in ("Standalone", "SearchWeb", "FetchPage"):
         check(set(libraries) == {f"{CORE}/{VERSION}", f"{AI}/{PINS[AI]}"}, libraries.keys())
     if name == "Sqlite":
         check(f"{EF}/{PINS[EF]}" in libraries, "Missing provider")
@@ -172,6 +172,7 @@ def verify(temp):
         "tests/FileSystemConsumer/Program.cs", "tests/FileSystemConsumer/EditingTask.cs"])
     consumer(work, "Standalone", [CORE], [
         "samples/Standalone/Program.cs", "samples/AgentFletch.Stdio/EchoClient.cs"])
+    consumer(work, "FetchPage", [CORE], ["samples/FetchPage/Program.cs", "samples/FetchPage/FetchPage.cs"])
     consumer(work, "SearchWeb", [CORE], [
         "samples/SearchWeb/Program.cs", "samples/SearchWeb/SearchTool.cs",
         "samples/SearchWeb/OllamaSearchTool.cs", "samples/SearchWeb/OllamaRetrieval.cs", "samples/SearchWeb/OllamaFixture.cs"])
