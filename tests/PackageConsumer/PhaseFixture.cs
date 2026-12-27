@@ -25,6 +25,7 @@ internal sealed class PhaseFixture
         return Task.CompletedTask;
     }
     private string fault = "";
+    private string? fileTask;
     private const string Sentinel = "fixture-private-header";
     private static readonly string[] LookupAccounting =
         ["cost", "byok", "conflict", "paid-server", "paid-details", "paid-fee", "paid-deferred"];
@@ -87,6 +88,9 @@ internal sealed class PhaseFixture
 
     internal static async Task Files()
     {
+        foreach (string task in PhaseD.Names)
+            await DelegationCase("ollama-d-stage", task == "edit_file" ? 3 : 2, fileTask: task);
+        await DelegationCase("ollama-d-cross-grant", 1, fileTask: "read_file");
         await DelegationCase("ollama-d", 6);
         await DelegationCase("ollama-d-wide", 8);
         await DelegationCase("ollama-d-browse", 6);
@@ -146,13 +150,13 @@ internal sealed class PhaseFixture
         await DelegationCase("ollama-c2-summary", 5);
     }
 
-    private static async Task DelegationCase(string mode, int expected, Gate gate = Gate.None, Reason reason = Reason.Invalid, bool probe = false)
+    private static async Task DelegationCase(string mode, int expected, Gate gate = Gate.None, Reason reason = Reason.Invalid, bool probe = false, string? fileTask = null)
     {
-        bool fileSuccess = mode is "ollama-d-write-order" or "ollama-d-create-first" or "ollama-d" or "ollama-d-browse" or "ollama-d-wide" or "ollama-d-unfiltered" or "ollama-d-null-filter" or "ollama-d-broad" or "ollama-d-substring";
+        bool fileSuccess = mode is "ollama-d-stage" or "ollama-d-write-order" or "ollama-d-create-first" or "ollama-d" or "ollama-d-browse" or "ollama-d-wide" or "ollama-d-unfiltered" or "ollama-d-null-filter" or "ollama-d-broad" or "ollama-d-substring";
         bool files = mode.StartsWith("ollama-d-", StringComparison.Ordinal) || mode == "ollama-d";
         bool detached = mode.StartsWith("ollama-c3", StringComparison.Ordinal);
         bool linked = mode.StartsWith("ollama-c2", StringComparison.Ordinal);
-        var fixture = new PhaseFixture { phase = new(), fault = mode };
+        var fixture = new PhaseFixture { phase = new(), fault = mode, fileTask = fileTask };
         var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
         builder.Logging.ClearProviders();
         builder.WebHost.UseKestrel().UseUrls("http://127.0.0.1:0");
@@ -165,7 +169,7 @@ internal sealed class PhaseFixture
         {
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             var approval = new PhaseApproval(Build, OllamaModel, "ollama.com", "Ollama", fixture.Address,
-                DateTimeOffset.UtcNow.AddMinutes(5), files ? 0.20m : detached ? 0.10m : linked ? 0.125m : probe ? 0.025m : 0.075m, "offline", true, true, false, Evidence with { PriorReservedUsd = 0m }, Handoff: !files && !linked && !detached, Diagnostic: probe, Linked: linked, Detached: detached, Files: files);
+                DateTimeOffset.UtcNow.AddMinutes(5), files ? PhaseD.Limit(fileTask) * 0.025m : detached ? 0.10m : linked ? 0.125m : probe ? 0.025m : 0.075m, "offline", true, true, false, Evidence with { PriorReservedUsd = 0m }, Handoff: !files && !linked && !detached, Diagnostic: probe, Linked: linked, Detached: detached, Files: files, FileTask: fileTask);
             File.WriteAllText(path, JsonSerializer.Serialize(approval));
             try { using var wrong = new PhaseLedger(path, OllamaModel); throw new Exception("Phase mismatch"); }
             catch (InvalidDataException) { }
@@ -182,6 +186,7 @@ internal sealed class PhaseFixture
             {
                 Check(wire.Files!.StoppedSafely && wire.Files.Step == (mode switch
                 {
+                    "ollama-d-cross-grant" => "tool-name",
                     "ollama-d-grant" => "grant",
                     "ollama-d-missing-text" => "contract-grep-text-missing",
                     "ollama-d-text-type" => "contract-grep-text-type",
@@ -735,9 +740,48 @@ internal sealed class PhaseFixture
             _ => direct ? posts + 1 : posts
         };
         bool lookup = files ? step <= (wide ? 7 : 5) : detached ? posts == 1 : linked ? posts <= 3 : handoff ? posts < 3 : posts == 3;
-        if (files)
+        if (fileTask != null)
         {
-            if (!lookup && wide) Check(request.ContentLength == 6742);
+            lookup = posts < PhaseD.Limit(fileTask);
+            string root = "work";
+            string path = $"a{phase.Reference[..4]}.md";
+            string command = $"build-{phase.Reference[^6..]}";
+            if (lookup)
+            {
+                string name = fault == "ollama-d-cross-grant" ? "write_file" :
+                    fileTask == "edit_file" && posts == 1 ? "read_file" : fileTask;
+                object args = name switch
+                {
+                    "glob" => new { root, pattern = "*.md" },
+                    "grep" => new { root, text = "build-old" },
+                    "read_file" => new { root, path },
+                    "edit_file" => new
+                    {
+                        root,
+                        path,
+                        oldText = "build-old",
+                        newText = command,
+                        expectedRevision = JsonElement.Parse(body.GetProperty("messages")[3].GetProperty("content").GetString()!).GetProperty("revision").GetString()
+                    },
+                    _ => new { root, path = "changes.txt", mode = "create", content = command }
+                };
+                var function = new { name, arguments = JsonSerializer.Serialize(args) };
+                await Frame(new { tool_calls = new[] { new { index = 0, id = $"call_{posts}", type = "function", function } } });
+            }
+            else
+            {
+                string answer = fileTask switch
+                {
+                    "glob" => $"{path} b{phase.Reference[4..8]}.md",
+                    "grep" => path,
+                    _ => command
+                };
+                await Frame(new { content = answer });
+            }
+        }
+        else if (files)
+        {
+            if (!lookup && wide) Check(request.ContentLength == 6860);
             string command = $"build-{phase.Reference[^6..]}";
             if (lookup)
             {

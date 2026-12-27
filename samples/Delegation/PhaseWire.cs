@@ -11,12 +11,12 @@ using static PhaseA;
 // truncate it here. Any write consumes approval, including a partial write.
 internal sealed record PhaseApproval(string Build, string Model, string Slug, string Provider,
     Uri Proxy, DateTimeOffset Until, decimal MaxUsd, string ReviewReference,
-    bool NoApplicableByok, bool NoEnforcedExtras, bool ManagedHostPlaceholder, OllamaApproval? Evidence = null, string? TerminalBuild = null, bool Handoff = false, bool Diagnostic = false, bool Linked = false, bool Detached = false, bool Files = false)
+    bool NoApplicableByok, bool NoEnforcedExtras, bool ManagedHostPlaceholder, OllamaApproval? Evidence = null, string? TerminalBuild = null, bool Handoff = false, bool Diagnostic = false, bool Linked = false, bool Detached = false, bool Files = false, string? FileTask = null)
 {
     internal bool IsOllama => Model == OllamaModel;
     internal bool Pi => TerminalBuild != null;
     internal int MaxCompletion => Files || Detached ? 1536 : 512;
-    internal int PostLimit => Files ? 8 : Linked ? 5 : Diagnostic ? 1 : Handoff ? 3 : Pi ? 2 : 4;
+    internal int PostLimit => Files ? PhaseD.Limit(FileTask) : Linked ? 5 : Diagnostic ? 1 : Handoff ? 3 : Pi ? 2 : 4;
     internal decimal Prior => Files || Pi || Handoff || Linked || Detached ? 0m : OllamaPhase.Prior;
     internal bool Paid => Model == PaidModel;
     internal decimal Prompt => Paid ? 0.03m : 0m;
@@ -58,7 +58,7 @@ internal sealed class PhaseLedger : IDisposable
             var bytes = new byte[file.Length];
             file.ReadExactly(bytes);
             Route = PhaseWire.Parse(bytes).Deserialize<PhaseApproval>()!;
-            Check(Route.Files == files && (!files || Route.IsOllama && !Route.Pi && !handoff && !linked && !detached) &&
+            Check((files || Route.FileTask == null) && Route.Files == files && (!files || Route.IsOllama && !Route.Pi && !handoff && !linked && !detached) &&
                 Route.Detached == detached && (!detached || Route.IsOllama && !Route.Pi && !handoff && !linked) &&
                 Route.Linked == linked && (!linked || Route.IsOllama && !Route.Pi && !handoff) &&
                 Route.Diagnostic == diagnostic && (!diagnostic || handoff) && Route.Handoff == handoff && (!handoff || Route.IsOllama && !Route.Pi) &&
@@ -152,7 +152,7 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
     internal PhaseC1? Transfer { get; } = ledger.Route.Handoff ? new(phase.Reference) : null;
     internal PhaseC2? Linked { get; } = ledger.Route.Linked ? new(phase.Reference) : null;
     internal PhaseC3? Detached { get; } = ledger.Route.Detached ? new(phase.Reference) : null;
-    internal PhaseD? Files { get; } = ledger.Route.Files ? new(phase.Reference) : null;
+    internal PhaseD? Files { get; } = ledger.Route.Files ? new(phase.Reference, ledger.Route.FileTask) : null;
     internal PhaseC1? Gates => Transfer ?? Linked?.Assignment ?? Detached?.Assignment;
     internal string ExpectedTool => Files != null ? Files.CurrentTool! : Detached != null ? "detach_task" : Linked != null ? PhaseC2.Name(Number) : Transfer == null ? Tool : PhaseC1.Name(Number);
     internal bool Lookup => Files != null ? Files.CurrentTool != null : Detached != null ? Number == 1 : Linked != null ? Number is >= 1 and <= 3 : Transfer != null ? Number is 1 or 2 : !ledger.Route.Pi && Number == PostLimit - 1;

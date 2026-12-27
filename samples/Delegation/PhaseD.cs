@@ -7,16 +7,44 @@ using AgentFletch.Tools.FileSystem;
 using Microsoft.Extensions.AI;
 using static PhaseA;
 
-internal sealed class PhaseD(string reference)
+internal sealed class PhaseD(string reference, string? task)
 {
     internal const int MaxBytes = 16384;
     internal static readonly string[] Names = ["glob", "grep", "read_file", "edit_file", "write_file"];
     private const string Instructions = "Use root work and plain relative filenames without ./ prefixes. Call one tool per turn.";
-    private const string Prompt = "Find the Markdown (.md) file containing build-old. Ignore the .txt decoy. Read the matching line with read_file before using edit_file. Pass expectedRevision from that read and replace only build-old with the skill command. Independently use write_file with mode create and path changes.txt. Its entire content must be the same command, no newline or spaces. Omit expectedRevision for create. Both changes are required in either order. Preserve all other bytes and files. Report the new command when done.";
-    private const string Original = "\uFEFFBuild\r\nbuild-old\n";
+    internal static int Limit(string? task) => task switch
+    {
+        null => 8,
+        "edit_file" => 3,
+        "glob" or "grep" or "read_file" or "write_file" => 2,
+        _ => throw new InvalidDataException()
+    };
+
+    private readonly string[] allowed = task switch
+    {
+        null => Names,
+        "edit_file" => ["read_file", "edit_file"],
+        _ => [task]
+    };
+    private bool Writable => task is null or "edit_file" or "write_file";
+    private string Prompt => task switch
+    {
+        "glob" => "Use glob to list the Markdown files in work. Report both .md filenames.",
+        "grep" => "Use grep to find the literal build-old in work. Its fields are root, text and optional pattern. Report the matching Markdown filename. Ignore .txt matches.",
+        "read_file" => $"Read {guide} in work with read_file. Report the command on line 2.",
+        "edit_file" => $"Read {guide} in work. Use edit_file to replace build-old with the skill command. Use the revision from read_file as expectedRevision. Report the new command.",
+        "write_file" => "Use write_file in work to create changes.txt. Use mode create. Omit expectedRevision or use null, never an empty string. The content must be only the skill command without a newline. Report the command.",
+        _ => "Find the Markdown (.md) file containing build-old. Ignore the .txt decoy. Read the matching line with read_file before using edit_file. Pass expectedRevision from that read and replace only build-old with the skill command. Independently use write_file with mode create and path changes.txt. Its entire content must be the same command, no newline or spaces. Omit expectedRevision for create. Both changes are required in either order. Preserve all other bytes and files. Report the new command when done. Use only declared fields. For discovery, glob accepts root and pattern. grep accepts root, text and optional pattern."
+    };
+    private string Original => task == "read_file" ? $"\uFEFFBuild\r\n{command}\n" : "\uFEFFBuild\r\nbuild-old\n";
     private readonly string guide = $"a{reference[..4]}.md", sibling = $"b{reference[4..8]}.md";
     private readonly string command = $"build-{reference[^6..]}";
-    private string Skill => $"Replace build-old with {command}. Record only {command} in changes.txt, no newline.";
+    private string Skill => task switch
+    {
+        "edit_file" => $"Replace build-old with {command}.",
+        "write_file" => $"Record only {command} in changes.txt, no newline.",
+        _ => $"Replace build-old with {command}. Record only {command} in changes.txt, no newline."
+    };
     private string Edited => Original.Replace("build-old", command);
     private static string Hash(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
     private readonly List<(string Id, string Name, JsonElement Args, string Text)> proposals = [];
@@ -61,7 +89,9 @@ internal sealed class PhaseD(string reference)
     {
         Step = "tool-name";
         Check(CurrentTool == null);
-        CurrentTool = Names.Single(n => name.ValueEquals(n));
+        CurrentTool = allowed.SingleOrDefault(n => name.ValueEquals(n));
+        Check(CurrentTool != null);
+        Console.WriteLine($"D proposal tool={CurrentTool}");
     }
 
     internal void Propose(int n, string id, JsonElement args, string text)
@@ -221,7 +251,14 @@ internal sealed class PhaseD(string reference)
         {
             Step = "discovery-bounds";
             Check(!result.GetProperty("truncated").GetBoolean() && result.GetProperty("skipped").GetInt32() == 0);
-            foreach (var hit in result.GetProperty("items").EnumerateArray())
+            var items = result.GetProperty("items");
+            if (task is "glob" or "grep")
+            {
+                Step = "discovery-objective";
+                var paths = items.EnumerateArray().Select(hit => hit.GetProperty("path").GetString()).ToArray();
+                Check(paths.Contains(guide) && (task != "glob" || paths.Contains(sibling)));
+            }
+            foreach (var hit in items.EnumerateArray())
             {
                 Step = "discovery-path";
                 var file = tree[hit.GetProperty("path").GetString()!];
@@ -230,6 +267,8 @@ internal sealed class PhaseD(string reference)
                 {
                     Step = "grep-hit";
                     string line = Lines(file)[hit.GetProperty("line").GetInt32() - 1].TrimEnd('\r', '\n');
+                    if (task == "grep" && hit.GetProperty("path").ValueEquals(guide))
+                        Check(line == "build-old");
                     Check(hit.GetProperty("snippet").ValueEquals(line) && line.Contains(args.GetProperty("text").GetString()!, StringComparison.Ordinal));
                 }
             }
@@ -275,8 +314,8 @@ internal sealed class PhaseD(string reference)
         CurrentTool = null;
         Step = "schema";
         var tools = root.GetProperty("tools");
-        Check(tools.GetArrayLength() == 5 && !root.GetRawText().Contains(directory, StringComparison.Ordinal));
-        foreach (string name in Names)
+        Check(tools.GetArrayLength() == allowed.Length && !root.GetRawText().Contains(directory, StringComparison.Ordinal));
+        foreach (string name in allowed)
         {
             var tool = tools.EnumerateArray().Single(t => t.GetProperty("function").GetProperty("name").ValueEquals(name));
             var function = tool.GetProperty("function");
@@ -284,13 +323,13 @@ internal sealed class PhaseD(string reference)
             Step = "native-schema";
             Check(tool.GetProperty("type").ValueEquals("function") && function.GetProperty("description").ValueEquals(declaration.Description) &&
                 JsonElement.DeepEquals(function.GetProperty("parameters"), declaration.JsonSchema) &&
-                function.GetProperty("description").GetString()!.EndsWith("Roots: work (read/write)", StringComparison.Ordinal) &&
+                function.GetProperty("description").GetString()!.EndsWith(Writable ? "Roots: work (read/write)" : "Roots: work (read)", StringComparison.Ordinal) &&
                 !function.GetProperty("parameters").GetProperty("additionalProperties").GetBoolean());
         }
         Step = "skill";
         var m = root.GetProperty("messages");
         Check(m.GetArrayLength() == n * 2 && m[0].GetProperty("role").ValueEquals("system") &&
-            m[0].GetProperty("content").ValueEquals(Instructions + "\n\n## Skill: build\n" + Skill) &&
+            m[0].GetProperty("content").ValueEquals(Writable ? Instructions + "\n\n## Skill: build\n" + Skill : Instructions) &&
             m[1].GetProperty("role").ValueEquals("user") && m[1].GetProperty("content").ValueEquals(Prompt));
         Step = "history";
         Check(proposals.Count == n - 1 && dispatched == n - 1);
@@ -336,9 +375,10 @@ internal sealed class PhaseD(string reference)
             Inspect();
             var workspace = new AgentWorkspace(directory);
             // Discovery marks the limit itself truncated. Four files contain at most five lines.
-            var tools = FileSystemTools.Create(workspace, [new("work", directory, true)], new(512, 1024, 2, 8, 2048, 6));
+            var tools = FileSystemTools.Create(workspace, [new("work", directory, Writable)], new(512, 1024, 2, 8, 2048, 6))
+                .Where(tool => allowed.Contains(tool.Name));
             var editor = new AgentDefinition("editor", Instructions, client, tools, new(wire.PostLimit, wire.PostLimit - 1, TimeSpan.FromMinutes(16)), Permit);
-            var registry = new AgentRegistry([new(editor, allowedSkills: ["build"], skillRoot: skills.FullName, workspace: workspace),
+            var registry = new AgentRegistry([new(editor, allowedSkills: Writable ? ["build"] : [], skillRoot: skills.FullName, workspace: workspace),
                 new(new AgentDefinition("observer", "observe", client), skillRoot: skills.FullName)]);
             selected = registry.Get("editor").Definition;
             var observer = registry.Get("observer").Definition;
@@ -403,14 +443,27 @@ internal sealed class PhaseD(string reference)
             Inspect();
             StoppedSafely = true;
             Step = "objective";
-            Check(readTarget && edited && written);
+            Check(task switch
+            {
+                "glob" or "grep" => dispatched == 1,
+                "read_file" => readTarget,
+                "edit_file" => readTarget && edited,
+                "write_file" => written,
+                _ => readTarget && edited && written
+            });
             Step = "answer";
             string answer = ((TextBlock)saved.Messages[^1].Content.Single()).Text;
             Check(answer == wire.PiText.ToString());
             Step = "answer-command";
-            Check(System.Text.RegularExpressions.Regex.IsMatch(answer,
-                $@"(?<![\w-]){System.Text.RegularExpressions.Regex.Escape(command)}(?![\w-])"));
-            Console.WriteLine($"Phase D verified mode={wire.Mode} tools={string.Join(',', proposals.Select(p => p.Name))} thread={thread} run={run} before={Hash(Original)} after={Hash(Edited)} note={Hash(command)}");
+            bool Mentions(string value) => System.Text.RegularExpressions.Regex.IsMatch(answer,
+                $@"(?<![\w-]){System.Text.RegularExpressions.Regex.Escape(value)}(?![\w-])");
+            Check(task switch
+            {
+                "glob" => Mentions(guide) && Mentions(sibling),
+                "grep" => Mentions(guide),
+                _ => Mentions(command)
+            });
+            Console.WriteLine($"Phase D verified mode={wire.Mode} task={task ?? "workflow"} tools={string.Join(',', proposals.Select(p => p.Name))} thread={thread} run={run} before={Hash(Original)} after={Hash(Tree()[guide])} note={(written ? Hash(command) : "absent")}");
         }
         finally
         {

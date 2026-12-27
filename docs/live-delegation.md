@@ -330,16 +330,35 @@ native tools against disposable files with synthetic streaming responses.
 Use `--live ollama --model gpt-oss:120b --phase D` only with an independent
 review of the exact build and a fresh private `~/.agentfletch-phase-d`
 approval. Set Files true, leave the other phase flags false, omit
-TerminalBuild and use zero prior reservation for this phase. MaxUsd is
-0.20 for up to eight reservations of $0.025. Start before minute 40 UTC.
+TerminalBuild and use zero prior reservation for each independent task.
+The approval selects the task. Use a fresh single-use approval and clean
+home for each invocation. The same command runs all tasks individually.
+
+| FileTask | Exposed native tools | Maximum POSTs | MaxUsd |
+| --- | --- | ---: | ---: |
+| `glob` | glob | 2 | 0.050 |
+| `grep` | grep | 2 | 0.050 |
+| `read_file` | read_file | 2 | 0.050 |
+| `edit_file` | read_file, edit_file | 3 | 0.075 |
+| `write_file` | write_file | 2 | 0.050 |
+| omitted or null | full workflow | 8 | 0.200 |
+
+Each staged task checks the actual invocation, result, final answer,
+reopened store and complete directory. Discovery and read tasks receive
+a read-only grant and no skill. The read challenge uses a random command
+known to the model only through the file. The edit and create tasks
+receive separate restricted build instructions. No task shares history
+or files. A staged pass alone does not establish workflow acceptance.
+
+Reserve $0.025 per POST. Start before minute 40 UTC.
 The completion ceiling is 1536 tokens including reasoning. Keep the five
 complete declarations and all prior calls and results. The eight-request
-fixture reaches 6742 bytes with 40-byte call IDs and two verification reads.
+fixture reaches 6860 bytes with 40-byte call IDs and two verification reads.
 Bound each D request to 16 KiB to allow different result sets and argument
 lengths. Reject larger bodies before sending without truncation or fallback.
 
-The host creates a private temporary directory with one writable work
-grant. SQLite and the editor's restricted build skill are outside that
+The host creates a private temporary directory with one work grant,
+writable only for edit, create and the full workflow. SQLite and the editor's restricted build skill are outside that
 grant. Only the skill supplies the randomized replacement convention.
 The target is the Markdown document containing the marker. Discovery is
 model-selected. A missing or null grep pattern searches the whole grant,
