@@ -68,7 +68,9 @@ foreach (var (path, mode, accepted) in new[] {
     var calls = (await store.ReadAsync(thread.Id, default)).Invocations;
     Check(run.Run.Status == RunStatus.Completed && run.Run.ModelCalls == 2);
     if (!accepted)
-        Check(calls.Length == 0 && !Directory.EnumerateFileSystemEntries(root).Any());
+        Check(calls.Length == 1 && calls.Single().Status == InvocationStatus.Rejected &&
+            calls.Single().Result is { IsError: true, CallId: "draft-call", Text: "Tool request rejected." } &&
+            !Directory.EnumerateFileSystemEntries(root).Any() && !model.Written);
     else
         Check(calls.Length == 1 && calls.Single().Status == InvocationStatus.Succeeded &&
             calls.Single().Result?.CallId == "draft-call" && model.Written);
