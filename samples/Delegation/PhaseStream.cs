@@ -165,13 +165,13 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
         if (delta.TryGetProperty("content", out var text) && text.GetString()?.Length > 0)
         {
             wire.Fragments++;
-            if (ledger.Route.Pi || wire.Gates != null) wire.PiText.Append(text.GetString());
+            if (ledger.Route.Pi || wire.Gates != null || wire.Files != null) wire.PiText.Append(text.GetString());
         }
         if (delta.TryGetProperty("tool_calls", out var calls))
         {
             wire.Stage = "model-proposal";
             wire.Gates?.At(Gate.FragmentCount);
-            Check(wire.Lookup);
+            Check(wire.Files != null || wire.Lookup);
             var fragment = calls.EnumerateArray().Single();
             wire.Gates?.At(Gate.Index);
             Check(fragment.GetProperty("index").GetInt32() == 0);
@@ -189,6 +189,11 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
                 wire.Gates?.At(Gate.ToolType);
                 Check(fragment.GetProperty("type").ValueEquals("function"));
                 wire.Gates?.At(Gate.ToolName);
+                if (wire.Files != null)
+                {
+                    Check(wire.Number < wire.PostLimit);
+                    wire.Files.Select(function.GetProperty("name"));
+                }
                 Check(function.GetProperty("name").ValueEquals(wire.ExpectedTool));
             }
             else
@@ -211,7 +216,8 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
                 Check(call != null);
                 wire.Gates?.At(Gate.ArgumentsJson);
                 var args = PhaseWire.Parse(Encoding.UTF8.GetBytes(arguments.ToString()));
-                if (wire.Detached != null) wire.Detached.Propose(call!, args, wire.PiText.ToString());
+                if (wire.Files != null) wire.Files.Propose(wire.Number, call!, args, wire.PiText.ToString());
+                else if (wire.Detached != null) wire.Detached.Propose(call!, args, wire.PiText.ToString());
                 else if (wire.Linked != null) wire.Linked.Propose(wire.Number, call!, args, wire.PiText.ToString());
                 else if (wire.Transfer == null) Argument(args);
                 else wire.Transfer.Propose(wire.Number, call!, args, wire.PiText.ToString());
