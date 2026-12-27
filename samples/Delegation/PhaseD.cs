@@ -212,7 +212,7 @@ internal sealed class PhaseD(string reference)
             selected = registry.Get("editor").Definition;
             var observer = registry.Get("observer").Definition;
             Check(observer.Instructions == "observe" && observer.Tools.IsEmpty);
-            var store = await SqliteAgentStore.OpenAsync(folder.CreateSubdirectory("state").FullName, token);
+            var store = await SqliteAgentStore.OpenAsync(Path.Join(folder.FullName, "state"), token);
             var runner = new AgentRunner(store);
             thread = (await runner.CreateThreadAsync(editor.Id, token)).Id;
             List<AgentEvent> events = [];
