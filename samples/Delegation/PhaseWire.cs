@@ -13,7 +13,7 @@ internal sealed record PhaseApproval(string Build, string Model, string Slug, st
     Uri Proxy, DateTimeOffset Until, decimal MaxUsd, string ReviewReference,
     bool NoApplicableByok, bool NoEnforcedExtras, bool ManagedHostPlaceholder, OllamaApproval? Evidence = null, string? TerminalBuild = null, bool Handoff = false, bool Diagnostic = false, bool Linked = false, bool Detached = false, bool Files = false, string? FileTask = null)
 {
-    internal bool IsOllama => Model == OllamaModel;
+    internal bool IsOllama => Model is OllamaModel or OllamaPhase.Kimi;
     internal bool Pi => TerminalBuild != null;
     internal int MaxCompletion => Files || Detached ? 1536 : 512;
     internal int PostLimit => Files ? PhaseD.Limit(FileTask) : Linked ? 5 : Diagnostic ? 1 : Handoff ? 3 : Pi ? 2 : 4;
@@ -21,7 +21,7 @@ internal sealed record PhaseApproval(string Build, string Model, string Slug, st
     internal bool Paid => Model == PaidModel;
     internal decimal Prompt => Paid ? 0.03m : 0m;
     internal decimal Completion => Paid ? 0.17m : 0m;
-    internal decimal Reserve => IsOllama ? OllamaPhase.Reservation : Paid ? 0.005m : 0m;
+    internal decimal Reserve => Model == OllamaPhase.Kimi ? OllamaPhase.KimiReservation : IsOllama ? OllamaPhase.Reservation : Paid ? 0.005m : 0m;
     internal int Context => Paid ? 131072 : 262144;
     internal Uri Catalog => IsOllama ? new("https://ollama.com/api/tags") : new($"https://openrouter.ai/api/v1/models/{Model}/endpoints");
 }
@@ -129,7 +129,7 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
 {
     internal bool IsOllama => ledger.Route.IsOllama;
     internal int Input, Output;
-    private readonly OllamaPhase account = new();
+    private readonly OllamaPhase account = new(ledger.Route);
     internal string ModelId => ledger.Route.Model;
     internal static readonly Uri Completion = new("https://openrouter.ai/api/v1/chat/completions");
     internal PhaseA Phase => phase;
@@ -172,7 +172,7 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
     {
         if (IsOllama)
         {
-            Check(root.GetProperty("models").EnumerateArray().Count(m => m.GetProperty("name").ValueEquals(OllamaModel)) == 1);
+            Check(root.GetProperty("models").EnumerateArray().Count(m => m.GetProperty("name").ValueEquals(ModelId)) == 1);
             return;
         }
         var data = root.GetProperty("data");

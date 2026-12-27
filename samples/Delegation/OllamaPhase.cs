@@ -5,29 +5,39 @@ using static PhaseA;
 internal sealed record OllamaApproval(string ContextReference, int ContextEstimate, decimal? PriorReservedUsd,
     decimal InputPerMillion, decimal CachedPerMillion, decimal OutputPerMillion);
 
-internal sealed class OllamaPhase
+internal sealed class OllamaPhase(PhaseApproval route)
 {
     internal const int MaxBytes = 4096;
     internal const int MaxInput = 30000; // Stop on unexpectedly large reported input for this tiny scenario.
     internal const decimal Reservation = 0.025m;
     internal const decimal Prior = 2 * Reservation;
     internal const int Samples = 6;
-    private const int ContextTokens = 131072;
-    private const decimal InputRate = 0.15m, CachedRate = 0.014m, OutputRate = 0.60m;
+    internal const string Kimi = "kimi-k2.7-code";
+    internal const decimal KimiReservation = 0.26m;
+    private sealed record Rates(int Context, decimal Input, decimal Cached, decimal Output);
+    private static Rates Pricing(string model) => model switch
+    {
+        OllamaModel => new(131072, 0.15m, 0.014m, 0.60m),
+        Kimi => new(262144, 0.95m, 0.19m, 4m),
+        _ => throw new InvalidDataException()
+    };
     internal static readonly Uri Completion = new("https://ollama.com/v1/chat/completions");
     private static readonly Uri Usage = new("https://ollama.com/api/usage?range=24h&scope=self&group_by=model");
     private static readonly Uri Balance = new("https://ollama.com/api/balance");
     private Snapshot? previous;
 
-    internal static bool Approved(PhaseApproval route) =>
-        route is { Model: OllamaModel, Slug: "ollama.com", Provider: "Ollama", ManagedHostPlaceholder: false } &&
-        route.Evidence is
-        {
-            ContextEstimate: ContextTokens,
-            InputPerMillion: InputRate, CachedPerMillion: CachedRate, OutputPerMillion: OutputRate
-        } evidence &&
-        evidence.PriorReservedUsd == route.Prior && !string.IsNullOrWhiteSpace(evidence.ContextReference) &&
-        (ContextTokens * InputRate + route.MaxCompletion * OutputRate) / 1000000m <= route.Reserve;
+    internal static bool Approved(PhaseApproval approval)
+    {
+        if (approval is not { Slug: "ollama.com", Provider: "Ollama", ManagedHostPlaceholder: false, Evidence: { } evidence } ||
+            approval.Model is not (OllamaModel or Kimi)) return false;
+        if (approval.Model == Kimi && (!approval.Files || approval.FileTask is not (null or "grep" or "write_file") ||
+            evidence.ContextReference != "https://ollama.com/library/kimi-k2.7-code")) return false;
+        var rates = Pricing(approval.Model);
+        return evidence.PriorReservedUsd == approval.Prior && !string.IsNullOrWhiteSpace(evidence.ContextReference) &&
+            evidence.ContextEstimate == rates.Context && evidence.InputPerMillion == rates.Input &&
+            evidence.CachedPerMillion == rates.Cached && evidence.OutputPerMillion == rates.Output &&
+            (rates.Context * rates.Input + approval.MaxCompletion * rates.Output) / 1000000m <= approval.Reserve;
+    }
 
     internal static bool Allowed(Uri url) => url.OriginalString == Completion.OriginalString ||
         url.OriginalString == Usage.OriginalString || url.OriginalString == Balance.OriginalString ||
@@ -60,7 +70,7 @@ internal sealed class OllamaPhase
 
     private sealed record Snapshot(DateTimeOffset From, Counts Total, Counts ModelUsage, Dictionary<string, Counts> Others, decimal Purchased);
 
-    private static async Task<Snapshot> Read(Func<Uri?, CancellationToken, Task<JsonElement>> get, CancellationToken token)
+    private async Task<Snapshot> Read(Func<Uri?, CancellationToken, Task<JsonElement>> get, CancellationToken token)
     {
         var usage = await get(Usage, token);
         Check(usage.GetProperty("scope").ValueEquals("self") && usage.GetProperty("range").ValueEquals("24h") &&
@@ -76,7 +86,7 @@ internal sealed class OllamaPhase
         var total = Counts.Read(totals);
         Check(total == new Counts(groups.Values.Sum(c => c.Requests), groups.Values.Sum(c => c.Input),
             groups.Values.Sum(c => c.Cached), groups.Values.Sum(c => c.Output), groups.Values.Sum(c => c.Usd)));
-        groups.Remove(OllamaModel, out var modelUsage);
+        groups.Remove(route.Model, out var modelUsage);
         var balance = await get(Balance, token);
         var included = balance.GetProperty("included");
         Check(PhaseStream.Amount(included.GetProperty("balance_usd")) == 0 &&
@@ -88,19 +98,20 @@ internal sealed class OllamaPhase
     internal async Task Baseline(Func<Uri?, CancellationToken, Task<JsonElement>> get, int posts, CancellationToken token)
     {
         previous = await Read(get, token);
-        Check(previous.Purchased >= posts * Reservation);
+        Check(previous.Purchased >= posts * route.Reserve);
     }
 
     // Empirical allowance for a difference of two displayed USD snapshots.
     // No documented rounding mode. Require both positive observations to agree.
-    internal static bool Matches(decimal estimate, decimal usage, decimal debit) =>
-        usage > 0 && usage <= Reservation && usage == debit && Math.Abs(usage - estimate) <= 0.00001m;
+    internal static bool Matches(decimal estimate, decimal usage, decimal debit, decimal limit = Reservation) =>
+        usage > 0 && usage <= limit && usage == debit && Math.Abs(usage - estimate) <= 0.00001m;
 
     internal async Task<decimal> Correlate(Func<Uri?, CancellationToken, Task<JsonElement>> get,
         int input, int output, int? cached, Func<CancellationToken, Task> pause, CancellationToken token)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(60));
+        var rates = Pricing(route.Model);
         var before = previous!;
         Counts observed = default;
         decimal observedDebit = 0;
@@ -117,17 +128,17 @@ internal sealed class OllamaPhase
             Check(before.From == after.From && delta == after.ModelUsage.Difference(before.ModelUsage) &&
                 (observed == default || observed == delta) && (observedDebit == 0 || observedDebit == debit));
             // Only an unchanged meter can lag. Never rebase on a partial observation.
-            Check(debit >= 0 && debit <= (input * InputRate + output * OutputRate) / 1000000m + 0.00001m);
+            Check(debit >= 0 && debit <= (input * rates.Input + output * rates.Output) / 1000000m + 0.00001m);
             if (delta != default)
             {
                 Check(delta.Requests == 1 && delta.Input == input && delta.Output == output &&
                     delta.Cached >= 0 && delta.Cached <= input && (cached == null || cached == delta.Cached));
-                decimal expected = ((input - delta.Cached) * InputRate + delta.Cached * CachedRate + output * OutputRate) / 1000000m;
-                Check(Matches(expected, delta.Usd, delta.Usd));
+                decimal expected = ((input - delta.Cached) * rates.Input + delta.Cached * rates.Cached + output * rates.Output) / 1000000m;
+                Check(Matches(expected, delta.Usd, delta.Usd, route.Reserve));
                 if (debit != 0)
                 {
                     Console.WriteLine(FormattableString.Invariant($"sample={sample} cached={delta.Cached} estimate_usd={expected} usage_delta_usd={delta.Usd} debit_usd={debit}"));
-                    Check(Matches(expected, delta.Usd, debit));
+                    Check(Matches(expected, delta.Usd, debit, route.Reserve));
                     previous = after;
                     return delta.Usd;
                 }

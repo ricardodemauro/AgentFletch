@@ -376,3 +376,24 @@ The final answer must include the command as a distinct token.
 Reopen SQLite, correlate every actual tool receipt, and compare all four
 files byte for byte including the BOM and line endings before cleanup.
 Do not retry uncertain effects. No project or user workspace is granted.
+
+### Kimi coding model for the remaining D checks
+
+Use `--live ollama --model kimi-k2.7-code --phase D` with the same
+single-use approval procedure. Verify the exact authenticated catalog
+identifier, [model and tool support](https://ollama.com/library/kimi-k2.7-code),
+[prices](https://ollama.com/pricing) and settled self-account counters
+first. Set Model to `kimi-k2.7-code`, ContextReference to
+`https://ollama.com/library/kimi-k2.7-code`, ContextEstimate to 262144
+and InputPerMillion, CachedPerMillion and OutputPerMillion to 0.95, 0.19
+and 4.00 respectively. The usage check attributes deltas only to the
+approved model and requires all other model groups to remain unchanged.
+
+Only grep and write_file (two requests each, MaxUsd 0.52 each) and the
+combined workflow (eight requests, MaxUsd 2.08) are enabled for Kimi.
+Run the workflow once only after both independent checks pass. Use a
+new workspace and approval every time. Never retry a consumed task.
+The operational reservation of $0.26 per request covers the illustrative
+full 256K context plus 1536 output tokens at the listed prices. Actual
+requests remain limited to 16 KiB. Provider billing can differ from
+estimates. Report the measured debit and per-model token deltas separately.
