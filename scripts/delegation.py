@@ -11,7 +11,7 @@ packages = importlib.import_module("verify-packages")
 
 
 def prepare(work):
-    sources = ["samples/Delegation/" + name + ".cs" for name in ("Program", "Scenario", "Inspection", "PhaseA", "PhaseWire", "PhaseStream", "OllamaPhase")]
+    sources = ["samples/Delegation/" + name + ".cs" for name in ("Program", "Scenario", "Inspection", "PhaseA", "PhaseB", "PhaseWire", "PhaseStream", "OllamaPhase")]
     sources += ["tests/AgentFletch.ChatFixture/ChatServer.cs", "tests/AgentFletch.ChatFixture/Completion.cs",
                 "tests/AgentFletch.ChatFixtureTests/Loopback.cs"]
     sources.append("tests/PackageConsumer/PhaseFixture.cs")
@@ -46,10 +46,18 @@ if __name__ == "__main__":
             work = Path(temp)
             packages.pack(work, packages.ROOT)
             verify_cli(prepare(work))
+    elif sys.argv[1:] == ["--phase-b"]:
+        from terminal import stage
+        work = Path(tempfile.mkdtemp())
+        packages.pack(work, packages.ROOT)
+        driver = prepare(work)
+        terminal = stage(work)
+        print("Terminal.dll", hashlib.sha256(terminal.read_bytes()).hexdigest())
+        print(f'Offline: dotnet "{driver}" --phase-b-test "{terminal}"')
     elif len(sys.argv) == 1:
         work = Path(tempfile.mkdtemp())
         packages.pack(work, packages.ROOT)
         print(f'Run: dotnet "{prepare(work)}"')
         print(f"Private build and session data: {work}")
     else:
-        sys.exit("Usage: python3 scripts/delegation.py [--test]")
+        sys.exit("Usage: python3 scripts/delegation.py [--test | --phase-b]")

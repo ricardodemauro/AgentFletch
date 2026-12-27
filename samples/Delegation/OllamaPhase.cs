@@ -23,10 +23,10 @@ internal sealed class OllamaPhase
         route is { Model: OllamaModel, Slug: "ollama.com", Provider: "Ollama", ManagedHostPlaceholder: false } &&
         route.Evidence is
         {
-            ContextEstimate: ContextTokens, PriorReservedUsd: Prior,
+            ContextEstimate: ContextTokens,
             InputPerMillion: InputRate, CachedPerMillion: CachedRate, OutputPerMillion: OutputRate
         } evidence &&
-        !string.IsNullOrWhiteSpace(evidence.ContextReference) &&
+        evidence.PriorReservedUsd == route.Prior && !string.IsNullOrWhiteSpace(evidence.ContextReference) &&
         (ContextTokens * InputRate + 512 * OutputRate) / 1000000m <= route.Reserve;
 
     internal static bool Allowed(Uri url) => url.OriginalString == Completion.OriginalString ||
@@ -85,10 +85,10 @@ internal sealed class OllamaPhase
             PhaseStream.Amount(balance.GetProperty("purchased").GetProperty("balance_usd")));
     }
 
-    internal async Task Baseline(Func<Uri?, CancellationToken, Task<JsonElement>> get, CancellationToken token)
+    internal async Task Baseline(Func<Uri?, CancellationToken, Task<JsonElement>> get, int posts, CancellationToken token)
     {
         previous = await Read(get, token);
-        Check(previous.Purchased >= 4 * Reservation);
+        Check(previous.Purchased >= posts * Reservation);
     }
 
     // Empirical allowance for a difference of two displayed USD snapshots.

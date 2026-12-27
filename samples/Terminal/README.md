@@ -50,3 +50,39 @@ python3 scripts/terminal.py --compare-current
 The command snapshots the commit at HEAD. It builds the same terminal sources and loopback fixtures from that commit twice, using separate package feeds, caches and state directories for HEAD and the frozen revision. Uncommitted library and client changes are excluded. Each process must report the exact package version and source commit at startup.
 
 The check runs the existing scenario over stdio and WebSocket for each build. All four transcripts must contain 223 ordered records and match the frozen stdio reference. Only generated `timestamp` and `sessionId` fields are excluded, including in nested history. The command reports the first differing record (one-based) or count mismatch and saves all four normalized JSONL traces in a private temporary directory on failure. A failed scenario may have only the records from completed stages. Use synthetic inputs only and remove the diagnostic directory after inspection. Successful runs leave no traces. The default `--test` gate continues to exercise only the frozen packages.
+
+## Phase B · Packaged terminal acceptance
+
+Run `python3 scripts/delegation.py --phase-b` on a clean reviewed checkout
+with provider credentials removed. The command stages both executables
+from the same current package feed. Run its printed offline command first.
+The package verification gate exercises the same path against a local peer.
+The frozen terminal gate and `--compare-current` remain fully synthetic.
+
+The driver starts the actual terminal with redirected stdin, consumes its
+Pi trace in memory, then exits the client and reopens the same SQLite
+thread in a second terminal process using WebSocket. The first turn asks
+for a shipment total. The second requests the remaining count and the
+earlier reference without repeating it. The driver checks correlated
+acknowledgements, ordered messages and text deltas, turn end, agent end,
+settlement, history, rendered output, persisted runs and matching usage.
+It requires a single sentence matching the expected count and fresh reference.
+No tools are installed in this mode. Steering, follow-up, pause, abort,
+recovery and cross-transport parity remain deterministic fixture tests.
+
+For an independently approved live run only, use
+`dotnet "<driver>/Delegation.dll" --live ollama --model gpt-oss:120b --phase B "<client>/Terminal.dll"`.
+The driver alone receives OLLAMA_API_KEY. It supplies an ephemeral
+loopback capability to a clean child environment and admits one exact
+prompt per process. The HTTP relay forwards only validated JSON through
+the existing [Ollama route](../../docs/live-delegation.md#direct-ollama-phase-a--opt-in-only).
+The stdio child and loopback WebSocket host use the existing Pi dispatcher.
+Keep the build, SQLite data and ledger private under one trusted account.
+
+Use a separate single-use `~/.agentfletch-phase-b` approval with the same
+Ollama evidence and proxy validation. Bind Build and TerminalBuild to the
+uppercase SHA-256 hashes of the two DLLs. Set PriorReservedUsd to 0 for
+this separate phase and MaxUsd to 0.05. The driver reserves $0.025 per
+request for two attempts with a five-minute overall deadline. These
+estimates do not enforce provider billing. Require the previous account
+delta to reconcile before continuing. Never replay an interrupted run.

@@ -184,7 +184,10 @@ def verify(temp):
         "samples/AgentFletch.WebSockets/LoopbackHost.cs", "samples/AgentFletch.WebSockets/SocketTransport.cs"])
 
     from delegation import prepare, verify_cli
-    verify_cli(prepare(work), work / "Fixture/bin/Release/net10.0/Fixture.dll")
+    from terminal import stage
+    driver = prepare(work)
+    verify_cli(driver, work / "Fixture/bin/Release/net10.0/Fixture.dll")
+    subprocess.run(["dotnet", str(driver), "--phase-b-test", str(stage(work))], check=True, timeout=90)
 
 
 if __name__ == "__main__":

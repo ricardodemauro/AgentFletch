@@ -34,6 +34,55 @@ internal sealed class PhaseFixture
     private string Provider => Ollama ? "Ollama" : Paid ? "CoreWeave" : "Google AI Studio";
     private string Slug => Ollama ? "ollama.com" : Paid ? "coreweave/fp4" : "google-ai-studio";
 
+    internal static async Task Pi(string terminal, string hash)
+    {
+        Check(!PhaseB.Answer("Shipment test has 143 crates.", "test", false) &&
+            !PhaseB.Answer("Shipment test unloaded 35 crates and has 8 remaining.", "test", true) &&
+            !PhaseB.Answer("Shipment other has 35 crates.", "test", true));
+        await PiCase(terminal, hash, true);
+        await PiCase(terminal, hash, false);
+    }
+
+    private static async Task PiCase(string terminal, string hash, bool invalid)
+    {
+        var fixture = new PhaseFixture { phase = new(), fault = invalid ? "ollama-pi-wrong" : "ollama-pi" };
+        var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseKestrel().UseUrls("http://127.0.0.1:0");
+        await using var app = builder.Build();
+        app.Run(fixture.Handle);
+        await app.StartAsync();
+        fixture.Address = new(app.Urls.Single());
+        string path = Path.GetTempFileName();
+        try
+        {
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            var approval = new PhaseApproval(Build, OllamaModel, "ollama.com", "Ollama", fixture.Address,
+                DateTimeOffset.UtcNow.AddMinutes(5), 0.05m, "offline", true, true, false, Evidence with { PriorReservedUsd = 0m }, hash);
+            File.WriteAllText(path, JsonSerializer.Serialize(approval));
+            try { using var wrong = new PhaseLedger(path, OllamaModel); throw new Exception("Phase mismatch"); }
+            catch (InvalidDataException) { }
+            using var ledger = new PhaseLedger(path, OllamaModel, hash);
+            using var wire = new PhaseWire(fixture.phase, ledger, fixture);
+            var driver = new PhaseB(terminal, wire);
+            if (invalid)
+            {
+                try { await driver.Run(); throw new Exception("Incorrect count accepted"); }
+                catch (InvalidDataException) when (driver.RejectedAnswer) { }
+                Check(fixture.gets == 1 && fixture.posts == 1);
+                ledger.Dispose();
+                Check(File.ReadLines(path).Last().StartsWith("POST 512 usd=0.025 "));
+                Console.WriteLine("Rejected wrong terminal answer before second request");
+                return;
+            }
+            await driver.Run();
+            Check(fixture.gets == 2 && fixture.posts == 2);
+            try { ledger.Reserve(false); throw new Exception("Third terminal request accepted"); }
+            catch (InvalidDataException) { }
+        }
+        finally { File.Delete(path); }
+    }
+
     internal static async Task Verify()
     {
         var fixture = new PhaseFixture();
@@ -475,7 +524,8 @@ internal sealed class PhaseFixture
         }
         else
         {
-            await Frame(new { content = "The shipment is ready. " });
+            bool pi = fault is "ollama-pi" or "ollama-pi-wrong";
+            await Frame(new { content = pi ? $"Shipment {phase.Reference} has " : "The shipment is ready. " });
             if (posts == 1)
             {
                 await phase.FirstDelta.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
@@ -485,7 +535,9 @@ internal sealed class PhaseFixture
                     await Task.Delay(Timeout.Infinite, token);
                 }
             }
-            await Frame(new { content = posts == 4 ? phase.Code : fault == "ollama-norecall" && posts == 2 ? "unknown" : phase.Reference });
+            string? tail = posts == 4 ? phase.Code : fault == "ollama-norecall" && posts == 2 ? "unknown" : phase.Reference;
+            if (pi) tail = fault == "ollama-pi-wrong" ? "143 crates." : posts == 1 ? "43 crates." : "35 crates.";
+            await Frame(new { content = tail });
         }
         await Frame(new { }, lookup ? "tool_calls" : fault == "finish" ? "length" : "stop");
         await Frame(null);
