@@ -4,6 +4,12 @@ using AgentFletch.ChatFixtureTests;
 using AgentFletch.Storage.Sqlite;
 using AgentFletch.Workers;
 
+if (args.Any(a => a.StartsWith("--live", StringComparison.Ordinal) || a == "--phase-a-test"))
+{
+    Environment.ExitCode = await PhaseA.Start(args);
+    return;
+}
+
 var audit = args.Contains("--audit");
 var options = args.Where(a => a != "--audit").ToArray();
 var open = options is ["--open", _];

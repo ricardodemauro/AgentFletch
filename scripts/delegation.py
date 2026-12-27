@@ -11,9 +11,11 @@ packages = importlib.import_module("verify-packages")
 
 
 def prepare(work):
-    sources = ["samples/Delegation/" + name + ".cs" for name in ("Program", "Scenario", "Inspection")]
+    sources = ["samples/Delegation/" + name + ".cs" for name in ("Program", "Scenario", "Inspection", "PhaseA", "PhaseWire", "PhaseStream")]
     sources += ["tests/AgentFletch.ChatFixture/ChatServer.cs", "tests/AgentFletch.ChatFixture/Completion.cs",
                 "tests/AgentFletch.ChatFixtureTests/Loopback.cs"]
+    sources.append("tests/PackageConsumer/PhaseFixture.cs")
+    sources.append("tests/PackageConsumer/OllamaContract.cs")
     refs = [packages.CORE, packages.SQL, "AgentFletch.Workers", "Microsoft.Extensions.AI.OpenAI", "OpenAI"]
     project = packages.consumer(work, "Delegation", refs, sources)
     items = json.loads(subprocess.check_output([
@@ -33,6 +35,7 @@ def prepare(work):
 
 
 def verify_cli(dll, fixture=None):
+    subprocess.run(["dotnet", str(dll), "--phase-a-test"], check=True, timeout=90)
     from delegation_test import verify
     verify(dll, fixture)
 

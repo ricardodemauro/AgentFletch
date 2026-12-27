@@ -85,3 +85,43 @@ Run `python3 scripts/terminal.py --test` separately for the frozen 223-record
 stdio/WebSocket comparison. Delegation commands are local application input.
 See the [design and acceptance matrix](../../docs/t06-package-cli.md) for
 API scope and review gates.
+
+## Phase A · Ordinary runner acceptance
+
+The default remains the loopback console. The package gate also runs
+`dotnet "<printed-path>/Delegation.dll" --phase-a-test` with a private
+loopback peer, dummy credentials and temporary ledgers. This tests the
+ordinary runner, SQLite, pinned streaming adapter and real socket handling
+offline. It never grants live access.
+
+After independent implementation review and separate bounded authorization,
+select one [Phase A command](../../docs/live-delegation.md) for one
+sequence. Neither route is a fallback. No second invocation is authorized.
+Use Linux and the exact reviewed private build. Stop on any nonzero exit,
+missing `Phase A verified`, unknown charge or unverified prerequisite.
+
+The reviewer provisions one private approval file at
+`~/.agentfletch-phase-a` in a trusted fixed home. The operator must protect
+the executable and file against replacement. Do not copy, reset or provision
+it twice. One UTF-8 JSON object, mode 0600, at most 4096 bytes, holds the
+[PhaseApproval](PhaseWire.cs) fields. No approval is shipped.
+
+- Build must be the uppercase DLL SHA-256. Use the matching exact Model,
+  Slug and Provider from the matrix. MaxUsd must be 0 for free or 0.02
+  for capped. Until is a UTC expiration within one hour.
+- Proxy must match the configured proxy URI without credentials.
+  ManagedHostPlaceholder requires independent evidence of managed
+  OPENROUTER_API_KEY substitution only for the intended HTTPS host.
+  Never provision a literal key. GETs carry no authorization.
+- ReviewReference identifies the current nonsecret evidence for this build,
+  account, route and budget. NoApplicableByok requires verification that no
+  applicable workspace or shared provider key can be charged. NoEnforcedExtras
+  requires confirmation that no account defaults can force external
+  plugins, search or other extras despite request overrides.
+
+These are operator checks. The executable validates the record, proxy,
+catalog, requests and receipts. Without reliable evidence leave the file
+absent. It consumes the approval once and appends reservations and settled
+costs. Preserve the file for reconciliation. A missing receipt means unknown
+usage. Upstream replay is unobservable even when client retries are disabled.
+Temporary synthetic SQLite data is removed on exit.
