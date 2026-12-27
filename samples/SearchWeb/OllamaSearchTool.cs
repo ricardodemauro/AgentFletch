@@ -14,8 +14,30 @@ internal sealed class OllamaSearchTool : SearchTool, IDisposable
     public OllamaSearchTool(string approvedQuery, Uri approvedProxy) : base(approvedQuery) =>
         _client = new HttpClient(ManagedHandler(approvedProxy));
 
-    internal OllamaSearchTool(string approvedQuery, HttpMessageHandler handler) : base(approvedQuery) =>
+    internal enum Media { Missing, Json, PlusJson, PlainText, Html, Other }
+    private readonly Action<Media>? observe;
+
+    internal OllamaSearchTool(string approvedQuery, HttpMessageHandler handler, Action<Media>? observe = null) : base(approvedQuery)
+    {
         _client = new HttpClient(handler);
+        this.observe = observe;
+    }
+
+    private static Media Classify(HttpContent content)
+    {
+        var headers = content.Headers;
+        if (!headers.NonValidated.TryGetValues("Content-Type", out var values)) return Media.Missing;
+        if (values.Count != 1) return Media.Other;
+        return headers.ContentType?.MediaType?.ToLowerInvariant() switch
+        {
+            "application/json" => Media.Json,
+            "text/plain" => Media.PlainText,
+            "text/html" or "application/xhtml+xml" => Media.Html,
+            string type when type.EndsWith("+json", StringComparison.Ordinal) &&
+                type.LastIndexOf('+') > type.IndexOf('/') + 1 => Media.PlusJson,
+            _ => Media.Other
+        };
+    }
 
     internal static SocketsHttpHandler ManagedHandler(Uri proxy)
     {
@@ -43,6 +65,7 @@ internal sealed class OllamaSearchTool : SearchTool, IDisposable
         {
             Content = JsonContent.Create(new { query = input.Query, max_results = input.Limit })
         };
+        request.Headers.Accept.Add(new("application/json"));
         try
         {
             using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
@@ -54,7 +77,9 @@ internal sealed class OllamaSearchTool : SearchTool, IDisposable
                     _ => "Unexpected search status"
                 });
 
-            if (response.Content.Headers.ContentType?.MediaType != "application/json")
+            var media = Classify(response.Content);
+            observe?.Invoke(media);
+            if (media != Media.Json)
                 return new([], "Invalid search response");
             await using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
             var buffer = new byte[MaxBytes + 1];
