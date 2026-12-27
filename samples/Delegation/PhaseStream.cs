@@ -165,17 +165,17 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
         if (delta.TryGetProperty("content", out var text) && text.GetString()?.Length > 0)
         {
             wire.Fragments++;
-            if (ledger.Route.Pi || wire.Transfer != null) wire.PiText.Append(text.GetString());
+            if (ledger.Route.Pi || wire.Gates != null) wire.PiText.Append(text.GetString());
         }
         if (delta.TryGetProperty("tool_calls", out var calls))
         {
             wire.Stage = "model-proposal";
-            wire.Transfer?.At(Gate.FragmentCount);
+            wire.Gates?.At(Gate.FragmentCount);
             Check(wire.Lookup);
             var fragment = calls.EnumerateArray().Single();
-            wire.Transfer?.At(Gate.Index);
+            wire.Gates?.At(Gate.Index);
             Check(fragment.GetProperty("index").GetInt32() == 0);
-            wire.Transfer?.At(Gate.FunctionShape);
+            wire.Gates?.At(Gate.FunctionShape);
             var function = fragment.GetProperty("function");
             if (wire.IsOllama)
                 Check(fragment.EnumerateObject().All(p => p.Name is "index" or "id" or "type" or "function") &&
@@ -183,34 +183,35 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
                     (!fragment.TryGetProperty("type", out var kind) || kind.ValueEquals("function")));
             if (call == null)
             {
-                wire.Transfer?.At(Gate.CallId);
+                wire.Gates?.At(Gate.CallId);
                 call = fragment.GetProperty("id").GetString();
                 Check(!string.IsNullOrWhiteSpace(call));
-                wire.Transfer?.At(Gate.ToolType);
+                wire.Gates?.At(Gate.ToolType);
                 Check(fragment.GetProperty("type").ValueEquals("function"));
-                wire.Transfer?.At(Gate.ToolName);
+                wire.Gates?.At(Gate.ToolName);
                 Check(function.GetProperty("name").ValueEquals(wire.ExpectedTool));
             }
             else
             {
-                wire.Transfer?.At(Gate.RepeatedIdentity);
+                wire.Gates?.At(Gate.RepeatedIdentity);
                 Check(!fragment.TryGetProperty("id", out _) && !function.TryGetProperty("name", out _));
             }
-            wire.Transfer?.At(Gate.ArgumentFragment);
+            wire.Gates?.At(Gate.ArgumentFragment);
             arguments.Append(function.GetProperty("arguments").GetString());
-            wire.Transfer?.At(Gate.StreamBoundary);
+            wire.Gates?.At(Gate.StreamBoundary);
         }
         if (choice.TryGetProperty("finish_reason", out var finish) && finish.ValueKind != JsonValueKind.Null)
         {
-            if (wire.Lookup) wire.Transfer?.At(Gate.FinishReason);
+            if (wire.Lookup) wire.Gates?.At(Gate.FinishReason);
             Check(finish.ValueEquals(wire.Lookup ? "tool_calls" : "stop"));
             if (wire.Lookup)
             {
-                wire.Transfer?.At(Gate.MissingCall);
+                wire.Gates?.At(Gate.MissingCall);
                 Check(call != null);
-                wire.Transfer?.At(Gate.ArgumentsJson);
+                wire.Gates?.At(Gate.ArgumentsJson);
                 var args = PhaseWire.Parse(Encoding.UTF8.GetBytes(arguments.ToString()));
-                if (wire.Transfer == null) Argument(args);
+                if (wire.Linked != null) wire.Linked.Propose(wire.Number, call!, args, wire.PiText.ToString());
+                else if (wire.Transfer == null) Argument(args);
                 else wire.Transfer.Propose(wire.Number, call!, args, wire.PiText.ToString());
                 wire.Phase.CallId = call;
             }

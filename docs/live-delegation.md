@@ -169,7 +169,7 @@ record across phases. The OpenRouter path supports Phase A only.
 | B · Pi | Frozen stdio and WebSocket contract, then one real turn per transport | 2 |
 | B · Steering and cancellation | Queue ordering, gated abort, settlement and no late effects | 2 |
 | C1 · Handoff | Same thread, consecutive runs and ownership return | 3 |
-| C · Linked | Task and question IDs, authorized answer, correlated result | 5 |
+| C2 · Linked | Task and question IDs, authorized answer, correlated result | 5 |
 | C · Detached | Persisted task ID, automatic parent wake, one receipt and cancellation isolation | 4 |
 | Files and search | Disposable seven-call edit, skill grants, validation and process cleanup | 0 |
 
@@ -281,3 +281,20 @@ before a receipt, inspect settled account deltas separately without replay.
 The c1-v1 diagnostic reports fixed validation categories and whether the
 failed run showed zero dispatch after SQLite reopen. A passed proposal
 alone cannot establish C1 acceptance.
+
+## Direct Ollama C2 · linked clarification
+
+Run the isolated driver with `--phase-c2-test` offline. For a separately
+reviewed run, use `--live ollama --model gpt-oss:120b --phase C2` and a
+fresh private `~/.agentfletch-phase-c2` approval for that build. Set Linked
+true, leave Handoff and Diagnostic false and omit TerminalBuild. Reserve
+$0.025 per POST, with zero prior reservation for this phase and MaxUsd
+0.125. Start before minute 45 UTC. The driver rejects any request above
+4096 bytes and keeps the existing completion and reconciliation limits.
+
+The parent delegates a booked parcel without sharing history. The reviewer
+needs the bay code held by the parent. Only the child knows the seal. Check
+the assignment, one question and its addressed answer, the child's label
+and the parent's final reply. Reattach the linked root after each run.
+Replaying all four settled deliveries must produce no events or new runs.
+Keep queue ordering and cancellation in deterministic LinkedTests.

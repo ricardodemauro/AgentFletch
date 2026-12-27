@@ -7,7 +7,7 @@ using static PhaseA;
 
 internal sealed class PhaseC1(string reference)
 {
-    private const string BriefInstructions =
+    internal const string BriefInstructions =
         "Put a nested object named brief in the tool arguments. Include all five fields inside brief as short nonempty strings. " +
         "Use objective for the task, relevantContext for the exact ticket ID and parcel facts, priorDecisions for what was already decided, " +
         "constraints for the approval rules, and expectedResult for what the recipient should return.";
@@ -77,7 +77,7 @@ internal sealed class PhaseC1(string reference)
         return value;
     }
 
-    internal void Propose(int n, string id, JsonElement args, string text)
+    internal void Propose(int n, string id, JsonElement args, string text, bool linked = false)
     {
         At(Gate.DuplicateCall);
         Check(n == proposals.Count + 1 && n <= 2 && proposals.All(p => p.Id != id));
@@ -97,7 +97,8 @@ internal sealed class PhaseC1(string reference)
             }
         }
         At(Gate.ExtraArgument);
-        Check(args.EnumerateObject().All(p => p.Name == "brief" || n == 1 && p.Name is "targetId" or "historyExchanges"));
+        Check(args.EnumerateObject().All(p => p.Name == "brief" || n == 1 && p.Name is "targetId" or "historyExchanges" ||
+            linked && p.Name == "continue_parent" && p.Value.ValueKind == JsonValueKind.False));
         var brief = Required(args, "brief", Gate.BriefObject, JsonValueKind.Object);
         At(Gate.BriefSize, Reason.Limit);
         Check(Encoding.UTF8.GetByteCount(brief.GetRawText()) <= 768);
@@ -129,7 +130,7 @@ internal sealed class PhaseC1(string reference)
     internal void Compare(int n, JsonElement args) => Check(JsonElement.DeepEquals(proposals[n - 1].Args, args));
 
     // Compare the SDK's outbound declaration against an independent contract.
-    internal static bool SchemaMatches(JsonElement parameters, bool transfer)
+    internal static bool SchemaMatches(JsonElement parameters, bool transfer, bool linked = false)
     {
         var text = new { type = "string" };
         var brief = new
@@ -139,7 +140,8 @@ internal sealed class PhaseC1(string reference)
             required = new[] { "objective", "relevantContext", "priorDecisions", "constraints", "expectedResult" },
             additionalProperties = false
         };
-        object properties = transfer ? new { targetId = text, brief, historyExchanges = new { type = "integer" } } : new { brief };
+        object properties = linked ? new { targetId = text, brief, historyExchanges = new { type = "integer" }, continue_parent = new { type = "boolean" } }
+            : transfer ? new { targetId = text, brief, historyExchanges = new { type = "integer" } } : new { brief };
         string[] required = transfer ? ["targetId", "brief"] : ["brief"];
         return JsonElement.DeepEquals(parameters, JsonSerializer.SerializeToElement(new { type = "object", properties, required, additionalProperties = false }));
     }
