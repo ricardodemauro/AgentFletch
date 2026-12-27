@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using AgentFletch;
 using AgentFletch.Storage.Sqlite;
 using Microsoft.Extensions.AI;
@@ -62,6 +63,7 @@ internal sealed class PhaseC2(string reference)
         {
             step = "assignment";
             Assignment.Propose(n, id, args, text, linked: true);
+            step = "assignment-isolation";
             var brief = args.GetProperty("brief");
             foreach (var p in brief.EnumerateObject())
                 Check(!p.Value.GetString()!.Contains(bay, StringComparison.OrdinalIgnoreCase) &&
@@ -72,7 +74,9 @@ internal sealed class PhaseC2(string reference)
             step = "clarification";
             var q = args.GetProperty("text").GetString()!;
             Check(args.EnumerateObject().Count() == 1 && q.Length is > 0 and <= 120 &&
-                q.Contains("bay", StringComparison.OrdinalIgnoreCase) && !q.Contains(seal));
+                Regex.IsMatch(q, @"\bbay\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
+            step = "question-isolation";
+            Check(!q.Contains(seal, StringComparison.OrdinalIgnoreCase));
         }
         else
         {
@@ -253,6 +257,16 @@ internal sealed class PhaseC2(string reference)
             step = "duplicate";
             foreach (var d in deliveries)
                 await foreach (var _ in runner.DeliverAsync(root, d.DeliveryId, token)) throw new InvalidDataException();
+            store = await SqliteAgentStore.OpenAsync(folder.FullName, token);
+            runner = Runner(store);
+            await runner.AttachTaskRootAsync(root, token);
+            foreach (var thread in new[] { root, link!.ChildThreadId })
+            {
+                var after = await store.ReadAsync(thread, token);
+                Check(after.Thread.Id == thread && after.Thread.ActiveRunId == null &&
+                    after.Thread.AgentId == (thread == root ? "lead" : "reviewer") &&
+                    after.Runs.SequenceEqual(runs.Where(r => r.ThreadId == thread)));
+            }
             var final = await runner.ReadLinkedAsync(root, token);
             Check(final.Receipts.SequenceEqual(deliveries.Select((d, i) => new DeliveryReceipt(d, runs[i + 1].Id, RunStatus.Completed, null))) &&
                 final.Pending.IsEmpty && final.Eligible.IsEmpty && wire.Number == 5);

@@ -90,6 +90,7 @@ internal sealed class PhaseFixture
         await DelegationCase("ollama-c2", 5);
         await DelegationCase("ollama-c2-leak", 1);
         await DelegationCase("ollama-c2-question", 2);
+        await DelegationCase("ollama-c2-seal", 2);
         await DelegationCase("ollama-c2-crossed", 3);
         await DelegationCase("ollama-c2-unauthorized", 3);
         await DelegationCase("ollama-c2-label", 4);
@@ -127,7 +128,16 @@ internal sealed class PhaseFixture
             try { await fixture.phase.Run(wire); passed = true; }
             catch (InvalidDataException) when (linked && mode != "ollama-c2")
             {
-                Check(wire.Linked!.Step == (expected switch { 1 => "assignment", 2 => "clarification", 3 => mode == "ollama-c2-crossed" ? "answer-correlation" : "authorized-answer", _ => "label" }));
+                Check(wire.Linked!.Step == (mode switch
+                {
+                    "ollama-c2-leak" => "assignment",
+                    "ollama-c2-question" => "clarification",
+                    "ollama-c2-seal" => "question-isolation",
+                    "ollama-c2-crossed" => "answer-correlation",
+                    "ollama-c2-unauthorized" => "authorized-answer",
+                    _ => "label"
+                }));
+                if (mode == "ollama-c2-leak") Check(wire.Gates!.Field == Gate.Code && wire.Gates.Detail == Reason.Mismatch);
             }
             catch (InvalidDataException) when (!linked && mode != "ollama-c1")
             {
@@ -619,7 +629,7 @@ internal sealed class PhaseFixture
                     var brief = new
                     {
                         objective = "Approve pickup",
-                        relevantContext = $"Ticket {ticket} weighs 12 kg" + (fault == "ollama-c2-leak" ? bay : ""),
+                        relevantContext = $"Ticket {ticket} weighs 12 kg" + (fault == "ollama-c2-leak" ? " " + bay : ""),
                         priorDecisions = "Pickup booked",
                         constraints = "Ask parent for bay",
                         expectedResult = "Sealed label"
@@ -627,7 +637,7 @@ internal sealed class PhaseFixture
                     args = JsonSerializer.Serialize(new { targetId = "reviewer", brief, historyExchanges = 0, continue_parent = false });
                 }
                 else if (posts == 2)
-                    args = JsonSerializer.Serialize(new { text = fault == "ollama-c2-question" ? "Who?" : "Which bay code?" });
+                    args = JsonSerializer.Serialize(new { text = fault == "ollama-c2-question" ? "Which bayonet?" : fault == "ollama-c2-seal" ? "Which bay for " + seal.ToUpperInvariant() + "?" : "Which bay code?" });
                 else
                 {
                     var content = body.GetProperty("messages").EnumerateArray().Last().GetProperty("content").GetString()!;
