@@ -9,6 +9,10 @@ using static PhaseA;
 
 internal sealed class PhaseD(string reference, string? task)
 {
+    private readonly CreatorAcceptance? creator = task == CreatorAcceptance.TaskName ? new() : null;
+    private string Root => creator == null ? "work" : "draft";
+    private string WritePath => creator == null ? "changes.txt" : "SKILL.md";
+    private string WriteContent => creator?.Content ?? command;
     internal const int MaxBytes = 16384;
     internal static readonly string[] Names = ["glob", "grep", "read_file", "edit_file", "write_file"];
     private const string Instructions = "Use root work and plain relative filenames without ./ prefixes. Call one tool per turn.";
@@ -16,18 +20,19 @@ internal sealed class PhaseD(string reference, string? task)
     {
         null => 8,
         "edit_file" => 3,
-        "glob" or "grep" or "read_file" or "write_file" => 2,
+        "glob" or "grep" or "read_file" or "write_file" or CreatorAcceptance.TaskName => 2,
         _ => throw new InvalidDataException()
     };
 
     private readonly string[] allowed = task switch
     {
         null => Names,
+        CreatorAcceptance.TaskName => ["write_file"],
         "edit_file" => ["read_file", "edit_file"],
         _ => [task]
     };
     private bool Writable => task is null or "edit_file" or "write_file";
-    private string Prompt => task switch
+    private string Prompt => creator != null ? CreatorAcceptance.Brief : task switch
     {
         "glob" => "Use glob to list the Markdown files in work. Report both .md filenames.",
         "grep" => "Use grep to find the literal build-old in work. Its fields are root, text and optional pattern. Report the matching Markdown filename. Ignore .txt matches.",
@@ -56,6 +61,13 @@ internal sealed class PhaseD(string reference, string? task)
     internal bool StoppedSafely { get; private set; }
     internal string Step { get; private set; } = "setup";
 
+    // Never report the preceding request's history check as an SSE failure.
+    internal string Failure(PhaseWire wire)
+    {
+        var check = wire.StreamCheck is StreamGate.None or StreamGate.Contract ? Step : "stream";
+        return $"D stopped request={wire.Number} stage={wire.Stage} check={check} stream={wire.StreamCheck} finish={wire.Terminal} permitted={dispatched} prior_effects_verified={StoppedSafely}";
+    }
+
     internal static async Task<int> Start(string? model)
     {
         if (model == null)
@@ -70,7 +82,7 @@ internal sealed class PhaseD(string reference, string? task)
             try { await wire.Phase.Run(wire); }
             catch
             {
-                Console.Error.WriteLine($"D stopped request={wire.Number} stage={wire.Stage} check={wire.Files!.Step} permitted={wire.Files.dispatched} prior_effects_verified={wire.Files.StoppedSafely}");
+                Console.Error.WriteLine(wire.Files!.Failure(wire));
                 throw;
             }
             return 0;
@@ -100,7 +112,7 @@ internal sealed class PhaseD(string reference, string? task)
         Check(n == proposals.Count + 1 && proposals.All(p => p.Id != id) &&
             !string.IsNullOrWhiteSpace(id) && id.Length <= 1024 && !id.Any(char.IsControl));
         Step = "grant";
-        Check(args.GetProperty("root").ValueEquals("work"));
+        Check(args.GetProperty("root").ValueEquals(Root));
         string name = CurrentTool!;
         Step = name;
         if (name is "glob" or "grep")
@@ -149,11 +161,17 @@ internal sealed class PhaseD(string reference, string? task)
             Step = "write-duplicate";
             Check(name == "write_file" && !written);
             Step = "write-path";
-            Check(args.GetProperty("path").ValueEquals("changes.txt"));
+            Check(args.GetProperty("path").ValueEquals(WritePath));
             Step = "write-mode";
             Check(args.GetProperty("mode").ValueEquals("create"));
             Step = "write-content";
-            Check(args.GetProperty("content").ValueEquals(command));
+            if (creator == null) Check(args.GetProperty("content").ValueEquals(command));
+            else
+            {
+                Step = "draft-contract";
+                Check(n == 1 && Authoring.Permitted(args));
+                creator.Accept(args.GetProperty("content").GetString()!);
+            }
             Step = "write-extra-field";
             Check(args.EnumerateObject().All(p => p.Name is "root" or "path" or "mode" or "content" or "expectedRevision"));
             Step = "write-create-revision";
@@ -227,6 +245,12 @@ internal sealed class PhaseD(string reference, string? task)
 
     private void Inspect()
     {
+        if (creator != null)
+        {
+            Step = "draft-tree";
+            creator.Inspect(directory, written);
+            return;
+        }
         var expected = Tree();
         Step = "tree-size";
         Check(Directory.GetFileSystemEntries(directory).Length == expected.Count);
@@ -276,7 +300,7 @@ internal sealed class PhaseD(string reference, string? task)
         else
         {
             string path = args.GetProperty("path").GetString()!;
-            string content = name switch { "read_file" => tree[path], "edit_file" => Edited, _ => command };
+            string content = name switch { "read_file" => tree[path], "edit_file" => Edited, _ => WriteContent };
             Step = "receipt-revision";
             Check(result.GetProperty("revision").ValueEquals(Hash(content)));
             Step = "receipt-bytes";
@@ -323,13 +347,13 @@ internal sealed class PhaseD(string reference, string? task)
             Step = "native-schema";
             Check(tool.GetProperty("type").ValueEquals("function") && function.GetProperty("description").ValueEquals(declaration.Description) &&
                 JsonElement.DeepEquals(function.GetProperty("parameters"), declaration.JsonSchema) &&
-                function.GetProperty("description").GetString()!.EndsWith(Writable ? "Roots: work (read/write)" : "Roots: work (read)", StringComparison.Ordinal) &&
+                function.GetProperty("description").GetString()!.EndsWith(creator != null ? "Roots: draft (read/write)" : Writable ? "Roots: work (read/write)" : "Roots: work (read)", StringComparison.Ordinal) &&
                 !function.GetProperty("parameters").GetProperty("additionalProperties").GetBoolean());
         }
         Step = "skill";
         var m = root.GetProperty("messages");
         Check(m.GetArrayLength() == n * 2 && m[0].GetProperty("role").ValueEquals("system") &&
-            m[0].GetProperty("content").ValueEquals(Writable ? Instructions + "\n\n## Skill: build\n" + Skill : Instructions) &&
+            m[0].GetProperty("content").ValueEquals(creator?.SystemMessage ?? (Writable ? Instructions + "\n\n## Skill: build\n" + Skill : Instructions)) &&
             m[1].GetProperty("role").ValueEquals("user") && m[1].GetProperty("content").ValueEquals(Prompt));
         Step = "history";
         Check(proposals.Count == n - 1 && dispatched == n - 1);
@@ -366,28 +390,37 @@ internal sealed class PhaseD(string reference, string? task)
         {
             Step = "private-directory";
             Check(File.GetUnixFileMode(folder.FullName) == (UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute));
-            directory = folder.CreateSubdirectory("work").FullName;
-            var skills = folder.CreateSubdirectory("skills");
-            File.WriteAllText(Path.Join(skills.CreateSubdirectory("build").FullName, "SKILL.md"), Skill);
-            File.WriteAllText(Path.Join(directory, guide), Original);
-            File.WriteAllText(Path.Join(directory, sibling), "untouched");
-            File.WriteAllText(Path.Join(directory, "decoy.txt"), "build-old");
-            Inspect();
-            var workspace = new AgentWorkspace(directory);
-            // Discovery marks the limit itself truncated. Four files contain at most five lines.
-            var tools = FileSystemTools.Create(workspace, [new("work", directory, Writable)], new(512, 1024, 2, 8, 2048, 6))
-                .Where(tool => allowed.Contains(tool.Name));
-            var editor = new AgentDefinition("editor", Instructions, client, tools, new(wire.PostLimit, wire.PostLimit - 1, TimeSpan.FromMinutes(16)), Permit);
-            var registry = new AgentRegistry([new(editor, allowedSkills: Writable ? ["build"] : [], skillRoot: skills.FullName, workspace: workspace),
-                new(new AgentDefinition("observer", "observe", client), skillRoot: skills.FullName)]);
-            selected = registry.Get("editor").Definition;
-            var observer = registry.Get("observer").Definition;
-            Step = "observer-isolation";
-            Check(observer.Instructions == "observe" && observer.Tools.IsEmpty);
+            if (creator != null)
+            {
+                Step = "draft-reservation";
+                directory = creator.Reserve(folder, wire.Mode == "offline");
+                selected = creator.Bind(directory, client, Permit);
+            }
+            else
+            {
+                directory = folder.CreateSubdirectory("work").FullName;
+                var skills = folder.CreateSubdirectory("skills");
+                File.WriteAllText(Path.Join(skills.CreateSubdirectory("build").FullName, "SKILL.md"), Skill);
+                File.WriteAllText(Path.Join(directory, guide), Original);
+                File.WriteAllText(Path.Join(directory, sibling), "untouched");
+                File.WriteAllText(Path.Join(directory, "decoy.txt"), "build-old");
+                Inspect();
+                var workspace = new AgentWorkspace(directory);
+                // Discovery marks the limit itself truncated. Four files contain at most five lines.
+                var tools = FileSystemTools.Create(workspace, [new("work", directory, Writable)], new(512, 1024, 2, 8, 2048, 6))
+                    .Where(tool => allowed.Contains(tool.Name));
+                var editor = new AgentDefinition("editor", Instructions, client, tools, new(wire.PostLimit, wire.PostLimit - 1, TimeSpan.FromMinutes(16)), Permit);
+                var registry = new AgentRegistry([new(editor, allowedSkills: Writable ? ["build"] : [], skillRoot: skills.FullName, workspace: workspace),
+                    new(new AgentDefinition("observer", "observe", client), skillRoot: skills.FullName)]);
+                selected = registry.Get("editor").Definition;
+                var observer = registry.Get("observer").Definition;
+                Step = "observer-isolation";
+                Check(observer.Instructions == "observe" && observer.Tools.IsEmpty);
+            }
             Step = "open-store";
             var store = await SqliteAgentStore.OpenAsync(Path.Join(folder.FullName, "state"), token);
             var runner = new AgentRunner(store);
-            thread = (await runner.CreateThreadAsync(editor.Id, token)).Id;
+            thread = (await runner.CreateThreadAsync(selected.Id, token)).Id;
             List<AgentEvent> events = [];
             await foreach (var e in runner.StreamAsync(selected, thread, Prompt, token))
             {
@@ -417,7 +450,7 @@ internal sealed class PhaseD(string reference, string? task)
             Step = "reopen";
             store = await SqliteAgentStore.OpenAsync(Path.Join(folder.FullName, "state"), token);
             var saved = await store.ReadAsync(thread, token);
-            Check(saved.Thread.ActiveRunId == null && saved.Thread.AgentId == "editor" && saved.Runs.Single() == result.Run &&
+            Check(saved.Thread.ActiveRunId == null && saved.Thread.AgentId == selected.Id && saved.Runs.Single() == result.Run &&
                 saved.Invocations.Length == dispatched && saved.Messages.Length == wire.Number * 2);
             for (int i = 0; i < dispatched; i++)
             {
@@ -448,12 +481,18 @@ internal sealed class PhaseD(string reference, string? task)
                 "glob" or "grep" => dispatched == 1,
                 "read_file" => readTarget,
                 "edit_file" => readTarget && edited,
-                "write_file" => written,
+                "write_file" or CreatorAcceptance.TaskName => written,
                 _ => readTarget && edited && written
             });
             Step = "answer";
             string answer = ((TextBlock)saved.Messages[^1].Content.Single()).Text;
             Check(answer == wire.PiText.ToString());
+            if (creator != null)
+            {
+                Step = "draft-confirmation";
+                creator.Confirm(answer);
+                return;
+            }
             Step = "answer-command";
             bool Mentions(string value) => System.Text.RegularExpressions.Regex.IsMatch(answer,
                 $@"(?<![\w-]){System.Text.RegularExpressions.Regex.Escape(value)}(?![\w-])");

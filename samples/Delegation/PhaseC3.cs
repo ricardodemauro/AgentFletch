@@ -35,16 +35,18 @@ internal sealed class PhaseC3(string reference)
     internal Finish Terminal(int n) => n is >= 1 and <= 4 ? finishes[n] : Finish.Missing;
     internal bool NoDispatch { get; private set; }
 
-    internal void RecordFinish(int n, JsonElement value)
+    internal static Finish Classify(JsonElement value) => value.ValueKind != JsonValueKind.String ? Finish.Unknown : value.GetString() switch
     {
-        finishes[n] = value.ValueKind != JsonValueKind.String ? Finish.Unknown : value.GetString() switch
-        {
-            "tool_calls" => Finish.ToolCalls,
-            "stop" => Finish.Stop,
-            "length" => Finish.Length,
-            "content_filter" => Finish.ContentFilter,
-            _ => Finish.Unknown
-        };
+        "tool_calls" => Finish.ToolCalls,
+        "stop" => Finish.Stop,
+        "length" => Finish.Length,
+        "content_filter" => Finish.ContentFilter,
+        _ => Finish.Unknown
+    };
+
+    internal void RecordFinish(int n, Finish finish)
+    {
+        finishes[n] = finish;
         Console.WriteLine($"C3 request={n} finish={finishes[n]}");
     }
 

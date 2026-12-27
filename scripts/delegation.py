@@ -12,6 +12,7 @@ packages = importlib.import_module("verify-packages")
 
 def prepare(work):
     sources = ["samples/Delegation/" + name + ".cs" for name in ("Program", "Scenario", "Inspection", "PhaseA", "PhaseB", "PhaseC1", "PhaseC2", "PhaseC3", "PhaseD", "PhaseWire", "PhaseStream", "OllamaPhase")]
+    sources += ["samples/SkillCreator/Authoring.cs", "samples/Delegation/CreatorAcceptance.cs"]
     sources += ["tests/AgentFletch.ChatFixture/ChatServer.cs", "tests/AgentFletch.ChatFixture/Completion.cs",
                 "tests/AgentFletch.ChatFixtureTests/Loopback.cs"]
     sources.append("tests/PackageConsumer/PhaseFixture.cs")

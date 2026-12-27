@@ -70,9 +70,14 @@ def consumer(work, name, references, sources):
     csproj = project / f"{name}.csproj"
     tree = ET.parse(csproj)
     items = ET.SubElement(tree.getroot(), "ItemGroup")
-    if name == "SkillCreator":
+    if name in ("SkillCreator", "Delegation"):
         shutil.copy(ROOT / "samples/SkillCreator/search-contract.json", project)
         ET.SubElement(items, "EmbeddedResource", Include="search-contract.json", LogicalName="search-contract.json")
+    if name == "Delegation":
+        creator = ROOT / "samples/SkillCreator"
+        for source, key in (("skills/skill-creator/SKILL.md", "creator.md"), ("example.md", "fixture.md")):
+            shutil.copy(creator / source, project / key)
+            ET.SubElement(items, "EmbeddedResource", Include=key, LogicalName=key)
     if name in ("Fixture", "Delegation"):
         ET.SubElement(items, "FrameworkReference", Include="Microsoft.AspNetCore.App")
     for package in references:

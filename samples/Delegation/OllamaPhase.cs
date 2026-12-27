@@ -30,7 +30,8 @@ internal sealed class OllamaPhase(PhaseApproval route)
     {
         if (approval is not { Slug: "ollama.com", Provider: "Ollama", ManagedHostPlaceholder: false, Evidence: { } evidence } ||
             approval.Model is not (OllamaModel or Kimi)) return false;
-        if (approval.Model == Kimi && (!approval.Files || approval.FileTask is not (null or "grep" or "write_file") ||
+        if (approval.FileTask == CreatorAcceptance.TaskName && approval.Model != Kimi) return false;
+        if (approval.Model == Kimi && (!approval.Files || approval.FileTask is not (null or "grep" or "write_file" or CreatorAcceptance.TaskName) ||
             evidence.ContextReference != "https://ollama.com/library/kimi-k2.7-code")) return false;
         var rates = Pricing(approval.Model);
         return evidence.PriorReservedUsd == approval.Prior && !string.IsNullOrWhiteSpace(evidence.ContextReference) &&

@@ -84,3 +84,51 @@ Do not rerun it as part of authoring. A consuming app must opt into
 [SearchWeb](../SearchWeb/README.md) separately and enforce its fixed
 query, transport and process limits. No shell, installer or Python tool
 is provided to the agent.
+
+## One optional live authoring run
+
+The [package driver](../Delegation/CreatorAcceptance.cs) shares Authoring.Bind
+with this sample and embeds the reviewed skill-creator instructions. Its
+offline --phase-d-test checks streamed create proposals, traversal, excess
+fields, account reconciliation, the native receipt, exact bytes, sibling
+and active root isolation, final response and reopened SQLite journal.
+A synthetic HTTP fixture supplies the offline example. The live prompt
+contains the verified brief and conflicting documentation, never the
+example draft. The generated skill is untrusted data.
+
+Build with `python3 scripts/delegation.py` and build SkillCreator as above,
+with provider variables absent. Test the exact package with
+`dotnet "$driver" --phase-d-test`. Require independent review and green
+CI before live use. In a fresh private Linux home outside the checkout,
+create a mode-0700 authoring directory and reserve the only draft with
+`python3 -ISB samples/SkillCreator/draft.py reserve "$HOME/authoring" ddgs-docs`.
+No agent has shell, installer, network or registration tools. The trusted
+host supplies a sibling sentinel. Scratch skills and SQLite state are
+temporary. Leave the draft outside all active skill roots.
+
+Follow the [Phase D admission and account checks](../../docs/live-delegation.md).
+Use the reviewed Kimi route only, FileTask `skill-creator`, Files true,
+MaxUsd 0.52 for two 0.26 operational reservations. Check the exact build,
+price, quiet account and clock before consuming approval. The cap is two
+logical POSTs, 16384 bytes and 1536 completion tokens each. The only
+process with the Ollama key runs
+`dotnet "$driver" --live ollama --model kimi-k2.7-code --phase D`.
+Do not retry. Stop on any failure and reconcile outstanding usage read-only.
+The driver reports a digest and confirmation checks without printing model
+text. It never activates the draft.
+
+After the process exits, exclude all credentials again. Run
+`python3 -ISB samples/SkillCreator/draft.py validate "$HOME/authoring" ddgs-docs`
+and compare the digest to the verified journal result. Inspect those bytes
+as data. Reject sensitive material, missing facts, upgrades, extras,
+automatic backends, any broadening of permissions or an incomplete task.
+Check all four exact pins, the approved DuckOnly wrapper and transport,
+bounds, JSON example, failure behavior and tests against the brief. Passing
+format checks alone is insufficient. Only after explicit review, put
+the same bytes into ddgs-docs/SKILL.md under a fresh separate, immutable
+private directory. Verify disposable registration with
+`dotnet "$creator" register-reviewed "$trusted" "$reviewedSha256"`.
+This checks the approved digest before registry loading and verifies
+no tools or guest access. Never load the authoring root. Remove disposable
+host files after review. No live retrieval, script invocation by the model
+or publication is part of this test.

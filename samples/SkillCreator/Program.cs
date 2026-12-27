@@ -145,7 +145,7 @@ internal sealed class Author(string skill) : IChatClient
         return $$"""
             ---
             name: task-status
-            description: Report the status of a requested task.
+            description: Check task_status when asked about a pending task.
             ---
             ## Trigger
             Use when asked whether a task has finished.

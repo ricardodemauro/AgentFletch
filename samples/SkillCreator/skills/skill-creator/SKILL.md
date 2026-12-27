@@ -24,8 +24,10 @@ or manifests are needed, reference reviewed host files and request separate
 review for new artifacts. This profile allows only one instruction file.
 
 Draft UTF-8 with LF, at most 8192 bytes. Start with --- then name: slug,
-description: short plain sentence, then --- on separate lines. Use ASCII
-letters, digits, spaces, commas, periods and hyphens in the description.
+description: short plain sentence, then --- on separate lines. Use 4 to
+160 ASCII characters in the description. Start with a letter or digit.
+Use letters, digits, spaces, commas, periods and hyphens. An underscore
+between letters is allowed in the description only, never in the slug.
 Write nonempty sections headed ## Trigger, ## Instructions, ## Example,
 ## Failures and ## Tests in that order. Give concrete inputs, expected
 output and a safe failure example. Clearly distinguish verified behavior

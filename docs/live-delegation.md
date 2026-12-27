@@ -332,6 +332,20 @@ cancellation, parent abort and scheduling races with deterministic workers.
 
 Run the isolated consumer with `--phase-d-test` offline. This runs real
 native tools against disposable files with synthetic streaming responses.
+Phase D and skill authoring share the same stream checks. On failure,
+`stage` gives the broad phase and `stream` identifies the active check.
+`finish` classifies the terminal reason seen so far. Missing means no
+reason was recorded. Unknown never prints the supplied value. A rejected
+proposal at `Contract` also reports the local rule in `check`. Stop after
+a failure even if the account meter is unchanged.
+
+[Ollama compatibility](https://docs.ollama.com/api/openai-compatibility)
+covers streaming chat and tools. The sample accepts a stricter subset.
+For example, the [public middleware](https://github.com/ollama/ollama/blob/main/middleware/openai.go)
+can attach timings to a final usage chunk. The fixture verifies that
+`TimingsExtension` still stops before dispatch. This is a compatibility
+case to investigate only if observed on the approved route.
+
 Use `--live ollama --model gpt-oss:120b --phase D` only with an independent
 review of the exact build and a fresh private `~/.agentfletch-phase-d`
 approval. Set Files true, leave the other phase flags false, omit
@@ -394,8 +408,13 @@ and InputPerMillion, CachedPerMillion and OutputPerMillion to 0.95, 0.19
 and 4.00 respectively. The usage check attributes deltas only to the
 approved model and requires all other model groups to remain unchanged.
 
-Only grep and write_file (two requests each, MaxUsd 0.52 each) and the
-combined workflow (eight requests, MaxUsd 2.08) are enabled for Kimi.
+The Kimi tasks are grep and write_file (two requests each, MaxUsd 0.52
+each), the combined workflow (eight requests, MaxUsd 2.08) and the
+separate [skill-creator acceptance](../samples/SkillCreator/README.md)
+(FileTask skill-creator, two requests, MaxUsd 0.52). This last task
+requires a reserved private draft directory, one write_file create and
+a final JSON receipt identifying SKILL.md as pending_host_review.
+Validation, inspection and registration are separate host decisions.
 Run the workflow once only after both independent checks pass. Use a
 new workspace and approval every time. Never retry a consumed task.
 The operational reservation of $0.26 per request covers the illustrative

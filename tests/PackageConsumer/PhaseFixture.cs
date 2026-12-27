@@ -99,10 +99,23 @@ internal sealed class PhaseFixture
 
     internal static async Task Files()
     {
+        foreach (var gate in new[] { StreamGate.Media, StreamGate.Size, StreamGate.Framing, StreamGate.Json,
+            StreamGate.Done, StreamGate.Truncated, StreamGate.ProviderError, StreamGate.Identity,
+            StreamGate.ChunkFields, StreamGate.Choices, StreamGate.ChoiceFields, StreamGate.Delta,
+            StreamGate.ToolCount, StreamGate.RepeatedIdentity, StreamGate.Finish, StreamGate.Arguments,
+            StreamGate.TimingsExtension, StreamGate.Usage })
+            await DelegationCase("ollama-d-sse-" + gate, 1, fileTask: CreatorAcceptance.TaskName, kimi: true);
+        await DelegationCase("ollama-d-sse-unknown", 1, kimi: true);
+        await DelegationCase("ollama-d-sse-after-tool", 1, fileTask: CreatorAcceptance.TaskName, kimi: true);
+        await DelegationCase("ollama-d-sse-second", 2, fileTask: CreatorAcceptance.TaskName, kimi: true);
         foreach (string task in PhaseD.Names)
             await DelegationCase("ollama-d-stage", task == "edit_file" ? 3 : 2, fileTask: task);
         await DelegationCase("ollama-d-stage", 2, fileTask: "grep", kimi: true);
         await DelegationCase("ollama-d-stage", 2, fileTask: "write_file", kimi: true);
+        await DelegationCase("ollama-d-stage", 2, fileTask: CreatorAcceptance.TaskName, kimi: true);
+        await DelegationCase("ollama-d-author-deny-review", 2, fileTask: CreatorAcceptance.TaskName, kimi: true);
+        await DelegationCase("ollama-d-author-path", 1, fileTask: CreatorAcceptance.TaskName, kimi: true);
+        await DelegationCase("ollama-d-author-extra", 1, fileTask: CreatorAcceptance.TaskName, kimi: true);
         await DelegationCase("ollama-d", 6, kimi: true);
         await DelegationCase("ollama-d-cross-grant", 1, fileTask: "read_file");
         await DelegationCase("ollama-d", 6);
@@ -207,10 +220,38 @@ internal sealed class PhaseFixture
             using var wire = new PhaseWire(fixture.phase, ledger, fixture);
             bool passed = false;
             try { await fixture.phase.Run(wire); passed = true; }
+            catch (InvalidDataException) when (mode.StartsWith("ollama-d-sse-", StringComparison.Ordinal))
+            {
+                var category = mode["ollama-d-sse-".Length..];
+                var target = category switch
+                {
+                    "unknown" or "after-tool" => StreamGate.Finish,
+                    "second" => StreamGate.Truncated,
+                    _ => Enum.Parse<StreamGate>(category)
+                };
+                var terminal = category switch
+                {
+                    "unknown" => PhaseC3.Finish.Unknown,
+                    "Finish" or "after-tool" => PhaseC3.Finish.Length,
+                    "Arguments" or "TimingsExtension" or "Usage" => PhaseC3.Finish.ToolCalls,
+                    _ => PhaseC3.Finish.Missing
+                };
+                if (target == StreamGate.Finish)
+                    Check(wire.Stage == (category == "after-tool" ? "model-proposal" : "response-validation"));
+                string report = wire.Files!.Failure(wire);
+                Check(wire.Files.StoppedSafely && wire.StreamCheck == target && wire.Terminal == terminal &&
+                    report.Contains($"check=stream stream={target} finish={terminal} permitted={expected - 1} ") &&
+                    !report.Contains(Sentinel));
+            }
             catch (InvalidDataException) when (files && !fileSuccess)
             {
+                if (mode == "ollama-d-author-path")
+                    Check(wire.Files!.Failure(wire).Contains("check=write-path stream=Contract finish=ToolCalls permitted=0 "));
                 Check(wire.Files!.StoppedSafely && wire.Files.Step == (mode switch
                 {
+                    "ollama-d-author-deny-review" => "draft-confirmation",
+                    "ollama-d-author-path" => "write-path",
+                    "ollama-d-author-extra" => "draft-contract",
                     "ollama-d-cross-grant" => "tool-name",
                     "ollama-d-grant" => "grant",
                     "ollama-d-missing-text" => "contract-grep-text-missing",
@@ -702,6 +743,11 @@ internal sealed class PhaseFixture
         if (fault == "redirect") { response.Redirect("/retry"); return; }
         response.Headers["X-Test-Secret"] = Sentinel;
         response.ContentType = "text/event-stream";
+        if (fault == "ollama-d-sse-Media") { response.ContentType = "text/plain"; return; }
+        if (fault == "ollama-d-sse-Size") { await response.WriteAsync(new string('x', 262145), token); return; }
+        if (fault == "ollama-d-sse-Framing") { await response.WriteAsync("data: {}\ndata: {}\n\n", token); return; }
+        if (fault == "ollama-d-sse-Json") { await response.WriteAsync("data: {\n\n", token); return; }
+        if (fault == "ollama-d-sse-Done") { await response.WriteAsync("data: [DONE]\n\n", token); return; }
         async Task Frame(object? delta, string? finish = null, int generated = 2)
         {
             object[] choices = delta == null ? [] : [new { index = fault == "choice" ? 1 : 0, delta, finish_reason = finish }];
@@ -754,6 +800,22 @@ internal sealed class PhaseFixture
                     usage = delta == null && fault != "ollama-usage" ? usage : null
                 };
                 data = $"data: {JsonSerializer.Serialize(frame)}";
+                if (fault.StartsWith("ollama-d-sse-", StringComparison.Ordinal))
+                {
+                    var node = System.Text.Json.Nodes.JsonNode.Parse(data[6..])!;
+                    switch (fault["ollama-d-sse-".Length..])
+                    {
+                        case "ProviderError": node["error"] = Sentinel; break;
+                        case "Identity": node["model"] = Sentinel; break;
+                        case "ChunkFields": node[Sentinel] = true; break;
+                        case "Choices": node["choices"] = false; break;
+                        case "ChoiceFields": node["choices"]![0]![Sentinel] = true; break;
+                        case "Delta": node["choices"]![0]!["delta"] = Sentinel; break;
+                        case "TimingsExtension" when delta == null: node["timings"] = new System.Text.Json.Nodes.JsonObject(); break;
+                        case "Usage" when delta == null: node["usage"]!["total_tokens"] = 0; break;
+                    }
+                    data = $"data: {node.ToJsonString()}";
+                }
             }
             if (fault == "split")
             {
@@ -766,6 +828,13 @@ internal sealed class PhaseFixture
             await response.Body.FlushAsync(token);
         }
         await Frame(new { role = "assistant" });
+        if (fault == "ollama-d-sse-Truncated" || fault == "ollama-d-sse-second" && posts == 2) return;
+        if (fault is "ollama-d-sse-Finish" or "ollama-d-sse-unknown")
+        {
+            await Frame(new { }, fault == "ollama-d-sse-Finish" ? "length" : Sentinel);
+            return;
+        }
+        if (fault == "ollama-d-sse-ToolCount") { await Frame(new { tool_calls = Array.Empty<object>() }); return; }
         if (fault == "disconnect") { context.Abort(); return; }
         if (fault == "ollama-legacy") await Frame(new { function_call = new { name = Tool } });
         bool handoff = fault.StartsWith("ollama-c1", StringComparison.Ordinal);
@@ -784,7 +853,36 @@ internal sealed class PhaseFixture
             _ => direct ? posts + 1 : posts
         };
         bool lookup = files ? step <= (wide ? 7 : 5) : detached ? posts == 1 : linked ? posts <= 3 : handoff ? posts < 3 : posts == 3;
-        if (fileTask != null)
+        if (fileTask == CreatorAcceptance.TaskName)
+        {
+            lookup = posts == 1;
+            if (lookup)
+            {
+                var fields = new Dictionary<string, string>
+                {
+                    ["root"] = "draft",
+                    ["path"] = fault == "ollama-d-author-path" ? "../untouched" : "SKILL.md",
+                    ["mode"] = "create",
+                    ["content"] = CreatorAcceptance.Resource("fixture.md")
+                };
+                if (fault == "ollama-d-author-extra") fields.Add("other", "denied");
+                await Frame(new { reasoning = Sentinel });
+                var json = JsonSerializer.Serialize(fields);
+                var function = new { name = "write_file", arguments = json[..8] };
+                var first = new { index = 0, id = "draft", type = "function", function };
+                await Frame(new { tool_calls = new[] { first } });
+                if (fault == "ollama-d-sse-RepeatedIdentity") await Frame(new { tool_calls = new[] { first } });
+                if (fault != "ollama-d-sse-Arguments")
+                    await Frame(new { tool_calls = new[] { new { index = 0, function = new { arguments = json[8..] } } } });
+            }
+            else
+            {
+                string confirmation = fault == "ollama-d-author-deny-review" ? "SKILL.md needs no review." :
+                    JsonSerializer.Serialize(new { status = "pending_host_review", file = "SKILL.md" });
+                await Frame(new { content = confirmation });
+            }
+        }
+        else if (fileTask != null)
         {
             lookup = posts < PhaseD.Limit(fileTask);
             string root = "work";
@@ -1021,7 +1119,7 @@ internal sealed class PhaseFixture
         }
         await Frame(new { }, fault switch
         {
-            "ollama-c3-length" => "length",
+            "ollama-c3-length" or "ollama-d-sse-after-tool" => "length",
             "ollama-c3-unknown" => Sentinel,
             "ollama-c1-stop" => "stop",
             _ => lookup ? "tool_calls" : fault == "finish" ? "length" : "stop"
