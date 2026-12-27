@@ -743,6 +743,11 @@ internal sealed class PhaseFixture
             {
                 var history = body.GetProperty("messages");
                 JsonElement Result(int index) => JsonElement.Parse(history[1 + (direct ? index - 1 : createFirst ? index + 1 : index) * 2].GetProperty("content").GetString()!);
+                if (createFirst && step == 2)
+                {
+                    var all = Result(1).GetProperty("items");
+                    Check(all.GetArrayLength() == 4 && all.EnumerateArray().Any(x => x.GetProperty("path").ValueEquals("changes.txt")));
+                }
                 string Target()
                 {
                     if (browse)
@@ -759,6 +764,7 @@ internal sealed class PhaseFixture
                 string pattern = wide ? "**/*.md" : "*.md";
                 object proposal = step switch
                 {
+                    1 when createFirst => new { root, pattern = "*" },
                     1 => new { root, pattern },
                     2 when browse => new { root, path = Result(1).GetProperty("items")[1].GetProperty("path").GetString() },
                     2 when fault is "ollama-d-unfiltered" or "ollama-d-decoy" => new { root, text = "build-old" },

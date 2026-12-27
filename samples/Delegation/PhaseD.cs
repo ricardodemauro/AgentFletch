@@ -152,7 +152,7 @@ internal sealed class PhaseD(string reference)
             start = match + oldText.Length;
         }
         Step = "edit-ambiguous";
-        Check(occurrence != null || source.IndexOf(oldText, start, StringComparison.Ordinal) < 0);
+        Check(occurrence != null || source.IndexOf(oldText, start - oldText.Length + 1, StringComparison.Ordinal) < 0);
         Step = "edit-result";
         var replacement = args.GetProperty("newText");
         Check(replacement.ValueKind == JsonValueKind.String &&
@@ -335,7 +335,8 @@ internal sealed class PhaseD(string reference)
             File.WriteAllText(Path.Join(directory, "decoy.txt"), "build-old");
             Inspect();
             var workspace = new AgentWorkspace(directory);
-            var tools = FileSystemTools.Create(workspace, [new("work", directory, true)], new(512, 1024, 2, 8, 2048, 4));
+            // Discovery marks the limit itself truncated. Four files contain at most five lines.
+            var tools = FileSystemTools.Create(workspace, [new("work", directory, true)], new(512, 1024, 2, 8, 2048, 6));
             var editor = new AgentDefinition("editor", Instructions, client, tools, new(wire.PostLimit, wire.PostLimit - 1, TimeSpan.FromMinutes(16)), Permit);
             var registry = new AgentRegistry([new(editor, allowedSkills: ["build"], skillRoot: skills.FullName, workspace: workspace),
                 new(new AgentDefinition("observer", "observe", client), skillRoot: skills.FullName)]);
