@@ -79,6 +79,14 @@ def consumer(work, name, references, sources):
     build(work, project, name, references)
     if name == "Delegation":
         return project
+    if name == "SkillCreator":
+        root = ROOT / "samples/SkillCreator"
+        output = project / "bin/Release/net10.0"
+        shutil.copytree(root / "skills", output / "skills")
+        shutil.copy(root / "example.md", output)
+        subprocess.run(["python3", "-ISB", str(root / "verify.py"), str(output / "SkillCreator.dll")],
+                       check=True, timeout=120)
+        return
     if name == "SearchWeb":
         from search_web_test import verify_process
         shutil.copytree(ROOT / "samples/SearchWeb/skills", project / "bin/Release/net10.0/skills")
@@ -90,7 +98,7 @@ def consumer(work, name, references, sources):
 
 
 def build(work, project, name, references):
-    isolated = name in ("Delegation", "FileSystem")
+    isolated = name in ("Delegation", "FileSystem", "SkillCreator")
     cache = work / (name.lower() + "-cache" if isolated else "cache")
     if isolated:
         check(not cache.exists(), "Expected fresh cache")
@@ -110,7 +118,7 @@ def build(work, project, name, references):
               {CORE, SQL, FS, CORE + ".Workers"}, "Unexpected CLI library graph")
         for name_pin in ("Microsoft.Extensions.AI.OpenAI", "OpenAI", AI, EF):
             check(f"{name_pin}/{PINS[name_pin]}" in libraries, name_pin)
-    if name == "FileSystem":
+    if name in ("FileSystem", "SkillCreator"):
         check(set(libraries) == {f"{FS}/{VERSION}", f"{CORE}/{VERSION}", f"{AI}/{PINS[AI]}"}, libraries.keys())
     if name in ("Standalone", "SearchWeb", "FetchPage"):
         check(set(libraries) == {f"{CORE}/{VERSION}", f"{AI}/{PINS[AI]}"}, libraries.keys())
@@ -172,6 +180,7 @@ def verify(temp):
         "tests/FileSystemConsumer/Program.cs", "tests/FileSystemConsumer/EditingTask.cs"])
     consumer(work, "Standalone", [CORE], [
         "samples/Standalone/Program.cs", "samples/AgentFletch.Stdio/EchoClient.cs"])
+    consumer(work, "SkillCreator", [FS], ["samples/SkillCreator/Program.cs"])
     consumer(work, "FetchPage", [CORE], ["samples/FetchPage/Program.cs", "samples/FetchPage/FetchPage.cs"])
     consumer(work, "SearchWeb", [CORE], [
         "samples/SearchWeb/Program.cs", "samples/SearchWeb/SearchTool.cs",
