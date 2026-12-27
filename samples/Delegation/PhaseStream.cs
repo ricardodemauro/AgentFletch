@@ -76,13 +76,14 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
                 token.ThrowIfCancellationRequested();
                 Check(done && pending < 0 && offset == used);
             }
+            deadline.Token.ThrowIfCancellationRequested();
+            var elapsed = (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             if (wire.IsOllama)
             {
                 Console.WriteLine($"SSE post={wire.Number} input={input} output={output} pending_account_check");
-                charge = await wire.Correlate(cached, deadline.Token);
+                wire.RecordResponse(elapsed, cached);
             }
-            deadline.Token.ThrowIfCancellationRequested();
-            ledger.Settle(wire.Number, (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds, input, output, charge);
+            else ledger.Settle(wire.Number, elapsed, input, output, charge);
             wire.Stage = "adapter";
             await pipe.Writer.WriteAsync(terminal);
             await pipe.Writer.CompleteAsync();

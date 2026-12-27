@@ -107,6 +107,13 @@ internal sealed class PhaseA : ITool<PhaseA.Entry, string>
             await wire.Settled.WaitAsync(cancellationToken);
             Check(!wire.IsOllama || receipts == 1);
             Check(calls == (wire.Lookup ? 1 : 0));
+            // The proposal is provisional until enumeration finishes. Keep native
+            // dispatch blocked until accounting has caught up for this POST.
+            if (wire.IsOllama && wire.Lookup)
+            {
+                Console.WriteLine("Typed proposal validated, accounting pending");
+                await wire.Reconcile(cancellationToken);
+            }
             phase.agreed = calls == 1;
             wire.Stage = "runner";
         }
@@ -115,7 +122,7 @@ internal sealed class PhaseA : ITool<PhaseA.Entry, string>
     internal async Task Run(PhaseWire wire, CancellationToken cancellation = default)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        deadline.CancelAfter(TimeSpan.FromMinutes(3));
+        deadline.CancelAfter(TimeSpan.FromMinutes(wire.IsOllama ? 9 : 3));
         var token = deadline.Token;
         using var http = new HttpClient(wire, false);
         var options = new OpenAIClientOptions
@@ -132,7 +139,7 @@ internal sealed class PhaseA : ITool<PhaseA.Entry, string>
             var store = await SqliteAgentStore.OpenAsync(directory.FullName, token);
             var runner = new AgentRunner(store);
             var chat = new AgentDefinition("chat", "", client, limits: new(1, 0));
-            var lookup = new AgentDefinition(wire.IsOllama ? chat.Id : "directory", "", client, [this], new(2, 1), (context, call) =>
+            var lookup = new AgentDefinition("directory", "", client, [this], new(2, 1), (context, call) =>
             {
                 run = context.RunId;
                 Argument(call.Arguments);
@@ -143,24 +150,16 @@ internal sealed class PhaseA : ITool<PhaseA.Entry, string>
             await Turn(chat, $"Describe a fictional shipment in two English sentences including its tracking reference {Reference}.", 1);
             store = await SqliteAgentStore.OpenAsync(directory.FullName, token);
             runner = new AgentRunner(store);
-            if (wire.IsOllama)
-            {
-                await Turn(lookup, "Look up directory entry 7. Return its current code and the shipment tracking reference from our earlier conversation, both verbatim.", wire.PostLimit);
-                Console.WriteLine("Combined recall and lookup verified");
-            }
-            else
-            {
-                await Turn(chat, "What was the tracking reference of that shipment?", 2);
-                thread = (await runner.CreateThreadAsync(lookup.Id, token)).Id;
-                await Turn(lookup, "What is the current directory reference code for entry 7?", wire.PostLimit);
-            }
+            await Turn(chat, "What was the tracking reference of that shipment?", 2);
+            thread = (await runner.CreateThreadAsync(lookup.Id, token)).Id;
+            await Turn(lookup, "Read the current reference code for directory entry 7 using the directory lookup tool. Return the code verbatim.", wire.PostLimit);
             Check(wire.Number == wire.PostLimit && Calls == 1);
             Console.WriteLine("Phase A verified");
 
             async Task Turn(AgentDefinition agent, string prompt, int last)
             {
                 var before = await store.ReadAsync(thread, token);
-                Check(before.Messages.Length == (last == 2 || wire.IsOllama && last == wire.PostLimit ? 2 : 0) && before.Thread.ActiveRunId == null);
+                Check(before.Messages.Length == (last == 2 ? 2 : 0) && before.Thread.ActiveRunId == null);
                 List<AgentEvent> events = [];
                 long first = 0;
                 await foreach (var item in runner.StreamAsync(agent, thread, prompt, token))
@@ -197,7 +196,6 @@ internal sealed class PhaseA : ITool<PhaseA.Entry, string>
                 string text = ((TextBlock)added[^1].Content.Single()).Text;
                 wire.Stage = "model-outcome";
                 Check(text.Contains(last == wire.PostLimit ? Code! : Reference, StringComparison.Ordinal));
-                if (wire.IsOllama) Check(text.Contains(Reference, StringComparison.Ordinal));
                 if (last != wire.PostLimit)
                     Check(string.Concat(events.OfType<TextDelta>().Select(d => d.Text)) == text);
                 if (last == 1)
@@ -220,6 +218,11 @@ internal sealed class PhaseA : ITool<PhaseA.Entry, string>
                         call.Name == Tool && call.CallId == CallId && reply.Name == Tool && reply.CallId == CallId &&
                         !reply.IsError && reply.Text == JsonSerializer.Serialize(Code) && Calls == 1 &&
                         after.Invocations.Single().Status == InvocationStatus.Succeeded);
+                }
+                if (wire.IsOllama)
+                {
+                    Console.WriteLine($"Response and SQLite verified turn={ids.Count} native={Calls} accounting=pending");
+                    await wire.Reconcile(token);
                 }
                 Console.WriteLine($"Verified turn={ids.Count} posts={last} native={Calls}");
             }

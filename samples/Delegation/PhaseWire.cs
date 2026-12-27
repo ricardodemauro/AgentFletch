@@ -14,7 +14,7 @@ internal sealed record PhaseApproval(string Build, string Model, string Slug, st
     bool NoApplicableByok, bool NoEnforcedExtras, bool ManagedHostPlaceholder, OllamaApproval? Evidence = null)
 {
     internal bool IsOllama => Model == OllamaModel;
-    internal int PostLimit => IsOllama ? 3 : 4;
+    internal int PostLimit => 4;
     internal bool Paid => Model == PaidModel;
     internal decimal Prompt => Paid ? 0.03m : 0m;
     internal decimal Completion => Paid ? 0.17m : 0m;
@@ -55,7 +55,7 @@ internal sealed class PhaseLedger : IDisposable
             var bytes = new byte[file.Length];
             file.ReadExactly(bytes);
             Route = PhaseWire.Parse(bytes).Deserialize<PhaseApproval>()!;
-            Check(Route.Build == Build && Route.Model == model && Route.MaxUsd == Route.Reserve * 4 &&
+            Check(Route.Build == Build && Route.Model == model && Route.MaxUsd == Route.Reserve * Route.PostLimit + (Route.IsOllama ? OllamaPhase.Prior : 0m) &&
                 (Route.IsOllama ? OllamaPhase.Approved(Route) : Route.ManagedHostPlaceholder &&
                 (Route.Model, Route.Slug, Route.Provider) is (Model, "google-ai-studio", "Google AI Studio") or
                     (PaidModel, "coreweave/fp4", "CoreWeave")) &&
@@ -85,7 +85,7 @@ internal sealed class PhaseLedger : IDisposable
 
     internal void AccountRead()
     {
-        Check(Route.IsOllama && ++reads <= 2 * (1 + Route.PostLimit) && DateTimeOffset.UtcNow < Route.Until);
+        Check(Route.IsOllama && ++reads <= 2 * (1 + Route.PostLimit * OllamaPhase.Samples) && DateTimeOffset.UtcNow < Route.Until);
         Write("account-get");
     }
 
@@ -200,7 +200,7 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
         Check(stream.Name == "include_usage" && stream.Value.GetBoolean());
         var messages = root.GetProperty("messages");
         bool continuation = Number == PostLimit;
-        bool recall = Number == 2 || IsOllama && continuation;
+        bool recall = Number == 2;
         Check(messages.GetArrayLength() == 1 + (recall ? 2 : 0) + (continuation ? 2 : 0));
         Check(messages[0].GetProperty("role").ValueEquals("user"));
         for (int index = 0; index < messages.GetArrayLength(); index++)
@@ -337,8 +337,25 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
         }
     }
 
-    internal Task<decimal> Correlate(int? cached, CancellationToken token) =>
-        account.Correlate(ReadJson, Input, Output, cached, token);
+    private (int Number, long Ms, int? Cached)? pending;
+
+    internal void RecordResponse(long ms, int? cached)
+    {
+        Check(IsOllama && pending == null);
+        pending = (Number, ms, cached);
+    }
+
+    internal async Task Reconcile(CancellationToken token)
+    {
+        Stage = "accounting";
+        var receipt = pending!.Value;
+        Check(receipt.Number == Number);
+        var cost = await account.Correlate(ReadJson, Input, Output, receipt.Cached,
+            fixture == null ? ct => Task.Delay(TimeSpan.FromSeconds(10), ct) : fixture.Pause, token);
+        token.ThrowIfCancellationRequested();
+        ledger.Settle(Number, receipt.Ms, Input, Output, cost);
+        pending = null;
+    }
 
     private async Task<JsonElement> ReadJson(Uri? accountUrl, CancellationToken token)
     {
@@ -362,7 +379,7 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
-        Check(Interlocked.Exchange(ref active, 1) == 0 && !stopped && Settled.IsCompletedSuccessfully &&
+        Check(Interlocked.Exchange(ref active, 1) == 0 && !stopped && pending == null && Settled.IsCompletedSuccessfully &&
             request.Method == HttpMethod.Post && request.RequestUri?.OriginalString ==
             (IsOllama ? "https://ollama.com:443/v1/chat/completions" : "https://openrouter.ai:443/api/v1/chat/completions") && ++Number <= PostLimit);
         stopped = true;
@@ -370,7 +387,11 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
         var body = Prepare(await request.Content!.ReadAsByteArrayAsync(token));
         Stage = "catalog";
         CatalogCheck(await ReadJson(null, token));
-        if (IsOllama && Number == 1) await account.Baseline(ReadJson, token);
+        if (IsOllama && Number == 1)
+        {
+            await account.Baseline(ReadJson, token);
+            if (fixture == null) Check(DateTimeOffset.UtcNow.Minute < 50);
+        }
         var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, shutdown.Token);
         deadline.CancelAfter(TimeSpan.FromSeconds(45));
         HttpResponseMessage? upstream = null;
