@@ -164,7 +164,7 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
         if (delta.TryGetProperty("tool_calls", out var calls))
         {
             wire.Stage = "model-proposal";
-            Check(wire.Number == 3);
+            Check(wire.Lookup);
             var fragment = calls.EnumerateArray().Single();
             Check(fragment.GetProperty("index").GetInt32() == 0);
             var function = fragment.GetProperty("function");
@@ -183,8 +183,8 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
         }
         if (choice.TryGetProperty("finish_reason", out var finish) && finish.ValueKind != JsonValueKind.Null)
         {
-            Check(finish.ValueEquals(wire.Number == 3 ? "tool_calls" : "stop"));
-            if (wire.Number == 3)
+            Check(finish.ValueEquals(wire.Lookup ? "tool_calls" : "stop"));
+            if (wire.Lookup)
             {
                 Check(call != null);
                 Argument(PhaseWire.Parse(Encoding.UTF8.GetBytes(arguments.ToString())));

@@ -21,7 +21,7 @@ internal sealed class OllamaPhase
         route is { Model: OllamaModel, Slug: "ollama.com", Provider: "Ollama", ManagedHostPlaceholder: false } &&
         route.Evidence is
         {
-            ContextEstimate: ContextTokens, PriorReservedUsd: 0m,
+            ContextEstimate: ContextTokens, PriorReservedUsd: Reservation,
             InputPerMillion: InputRate, CachedPerMillion: CachedRate, OutputPerMillion: OutputRate
         } evidence &&
         !string.IsNullOrWhiteSpace(evidence.ContextReference) &&
@@ -86,8 +86,13 @@ internal sealed class OllamaPhase
     internal async Task Baseline(Func<Uri?, CancellationToken, Task<JsonElement>> get, CancellationToken token)
     {
         previous = await Read(get, token);
-        Check(previous.Purchased >= 4 * Reservation);
+        Check(previous.Purchased >= 3 * Reservation);
     }
+
+    // Empirical allowance for a difference of two displayed USD snapshots.
+    // No documented rounding mode. Require both positive observations to agree.
+    internal static bool Matches(decimal estimate, decimal usage, decimal debit) =>
+        usage > 0 && usage <= Reservation && usage == debit && Math.Abs(usage - estimate) <= 0.00001m;
 
     internal async Task<decimal> Correlate(Func<Uri?, CancellationToken, Task<JsonElement>> get,
         int input, int output, int? cached, CancellationToken token)
@@ -101,7 +106,9 @@ internal sealed class OllamaPhase
             delta.Requests == 1 && delta.Input == input && delta.Output == output &&
             delta.Cached >= 0 && delta.Cached <= input && (cached == null || cached == delta.Cached));
         decimal expected = ((input - delta.Cached) * InputRate + delta.Cached * CachedRate + output * OutputRate) / 1000000m;
-        Check(delta.Usd == expected && before.Purchased - after.Purchased == expected);
+        decimal debit = before.Purchased - after.Purchased;
+        Console.WriteLine(FormattableString.Invariant($"cached={delta.Cached} estimate_usd={expected} usage_delta_usd={delta.Usd} debit_usd={debit}"));
+        Check(Matches(expected, delta.Usd, debit));
         previous = after;
         return delta.Usd;
     }

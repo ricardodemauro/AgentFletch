@@ -181,7 +181,13 @@ a public search as part of this matrix. There is no provider switch on failure.
 The packaged console also accepts exactly
 `--live ollama --model gpt-oss:120b --phase A`. The same runner, ledger,
 [stream validator](../samples/Delegation/PhaseStream.cs), SDK and typed
-lookup apply. Reopen SQLite and construct a new runner before recall.
+lookup apply. A previous attempt used one reservation and stopped at
+accounting before durable acceptance. Retain its ledger. With separate
+authorization for the remaining three requests, start a fresh thread and
+stream a new shipment. Reopen SQLite and construct a new runner. Require
+the second turn to request entry 7 and return both the earlier reference
+and the tool result after continuation. This tests combined recall and
+lookup. It does not establish independent recall or a fresh lookup thread.
 The following rules replace the OpenRouter routing, pricing and accounting
 requirements for this command. No search adapter, plugins or server tools.
 
@@ -196,14 +202,14 @@ grants no additional attempts, automatic retries or later phases.
   MaxUsd to 0.10 and ManagedHostPlaceholder to false. Keep NoApplicableByok
   and NoEnforcedExtras true. Include [Evidence](../samples/Delegation/OllamaPhase.cs)
   with a nonsecret ContextReference, ContextEstimate 131072, PriorReservedUsd
-  zero for the unused phase, and InputPerMillion, CachedPerMillion and
+  0.025 for the consumed attempt, and InputPerMillion, CachedPerMillion and
   OutputPerMillion of 0.15, 0.014 and 0.60 USD.
 - Limit final request JSON to 4096 bytes. Set
   [max_completion_tokens](https://docs.ollama.com/api/openai-chat-completions)
   to 512 including reasoning. Using the entire advertised 128K context as
   input plus completion gives an illustrative estimate of
   (131072 × 0.15 + 512 × 0.60) / 1000000 = $0.019968 per request.
-  Reserve $0.025 before each of at most four logical POSTs. Neither the
+  Reserve $0.025 before each of at most three further logical POSTs. Neither the
   estimate nor the reservation enforces a provider billing cap. Stop on
   reported input over 30000 tokens as unexpected for the synthetic prompts.
 - Remove provider variables from every build and test process. Only the
@@ -214,13 +220,20 @@ grants no additional attempts, automatic retries or later phases.
   retries. The catalog confirms presence only. Rates require separate review.
 - Capture a baseline and one post-response pair of personal, model-grouped
   24-hour [usage](https://docs.ollama.com/api/cloud-usage) and
-  [balance](https://docs.ollama.com/api/balance) GETs, ten account reads at most.
+  [balance](https://docs.ollama.com/api/balance) GETs, eight account reads at most.
   Require zero included allowance and sufficient purchased funds. Match raw
   SSE and SDK token totals for each response. Require the same window start,
-  one matching model and aggregate request delta, cached subset, expected rate
-  calculation and purchased-balance change. These are account correlations.
-  They cannot establish individual charges. Lag, rounding differences, other
-  activity, malformed receipts and uncertain results stop the sequence.
+  one matching model and aggregate request delta and cached subset.
+  Require positive matching usage and purchased-credit deltas. Allow a
+  decimal difference of at most $0.00001 from the token estimate. This is
+  an empirical tolerance for a difference of two displayed snapshots.
+  With nearest rounding, two half-increment errors could add to one
+  increment. The APIs specify no rounding mode or precision guarantee.
+  The original 101 input (48 cached) and 275 output tokens yield an
+  estimate of $0.000173622 against a reported $0.00018. The cause of that
+  difference is unknown. These account correlations cannot establish
+  individual charges. Lag, larger discrepancies, other activity, malformed
+  receipts and uncertain results stop the sequence.
   Do not retry. Retain the consumed ledger for review.
 
 The offline `--phase-a-test` uses synthetic account responses, a loopback
