@@ -83,6 +83,50 @@ internal sealed class PhaseFixture
         finally { File.Delete(path); }
     }
 
+    private static async Task HandoffCase(string mode, int expected)
+    {
+        var fixture = new PhaseFixture { phase = new(), fault = mode };
+        var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseKestrel().UseUrls("http://127.0.0.1:0");
+        await using var app = builder.Build();
+        app.Run(fixture.Handle);
+        await app.StartAsync();
+        fixture.Address = new(app.Urls.Single());
+        string path = Path.GetTempFileName();
+        try
+        {
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            var approval = new PhaseApproval(Build, OllamaModel, "ollama.com", "Ollama", fixture.Address,
+                DateTimeOffset.UtcNow.AddMinutes(5), 0.075m, "offline", true, true, false, Evidence with { PriorReservedUsd = 0m }, Handoff: true);
+            File.WriteAllText(path, JsonSerializer.Serialize(approval));
+            try { using var wrong = new PhaseLedger(path, OllamaModel); throw new Exception("Phase mismatch"); }
+            catch (InvalidDataException) { }
+            using var ledger = new PhaseLedger(path, OllamaModel, handoff: true);
+            using var wire = new PhaseWire(fixture.phase, ledger, fixture);
+            bool passed = false;
+            try { await fixture.phase.Run(wire); passed = true; }
+            catch (InvalidDataException) when (mode != "ollama-c1")
+            {
+                Check(wire.Stage == (expected == 3 ? "answer" : "model-proposal"));
+            }
+            Check(passed == (mode == "ollama-c1") && fixture.posts == expected && fixture.gets == expected);
+            if (!passed) return;
+            try { ledger.Reserve(false); throw new Exception("Fourth handoff request accepted"); }
+            catch (InvalidDataException) { }
+        }
+        finally { File.Delete(path); }
+    }
+
+    internal static async Task Handoff()
+    {
+        await HandoffCase("ollama-c1", 3);
+        await HandoffCase("ollama-c1-target", 1);
+        await HandoffCase("ollama-c1-id", 2);
+        await HandoffCase("ollama-c1-context", 2);
+        await HandoffCase("ollama-c1-answer", 3);
+    }
+
     internal static async Task Verify()
     {
         var fixture = new PhaseFixture();
@@ -514,8 +558,32 @@ internal sealed class PhaseFixture
         await Frame(new { role = "assistant" });
         if (fault == "disconnect") { context.Abort(); return; }
         if (fault == "ollama-legacy") await Frame(new { function_call = new { name = Tool } });
-        bool lookup = posts == 3;
-        if (lookup || fault == "ollama-tool" || fault == "ollama-extra" && posts == 4)
+        bool handoff = fault.StartsWith("ollama-c1", StringComparison.Ordinal);
+        bool lookup = handoff ? posts < 3 : posts == 3;
+        if (handoff)
+        {
+            var ticket = phase.Reference[..10];
+            var answer = ticket + " " + phase.Reference[^10..];
+            if (lookup)
+            {
+                var brief = new
+                {
+                    objective = "approve",
+                    relevantContext = posts == 1 || fault == "ollama-c1-context" ? ticket : answer,
+                    priorDecisions = "none",
+                    constraints = "local",
+                    expectedResult = "code"
+                };
+                string args = posts == 1 ? JsonSerializer.Serialize(new { targetId = fault == "ollama-c1-target" ? "other" : "reviewer", brief, historyExchanges = 0 })
+                    : JsonSerializer.Serialize(new { brief });
+                string id = fault == "ollama-c1-id" ? "call_1" : $"call_{posts}";
+                var first = new { index = 0, id, type = "function", function = new { name = PhaseC1.Name(posts), arguments = args[..10] } };
+                await Frame(new { tool_calls = new[] { first } });
+                await Frame(new { tool_calls = new[] { new { index = 0, function = new { arguments = args[10..] } } } });
+            }
+            else await Frame(new { content = fault == "ollama-c1-answer" ? ticket : answer });
+        }
+        else if (lookup || fault == "ollama-tool" || fault == "ollama-extra" && posts == 4)
         {
             var first = new { index = 0, id = "call_a", type = "function", function = new { name = Tool, arguments = "{\"id\":" } };
             await Frame(new { tool_calls = new[] { first } });

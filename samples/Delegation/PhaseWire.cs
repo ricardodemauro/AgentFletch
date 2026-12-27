@@ -11,12 +11,12 @@ using static PhaseA;
 // truncate it here. Any write consumes approval, including a partial write.
 internal sealed record PhaseApproval(string Build, string Model, string Slug, string Provider,
     Uri Proxy, DateTimeOffset Until, decimal MaxUsd, string ReviewReference,
-    bool NoApplicableByok, bool NoEnforcedExtras, bool ManagedHostPlaceholder, OllamaApproval? Evidence = null, string? TerminalBuild = null)
+    bool NoApplicableByok, bool NoEnforcedExtras, bool ManagedHostPlaceholder, OllamaApproval? Evidence = null, string? TerminalBuild = null, bool Handoff = false)
 {
     internal bool IsOllama => Model == OllamaModel;
     internal bool Pi => TerminalBuild != null;
-    internal int PostLimit => Pi ? 2 : 4;
-    internal decimal Prior => Pi ? 0m : OllamaPhase.Prior;
+    internal int PostLimit => Handoff ? 3 : Pi ? 2 : 4;
+    internal decimal Prior => Pi || Handoff ? 0m : OllamaPhase.Prior;
     internal bool Paid => Model == PaidModel;
     internal decimal Prompt => Paid ? 0.03m : 0m;
     internal decimal Completion => Paid ? 0.17m : 0m;
@@ -33,11 +33,11 @@ internal sealed class PhaseLedger : IDisposable
     private int receipts, reads;
     private decimal reserved, spent;
 
-    internal static PhaseLedger Open(string model, string? terminalBuild = null)
+    internal static PhaseLedger Open(string model, string? terminalBuild = null, bool handoff = false)
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         Check(Path.IsPathFullyQualified(home));
-        var ledger = new PhaseLedger(Path.Combine(home, terminalBuild == null ? ".agentfletch-phase-a" : ".agentfletch-phase-b"), model, terminalBuild);
+        var ledger = new PhaseLedger(Path.Combine(home, handoff ? ".agentfletch-phase-c1" : terminalBuild == null ? ".agentfletch-phase-a" : ".agentfletch-phase-b"), model, terminalBuild, handoff);
         try
         {
             foreach (var url in new[] { ledger.Route.Catalog, ledger.Route.IsOllama ? OllamaPhase.Completion : PhaseWire.Completion })
@@ -47,7 +47,7 @@ internal sealed class PhaseLedger : IDisposable
         catch { ledger.Dispose(); throw; }
     }
 
-    internal PhaseLedger(string path, string model, string? terminalBuild = null)
+    internal PhaseLedger(string path, string model, string? terminalBuild = null, bool handoff = false)
     {
         file = new(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         try
@@ -57,7 +57,8 @@ internal sealed class PhaseLedger : IDisposable
             var bytes = new byte[file.Length];
             file.ReadExactly(bytes);
             Route = PhaseWire.Parse(bytes).Deserialize<PhaseApproval>()!;
-            Check(Route.TerminalBuild == terminalBuild && (!Route.Pi || Route.IsOllama) &&
+            Check(Route.Handoff == handoff && (!handoff || Route.IsOllama && !Route.Pi) &&
+                Route.TerminalBuild == terminalBuild && (!Route.Pi || Route.IsOllama) &&
                 Route.Build == Build && Route.Model == model && Route.MaxUsd == Route.Reserve * Route.PostLimit + (Route.IsOllama ? Route.Prior : 0m) &&
                 (Route.IsOllama ? OllamaPhase.Approved(Route) : Route.ManagedHostPlaceholder &&
                 (Route.Model, Route.Slug, Route.Provider) is (Model, "google-ai-studio", "Google AI Studio") or
@@ -143,7 +144,9 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
     internal string Credential { get; } = fixture != null ? "fixture-only" : ledger.Route.IsOllama ? "unused" :
         Environment.GetEnvironmentVariable("OPENROUTER_API_KEY") ?? throw new InvalidOperationException();
     internal int PostLimit => ledger.Route.PostLimit;
-    internal bool Lookup => !ledger.Route.Pi && Number == PostLimit - 1;
+    internal PhaseC1? Transfer { get; } = ledger.Route.Handoff ? new(phase.Reference) : null;
+    internal string ExpectedTool => Transfer == null ? Tool : PhaseC1.Name(Number);
+    internal bool Lookup => Transfer != null ? Number is 1 or 2 : !ledger.Route.Pi && Number == PostLimit - 1;
     internal string? PreviousText;
     internal readonly StringBuilder PiText = new();
     internal int Number { get; private set; }
@@ -199,10 +202,25 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
         Check(body.Length <= 32768);
         var root = Parse(body);
         foreach (var key in root.EnumerateObject())
-            Check(key.Name is "model" or "messages" or "tools" or "stream" or "stream_options" || key.Name == "tool_choice" && !ledger.Route.Pi && Number >= PostLimit - 1 && key.Value.ValueEquals("auto"));
+            Check(key.Name is "model" or "messages" or "tools" or "stream" or "stream_options" || key.Name == "tool_choice" && !ledger.Route.Pi && (Transfer != null ? Lookup : Number >= PostLimit - 1) && key.Value.ValueEquals("auto"));
         Check(root.GetProperty("model").ValueEquals(ModelId) && root.GetProperty("stream").GetBoolean());
         var stream = root.GetProperty("stream_options").EnumerateObject().Single();
         Check(stream.Name == "include_usage" && stream.Value.GetBoolean());
+        if (Transfer != null) Transfer.Validate(root, Number);
+        else ValidateConversation(root);
+        var json = JsonNode.Parse(body)!.AsObject();
+        json.Add("max_completion_tokens", 512);
+        if (IsOllama)
+        {
+            var payload = JsonSerializer.SerializeToUtf8Bytes(json);
+            Check(payload.Length <= OllamaPhase.MaxBytes);
+            return payload;
+        }
+        return RouterPayload(json);
+    }
+
+    private void ValidateConversation(JsonElement root)
+    {
         var messages = root.GetProperty("messages");
         bool continuation = !ledger.Route.Pi && Number == PostLimit;
         bool recall = Number == 2;
@@ -253,14 +271,10 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
                 Argument(Parse(Encoding.UTF8.GetBytes(function.GetProperty("arguments").GetString()!)));
             }
         }
-        var json = JsonNode.Parse(body)!.AsObject();
-        json.Add("max_completion_tokens", 512);
-        if (IsOllama)
-        {
-            var payload = JsonSerializer.SerializeToUtf8Bytes(json);
-            Check(payload.Length <= OllamaPhase.MaxBytes);
-            return payload;
-        }
+    }
+
+    private byte[] RouterPayload(JsonObject json)
+    {
         string[] disabled = ["web", "file-parser", "response-healing", "context-compression"];
         json.Add("plugins", JsonSerializer.SerializeToNode(disabled.Select(id => new { id, enabled = false })));
         json.Add("provider", JsonSerializer.SerializeToNode(new
@@ -423,7 +437,7 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
             Stage = "response-validation";
             var reader = new PhaseStream(this, ledger, start);
             Settled = reader.Pump(upstream, deadline);
-            if (!ledger.Route.Pi && Number >= PostLimit - 1) await Settled;
+            if (Transfer != null || !ledger.Route.Pi && Number >= PostLimit - 1) await Settled;
             var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(reader.Output) };
             response.Content.Headers.ContentType = new("text/event-stream");
             stopped = false;

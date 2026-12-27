@@ -164,7 +164,7 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
         if (delta.TryGetProperty("content", out var text) && text.GetString()?.Length > 0)
         {
             wire.Fragments++;
-            if (ledger.Route.Pi) wire.PiText.Append(text.GetString());
+            if (ledger.Route.Pi || wire.Transfer != null) wire.PiText.Append(text.GetString());
         }
         if (delta.TryGetProperty("tool_calls", out var calls))
         {
@@ -181,7 +181,7 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
             {
                 call = fragment.GetProperty("id").GetString();
                 Check(!string.IsNullOrWhiteSpace(call) && fragment.GetProperty("type").ValueEquals("function")
-                    && function.GetProperty("name").ValueEquals(Tool));
+                    && function.GetProperty("name").ValueEquals(wire.ExpectedTool));
             }
             else Check(!fragment.TryGetProperty("id", out _) && !function.TryGetProperty("name", out _));
             arguments.Append(function.GetProperty("arguments").GetString());
@@ -192,7 +192,9 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
             if (wire.Lookup)
             {
                 Check(call != null);
-                Argument(PhaseWire.Parse(Encoding.UTF8.GetBytes(arguments.ToString())));
+                var args = PhaseWire.Parse(Encoding.UTF8.GetBytes(arguments.ToString()));
+                if (wire.Transfer == null) Argument(args);
+                else wire.Transfer.Propose(wire.Number, call!, args, wire.PiText.ToString());
                 wire.Phase.CallId = call;
             }
             wire.Stage = "accounting";

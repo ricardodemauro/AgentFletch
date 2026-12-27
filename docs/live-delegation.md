@@ -158,7 +158,7 @@ only after its predecessor succeeds and the exact change passes independent
 review. The following ceilings are a plan, not extra allowances or an
 automatic sequence. For OpenRouter, with a maximum $0.005 per attempt, the combined
 ceiling is 20 logical attempts and $0.10. Keep one external cumulative
-record across phases. The current executable supports Phase A only.
+record across phases. The OpenRouter path supports Phase A only.
 
 | Layer | Independent offline evidence | Maximum live POSTs |
 | --- | --- | ---: |
@@ -168,7 +168,7 @@ record across phases. The current executable supports Phase A only.
 | A · Model choice and typed tool | Raw proposal vs adapter, one invocation and exact result | 2 |
 | B · Pi | Frozen stdio and WebSocket contract, then one real turn per transport | 2 |
 | B · Steering and cancellation | Queue ordering, gated abort, settlement and no late effects | 2 |
-| C · Handoff | Same thread, consecutive runs and ownership return | 3 |
+| C1 · Handoff | Same thread, consecutive runs and ownership return | 3 |
 | C · Linked | Task and question IDs, authorized answer, correlated result | 5 |
 | C · Detached | Persisted task ID, automatic parent wake, one receipt and cancellation isolation | 4 |
 | Files and search | Disposable seven-call edit, skill grants, validation and process cleanup | 0 |
@@ -251,3 +251,22 @@ There are no automatic inference retries, fallbacks or later phases.
 The offline `--phase-a-test` uses synthetic account responses, a loopback
 peer and dummy credentials through this same package path. It also retains
 the separate SDK compatibility probe. No fixture grants live authorization.
+
+## Direct Ollama C1 · same-thread handoff
+
+Build the isolated consumer with `python3 scripts/delegation.py` and run
+the printed DLL with `--phase-c1-test` offline. For a separately reviewed
+live run use `--live ollama --model gpt-oss:120b --phase C1` and a fresh
+private `~/.agentfletch-phase-c1` approval bound to that build. Use the
+Ollama controls above with Handoff true, TerminalBuild absent, prior
+reservation zero for this phase and MaxUsd 0.075. Reserve $0.025 per
+request, with three requests maximum. This is an operational allowance.
+The same account reconciliation and stop rules apply.
+
+The lead sees a random ticket. Only the reviewer starts with its approval
+code. Check both model-selected control calls, the five-field briefs
+(up to 768 UTF-8 bytes each), zero shared history, and the final lead
+answer containing both values. Reopen SQLite and correlate three completed
+runs, both switches and invocation results on the original thread. Keep
+queue races in the deterministic HandoffTests, including
+PendingHumanInputBlocksPublicationUnlessCleared.
