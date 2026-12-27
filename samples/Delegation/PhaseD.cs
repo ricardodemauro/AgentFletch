@@ -43,7 +43,7 @@ internal sealed class PhaseD(string reference, string? task)
     private bool Writable => task is null or Integrated or "edit_file" or "write_file";
     private string Prompt => creator != null ? CreatorAcceptance.Brief : task switch
     {
-        Integrated => "Inventory Markdown files with glob and locate build-old with grep. Ignore .txt. Read the matching file and use its revision for the skill edit. Create changes.txt in create mode without expectedRevision. Preserve other bytes. Use each tool once. Report the new command.",
+        Integrated => "Use each tool once with declared arguments only. Inventory Markdown via glob. Find build-old via grep (root, text, optional pattern). Ignore .txt. Read the match and use its revision for the skill edit. Create changes.txt in create mode without expectedRevision. Preserve other bytes. Report the new command.",
         "glob" => "Use glob to list the Markdown files in work. Report both .md filenames.",
         "grep" => "Use grep to find the literal build-old in work. Its fields are root, text and optional pattern. Report the matching Markdown filename. Ignore .txt matches.",
         "read_file" => $"Read {guide} in work with read_file. Report the command on line 2.",

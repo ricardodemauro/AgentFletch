@@ -371,6 +371,16 @@ for the report. The host checks both discovery receipts, the revision,
 the edit and create effects, and all five invocations after SQLite reopen.
 Oversized history stops before transmission. No messages are dropped.
 
+The brief names the declared grep arguments (root, text and optional
+pattern). An extra field stops this paid sample at proposal validation,
+before dispatch or another request. The ordinary AgentRunner can continue
+within its limits. For example, a grep call with an undeclared path consumes
+one tool call, records a rejected invocation without starting the tool and
+returns a matching error result with the text `Tool request rejected.` to
+the next model turn. The filesystem tool never runs or returns a search
+result in that case. See `UndeclaredGrepFieldRejectsBeforeDispatchAndReturnsMatchedError`
+in [ToolLoopTests](../tests/AgentFletch.UnitTests/ToolLoopTests.cs).
+
 Each staged task checks the actual invocation, result, final answer,
 reopened store and complete directory. Discovery and read tasks receive
 a read-only grant and no skill. The read challenge uses a random command

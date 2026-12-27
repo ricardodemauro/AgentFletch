@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Text.Json.Nodes;
+using AgentFletch.Tools.FileSystem;
 using AgentFletch.UnitTests.TestSupport;
 using Microsoft.Extensions.AI;
 
@@ -135,6 +136,38 @@ public partial class ToolLoopTests
             Assert.Null(item.StartedUtc);
             Assert.True(item.Result!.IsError);
         });
+    }
+
+    [Fact]
+    public async Task UndeclaredGrepFieldRejectsBeforeDispatchAndReturnsMatchedError()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var tools = FileSystemTools.Create(new(root.FullName), [new("work", root.FullName)]);
+            var args = new Dictionary<string, object?> { ["root"] = "work", ["text"] = "marker", ["path"] = "extra" };
+            using var model = new ScriptedChatClient(Round(new FunctionCallContent("find", "grep", args)), Answer());
+            var agent = new AgentDefinition("reader", "", model, tools);
+            var runner = new AgentRunner(_store);
+            var thread = await runner.CreateThreadAsync(agent.Id, Token);
+            var events = await runner.StreamAsync(agent, thread.Id, "find marker", Token).ToListAsync(Token);
+
+            Assert.Empty(events.OfType<ToolStarted>());
+            Assert.Empty(events.OfType<ToolEnded>());
+            var run = Assert.IsType<RunEnded>(events[^1]).Result.Run;
+            Assert.Equal(RunStatus.Completed, run.Status);
+            Assert.Equal(1, run.ToolCalls);
+            Assert.Equal(2, run.ModelCalls);
+            var invocation = Assert.Single((await _store.ReadAsync(thread.Id, Token)).Invocations);
+            Assert.Equal(InvocationStatus.Rejected, invocation.Status);
+            Assert.Null(invocation.StartedUtc);
+            Assert.True(invocation.Result!.IsError);
+            var error = Assert.Single(model.Requests[1].Messages.SelectMany(m => m.Contents).OfType<FunctionResultContent>());
+            Assert.Equal("find", error.CallId);
+            Assert.Equal("Tool request rejected.", error.Result);
+        }
+        finally { root.Delete(); }
     }
 
     [Fact]
