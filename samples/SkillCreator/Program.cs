@@ -115,7 +115,7 @@ internal sealed class Author(string skill) : IChatClient
             if (fact != "max_results") throw new InvalidDataException();
             string pinned = brief.Split("Pins: ")[1].Split(".\n")[0];
             if (!pinned.EndsWith("primp==2.0.3", StringComparison.Ordinal)) throw new InvalidDataException();
-            var content = $"""
+            var content = $$"""
                 ---
                 name: ddgs-docs
                 description: Find public documentation using the approved DDGS search wrapper.
