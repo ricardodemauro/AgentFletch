@@ -15,8 +15,8 @@ python3 scripts/verify-packages.py
 ```
 
 The [verification script](../scripts/verify-packages.py) packs Release libraries into an empty temporary
-feed and creates three independent console projects with dotnet new. It copies only sample and
-fixture sources. Each project uses exact package references, a private temporary NuGet cache and
+feed and creates independent console projects with dotnet new. It copies only sample and
+fixture sources and trusted sample skills. Each project uses exact package references, a private temporary NuGet cache and
 source mapping that reserves AgentFletch* for the feed. The script compares installed nupkgs byte
 for byte with the feed, checks resolved assets, builds, verifies formatting and runs each program.
 It deletes the feed, consumers and databases on exit. Any failed assertion exits nonzero.
