@@ -56,7 +56,8 @@ internal static class OllamaRetrieval
                 }
                 catch { socket.Dispose(); throw; }
             };
-            using var tool = new OllamaSearchTool(Query, new Binding(handler, () => Environment.GetEnvironmentVariable("OLLAMA_API_KEY")));
+            using var tool = new OllamaSearchTool(Query, new Binding(handler, () => Environment.GetEnvironmentVariable("OLLAMA_API_KEY")),
+                media => Console.WriteLine($"Search media={media}"));
             var result = await tool.ExecuteAsync(new(Query, 3), new ToolContext(Guid.NewGuid(), Guid.NewGuid(), "public-docs"), default);
             if (result.Error != null)
             {

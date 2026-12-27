@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using AgentFletch;
+using Media = OllamaSearchTool.Media;
 
 // Terminal handler with no network transport. The same fixture drives the runner.
 internal sealed class OllamaFixture(string query) : HttpMessageHandler
@@ -9,6 +10,7 @@ internal sealed class OllamaFixture(string query) : HttpMessageHandler
     public int Calls { get; private set; }
     private bool Bound { get; init; }
     private HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
+    private string? ContentType { get; set; } = "application/json";
     private string Body { get; set; } = """
         {"results":[{"title":"Synthetic guide","url":"https://example.org/guide?canary=1#private","content":"Fixture only"}]}
         """;
@@ -23,6 +25,7 @@ internal sealed class OllamaFixture(string query) : HttpMessageHandler
         using var body = JsonDocument.Parse(await request.Content!.ReadAsByteArrayAsync(token));
         var root = body.RootElement;
         if (request.Method != HttpMethod.Post || request.RequestUri?.AbsoluteUri != "https://ollama.com/api/web_search" ||
+            request.Headers.Accept.ToString() != "application/json" ||
             request.Headers.Authorization?.ToString() != (Bound ? "Bearer fixture-only" : null) || request.Content.Headers.ContentType?.MediaType != "application/json" ||
             root.EnumerateObject().Count() != 2 || root.GetProperty("query").GetString() != query ||
             root.GetProperty("max_results").GetInt32() != ExpectedLimit)
@@ -34,7 +37,9 @@ internal sealed class OllamaFixture(string query) : HttpMessageHandler
             Started.SetResult();
             await Task.Delay(Timeout.Infinite, token);
         }
-        return new(Status) { Content = new StringContent(Body, Encoding.UTF8, "application/json") };
+        var content = new ByteArrayContent(Encoding.UTF8.GetBytes(Body));
+        if (ContentType != null) content.Headers.TryAddWithoutValidation("Content-Type", ContentType);
+        return new(Status) { Content = content };
     }
 
     private static async Task VerifyBinding(string query)
@@ -127,7 +132,8 @@ internal sealed class OllamaFixture(string query) : HttpMessageHandler
         }
 
         var fixture = new OllamaFixture(query) { ExpectedLimit = 1 };
-        using var tool = new OllamaSearchTool(query, fixture);
+        Media? observed = null;
+        using var tool = new OllamaSearchTool(query, fixture, media => observed = media);
         var context = new ToolContext(Guid.NewGuid(), Guid.NewGuid(), "fixture");
         var input = new SearchInput(query, 1);
         foreach (var invalid in new[] { new SearchInput("other", 1), new(query, 0), new(query, 4) })
@@ -148,6 +154,20 @@ internal sealed class OllamaFixture(string query) : HttpMessageHandler
                 throw new InvalidOperationException("Unexpected failure or retry.");
         }
 
+        var valid = fixture.Body;
+        foreach (var (type, expected) in new (string?, Media)[] {
+            (null, Media.Missing), ("application/problem+JSON", Media.PlusJson),
+            ("Text/Plain; charset=utf-8", Media.PlainText), ("text/html", Media.Html),
+            ("application/canary", Media.Other), ("invalid canary", Media.Other) })
+        {
+            observed = null;
+            fixture.ContentType = type;
+            await Reject(HttpStatusCode.OK, valid, "Invalid search response");
+            if (observed != expected) throw new InvalidDataException();
+        }
+        fixture.ContentType = "Application/JSON; charset=utf-8";
+        if ((await tool.ExecuteAsync(input, context, default)).Hits.Length != 1 || observed != Media.Json)
+            throw new InvalidDataException();
         fixture.Failure = new TaskCanceledException("canary");
         await Reject(HttpStatusCode.OK, "", "Search timed out");
         fixture.Failure = new HttpRequestException("canary");
