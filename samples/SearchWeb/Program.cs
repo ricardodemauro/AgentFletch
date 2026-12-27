@@ -1,0 +1,95 @@
+using System.Text.Json;
+using AgentFletch;
+using Microsoft.Extensions.AI;
+
+if (args.Length != 0 && (args is not ["--live", var path] || !Path.IsPathFullyQualified(path)))
+{
+    Console.Error.WriteLine("Usage: SearchWeb [--live /absolute/path/to/venv/bin/python]");
+    return 2;
+}
+
+const string query = ".NET 10 Microsoft official documentation";
+var root = Path.Combine(AppContext.BaseDirectory, "skills");
+var skill = File.ReadAllText(Path.Combine(root, "search-web", "SKILL.md"));
+var tool = new SearchTool(query, args.Length == 0 ? null : args[1]);
+using var researcher = new MockChat($"Research\n\n## Skill: search-web\n{skill}", true);
+using var guest = new MockChat("Research", false);
+var registry = new AgentRegistry([
+    new(new("researcher", "Research", researcher, [tool]), allowedSkills: ["search-web"]),
+    new(new("guest", "Research", guest))
+], root);
+var runner = new AgentRunner(new InMemoryAgentStore());
+
+Console.WriteLine($"Mock model | {(args.Length == 0 ? "offline fixture" : "live DDGS")} | {query}");
+await Run("guest", query, "Tool request rejected.");
+await Run("researcher", new string('x', 161), "Tool request rejected.");
+await Run("researcher", query, "Tool request rejected.", 4);
+if (tool.Calls != 0)
+    throw new InvalidOperationException("Rejected calls reached the tool.");
+
+var answer = await Run("researcher", query, null);
+if (tool.Calls != 1 || (args.Length == 0 && answer != "Offline example https://example.org/docs"))
+    throw new InvalidOperationException("Unexpected search result.");
+return researcher.Failed ? 1 : 0;
+
+async Task<string> Run(string id, string text, string? expected, int limit = 3)
+{
+    var agent = registry.Get(id).Definition;
+    var model = (MockChat)agent.Model;
+    model.Limit = limit;
+    var thread = await runner.CreateThreadAsync(id);
+    var result = await runner.RunAsync(agent, thread.Id, text);
+    if (result.Run.Status != RunStatus.Completed || result.Run.ModelCalls != 2 ||
+        result.Messages[^1].Content.Single() is not TextBlock final ||
+        (expected != null && final.Text != expected))
+        throw new InvalidOperationException($"Unexpected {id} run: {result.Run.Status}");
+    Console.WriteLine($"{id} | length={text.Length} limit={limit} | {final.Text}");
+    return final.Text;
+}
+
+// Deliberately try even an undeclared tool. Only the runner may dispatch it.
+internal sealed class MockChat(string expectedSystem, bool allowed) : IChatClient
+{
+    public int Limit { get; set; }
+    public bool Failed { get; private set; }
+
+    public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages,
+        ChatOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        var history = messages.ToArray();
+        if (history.Single(m => m.Role == ChatRole.System).Text != expectedSystem ||
+            !(options?.Tools ?? []).Select(t => t.Name).SequenceEqual(allowed ? ["search_web"] : Array.Empty<string>()))
+            throw new InvalidOperationException("Unexpected skill or tool grant.");
+
+        if (history[^1].Role == ChatRole.User)
+        {
+            var call = new FunctionCallContent("lookup", "search_web",
+                new Dictionary<string, object?> { ["query"] = history[^1].Text, ["limit"] = Limit });
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, [call]))
+            { FinishReason = ChatFinishReason.ToolCalls });
+        }
+
+        var result = (FunctionResultContent)history[^1].Contents.Single();
+        var text = (string)result.Result!;
+        if (text != "Tool request rejected.")
+        {
+            var reply = JsonSerializer.Deserialize<SearchResult>(text, JsonSerializerOptions.Web)!;
+            Failed = reply.Error != null;
+            Console.WriteLine($"search_web | {text}");
+            text = reply.Error ?? string.Join("\n", reply.Hits.Select(hit => $"{hit.Title} {hit.Url}"));
+        }
+        return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, text))
+        { FinishReason = ChatFinishReason.Stop });
+    }
+
+    public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
+        ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var response = await GetResponseAsync(messages, options, cancellationToken);
+        foreach (var update in response.ToChatResponseUpdates())
+            yield return update;
+    }
+
+    public object? GetService(Type serviceType, object? serviceKey = null) => null;
+    public void Dispose() { }
+}
