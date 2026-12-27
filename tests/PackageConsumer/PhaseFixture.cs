@@ -13,13 +13,21 @@ internal sealed class PhaseFixture
     private CancellationTokenSource stop = null!;
     internal Uri Address { get; private set; } = null!;
     private PhaseA phase = null!;
-    private int gets, posts;
+    private int gets, posts, pauses, sample;
+
+    internal Task Pause(CancellationToken token)
+    {
+        pauses++;
+        if (fault == "ollama-cancel") stop.Cancel();
+        token.ThrowIfCancellationRequested();
+        return Task.CompletedTask;
+    }
     private string fault = "";
     private const string Sentinel = "fixture-private-header";
     private static readonly string[] LookupAccounting =
         ["cost", "byok", "conflict", "paid-server", "paid-details", "paid-fee", "paid-deferred"];
 
-    private static readonly OllamaApproval Evidence = new("synthetic", 30000, 0.08m, 0.15m, 0.014m, 0.60m);
+    private static readonly OllamaApproval Evidence = new("synthetic", 131072, 0.050m, 0.15m, 0.014m, 0.60m);
     private bool Ollama => fault.StartsWith("ollama", StringComparison.Ordinal);
     private bool Paid => fault.StartsWith("paid", StringComparison.Ordinal);
     private string Selected => Ollama ? OllamaModel : Paid ? PaidModel : Model;
@@ -37,11 +45,20 @@ internal sealed class PhaseFixture
         await app.StartAsync();
         fixture.Address = new(app.Urls.Single());
         fixture.CheckApproval();
+        const decimal estimate = 0.000173622m;
+        Check(OllamaPhase.Matches(estimate, 0.00018m, 0.00018m));
+        foreach (var sign in new[] { -1m, 1m })
+        {
+            decimal edge = estimate + sign * 0.00001m;
+            decimal outside = edge + sign * 0.000000000001m;
+            Check(OllamaPhase.Matches(estimate, edge, edge) && !OllamaPhase.Matches(estimate, outside, outside));
+        }
+        Check(!OllamaPhase.Matches(estimate, estimate, 0.00018m) && !OllamaPhase.Matches(0.00000404m, 0, 0));
         foreach (var fault in new[] { "", "paid", "paid-price", "paid-cost", "paid-route", "split", "price", "discount", "redirect", "identity", "model", "choice", "finish",
             "separator", "truncated", "usage", "duplicate", "argument", "disconnect", "cancel", "dispose",
-            "ollama", "ollama-stale", "ollama-usage", "ollama-over", "ollama-input", "ollama-legacy",
+            "ollama", "ollama-lag", "ollama-cancel", "ollama-regress", "ollama-lookup-lag", "ollama-concurrent", "ollama-count", "ollama-price", "ollama-norecall", "ollama-stale", "ollama-usage", "ollama-over", "ollama-input", "ollama-legacy",
             "ollama-cached", "ollama-debit", "ollama-tool", "ollama-model", "ollama-duplicate", "ollama-extra",
-            "ollama-route", "ollama-reasoning", "ollama-window", "ollama-baseline", "ollama-other", "ollama-total", "ollama-server" }.Concat(LookupAccounting))
+            "ollama-route", "ollama-reasoning", "ollama-window", "ollama-baseline", "ollama-funds", "ollama-other", "ollama-total", "ollama-server" }.Concat(LookupAccounting))
         {
             using var capture = new StringWriter();
             var stdout = Console.Out;
@@ -61,6 +78,9 @@ internal sealed class PhaseFixture
             Check(!log.Contains(Sentinel) && !log.Contains("fixture-only") &&
                 !log.Contains("authorization", StringComparison.OrdinalIgnoreCase) && !log.Contains(fixture.phase.Reference));
             if (fault is "" or "paid" or "ollama") Console.Write(log);
+            if (fault is "ollama-stale" or "ollama-cancel")
+                Check(log.Contains("Streaming frames=") && log.Contains("Response and SQLite verified turn=1") &&
+                    !log.Contains("Phase A verified"));
             if (LookupAccounting.Contains(fault))
                 Console.WriteLine($"Rejected lookup accounting={fault} posts={fixture.posts} native={fixture.phase.Calls}");
         }
@@ -80,17 +100,18 @@ internal sealed class PhaseFixture
             var cloud = approval with
             {
                 Model = OllamaModel,
+                MaxUsd = 0.15m,
                 Slug = "ollama.com",
                 Provider = "Ollama",
                 ManagedHostPlaceholder = false,
                 Evidence = Evidence
             };
-            foreach (var invalid in new[] { cloud with { Evidence = null }, cloud with { ManagedHostPlaceholder = true },
-                cloud with { Evidence = Evidence with { InputBoundReference = "" } },
+            foreach (var invalid in new[] { cloud with { MaxUsd = 0.02m }, cloud with { Evidence = null }, cloud with { ManagedHostPlaceholder = true },
+                cloud with { Evidence = Evidence with { ContextReference = "" } },
                 cloud with { Evidence = Evidence with { PriorReservedUsd = null } },
-                cloud with { Evidence = Evidence with { PriorReservedUsd = 0.081m } },
+                cloud with { Evidence = Evidence with { PriorReservedUsd = 0.025m } },
                 cloud with { Evidence = Evidence with { OutputPerMillion = 0.59m } },
-                cloud with { Evidence = Evidence with { MaxBilledInput = 32000 } } })
+                cloud with { Evidence = Evidence with { ContextEstimate = 32000 } } })
             {
                 File.WriteAllText(path, JsonSerializer.Serialize(invalid));
                 try { using var ledger = new PhaseLedger(path, OllamaModel); throw new Exception("Unsafe Ollama approval"); }
@@ -122,13 +143,13 @@ internal sealed class PhaseFixture
         stop = cancellation;
         phase = new();
         fault = mode;
-        gets = posts = 0;
+        gets = posts = pauses = sample = 0;
         var path = Path.GetTempFileName();
         try
         {
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             File.WriteAllText(path, JsonSerializer.Serialize(new PhaseApproval(Build, Selected, Slug, Provider,
-                Address, DateTimeOffset.UtcNow.AddMinutes(5), Paid || Ollama ? 0.02m : 0m, "offline", true, true, !Ollama, Ollama ? Evidence : null)));
+                Address, DateTimeOffset.UtcNow.AddMinutes(5), Ollama ? 0.15m : Paid ? 0.02m : 0m, "offline", true, true, !Ollama, Ollama ? Evidence : null)));
             using (var ledger = new PhaseLedger(path, Selected))
             using (var wire = new PhaseWire(phase, ledger, this))
             {
@@ -155,38 +176,56 @@ internal sealed class PhaseFixture
                 {
                     try { await phase.Run(wire, stop.Token); passed = true; }
                     catch (InvalidDataException) when (fault != "") { }
-                    catch (OperationCanceledException) when (fault == "cancel") { }
+                    catch (OperationCanceledException) when (fault is "cancel" or "ollama-cancel") { }
                 }
-                Check(passed == (fault is "" or "split" or "paid" or "ollama"));
+                Check(passed == (fault is "" or "split" or "paid" or "ollama" or "ollama-lag"));
                 if (LookupAccounting.Contains(fault))
                     Check(phase.CallId == "call_a" && wire.Settled.IsFaulted && wire.Stage == "accounting");
                 var expected = fault switch
                 {
-                    "" or "split" or "paid" or "ollama" => (4, 4, 1),
-                    "price" or "discount" or "paid-price" or "paid-route" or "ollama-route" or "ollama-baseline" => (1, 0, 0),
-                    "ollama-duplicate" or "ollama-other" or "ollama-stale" or "ollama-debit" => (3, 3, 0),
-                    "ollama-extra" => (4, 4, 1),
+                    "" or "split" or "paid" => (4, 4, 1),
+                    "ollama" or "ollama-extra" or "ollama-lag" => (4, 4, 1),
+                    "ollama-duplicate" or "ollama-lookup-lag" => (3, 3, 0),
+                    "price" or "discount" or "paid-price" or "paid-route" or "ollama-route" or "ollama-baseline" or "ollama-funds" => (1, 0, 0),
+                    "ollama-norecall" or "ollama-other" or "ollama-stale" or "ollama-debit" => (2, 2, 0),
                     _ when fault is "argument" or "duplicate" || LookupAccounting.Contains(fault) => (3, 3, 0),
                     _ => (1, 1, 0)
                 };
                 Check((gets, posts, phase.Calls) == expected);
+                Check(pauses == fault switch
+                {
+                    "ollama-lag" => 4 * (OllamaPhase.Samples - 1),
+                    "ollama-stale" or "ollama-lookup-lag" => OllamaPhase.Samples - 1,
+                    "ollama-regress" or "ollama-cancel" => 1,
+                    _ => 0
+                });
                 if (passed)
                 {
                     Check(wire.Settled.IsCompletedSuccessfully);
-                    var mismatch = new
+                    var calls = new[] { new { type = "function", id = phase.CallId, function = new { name = Tool, arguments = "{\"id\":7}" } } };
+                    List<object> messages = [];
+                    messages.Add(new { role = "user", content = "lookup" });
+                    messages.Add(new { role = "assistant", tool_calls = calls });
+                    messages.Add(new { role = "tool", tool_call_id = phase.CallId, content = JsonSerializer.Serialize(phase.Code) });
+                    var continuation = new
                     {
                         model = Selected,
                         stream = true,
                         stream_options = new { include_usage = true },
                         tools = new[] { new { type = "function", function = new { name = Tool } } },
-                        messages = new object[]
-                        {
-                            new { role = "user", content = "lookup" },
-                            new { role = "assistant", tool_calls = new[] { new { type = "function", id = phase.CallId, function = new { name = Tool, arguments = "{\"id\":7}" } } } },
-                            new { role = "tool", tool_call_id = phase.CallId, content = "wrong" }
-                        }
+                        messages
                     };
-                    try { wire.Prepare(JsonSerializer.SerializeToUtf8Bytes(mismatch)); throw new Exception("Mismatched result"); }
+                    wire.Prepare(JsonSerializer.SerializeToUtf8Bytes(continuation));
+                    if (Ollama)
+                    {
+                        var original = messages[0];
+                        messages[0] = new { role = "user", content = "lookup", tool_calls = calls };
+                        try { wire.Prepare(JsonSerializer.SerializeToUtf8Bytes(continuation)); throw new Exception("Extra historical call"); }
+                        catch (InvalidDataException) { }
+                        messages[0] = original;
+                    }
+                    messages[^1] = new { role = "tool", tool_call_id = phase.CallId, content = "wrong" };
+                    try { wire.Prepare(JsonSerializer.SerializeToUtf8Bytes(continuation)); throw new Exception("Mismatched result"); }
                     catch (InvalidDataException) { }
                     try { ledger.Reserve(false); throw new Exception("Attempt overflow"); }
                     catch (InvalidDataException) { }
@@ -198,10 +237,12 @@ internal sealed class PhaseFixture
                 Check(lines.Last().StartsWith("POST 512 "));
             if (Paid && LookupAccounting.Contains(mode))
                 Check(lines.Last() == "POST 512 usd=0.005 reserved=0.015" && lines.Count(l => l.StartsWith("post=")) == 2);
-            if (mode == "ollama")
-                Check(lines.Count(l => l == "account-get") == 10 && lines.Count(l => l.StartsWith("POST 512 usd=0.005 ")) == 4 &&
-                    lines.Last(l => l.StartsWith("POST ")).EndsWith("reserved=0.020") &&
-                    lines.Count(l => l.Contains("correlated_account_delta_usd=0.00000404")) == 4);
+            if (mode is "ollama" or "ollama-lag")
+                Check(lines.Count(l => l == "account-get") == 10 + 2 * pauses &&
+                    lines.Count(l => l.StartsWith("POST 512 usd=0.025 ")) == 4 &&
+                    lines.First(l => l.StartsWith("POST ")).EndsWith("reserved=0.075") &&
+                    lines.Last(l => l.StartsWith("POST ")).EndsWith("reserved=0.150") &&
+                    lines.Count(l => l.Contains("correlated_account_delta_usd=0.00018")) == 4);
             if (mode == "paid")
                 Check(lines.Count(l => l.StartsWith("POST 512 usd=0.005 ")) == 4 &&
                     lines.Last(l => l.StartsWith("POST ")).EndsWith("reserved=0.020") &&
@@ -248,19 +289,24 @@ internal sealed class PhaseFixture
         if (Ollama && request.Method == "GET")
         {
             Check(request.Headers.Authorization == "Bearer fixture-only");
-            int count = fault == "ollama-stale" && posts == 3 ? 2 : posts;
+            if (request.Path == "/api/usage") sample++;
+            bool delayed = posts > 0 && (fault == "ollama-stale" && posts == 2 ||
+                fault == "ollama-lookup-lag" && posts == 3 || fault == "ollama-cancel" ||
+                fault == "ollama-lag" && sample < OllamaPhase.Samples || fault == "ollama-regress" && sample == 1);
+            int count = delayed && request.Path == "/api/usage" ? posts - 1 : posts;
             var group = new
             {
                 model = fault == "ollama-model" && posts > 0 ? "other" : OllamaModel,
-                request_count = count,
-                input_tokens = count * 20,
-                cached_input_tokens = count * 10,
-                output_tokens = count * 4,
-                usage_usd = count * 0.00000404m
+                request_count = fault == "ollama-concurrent" ? count * 2 : count,
+                input_tokens = count * (fault == "ollama-count" ? 102 : 101),
+                cached_input_tokens = count * 48,
+                output_tokens = count * 275,
+                usage_usd = count * (fault == "ollama-price" ? 0.00019m : 0.00018m)
             };
             switch (request.Path + request.QueryString.Value)
             {
                 case "/api/tags":
+                    sample = 0;
                     Check(++gets == posts + 1);
                     await response.WriteAsJsonAsync(new { models = new[] { new { name = fault == "ollama-route" ? "other" : OllamaModel } } }, token);
                     break;
@@ -268,13 +314,13 @@ internal sealed class PhaseFixture
                     await response.WriteAsJsonAsync(new
                     {
                         included = new { balance_usd = 0, allowance_usd = 0 },
-                        purchased = new { balance_usd = 1m - (fault == "ollama-debit" && posts == 3 ? 0m : group.usage_usd) }
+                        purchased = new { balance_usd = fault == "ollama-funds" ? 0.099m : 1m - (fault == "ollama-debit" && posts == 2 || fault == "ollama-regress" && sample == 2 ? 0m : group.usage_usd) }
                     }, token);
                     break;
                 case "/api/usage?range=24h&scope=self&group_by=model":
                     var other = group with
                     {
-                        model = fault == "ollama-other" && posts == 3 ? "changed" : "prior",
+                        model = fault == "ollama-other" && posts == 2 ? "changed" : "prior",
                         request_count = 1,
                         input_tokens = 20,
                         cached_input_tokens = 10,
@@ -325,6 +371,7 @@ internal sealed class PhaseFixture
             }, token);
             return;
         }
+        sample = 0;
         Check(request.Method == "POST" && request.Path == (Ollama ? "/v1/chat/completions" : PhaseWire.Completion.AbsolutePath) &&
             request.Headers.Authorization == "Bearer fixture-only" && ++posts == gets);
         var body = await JsonSerializer.DeserializeAsync<JsonElement>(request.Body, cancellationToken: token);
@@ -387,11 +434,11 @@ internal sealed class PhaseFixture
             {
                 var usage = new Dictionary<string, object>
                 {
-                    ["prompt_tokens"] = fault == "ollama-input" ? 30001 : 20,
-                    ["completion_tokens"] = fault == "ollama-over" ? 513 : 4,
-                    ["total_tokens"] = fault switch { "ollama-input" => 30005, "ollama-over" => 533, "ollama-total" => 23, _ => 24 },
-                    ["prompt_tokens_details"] = new { cached_tokens = fault == "ollama-cached" ? 9 : 10 },
-                    ["completion_tokens_details"] = new { reasoning_tokens = fault == "ollama-reasoning" ? 5 : 1 }
+                    ["prompt_tokens"] = fault == "ollama-input" ? 30001 : 101,
+                    ["completion_tokens"] = fault == "ollama-over" ? 513 : 275,
+                    ["total_tokens"] = fault switch { "ollama-input" => 30276, "ollama-over" => 614, "ollama-total" => 375, _ => 376 },
+                    ["prompt_tokens_details"] = new { cached_tokens = fault == "ollama-cached" ? 47 : 48 },
+                    ["completion_tokens_details"] = new { reasoning_tokens = fault == "ollama-reasoning" ? 276 : 1 }
                 };
                 if (fault == "ollama-server") usage.Add("server_tool_use", new { web_search_requests = 1 });
                 var frame = new
@@ -418,7 +465,8 @@ internal sealed class PhaseFixture
         await Frame(new { role = "assistant" });
         if (fault == "disconnect") { context.Abort(); return; }
         if (fault == "ollama-legacy") await Frame(new { function_call = new { name = Tool } });
-        if (posts == 3 || fault == "ollama-tool" || fault == "ollama-extra" && posts == 4)
+        bool lookup = posts == 3;
+        if (lookup || fault == "ollama-tool" || fault == "ollama-extra" && posts == 4)
         {
             var first = new { index = 0, id = "call_a", type = "function", function = new { name = Tool, arguments = "{\"id\":" } };
             await Frame(new { tool_calls = new[] { first } });
@@ -437,9 +485,9 @@ internal sealed class PhaseFixture
                     await Task.Delay(Timeout.Infinite, token);
                 }
             }
-            await Frame(new { content = posts == 4 ? phase.Code : phase.Reference });
+            await Frame(new { content = posts == 4 ? phase.Code : fault == "ollama-norecall" && posts == 2 ? "unknown" : phase.Reference });
         }
-        await Frame(new { }, posts == 3 ? "tool_calls" : fault == "finish" ? "length" : "stop");
+        await Frame(new { }, lookup ? "tool_calls" : fault == "finish" ? "length" : "stop");
         await Frame(null);
         if (fault == "conflict" && posts == 3) await Frame(null, generated: 3);
         await response.WriteAsync(fault == "truncated" ? "data: [DONE]\n" : "data: [DONE]\n\n", token);

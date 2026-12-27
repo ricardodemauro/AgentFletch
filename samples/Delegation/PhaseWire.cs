@@ -14,10 +14,11 @@ internal sealed record PhaseApproval(string Build, string Model, string Slug, st
     bool NoApplicableByok, bool NoEnforcedExtras, bool ManagedHostPlaceholder, OllamaApproval? Evidence = null)
 {
     internal bool IsOllama => Model == OllamaModel;
+    internal int PostLimit => 4;
     internal bool Paid => Model == PaidModel;
     internal decimal Prompt => Paid ? 0.03m : 0m;
     internal decimal Completion => Paid ? 0.17m : 0m;
-    internal decimal Reserve => Paid || IsOllama ? 0.005m : 0m;
+    internal decimal Reserve => IsOllama ? OllamaPhase.Reservation : Paid ? 0.005m : 0m;
     internal int Context => Paid ? 131072 : 262144;
     internal Uri Catalog => IsOllama ? new("https://ollama.com/api/tags") : new($"https://openrouter.ai/api/v1/models/{Model}/endpoints");
 }
@@ -54,7 +55,7 @@ internal sealed class PhaseLedger : IDisposable
             var bytes = new byte[file.Length];
             file.ReadExactly(bytes);
             Route = PhaseWire.Parse(bytes).Deserialize<PhaseApproval>()!;
-            Check(Route.Build == Build && Route.Model == model && Route.MaxUsd == Route.Reserve * 4 &&
+            Check(Route.Build == Build && Route.Model == model && Route.MaxUsd == Route.Reserve * Route.PostLimit + (Route.IsOllama ? OllamaPhase.Prior : 0m) &&
                 (Route.IsOllama ? OllamaPhase.Approved(Route) : Route.ManagedHostPlaceholder &&
                 (Route.Model, Route.Slug, Route.Provider) is (Model, "google-ai-studio", "Google AI Studio") or
                     (PaidModel, "coreweave/fp4", "CoreWeave")) &&
@@ -62,6 +63,7 @@ internal sealed class PhaseLedger : IDisposable
                 Route.Until > DateTimeOffset.UtcNow &&
                 Route.Until <= DateTimeOffset.UtcNow.AddHours(1) && Route.Proxy.Scheme is "https" or "http" &&
                 Route.Proxy.UserInfo == "" && Route.Proxy.PathAndQuery == "/" && Route.Proxy.Fragment == "");
+            if (Route.IsOllama) reserved = Route.Evidence!.PriorReservedUsd!.Value;
             Write("consumed");
         }
         catch { file.Dispose(); throw; }
@@ -69,7 +71,7 @@ internal sealed class PhaseLedger : IDisposable
 
     internal void Reserve(bool post)
     {
-        Check(DateTimeOffset.UtcNow < Route.Until && attempts < 8 && attempts % 2 == (post ? 1 : 0));
+        Check(DateTimeOffset.UtcNow < Route.Until && attempts < 2 * Route.PostLimit && attempts % 2 == (post ? 1 : 0));
         Check(receipts == attempts / 2);
         if (post)
         {
@@ -83,7 +85,7 @@ internal sealed class PhaseLedger : IDisposable
 
     internal void AccountRead()
     {
-        Check(Route.IsOllama && ++reads <= 10 && DateTimeOffset.UtcNow < Route.Until);
+        Check(Route.IsOllama && ++reads <= 2 * (1 + Route.PostLimit * OllamaPhase.Samples) && DateTimeOffset.UtcNow < Route.Until);
         Write("account-get");
     }
 
@@ -137,6 +139,8 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
     }
     internal string Credential { get; } = fixture != null ? "fixture-only" : ledger.Route.IsOllama ? "unused" :
         Environment.GetEnvironmentVariable("OPENROUTER_API_KEY") ?? throw new InvalidOperationException();
+    internal int PostLimit => ledger.Route.PostLimit;
+    internal bool Lookup => Number == PostLimit - 1;
     internal int Number { get; private set; }
     internal long Finish;
     internal int Fragments;
@@ -190,30 +194,34 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
         Check(body.Length <= 32768);
         var root = Parse(body);
         foreach (var key in root.EnumerateObject())
-            Check(key.Name is "model" or "messages" or "tools" or "stream" or "stream_options" || key.Name == "tool_choice" && Number >= 3 && key.Value.ValueEquals("auto"));
+            Check(key.Name is "model" or "messages" or "tools" or "stream" or "stream_options" || key.Name == "tool_choice" && Number >= PostLimit - 1 && key.Value.ValueEquals("auto"));
         Check(root.GetProperty("model").ValueEquals(ModelId) && root.GetProperty("stream").GetBoolean());
         var stream = root.GetProperty("stream_options").EnumerateObject().Single();
         Check(stream.Name == "include_usage" && stream.Value.GetBoolean());
         var messages = root.GetProperty("messages");
-        Check(messages.GetArrayLength() == (Number is 2 or 4 ? 3 : 1));
+        bool continuation = Number == PostLimit;
+        bool recall = Number == 2;
+        Check(messages.GetArrayLength() == 1 + (recall ? 2 : 0) + (continuation ? 2 : 0));
         Check(messages[0].GetProperty("role").ValueEquals("user"));
-        foreach (var message in messages.EnumerateArray())
+        for (int index = 0; index < messages.GetArrayLength(); index++)
         {
+            var message = messages[index];
             foreach (var field in message.EnumerateObject())
-                Check(field.Name is "role" or "content" || Number == 4 &&
-                    (message.GetProperty("role").ValueEquals("assistant") && field.Name == "tool_calls" ||
-                     message.GetProperty("role").ValueEquals("tool") && field.Name == "tool_call_id"));
+                Check(field.Name is "role" or "content" || continuation &&
+                    (index == messages.GetArrayLength() - 2 && field.Name == "tool_calls" ||
+                     index == messages.GetArrayLength() - 1 && field.Name == "tool_call_id"));
             if (message.TryGetProperty("content", out var content))
                 Check(content.ValueKind is JsonValueKind.Null or JsonValueKind.String);
         }
-        if (Number <= 2)
+        if (Number <= 1 || recall)
         {
-            Check(!root.TryGetProperty("tools", out _) && messages[0].GetProperty("content").GetString()!.Contains(phase.Reference));
-            if (Number == 2)
+            Check(messages[0].GetProperty("content").GetString()!.Contains(phase.Reference));
+            if (recall)
                 Check(messages[1].GetProperty("content").GetString()!.Contains(phase.Reference) &&
                     messages[1].GetProperty("role").ValueEquals("assistant") && messages[2].GetProperty("role").ValueEquals("user")
                     && !messages[2].GetProperty("content").GetString()!.Contains(phase.Reference));
         }
+        if (Number < PostLimit - 1) Check(!root.TryGetProperty("tools", out _));
         else
         {
             var tool = root.GetProperty("tools").EnumerateArray().Single();
@@ -221,14 +229,16 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
             Check(tool.EnumerateObject().Count() == 2 && tool.GetProperty("type").ValueEquals("function") &&
                 definition.GetProperty("name").ValueEquals(Tool) &&
                 definition.EnumerateObject().All(field => field.Name is "name" or "description" or "parameters"));
-            if (Number == 4)
+            if (continuation)
             {
-                var call = messages[1].GetProperty("tool_calls").EnumerateArray().Single();
+                var assistant = messages[messages.GetArrayLength() - 2];
+                var result = messages[messages.GetArrayLength() - 1];
+                var call = assistant.GetProperty("tool_calls").EnumerateArray().Single();
                 var function = call.GetProperty("function");
-                Check(phase.Code != null && call.GetProperty("type").ValueEquals("function") && messages[1].GetProperty("role").ValueEquals("assistant") &&
+                Check(phase.Code != null && call.GetProperty("type").ValueEquals("function") && assistant.GetProperty("role").ValueEquals("assistant") &&
                     call.GetProperty("id").GetString() == phase.CallId && function.GetProperty("name").ValueEquals(Tool) &&
-                    messages[2].GetProperty("role").ValueEquals("tool") && messages[2].GetProperty("tool_call_id").GetString() == phase.CallId &&
-                    messages[2].GetProperty("content").GetString() == JsonSerializer.Serialize(phase.Code));
+                    result.GetProperty("role").ValueEquals("tool") && result.GetProperty("tool_call_id").GetString() == phase.CallId &&
+                    result.GetProperty("content").GetString() == JsonSerializer.Serialize(phase.Code));
                 Argument(Parse(Encoding.UTF8.GetBytes(function.GetProperty("arguments").GetString()!)));
             }
         }
@@ -327,8 +337,25 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
         }
     }
 
-    internal Task<decimal> Correlate(int? cached, CancellationToken token) =>
-        account.Correlate(ReadJson, Input, Output, cached, token);
+    private (int Number, long Ms, int? Cached)? pending;
+
+    internal void RecordResponse(long ms, int? cached)
+    {
+        Check(IsOllama && pending == null);
+        pending = (Number, ms, cached);
+    }
+
+    internal async Task Reconcile(CancellationToken token)
+    {
+        Stage = "accounting";
+        var receipt = pending!.Value;
+        Check(receipt.Number == Number);
+        var cost = await account.Correlate(ReadJson, Input, Output, receipt.Cached,
+            fixture == null ? ct => Task.Delay(TimeSpan.FromSeconds(10), ct) : fixture.Pause, token);
+        token.ThrowIfCancellationRequested();
+        ledger.Settle(Number, receipt.Ms, Input, Output, cost);
+        pending = null;
+    }
 
     private async Task<JsonElement> ReadJson(Uri? accountUrl, CancellationToken token)
     {
@@ -352,15 +379,19 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
-        Check(Interlocked.Exchange(ref active, 1) == 0 && !stopped && Settled.IsCompletedSuccessfully &&
+        Check(Interlocked.Exchange(ref active, 1) == 0 && !stopped && pending == null && Settled.IsCompletedSuccessfully &&
             request.Method == HttpMethod.Post && request.RequestUri?.OriginalString ==
-            (IsOllama ? "https://ollama.com:443/v1/chat/completions" : "https://openrouter.ai:443/api/v1/chat/completions") && ++Number <= 4);
+            (IsOllama ? "https://ollama.com:443/v1/chat/completions" : "https://openrouter.ai:443/api/v1/chat/completions") && ++Number <= PostLimit);
         stopped = true;
         Stage = "outbound-validation";
         var body = Prepare(await request.Content!.ReadAsByteArrayAsync(token));
         Stage = "catalog";
         CatalogCheck(await ReadJson(null, token));
-        if (IsOllama && Number == 1) await account.Baseline(ReadJson, token);
+        if (IsOllama && Number == 1)
+        {
+            await account.Baseline(ReadJson, token);
+            if (fixture == null) Check(DateTimeOffset.UtcNow.Minute < 50);
+        }
         var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, shutdown.Token);
         deadline.CancelAfter(TimeSpan.FromSeconds(45));
         HttpResponseMessage? upstream = null;
@@ -380,7 +411,7 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
             Stage = "response-validation";
             var reader = new PhaseStream(this, ledger, start);
             Settled = reader.Pump(upstream, deadline);
-            if (Number > 2) await Settled;
+            if (Number >= PostLimit - 1) await Settled;
             var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(reader.Output) };
             response.Content.Headers.ContentType = new("text/event-stream");
             stopped = false;

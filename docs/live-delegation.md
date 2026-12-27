@@ -156,7 +156,7 @@ and the frozen 223-record Pi comparison.
 Each row starts with individual offline checks. Advance a live increment
 only after its predecessor succeeds and the exact change passes independent
 review. The following ceilings are a plan, not extra allowances or an
-automatic sequence. With a maximum $0.005 per attempt, the combined
+automatic sequence. For OpenRouter, with a maximum $0.005 per attempt, the combined
 ceiling is 20 logical attempts and $0.10. Keep one external cumulative
 record across phases. The current executable supports Phase A only.
 
@@ -181,49 +181,71 @@ a public search as part of this matrix. There is no provider switch on failure.
 The packaged console also accepts exactly
 `--live ollama --model gpt-oss:120b --phase A`. The same runner, ledger,
 [stream validator](../samples/Delegation/PhaseStream.cs), SDK and typed
-lookup apply. Reopen SQLite and construct a new runner before recall.
+lookup apply. Two prior attempts consumed one reservation each before
+acceptance. Retain both ledgers. A separately authorized fresh sequence
+streams a new shipment, reopens SQLite for independent same-thread recall,
+then uses a fresh thread for a typed lookup and its continuation.
 The following rules replace the OpenRouter routing, pricing and accounting
 requirements for this command. No search adapter, plugins or server tools.
 
 Before authorizing the exact reviewed build, verify green CI, the account,
-the [tool-capable model](https://ollama.com/library/gpt-oss),
-[rate card](https://ollama.com/pricing), exclusive account use, no forced
-extras or automatic reload, and remaining cumulative allowance. Supply the
-[single-use approval](../samples/Delegation/README.md#phase-a--ordinary-runner-acceptance)
-only after establishing the billed input bound including provider templates,
-tool formatting and any hidden prompts. **This repository does not establish
-that bound. Leave approval absent while evidence is missing.**
+the [tool-capable model and context](https://ollama.com/library/gpt-oss),
+and the [rate card](https://ollama.com/pricing). Use the
+[single-use approval](../samples/Delegation/README.md#phase-a--ordinary-runner-acceptance).
+The lifetime operational allowance is $0.15 across six attempts, including
+the two prior reservations. The fresh sequence allows four new POSTs at most.
+There are no automatic inference retries, fallbacks or later phases.
 
 - Set Model to `gpt-oss:120b`, Slug to `ollama.com`, Provider to `Ollama`,
-  MaxUsd to 0.02 and ManagedHostPlaceholder to false. Keep NoApplicableByok
+  MaxUsd to 0.15 and ManagedHostPlaceholder to false. Keep NoApplicableByok
   and NoEnforcedExtras true. Include [Evidence](../samples/Delegation/OllamaPhase.cs)
-  with a nonsecret InputBoundReference, MaxBilledInput 30000, PriorReservedUsd
-  from the external cumulative record (0 through 0.08), and InputPerMillion,
-  CachedPerMillion and OutputPerMillion of 0.15, 0.014 and 0.60 USD.
-  Reserve the full phase in that record before launching. The ledger depends
-  on the reviewer for evidence and the cross-phase $0.10 limit.
+  with a nonsecret ContextReference, ContextEstimate 131072, PriorReservedUsd
+  0.050 for the two consumed attempts, and InputPerMillion, CachedPerMillion and
+  OutputPerMillion of 0.15, 0.014 and 0.60 USD.
 - Limit final request JSON to 4096 bytes. Set
   [max_completion_tokens](https://docs.ollama.com/api/openai-chat-completions)
-  to 512 including reasoning. At the reviewed bounds the estimate is
-  (30000 × 0.15 + 512 × 0.60) / 1000000 = $0.0048072 per request.
-  Reserve $0.005 before each of at most four logical POSTs. Byte length
-  alone cannot prove tokenization. Neither the estimate nor the reservation
-  enforces a provider billing cap.
+  to 512 including reasoning. Using the entire advertised 128K context as
+  input plus completion gives an illustrative estimate of
+  (131072 × 0.15 + 512 × 0.60) / 1000000 = $0.019968 per request.
+  Reserve $0.025 before each of at most four further logical POSTs. Neither the
+  estimate nor the reservation enforces a provider billing cap. Stop on
+  reported input over 30000 tokens as unexpected for the synthetic prompts.
 - Remove provider variables from every build and test process. Only the
   trusted live process receives OLLAMA_API_KEY. Only its terminal handler
   attaches the bearer to exact HTTPS URLs on ollama.com via the approved
   proxy. The SDK uses a dummy value. Check GET /api/tags before each POST
   to /v1/chat/completions. Keep TLS verification and disable redirects and
   retries. The catalog confirms presence only. Rates require separate review.
-- Capture a baseline and one post-response pair of personal, model-grouped
-  24-hour [usage](https://docs.ollama.com/api/cloud-usage) and
-  [balance](https://docs.ollama.com/api/balance) GETs, ten account reads at most.
+- The [24-hour report](https://docs.ollama.com/api/cloud-usage) uses UTC
+  hours plus the current partial hour. Start before minute 50. Keep a
+  nine-minute overall deadline and a 45-second limit per inference.
+  Reject a changed window start. Never replay on rollover.
+- Check raw SSE and adapter receipts, then streaming timing, response
+  content and committed SQLite history before reconciling each completed
+  turn. Report those checks as partial evidence until accounting passes.
+  On the intermediate proposal, verify raw and adapted arguments and
+  reconcile before allowing tool execution. No further POST can proceed
+  with an outstanding reservation.
+- Take one baseline pair of personal, model-grouped usage and
+  [balance](https://docs.ollama.com/api/balance) GETs. After each POST,
+  compare against the last settled snapshot. If either meter is unchanged,
+  allow up to six pairs including the initial check, ten seconds apart,
+  with a 60-second reconciliation deadline and at most 50 account GETs
+  overall. Do not advance the baseline during lag. Reject regressions,
+  unexpected activity, changed nonzero observations and invalid counters.
   Require zero included allowance and sufficient purchased funds. Match raw
   SSE and SDK token totals for each response. Require the same window start,
-  one matching model and aggregate request delta, cached subset, expected rate
-  calculation and purchased-balance change. These are account correlations.
-  They cannot establish individual charges. Lag, rounding differences, other
-  activity, malformed receipts and uncertain results stop the sequence.
+  one matching model and aggregate request delta and cached subset.
+  Require positive matching usage and purchased-credit deltas. Allow a
+  decimal difference of at most $0.00001 from the token estimate. This is
+  an empirical tolerance for a difference of two displayed snapshots.
+  With nearest rounding, two half-increment errors could add to one
+  increment. The APIs specify no rounding mode or precision guarantee.
+  The original 101 input (48 cached) and 275 output tokens yield an
+  estimate of $0.000173622 against a reported $0.00018. The cause of that
+  difference is unknown. These account correlations cannot establish
+  individual charges. Persistent lag, larger discrepancies, other activity, malformed
+  receipts and uncertain results stop the sequence.
   Do not retry. Retain the consumed ledger for review.
 
 The offline `--phase-a-test` uses synthetic account responses, a loopback

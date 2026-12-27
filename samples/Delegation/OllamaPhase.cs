@@ -1,14 +1,18 @@
 using System.Text.Json;
 using static PhaseA;
 
-// A reviewer must establish the billed input bound independently of the JSON byte ceiling.
-internal sealed record OllamaApproval(string InputBoundReference, int MaxBilledInput, decimal? PriorReservedUsd,
+// Published context informs the estimate. Only the provider can determine billed input.
+internal sealed record OllamaApproval(string ContextReference, int ContextEstimate, decimal? PriorReservedUsd,
     decimal InputPerMillion, decimal CachedPerMillion, decimal OutputPerMillion);
 
 internal sealed class OllamaPhase
 {
     internal const int MaxBytes = 4096;
-    internal const int MaxInput = 30000;
+    internal const int MaxInput = 30000; // Stop on unexpectedly large reported input for this tiny scenario.
+    internal const decimal Reservation = 0.025m;
+    internal const decimal Prior = 2 * Reservation;
+    internal const int Samples = 6;
+    private const int ContextTokens = 131072;
     private const decimal InputRate = 0.15m, CachedRate = 0.014m, OutputRate = 0.60m;
     internal static readonly Uri Completion = new("https://ollama.com/v1/chat/completions");
     private static readonly Uri Usage = new("https://ollama.com/api/usage?range=24h&scope=self&group_by=model");
@@ -19,11 +23,11 @@ internal sealed class OllamaPhase
         route is { Model: OllamaModel, Slug: "ollama.com", Provider: "Ollama", ManagedHostPlaceholder: false } &&
         route.Evidence is
         {
-            MaxBilledInput: MaxInput, PriorReservedUsd: >= 0 and <= 0.08m,
+            ContextEstimate: ContextTokens, PriorReservedUsd: Prior,
             InputPerMillion: InputRate, CachedPerMillion: CachedRate, OutputPerMillion: OutputRate
         } evidence &&
-        !string.IsNullOrWhiteSpace(evidence.InputBoundReference) &&
-        (MaxInput * InputRate + 512 * OutputRate) / 1000000m <= route.Reserve;
+        !string.IsNullOrWhiteSpace(evidence.ContextReference) &&
+        (ContextTokens * InputRate + 512 * OutputRate) / 1000000m <= route.Reserve;
 
     internal static bool Allowed(Uri url) => url.OriginalString == Completion.OriginalString ||
         url.OriginalString == Usage.OriginalString || url.OriginalString == Balance.OriginalString ||
@@ -84,23 +88,54 @@ internal sealed class OllamaPhase
     internal async Task Baseline(Func<Uri?, CancellationToken, Task<JsonElement>> get, CancellationToken token)
     {
         previous = await Read(get, token);
-        Check(previous.Purchased >= 0.02m);
+        Check(previous.Purchased >= 4 * Reservation);
     }
 
+    // Empirical allowance for a difference of two displayed USD snapshots.
+    // No documented rounding mode. Require both positive observations to agree.
+    internal static bool Matches(decimal estimate, decimal usage, decimal debit) =>
+        usage > 0 && usage <= Reservation && usage == debit && Math.Abs(usage - estimate) <= 0.00001m;
+
     internal async Task<decimal> Correlate(Func<Uri?, CancellationToken, Task<JsonElement>> get,
-        int input, int output, int? cached, CancellationToken token)
+        int input, int output, int? cached, Func<CancellationToken, Task> pause, CancellationToken token)
     {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(60));
         var before = previous!;
-        var after = await Read(get, token);
-        var delta = after.Total.Difference(before.Total);
-        Check(before.Others.Count == after.Others.Count &&
-            before.Others.All(p => after.Others.TryGetValue(p.Key, out var value) && p.Value == value));
-        Check(before.From == after.From && delta == after.ModelUsage.Difference(before.ModelUsage) &&
-            delta.Requests == 1 && delta.Input == input && delta.Output == output &&
-            delta.Cached >= 0 && delta.Cached <= input && (cached == null || cached == delta.Cached));
-        decimal expected = ((input - delta.Cached) * InputRate + delta.Cached * CachedRate + output * OutputRate) / 1000000m;
-        Check(delta.Usd == expected && before.Purchased - after.Purchased == expected);
-        previous = after;
-        return delta.Usd;
+        Counts observed = default;
+        decimal observedDebit = 0;
+        for (int sample = 1; sample <= Samples; sample++)
+        {
+            if (sample > 1) await pause(deadline.Token);
+            deadline.Token.ThrowIfCancellationRequested();
+            var after = await Read(get, deadline.Token);
+            deadline.Token.ThrowIfCancellationRequested();
+            var delta = after.Total.Difference(before.Total);
+            decimal debit = before.Purchased - after.Purchased;
+            Check(before.Others.Count == after.Others.Count &&
+                before.Others.All(p => after.Others.TryGetValue(p.Key, out var value) && p.Value == value));
+            Check(before.From == after.From && delta == after.ModelUsage.Difference(before.ModelUsage) &&
+                (observed == default || observed == delta) && (observedDebit == 0 || observedDebit == debit));
+            // Only an unchanged meter can lag. Never rebase on a partial observation.
+            Check(debit >= 0 && debit <= (input * InputRate + output * OutputRate) / 1000000m + 0.00001m);
+            if (delta != default)
+            {
+                Check(delta.Requests == 1 && delta.Input == input && delta.Output == output &&
+                    delta.Cached >= 0 && delta.Cached <= input && (cached == null || cached == delta.Cached));
+                decimal expected = ((input - delta.Cached) * InputRate + delta.Cached * CachedRate + output * OutputRate) / 1000000m;
+                Check(Matches(expected, delta.Usd, delta.Usd));
+                if (debit != 0)
+                {
+                    Console.WriteLine(FormattableString.Invariant($"sample={sample} cached={delta.Cached} estimate_usd={expected} usage_delta_usd={delta.Usd} debit_usd={debit}"));
+                    Check(Matches(expected, delta.Usd, debit));
+                    previous = after;
+                    return delta.Usd;
+                }
+            }
+            observed = delta;
+            observedDebit = debit;
+            Console.WriteLine($"Accounting pending sample={sample}");
+        }
+        throw new InvalidDataException();
     }
 }

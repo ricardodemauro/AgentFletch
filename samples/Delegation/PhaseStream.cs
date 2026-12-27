@@ -76,13 +76,14 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
                 token.ThrowIfCancellationRequested();
                 Check(done && pending < 0 && offset == used);
             }
+            deadline.Token.ThrowIfCancellationRequested();
+            var elapsed = (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             if (wire.IsOllama)
             {
                 Console.WriteLine($"SSE post={wire.Number} input={input} output={output} pending_account_check");
-                charge = await wire.Correlate(cached, deadline.Token);
+                wire.RecordResponse(elapsed, cached);
             }
-            deadline.Token.ThrowIfCancellationRequested();
-            ledger.Settle(wire.Number, (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds, input, output, charge);
+            else ledger.Settle(wire.Number, elapsed, input, output, charge);
             wire.Stage = "adapter";
             await pipe.Writer.WriteAsync(terminal);
             await pipe.Writer.CompleteAsync();
@@ -164,7 +165,7 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
         if (delta.TryGetProperty("tool_calls", out var calls))
         {
             wire.Stage = "model-proposal";
-            Check(wire.Number == 3);
+            Check(wire.Lookup);
             var fragment = calls.EnumerateArray().Single();
             Check(fragment.GetProperty("index").GetInt32() == 0);
             var function = fragment.GetProperty("function");
@@ -183,8 +184,8 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
         }
         if (choice.TryGetProperty("finish_reason", out var finish) && finish.ValueKind != JsonValueKind.Null)
         {
-            Check(finish.ValueEquals(wire.Number == 3 ? "tool_calls" : "stop"));
-            if (wire.Number == 3)
+            Check(finish.ValueEquals(wire.Lookup ? "tool_calls" : "stop"));
+            if (wire.Lookup)
             {
                 Check(call != null);
                 Argument(PhaseWire.Parse(Encoding.UTF8.GetBytes(arguments.ToString())));
