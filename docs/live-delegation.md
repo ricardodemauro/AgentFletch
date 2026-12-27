@@ -335,14 +335,19 @@ TerminalBuild and use zero prior reservation for this phase. MaxUsd is
 completion ceiling is 1536 tokens including reasoning.
 
 Keep the five complete declarations and all prior calls and results.
-The offline compact JSON requests span 2645 to 4926 bytes. With 40-byte
-ASCII call IDs and the permitted optional arguments the largest request
-is 5325 bytes. Use that measured ceiling only for D. Reject larger bodies
+The offline compact JSON requests span 2761 to 5042 bytes. With 40-byte
+ASCII call IDs, optional arguments and recursive Markdown filters,
+the largest request is 5447 bytes. Use that measured ceiling only for D.
+Reject larger bodies
 before sending. No truncation or fallback is allowed.
 
 The host creates a private temporary directory with one writable work
 grant. SQLite and the editor's restricted build skill are outside that
 grant. Only the skill supplies the randomized replacement convention.
+The brief requires a Markdown filter for both glob and grep. Native grep
+allows omission, which would include the decoy. Accept either `*.md` or
+`**/*.md` on this verified flat tree. Distinguish scenario mismatches from
+argument shape and grant failures without recording argument values.
 Verify glob and grep discovery, a complete UTF-8 read, an exact
 revision-checked edit preserving BOM and line endings, and create-only
 publication of a separate note. Reopen SQLite, match the five tool

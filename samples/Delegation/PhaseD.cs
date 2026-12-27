@@ -9,10 +9,10 @@ using static PhaseA;
 
 internal sealed class PhaseD(string reference)
 {
-    internal const int MaxBytes = 5325;
+    internal const int MaxBytes = 5447;
     internal static readonly string[] Names = ["glob", "grep", "read_file", "edit_file", "write_file"];
     private const string Instructions = "Use root work. Call one tool per turn, without prose. Use relative paths.";
-    private const string Prompt = "List *.md with glob, grep those files for build-old, read the match, edit only that marker using its revision, then create changes.txt. Reply with the new command only.";
+    private const string Prompt = "List Markdown files with glob. Then grep for the literal build-old. Set pattern to *.md in BOTH calls to exclude the text decoy. Read the matching file, edit only that marker with expectedRevision from the read, then create changes.txt in create mode. Reply with the new command only.";
     private const string Original = "\uFEFFBuild\r\nbuild-old\n";
     private readonly string guide = $"a{reference[..4]}.md", sibling = $"b{reference[4..8]}.md";
     private readonly string command = $"build-{reference[^6..]}";
@@ -63,8 +63,27 @@ internal sealed class PhaseD(string reference)
         Check(args.GetProperty("root").ValueEquals("work"));
         Step = Names[n - 1];
         int fields = args.EnumerateObject().Count();
-        if (n == 1) Check(fields == 2 && args.GetProperty("pattern").ValueEquals("*.md"));
-        if (n == 2) Check(fields == 3 && args.GetProperty("pattern").ValueEquals("*.md") && args.GetProperty("text").ValueEquals("build-old"));
+        if (n <= 2)
+        {
+            Step = "contract-discovery-extra-field";
+            Check(args.EnumerateObject().All(p => p.Name is "root" or "pattern" || n == 2 && p.Name == "text"));
+            if (n == 2)
+            {
+                Step = "contract-grep-text-missing";
+                Check(args.TryGetProperty("text", out var literal));
+                Step = "contract-grep-text-type";
+                Check(literal.ValueKind == JsonValueKind.String);
+                Step = "scenario-grep-marker";
+                Check(literal.ValueEquals("build-old"));
+            }
+            Step = n == 1 ? "contract-glob-pattern-missing" : "scenario-grep-filter-missing";
+            Check(args.TryGetProperty("pattern", out var pattern));
+            Step = "contract-discovery-pattern-type";
+            Check(pattern.ValueKind == JsonValueKind.String);
+            // Inspect verifies the exact flat tree before dispatch. Both filters exclude the decoy.
+            Step = n == 1 ? "scenario-glob-filter" : "scenario-grep-filter";
+            Check(pattern.ValueEquals("*.md") || pattern.ValueEquals("**/*.md"));
+        }
         if (n is 3 or 4) Check(args.GetProperty("path").ValueEquals(guide));
         if (n == 3)
             Check(args.EnumerateObject().All(p => p.Name is "root" or "path" || p.Name == "offset" && p.Value.GetInt32() == 1 ||

@@ -90,6 +90,13 @@ internal sealed class PhaseFixture
         await DelegationCase("ollama-d", 6);
         await DelegationCase("ollama-d-wide", 6);
         await DelegationCase("ollama-d-grant", 1);
+        await DelegationCase("ollama-d-unfiltered", 2);
+        await DelegationCase("ollama-d-broad", 2);
+        await DelegationCase("ollama-d-wrong-marker", 2);
+        await DelegationCase("ollama-d-missing-text", 2);
+        await DelegationCase("ollama-d-text-type", 2);
+        await DelegationCase("ollama-d-pattern-type", 2);
+        await DelegationCase("ollama-d-extra", 2);
         await DelegationCase("ollama-d-traverse", 3);
         await DelegationCase("ollama-d-stale", 4);
         await DelegationCase("ollama-d-convention", 4);
@@ -157,6 +164,13 @@ internal sealed class PhaseFixture
                 Check(wire.Files!.StoppedSafely && wire.Files.Step == (mode switch
                 {
                     "ollama-d-grant" => "grant",
+                    "ollama-d-unfiltered" => "scenario-grep-filter-missing",
+                    "ollama-d-broad" => "scenario-grep-filter",
+                    "ollama-d-wrong-marker" => "scenario-grep-marker",
+                    "ollama-d-missing-text" => "contract-grep-text-missing",
+                    "ollama-d-text-type" => "contract-grep-text-type",
+                    "ollama-d-pattern-type" => "contract-discovery-pattern-type",
+                    "ollama-d-extra" => "contract-discovery-extra-field",
                     "ollama-d-traverse" => "read_file",
                     "ollama-d-stale" => "revision",
                     "ollama-d-convention" => "edit_file",
@@ -679,7 +693,7 @@ internal sealed class PhaseFixture
         bool lookup = files ? posts <= 5 : detached ? posts == 1 : linked ? posts <= 3 : handoff ? posts < 3 : posts == 3;
         if (files)
         {
-            if (posts == 6) Check(request.ContentLength == (fault == "ollama-d-wide" ? 5325 : 4926));
+            if (posts == 6) Check(request.ContentLength == (fault == "ollama-d-wide" ? 5447 : 5042));
             string command = $"build-{phase.Reference[^6..]}";
             if (lookup)
             {
@@ -688,10 +702,17 @@ internal sealed class PhaseFixture
                 string PathFromGrep() => Result(2).GetProperty("items")[0].GetProperty("path").GetString()!;
                 bool wide = fault == "ollama-d-wide";
                 string root = fault == "ollama-d-grant" ? "host" : "work";
-                const string pattern = "*.md";
+                string pattern = wide ? "**/*.md" : "*.md";
                 object proposal = posts switch
                 {
                     1 => new { root, pattern },
+                    2 when fault == "ollama-d-unfiltered" => new { root, text = "build-old" },
+                    2 when fault == "ollama-d-broad" => new { root, text = "build-old", pattern = "**" },
+                    2 when fault == "ollama-d-wrong-marker" => new { root, text = "build", pattern },
+                    2 when fault == "ollama-d-missing-text" => new { root, pattern },
+                    2 when fault == "ollama-d-text-type" => new { root, text = 1, pattern },
+                    2 when fault == "ollama-d-pattern-type" => new { root, text = "build-old", pattern = 1 },
+                    2 when fault == "ollama-d-extra" => new { root, text = "build-old", pattern, path = "x" },
                     2 => new { root, text = "build-old", pattern },
                     3 when wide => new { root, path = PathFromGrep(), offset = 1, limit = 200 },
                     3 => new { root, path = fault == "ollama-d-traverse" ? "../skills/build/SKILL.md" : PathFromGrep() },
