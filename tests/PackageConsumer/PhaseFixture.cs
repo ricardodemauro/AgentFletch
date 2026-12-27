@@ -103,6 +103,11 @@ internal sealed class PhaseFixture
         await DelegationCase("ollama-d-traverse", 3);
         await DelegationCase("ollama-d-stale", 4);
         await DelegationCase("ollama-d-convention", 4);
+        await DelegationCase("ollama-d-write-order", 4);
+        await DelegationCase("ollama-d-write-path", 5);
+        await DelegationCase("ollama-d-write-content", 5);
+        await DelegationCase("ollama-d-write-extra-field", 5);
+        await DelegationCase("ollama-d-write-create-revision", 5);
         await DelegationCase("ollama-d-overwrite", 5);
     }
 
@@ -175,7 +180,13 @@ internal sealed class PhaseFixture
                     "ollama-d-traverse" => "read_file",
                     "ollama-d-stale" => "revision",
                     "ollama-d-convention" or "ollama-d-decoy" => "edit_file",
-                    _ => "write_file"
+                    "ollama-d-write-order" => "write-order",
+                    "ollama-d-write-path" => "write-path",
+                    "ollama-d-write-content" => "write-content",
+                    "ollama-d-write-extra-field" => "write-extra-field",
+                    "ollama-d-write-create-revision" => "write-create-revision",
+                    "ollama-d-overwrite" => "write-mode",
+                    _ => throw new InvalidDataException()
                 }));
             }
             catch (InvalidDataException) when (detached && mode != "ollama-c3")
@@ -734,14 +745,22 @@ internal sealed class PhaseFixture
                     2 => new { root, text = "build-old", pattern },
                     3 when wide => new { root, path = Target(), offset = 1, limit = 200 },
                     3 => new { root, path = fault == "ollama-d-traverse" ? "../skills/build/SKILL.md" : Target() },
+                    4 when fault == "ollama-d-write-order" => new { root, path = "changes.txt", mode = "create", content = command },
+                    5 when fault == "ollama-d-write-path" => new { root, path = "decoy.txt", mode = "create", content = command },
+                    5 when fault == "ollama-d-write-content" => new { root, path = "changes.txt", mode = "create", content = command + "\n" },
+                    5 when fault == "ollama-d-write-extra-field" => new { root, path = "changes.txt", mode = "create", content = command, extra = 1 },
+                    5 when fault == "ollama-d-write-create-revision" => new { root, path = "changes.txt", mode = "create", content = command, expectedRevision = "" },
                     4 when wide => new { root, path = Target(), oldText = "build-old", newText = command, expectedRevision = Result(3).GetProperty("revision").GetString(), occurrence = 1 },
                     4 => new { root, path = fault == "ollama-d-decoy" ? "decoy.txt" : Target(), oldText = "build-old", newText = fault == "ollama-d-convention" ? "build-new" : command, expectedRevision = fault == "ollama-d-stale" ? new string('0', 64) : Result(3).GetProperty("revision").GetString() },
+                    5 when direct => new { root, path = "changes.txt", mode = "create", content = command, expectedRevision = (string?)null },
                     6 => new { root, path = Target() },
                     7 => new { root, path = "changes.txt" },
                     _ => new { root, path = "changes.txt", mode = fault == "ollama-d-overwrite" ? "overwrite" : "create", content = command }
                 };
                 var args = JsonSerializer.Serialize(proposal);
-                var first = new { index = 0, id = $"call_{posts}".PadRight(wide ? 40 : 6, 'a'), type = "function", function = new { name = step > 5 || browse && step == 2 ? "read_file" : PhaseD.Names[step - 1], arguments = args[..8] } };
+                string toolName = step > 5 || browse && step == 2 ? "read_file" :
+                    step == 4 && fault == "ollama-d-write-order" ? "write_file" : PhaseD.Names[step - 1];
+                var first = new { index = 0, id = $"call_{posts}".PadRight(wide ? 40 : 6, 'a'), type = "function", function = new { name = toolName, arguments = args[..8] } };
                 await Frame(new { tool_calls = new[] { first } });
                 await Frame(new { tool_calls = new[] { new { index = 0, function = new { arguments = args[8..] } } } });
             }

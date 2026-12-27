@@ -107,10 +107,18 @@ internal sealed class PhaseD(string reference)
         }
         else
         {
-            Check(name == "write_file" && edited && !written && args.GetProperty("path").ValueEquals("changes.txt") &&
-                args.GetProperty("mode").ValueEquals("create") && args.GetProperty("content").ValueEquals(command) &&
-                args.EnumerateObject().All(p => p.Name is "root" or "path" or "mode" or "content" ||
-                    p.Name == "expectedRevision" && p.Value.ValueKind == JsonValueKind.Null));
+            Step = "write-order";
+            Check(name == "write_file" && edited && !written);
+            Step = "write-path";
+            Check(args.GetProperty("path").ValueEquals("changes.txt"));
+            Step = "write-mode";
+            Check(args.GetProperty("mode").ValueEquals("create"));
+            Step = "write-content";
+            Check(args.GetProperty("content").ValueEquals(command));
+            Step = "write-extra-field";
+            Check(args.EnumerateObject().All(p => p.Name is "root" or "path" or "mode" or "content" or "expectedRevision"));
+            Step = "write-create-revision";
+            Check(!args.TryGetProperty("expectedRevision", out var revision) || revision.ValueKind == JsonValueKind.Null);
         }
         proposals.Add((id, name, args));
     }
@@ -204,6 +212,7 @@ internal sealed class PhaseD(string reference)
             }
         }
         Inspect();
+        Console.WriteLine($"D verified receipt={n} tool={name}");
 
         static string[] Lines(string content) => content.StartsWith('\uFEFF')
             ? ["Build\r\n", content["\uFEFFBuild\r\n".Length..]] : [content];
