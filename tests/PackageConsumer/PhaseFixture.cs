@@ -19,7 +19,7 @@ internal sealed class PhaseFixture
     private static readonly string[] LookupAccounting =
         ["cost", "byok", "conflict", "paid-server", "paid-details", "paid-fee", "paid-deferred"];
 
-    private static readonly OllamaApproval Evidence = new("synthetic", 30000, 0.08m, 0.15m, 0.014m, 0.60m);
+    private static readonly OllamaApproval Evidence = new("synthetic", 131072, 0m, 0.15m, 0.014m, 0.60m);
     private bool Ollama => fault.StartsWith("ollama", StringComparison.Ordinal);
     private bool Paid => fault.StartsWith("paid", StringComparison.Ordinal);
     private string Selected => Ollama ? OllamaModel : Paid ? PaidModel : Model;
@@ -41,7 +41,7 @@ internal sealed class PhaseFixture
             "separator", "truncated", "usage", "duplicate", "argument", "disconnect", "cancel", "dispose",
             "ollama", "ollama-stale", "ollama-usage", "ollama-over", "ollama-input", "ollama-legacy",
             "ollama-cached", "ollama-debit", "ollama-tool", "ollama-model", "ollama-duplicate", "ollama-extra",
-            "ollama-route", "ollama-reasoning", "ollama-window", "ollama-baseline", "ollama-other", "ollama-total", "ollama-server" }.Concat(LookupAccounting))
+            "ollama-route", "ollama-reasoning", "ollama-window", "ollama-baseline", "ollama-funds", "ollama-other", "ollama-total", "ollama-server" }.Concat(LookupAccounting))
         {
             using var capture = new StringWriter();
             var stdout = Console.Out;
@@ -80,17 +80,18 @@ internal sealed class PhaseFixture
             var cloud = approval with
             {
                 Model = OllamaModel,
+                MaxUsd = 0.10m,
                 Slug = "ollama.com",
                 Provider = "Ollama",
                 ManagedHostPlaceholder = false,
                 Evidence = Evidence
             };
-            foreach (var invalid in new[] { cloud with { Evidence = null }, cloud with { ManagedHostPlaceholder = true },
-                cloud with { Evidence = Evidence with { InputBoundReference = "" } },
+            foreach (var invalid in new[] { cloud with { MaxUsd = 0.02m }, cloud with { Evidence = null }, cloud with { ManagedHostPlaceholder = true },
+                cloud with { Evidence = Evidence with { ContextReference = "" } },
                 cloud with { Evidence = Evidence with { PriorReservedUsd = null } },
-                cloud with { Evidence = Evidence with { PriorReservedUsd = 0.081m } },
+                cloud with { Evidence = Evidence with { PriorReservedUsd = 0.001m } },
                 cloud with { Evidence = Evidence with { OutputPerMillion = 0.59m } },
-                cloud with { Evidence = Evidence with { MaxBilledInput = 32000 } } })
+                cloud with { Evidence = Evidence with { ContextEstimate = 32000 } } })
             {
                 File.WriteAllText(path, JsonSerializer.Serialize(invalid));
                 try { using var ledger = new PhaseLedger(path, OllamaModel); throw new Exception("Unsafe Ollama approval"); }
@@ -128,7 +129,7 @@ internal sealed class PhaseFixture
         {
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             File.WriteAllText(path, JsonSerializer.Serialize(new PhaseApproval(Build, Selected, Slug, Provider,
-                Address, DateTimeOffset.UtcNow.AddMinutes(5), Paid || Ollama ? 0.02m : 0m, "offline", true, true, !Ollama, Ollama ? Evidence : null)));
+                Address, DateTimeOffset.UtcNow.AddMinutes(5), Ollama ? 0.10m : Paid ? 0.02m : 0m, "offline", true, true, !Ollama, Ollama ? Evidence : null)));
             using (var ledger = new PhaseLedger(path, Selected))
             using (var wire = new PhaseWire(phase, ledger, this))
             {
@@ -163,7 +164,7 @@ internal sealed class PhaseFixture
                 var expected = fault switch
                 {
                     "" or "split" or "paid" or "ollama" => (4, 4, 1),
-                    "price" or "discount" or "paid-price" or "paid-route" or "ollama-route" or "ollama-baseline" => (1, 0, 0),
+                    "price" or "discount" or "paid-price" or "paid-route" or "ollama-route" or "ollama-baseline" or "ollama-funds" => (1, 0, 0),
                     "ollama-duplicate" or "ollama-other" or "ollama-stale" or "ollama-debit" => (3, 3, 0),
                     "ollama-extra" => (4, 4, 1),
                     _ when fault is "argument" or "duplicate" || LookupAccounting.Contains(fault) => (3, 3, 0),
@@ -199,8 +200,8 @@ internal sealed class PhaseFixture
             if (Paid && LookupAccounting.Contains(mode))
                 Check(lines.Last() == "POST 512 usd=0.005 reserved=0.015" && lines.Count(l => l.StartsWith("post=")) == 2);
             if (mode == "ollama")
-                Check(lines.Count(l => l == "account-get") == 10 && lines.Count(l => l.StartsWith("POST 512 usd=0.005 ")) == 4 &&
-                    lines.Last(l => l.StartsWith("POST ")).EndsWith("reserved=0.020") &&
+                Check(lines.Count(l => l == "account-get") == 10 && lines.Count(l => l.StartsWith("POST 512 usd=0.025 ")) == 4 &&
+                    lines.Last(l => l.StartsWith("POST ")).EndsWith("reserved=0.100") &&
                     lines.Count(l => l.Contains("correlated_account_delta_usd=0.00000404")) == 4);
             if (mode == "paid")
                 Check(lines.Count(l => l.StartsWith("POST 512 usd=0.005 ")) == 4 &&
@@ -268,7 +269,7 @@ internal sealed class PhaseFixture
                     await response.WriteAsJsonAsync(new
                     {
                         included = new { balance_usd = 0, allowance_usd = 0 },
-                        purchased = new { balance_usd = 1m - (fault == "ollama-debit" && posts == 3 ? 0m : group.usage_usd) }
+                        purchased = new { balance_usd = fault == "ollama-funds" ? 0.099m : 1m - (fault == "ollama-debit" && posts == 3 ? 0m : group.usage_usd) }
                     }, token);
                     break;
                 case "/api/usage?range=24h&scope=self&group_by=model":

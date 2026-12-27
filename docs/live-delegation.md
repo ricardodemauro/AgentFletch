@@ -156,7 +156,7 @@ and the frozen 223-record Pi comparison.
 Each row starts with individual offline checks. Advance a live increment
 only after its predecessor succeeds and the exact change passes independent
 review. The following ceilings are a plan, not extra allowances or an
-automatic sequence. With a maximum $0.005 per attempt, the combined
+automatic sequence. For OpenRouter, with a maximum $0.005 per attempt, the combined
 ceiling is 20 logical attempts and $0.10. Keep one external cumulative
 record across phases. The current executable supports Phase A only.
 
@@ -186,29 +186,26 @@ The following rules replace the OpenRouter routing, pricing and accounting
 requirements for this command. No search adapter, plugins or server tools.
 
 Before authorizing the exact reviewed build, verify green CI, the account,
-the [tool-capable model](https://ollama.com/library/gpt-oss),
-[rate card](https://ollama.com/pricing), exclusive account use, no forced
-extras or automatic reload, and remaining cumulative allowance. Supply the
-[single-use approval](../samples/Delegation/README.md#phase-a--ordinary-runner-acceptance)
-only after establishing the billed input bound including provider templates,
-tool formatting and any hidden prompts. **This repository does not establish
-that bound. Leave approval absent while evidence is missing.**
+the [tool-capable model and context](https://ollama.com/library/gpt-oss),
+and the [rate card](https://ollama.com/pricing). Use the
+[single-use approval](../samples/Delegation/README.md#phase-a--ordinary-runner-acceptance).
+The direct Ollama phase has a separate $0.10 operational allowance. It
+grants no additional attempts, automatic retries or later phases.
 
 - Set Model to `gpt-oss:120b`, Slug to `ollama.com`, Provider to `Ollama`,
-  MaxUsd to 0.02 and ManagedHostPlaceholder to false. Keep NoApplicableByok
+  MaxUsd to 0.10 and ManagedHostPlaceholder to false. Keep NoApplicableByok
   and NoEnforcedExtras true. Include [Evidence](../samples/Delegation/OllamaPhase.cs)
-  with a nonsecret InputBoundReference, MaxBilledInput 30000, PriorReservedUsd
-  from the external cumulative record (0 through 0.08), and InputPerMillion,
-  CachedPerMillion and OutputPerMillion of 0.15, 0.014 and 0.60 USD.
-  Reserve the full phase in that record before launching. The ledger depends
-  on the reviewer for evidence and the cross-phase $0.10 limit.
+  with a nonsecret ContextReference, ContextEstimate 131072, PriorReservedUsd
+  zero for the unused phase, and InputPerMillion, CachedPerMillion and
+  OutputPerMillion of 0.15, 0.014 and 0.60 USD.
 - Limit final request JSON to 4096 bytes. Set
   [max_completion_tokens](https://docs.ollama.com/api/openai-chat-completions)
-  to 512 including reasoning. At the reviewed bounds the estimate is
-  (30000 × 0.15 + 512 × 0.60) / 1000000 = $0.0048072 per request.
-  Reserve $0.005 before each of at most four logical POSTs. Byte length
-  alone cannot prove tokenization. Neither the estimate nor the reservation
-  enforces a provider billing cap.
+  to 512 including reasoning. Using the entire advertised 128K context as
+  input plus completion gives an illustrative estimate of
+  (131072 × 0.15 + 512 × 0.60) / 1000000 = $0.019968 per request.
+  Reserve $0.025 before each of at most four logical POSTs. Neither the
+  estimate nor the reservation enforces a provider billing cap. Stop on
+  reported input over 30000 tokens as unexpected for the synthetic prompts.
 - Remove provider variables from every build and test process. Only the
   trusted live process receives OLLAMA_API_KEY. Only its terminal handler
   attaches the bearer to exact HTTPS URLs on ollama.com via the approved

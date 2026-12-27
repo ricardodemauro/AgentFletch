@@ -17,7 +17,7 @@ internal sealed record PhaseApproval(string Build, string Model, string Slug, st
     internal bool Paid => Model == PaidModel;
     internal decimal Prompt => Paid ? 0.03m : 0m;
     internal decimal Completion => Paid ? 0.17m : 0m;
-    internal decimal Reserve => Paid || IsOllama ? 0.005m : 0m;
+    internal decimal Reserve => IsOllama ? OllamaPhase.Reservation : Paid ? 0.005m : 0m;
     internal int Context => Paid ? 131072 : 262144;
     internal Uri Catalog => IsOllama ? new("https://ollama.com/api/tags") : new($"https://openrouter.ai/api/v1/models/{Model}/endpoints");
 }

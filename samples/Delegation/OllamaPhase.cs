@@ -1,14 +1,16 @@
 using System.Text.Json;
 using static PhaseA;
 
-// A reviewer must establish the billed input bound independently of the JSON byte ceiling.
-internal sealed record OllamaApproval(string InputBoundReference, int MaxBilledInput, decimal? PriorReservedUsd,
+// Published context informs the estimate. Only the provider can determine billed input.
+internal sealed record OllamaApproval(string ContextReference, int ContextEstimate, decimal? PriorReservedUsd,
     decimal InputPerMillion, decimal CachedPerMillion, decimal OutputPerMillion);
 
 internal sealed class OllamaPhase
 {
     internal const int MaxBytes = 4096;
-    internal const int MaxInput = 30000;
+    internal const int MaxInput = 30000; // Stop on unexpectedly large reported input for this tiny scenario.
+    internal const decimal Reservation = 0.025m;
+    private const int ContextTokens = 131072;
     private const decimal InputRate = 0.15m, CachedRate = 0.014m, OutputRate = 0.60m;
     internal static readonly Uri Completion = new("https://ollama.com/v1/chat/completions");
     private static readonly Uri Usage = new("https://ollama.com/api/usage?range=24h&scope=self&group_by=model");
@@ -19,11 +21,11 @@ internal sealed class OllamaPhase
         route is { Model: OllamaModel, Slug: "ollama.com", Provider: "Ollama", ManagedHostPlaceholder: false } &&
         route.Evidence is
         {
-            MaxBilledInput: MaxInput, PriorReservedUsd: >= 0 and <= 0.08m,
+            ContextEstimate: ContextTokens, PriorReservedUsd: 0m,
             InputPerMillion: InputRate, CachedPerMillion: CachedRate, OutputPerMillion: OutputRate
         } evidence &&
-        !string.IsNullOrWhiteSpace(evidence.InputBoundReference) &&
-        (MaxInput * InputRate + 512 * OutputRate) / 1000000m <= route.Reserve;
+        !string.IsNullOrWhiteSpace(evidence.ContextReference) &&
+        (ContextTokens * InputRate + 512 * OutputRate) / 1000000m <= route.Reserve;
 
     internal static bool Allowed(Uri url) => url.OriginalString == Completion.OriginalString ||
         url.OriginalString == Usage.OriginalString || url.OriginalString == Balance.OriginalString ||
@@ -84,7 +86,7 @@ internal sealed class OllamaPhase
     internal async Task Baseline(Func<Uri?, CancellationToken, Task<JsonElement>> get, CancellationToken token)
     {
         previous = await Read(get, token);
-        Check(previous.Purchased >= 0.02m);
+        Check(previous.Purchased >= 4 * Reservation);
     }
 
     internal async Task<decimal> Correlate(Func<Uri?, CancellationToken, Task<JsonElement>> get,
