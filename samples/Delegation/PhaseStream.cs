@@ -5,6 +5,15 @@ using System.Text.Json;
 using static PhaseA;
 using Gate = PhaseC1.Gate;
 
+// Closed diagnostic vocabulary. Never include exception text or provider values.
+internal enum StreamGate
+{
+    None, Media, Read, ReadCancelled, ReadIo, Size, Framing, Json, Done, Truncated, Pipe, Identity, ProviderError,
+    ChunkFields, TimingsExtension, Choices, UsageOrder, Usage, ChoiceFields, Delta, ToolCount,
+    ToolIndex, Function, CallIdentity, ToolName, RepeatedIdentity, Fragment, Finish, MissingCall,
+    Arguments, Contract
+}
+
 internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start)
 {
     // Entire response is bounded below. Never wait for consumer reads on tool turns.
@@ -29,6 +38,7 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
             using (response)
             {
                 var token = deadline.Token;
+                wire.StreamCheck = StreamGate.Read;
                 using var stream = await response.Content.ReadAsStreamAsync(token);
                 var buffer = new byte[256 * 1024 + 1];
                 int offset = 0, used = 0, read, pending = -1, length = 0;
@@ -36,6 +46,7 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
                 {
                     long arrival = Stopwatch.GetTimestamp();
                     int end = used + read;
+                    wire.StreamCheck = StreamGate.Size;
                     Check(end < buffer.Length);
                     for (int i = used; i < end; i++)
                     {
@@ -45,6 +56,7 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
                         var line = buffer.AsMemory(offset, size);
                         int begin = offset;
                         offset = i + 1;
+                        wire.StreamCheck = StreamGate.Framing;
                         if (size != 0)
                         {
                             // Support one data line per event. A second field cannot
@@ -62,22 +74,28 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
                         pending = -1;
                         if (payload.Span.SequenceEqual("[DONE]"u8))
                         {
+                            wire.StreamCheck = StreamGate.Done;
                             Check(finished && output > 0);
                             done = true;
                             terminal = frame;
                             continue;
                         }
                         // Timestamp the read completing the original separator.
+                        wire.StreamCheck = StreamGate.Json;
                         Validate(PhaseWire.Parse(payload.Span), arrival);
+                        wire.StreamCheck = StreamGate.Pipe;
                         var flush = await pipe.Writer.WriteAsync(frame, token);
                         Check(!flush.IsCompleted && !flush.IsCanceled);
                     }
+                    wire.StreamCheck = StreamGate.Read;
                     used = end;
                 }
                 token.ThrowIfCancellationRequested();
+                wire.StreamCheck = StreamGate.Truncated;
                 Check(done && pending < 0 && offset == used);
             }
             deadline.Token.ThrowIfCancellationRequested();
+            wire.StreamCheck = StreamGate.None;
             var elapsed = (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             if (wire.IsOllama)
             {
@@ -91,6 +109,13 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
         }
         catch (Exception error)
         {
+            if (wire.StreamCheck == StreamGate.Read)
+                wire.StreamCheck = error switch
+                {
+                    OperationCanceledException => StreamGate.ReadCancelled,
+                    IOException => StreamGate.ReadIo,
+                    _ => StreamGate.Read
+                };
             await pipe.Writer.CompleteAsync(error);
             throw;
         }
@@ -98,19 +123,26 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
 
     private void Validate(JsonElement chunk, long arrival)
     {
+        wire.StreamCheck = StreamGate.Identity;
+        if (chunk.ValueKind == JsonValueKind.Object && chunk.TryGetProperty("error", out _))
+            wire.StreamCheck = StreamGate.ProviderError;
         id ??= chunk.GetProperty("id").GetString();
         Check(!string.IsNullOrWhiteSpace(id) && chunk.GetProperty("id").ValueEquals(id) &&
             chunk.GetProperty("model").ValueEquals(wire.ModelId) &&
             (wire.IsOllama ? !chunk.TryGetProperty("provider", out _) : chunk.GetProperty("provider").ValueEquals(ledger.Route.Provider)) &&
             !chunk.TryGetProperty("error", out _));
+        wire.StreamCheck = chunk.TryGetProperty("timings", out _) ? StreamGate.TimingsExtension : StreamGate.ChunkFields;
         if (wire.IsOllama)
             Check(chunk.GetProperty("object").ValueEquals("chat.completion.chunk") &&
                 chunk.EnumerateObject().All(p => p.Name is "id" or "object" or "created" or "model" or
                     "choices" or "usage" or "system_fingerprint"));
+        wire.StreamCheck = StreamGate.Choices;
         var choices = chunk.GetProperty("choices");
         if (choices.GetArrayLength() == 0)
         {
+            wire.StreamCheck = StreamGate.UsageOrder;
             Check(finished && output == 0);
+            wire.StreamCheck = StreamGate.Usage;
             var usage = chunk.GetProperty("usage");
             input = usage.GetProperty("prompt_tokens").GetInt32();
             output = usage.GetProperty("completion_tokens").GetInt32();
@@ -155,13 +187,18 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
                         Check(Amount(cost.Value) <= (cost.Name == "server_tool_cost" ? 0m : charge));
             return;
         }
+        wire.StreamCheck = StreamGate.UsageOrder;
         Check(!finished && (!chunk.TryGetProperty("usage", out var u) || u.ValueKind == JsonValueKind.Null));
+        wire.StreamCheck = StreamGate.Choices;
         var choice = choices.EnumerateArray().Single();
+        wire.StreamCheck = StreamGate.ChoiceFields;
         Check(choice.GetProperty("index").GetInt32() == 0 && !choice.TryGetProperty("error", out _));
+        if (wire.IsOllama)
+            Check(choice.EnumerateObject().All(p => p.Name is "index" or "delta" or "finish_reason" or "logprobs"));
+        wire.StreamCheck = StreamGate.Delta;
         var delta = choice.GetProperty("delta");
         if (wire.IsOllama)
-            Check(choice.EnumerateObject().All(p => p.Name is "index" or "delta" or "finish_reason" or "logprobs") &&
-                delta.EnumerateObject().All(p => p.Name is "role" or "content" or "reasoning" or "reasoning_content" or "tool_calls"));
+            Check(delta.EnumerateObject().All(p => p.Name is "role" or "content" or "reasoning" or "reasoning_content" or "tool_calls"));
         if (delta.TryGetProperty("content", out var text) && text.GetString()?.Length > 0)
         {
             wire.Fragments++;
@@ -170,11 +207,14 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
         if (delta.TryGetProperty("tool_calls", out var calls))
         {
             wire.Stage = "model-proposal";
+            wire.StreamCheck = StreamGate.ToolCount;
             wire.Gates?.At(Gate.FragmentCount);
             Check(wire.Files != null || wire.Lookup);
             var fragment = calls.EnumerateArray().Single();
+            wire.StreamCheck = StreamGate.ToolIndex;
             wire.Gates?.At(Gate.Index);
             Check(fragment.GetProperty("index").GetInt32() == 0);
+            wire.StreamCheck = StreamGate.Function;
             wire.Gates?.At(Gate.FunctionShape);
             var function = fragment.GetProperty("function");
             if (wire.IsOllama)
@@ -183,11 +223,13 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
                     (!fragment.TryGetProperty("type", out var kind) || kind.ValueEquals("function")));
             if (call == null)
             {
+                wire.StreamCheck = StreamGate.CallIdentity;
                 wire.Gates?.At(Gate.CallId);
                 call = fragment.GetProperty("id").GetString();
                 Check(!string.IsNullOrWhiteSpace(call));
                 wire.Gates?.At(Gate.ToolType);
                 Check(fragment.GetProperty("type").ValueEquals("function"));
+                wire.StreamCheck = StreamGate.ToolName;
                 wire.Gates?.At(Gate.ToolName);
                 if (wire.Files != null)
                 {
@@ -198,24 +240,31 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
             }
             else
             {
+                wire.StreamCheck = StreamGate.RepeatedIdentity;
                 wire.Gates?.At(Gate.RepeatedIdentity);
                 Check(!fragment.TryGetProperty("id", out _) && !function.TryGetProperty("name", out _));
             }
+            wire.StreamCheck = StreamGate.Fragment;
             wire.Gates?.At(Gate.ArgumentFragment);
             arguments.Append(function.GetProperty("arguments").GetString());
             wire.Gates?.At(Gate.StreamBoundary);
         }
         if (choice.TryGetProperty("finish_reason", out var finish) && finish.ValueKind != JsonValueKind.Null)
         {
-            wire.Detached?.RecordFinish(wire.Number, finish);
+            wire.StreamCheck = StreamGate.Finish;
+            wire.Terminal = PhaseC3.Classify(finish);
+            wire.Detached?.RecordFinish(wire.Number, wire.Terminal);
             if (wire.Lookup) wire.Gates?.At(Gate.FinishReason);
             Check(finish.ValueEquals(wire.Lookup ? "tool_calls" : "stop"));
             if (wire.Lookup)
             {
+                wire.StreamCheck = StreamGate.MissingCall;
                 wire.Gates?.At(Gate.MissingCall);
                 Check(call != null);
+                wire.StreamCheck = StreamGate.Arguments;
                 wire.Gates?.At(Gate.ArgumentsJson);
                 var args = PhaseWire.Parse(Encoding.UTF8.GetBytes(arguments.ToString()));
+                wire.StreamCheck = StreamGate.Contract;
                 if (wire.Files != null) wire.Files.Propose(wire.Number, call!, args, wire.PiText.ToString());
                 else if (wire.Detached != null) wire.Detached.Propose(call!, args, wire.PiText.ToString());
                 else if (wire.Linked != null) wire.Linked.Propose(wire.Number, call!, args, wire.PiText.ToString());

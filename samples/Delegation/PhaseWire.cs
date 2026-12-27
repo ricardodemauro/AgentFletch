@@ -135,6 +135,8 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
     internal PhaseA Phase => phase;
     internal string Mode => fixture != null ? "offline" : IsOllama ? "ollama" : ledger.Route.Paid ? "openrouter-capped" : "openrouter-free";
     internal string Stage = "setup";
+    internal StreamGate StreamCheck;
+    internal PhaseC3.Finish Terminal;
     internal string Endpoint => ledger.Route.Slug;
     private readonly CancellationTokenSource shutdown = new();
 
@@ -471,6 +473,8 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
             request.Method == HttpMethod.Post && request.RequestUri?.OriginalString ==
             (IsOllama ? "https://ollama.com:443/v1/chat/completions" : "https://openrouter.ai:443/api/v1/chat/completions") && ++Number <= PostLimit);
         stopped = true;
+        StreamCheck = StreamGate.None;
+        Terminal = PhaseC3.Finish.Missing;
         PiText.Clear();
         Stage = "outbound-validation";
         var body = Prepare(await request.Content!.ReadAsByteArrayAsync(token));
@@ -497,6 +501,7 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
                     HttpStatusCode.TooManyRequests => "rate-limit",
                     _ => "provider-http"
                 };
+            if (upstream.StatusCode == HttpStatusCode.OK) StreamCheck = StreamGate.Media;
             Check(upstream.StatusCode == HttpStatusCode.OK && ((OwnedBody)upstream.Content).Media == "text/event-stream");
             Stage = "response-validation";
             var reader = new PhaseStream(this, ledger, start);
