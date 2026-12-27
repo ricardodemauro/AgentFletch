@@ -21,13 +21,14 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
     {
         try
         {
+            ReadOnlyMemory<byte> terminal = default;
             using (deadline)
             using (response)
             {
                 var token = deadline.Token;
                 using var stream = await response.Content.ReadAsStreamAsync(token);
                 var buffer = new byte[256 * 1024 + 1];
-                int offset = 0, used = 0, read;
+                int offset = 0, used = 0, read, pending = -1, length = 0;
                 while ((read = await stream.ReadAsync(buffer.AsMemory(used), token)) != 0)
                 {
                     long arrival = Stopwatch.GetTimestamp();
@@ -36,30 +37,48 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
                     for (int i = used; i < end; i++)
                     {
                         if (buffer[i] != 10) continue;
-                        var line = new UTF8Encoding(false, true).GetString(buffer, offset, i - offset).TrimEnd('\r');
+                        int size = i - offset;
+                        if (size > 0 && buffer[i - 1] == '\r') size--;
+                        var line = buffer.AsMemory(offset, size);
+                        int begin = offset;
                         offset = i + 1;
-                        if (line.Length == 0 || line.StartsWith(':')) continue;
-                        Check(!done && line.StartsWith("data: ", StringComparison.Ordinal));
-                        if (line == "data: [DONE]")
+                        if (size != 0)
+                        {
+                            // Support one data line per event. A second field cannot
+                            // stand in for a missing blank line, even across reads.
+                            Check(!done && pending < 0 && !line.Span.Contains((byte)'\r'));
+                            if (line.Span[0] == ':') continue;
+                            Check(line.Span.StartsWith("data: "u8));
+                            pending = begin;
+                            length = size;
+                            continue;
+                        }
+                        if (pending < 0) continue;
+                        var frame = buffer.AsMemory(pending, offset - pending);
+                        var payload = buffer.AsMemory(pending + 6, length - 6);
+                        pending = -1;
+                        if (payload.Span.SequenceEqual("[DONE]"u8))
                         {
                             Check(finished && output > 0);
                             done = true;
+                            terminal = frame;
                             continue;
                         }
-                        Validate(PhaseWire.Parse(Encoding.UTF8.GetBytes(line[6..])), arrival);
-                        var flush = await pipe.Writer.WriteAsync(Encoding.UTF8.GetBytes(line + "\n\n"), token);
+                        // Timestamp the read completing the original separator.
+                        Validate(PhaseWire.Parse(payload.Span), arrival);
+                        var flush = await pipe.Writer.WriteAsync(frame, token);
                         Check(!flush.IsCompleted && !flush.IsCanceled);
                     }
                     used = end;
                 }
                 token.ThrowIfCancellationRequested();
-                Check(done && offset == used);
+                Check(done && pending < 0 && offset == used);
             }
             var report = $"post={wire.Number} ms={(long)Stopwatch.GetElapsedTime(start).TotalMilliseconds} input={input} output={output} cost=0";
             wire.Stage = "adapter";
             ledger.Write(report);
             Console.WriteLine(report);
-            await pipe.Writer.WriteAsync("data: [DONE]\n\n"u8.ToArray());
+            await pipe.Writer.WriteAsync(terminal);
             await pipe.Writer.CompleteAsync();
         }
         catch (Exception error)

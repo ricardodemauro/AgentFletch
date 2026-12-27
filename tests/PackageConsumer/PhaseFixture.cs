@@ -15,8 +15,9 @@ internal sealed class PhaseFixture
     private PhaseA phase = null!;
     private int gets, posts;
     private string fault = "";
-    private const string Provider = "Fixture";
-    private const string Slug = "fixture/test";
+    private const string Sentinel = "fixture-private-header";
+    private const string Provider = "Google AI Studio";
+    private const string Slug = "google-ai-studio";
 
     internal static async Task Verify()
     {
@@ -28,8 +29,30 @@ internal sealed class PhaseFixture
         app.Run(fixture.Handle);
         await app.StartAsync();
         fixture.Address = new(app.Urls.Single());
-        foreach (var fault in new[] { "", "price", "redirect", "identity", "cost", "usage", "duplicate", "argument", "disconnect", "cancel" })
-            await fixture.Case(fault);
+        foreach (var fault in new[] { "", "split", "price", "discount", "redirect", "identity", "model", "choice", "finish",
+            "separator", "truncated", "usage", "duplicate", "argument", "cost", "byok", "conflict", "disconnect", "cancel", "dispose" })
+        {
+            using var capture = new StringWriter();
+            var stdout = Console.Out;
+            var stderr = Console.Error;
+            try
+            {
+                Console.SetOut(capture);
+                Console.SetError(capture);
+                await fixture.Case(fault);
+            }
+            finally
+            {
+                Console.SetOut(stdout);
+                Console.SetError(stderr);
+            }
+            var log = capture.ToString();
+            Check(!log.Contains(Sentinel) && !log.Contains("fixture-only") &&
+                !log.Contains("authorization", StringComparison.OrdinalIgnoreCase) && !log.Contains(fixture.phase.Reference));
+            if (fault == "") Console.Write(log);
+            if (fault is "cost" or "byok" or "conflict")
+                Console.WriteLine($"Rejected lookup accounting={fault} posts={fixture.posts} native={fixture.phase.Calls}");
+        }
         await Replay();
         Console.WriteLine("Phase A offline checks passed");
     }
@@ -50,16 +73,27 @@ internal sealed class PhaseFixture
             using (var ledger = new PhaseLedger(path))
             using (var wire = new PhaseWire(phase, ledger, this))
             {
+                if (mode == "")
+                {
+                    try { using var second = new PhaseLedger(path); throw new Exception("Concurrent ledger owner"); }
+                    catch (IOException) { }
+                }
                 bool passed = false;
-                try { await phase.Run(wire, stop.Token); passed = true; }
-                catch (InvalidDataException) when (fault != "") { }
-                catch (OperationCanceledException) when (fault == "cancel") { }
-                Check(passed == (fault == ""));
+                if (mode == "dispose") await DisposeEarly(wire);
+                else
+                {
+                    try { await phase.Run(wire, stop.Token); passed = true; }
+                    catch (InvalidDataException) when (fault != "") { }
+                    catch (OperationCanceledException) when (fault == "cancel") { }
+                }
+                Check(passed == (fault is "" or "split"));
+                if (fault is "cost" or "byok" or "conflict")
+                    Check(phase.CallId == "call_a" && wire.Settled.IsFaulted && wire.Stage == "accounting");
                 var expected = fault switch
                 {
-                    "" => (4, 4, 1),
-                    "price" => (1, 0, 0),
-                    "argument" or "duplicate" => (3, 3, 0),
+                    "" or "split" => (4, 4, 1),
+                    "price" or "discount" => (1, 0, 0),
+                    "argument" or "duplicate" or "cost" or "byok" or "conflict" => (3, 3, 0),
                     _ => (1, 1, 0)
                 };
                 Check((gets, posts, phase.Calls) == expected);
@@ -85,10 +119,42 @@ internal sealed class PhaseFixture
                     catch (InvalidDataException) { }
                 }
             }
+            var lines = File.ReadAllLines(path);
+            Check(lines.Count(line => line == "POST 512") == posts && lines.Count(line => line == "GET") == gets);
+            if (mode is "cancel" or "dispose" or "cost" or "byok" or "conflict" or "truncated")
+                Check(lines.Last() == "POST 512");
             try { using var reuse = new PhaseLedger(path); throw new Exception("Reused ledger"); }
             catch (JsonException) { }
         }
         finally { File.Delete(path); }
+    }
+
+    // Close the response reader before releasing the peer. No cancellation
+    // token is signalled. The next write must fail and leave the POST spent.
+    private async Task DisposeEarly(PhaseWire wire)
+    {
+        using var invoker = new HttpMessageInvoker(wire, false);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "https://openrouter.ai:443/api/v1/chat/completions")
+        {
+            Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                model = Model,
+                stream = true,
+                stream_options = new { include_usage = true },
+                messages = new[] { new { role = "user", content = phase.Reference } }
+            }))
+        };
+        using (var response = await invoker.SendAsync(request, CancellationToken.None))
+        {
+            var stream = await response.Content.ReadAsStreamAsync();
+            Check(await stream.ReadAsync(new byte[1]) == 1);
+        }
+        phase.FirstDelta.SetResult();
+        try { await wire.Settled.WaitAsync(TimeSpan.FromSeconds(5)); throw new Exception("Accepted early disposal"); }
+        catch (InvalidDataException) { }
+        Check(wire.Settled.IsFaulted && !stop.IsCancellationRequested);
+        try { await wire.Close(); }
+        catch (InvalidDataException) { }
     }
 
     private async Task Handle(HttpContext context)
@@ -101,8 +167,9 @@ internal sealed class PhaseFixture
             Check(request.Path == PhaseWire.Catalog.AbsolutePath && !request.Headers.ContainsKey("Authorization") && ++gets == posts + 1);
             await response.WriteAsJsonAsync(new
             {
-                data = new[] { new { id = Model, supported_parameters = new[] { "tools", "tool_choice" }, context_length = 65536,
-                    pricing = new { prompt = fault == "price" ? "0.0001" : "0", completion = "0" } } }
+                data = new[] { new { id = Model, supported_parameters = new[] { "tools", "tool_choice", "max_tokens" }, context_length = 262144,
+                    top_provider = new { max_completion_tokens = 32768 },
+                    pricing = new { prompt = fault == "price" ? "0.0001" : "0", completion = "0", discount = fault == "discount" ? 1 : 0 } } }
             }, token);
             return;
         }
@@ -115,22 +182,39 @@ internal sealed class PhaseFixture
             !route.GetProperty("allow_fallbacks").GetBoolean() && route.GetProperty("require_parameters").GetBoolean() &&
             new[] { "prompt", "completion", "request" }.All(k => route.GetProperty("max_price").GetProperty(k).GetInt32() == 0));
         if (fault == "redirect") { response.Redirect("/retry"); return; }
+        response.Headers["X-Test-Secret"] = Sentinel;
         response.ContentType = "text/event-stream";
-        async Task Frame(object? delta, string? finish = null)
+        async Task Frame(object? delta, string? finish = null, int generated = 2)
         {
-            object[] choices = delta == null ? [] : [new { index = 0, delta, finish_reason = finish }];
+            object[] choices = delta == null ? [] : [new { index = fault == "choice" ? 1 : 0, delta, finish_reason = finish }];
             var chunk = new
             {
                 id = "chatcmpl-test",
                 @object = "chat.completion.chunk",
                 created = 1700000000,
-                model = Model,
+                model = fault == "model" ? Sentinel : Model,
                 provider = fault == "identity" ? "unexpected" : Provider,
                 choices,
                 usage = delta != null || fault == "usage" ? null :
-                    new { prompt_tokens = 4, completion_tokens = 2, total_tokens = 6, cost = fault == "cost" ? 1 : 0, is_byok = false }
+                    new
+                    {
+                        prompt_tokens = 4,
+                        completion_tokens = generated,
+                        total_tokens = 4 + generated,
+                        cost_details = new { upstream_inference_cost = 0 },
+                        cost = posts == 3 && fault == "cost" ? 1 : 0,
+                        is_byok = posts == 3 && fault == "byok"
+                    }
             };
-            await response.WriteAsync($"data: {JsonSerializer.Serialize(chunk)}\n\n", token);
+            string data = $"data: {JsonSerializer.Serialize(chunk)}";
+            if (fault == "split")
+            {
+                await response.WriteAsync(data + "\r\n\r", token);
+                await response.Body.FlushAsync(token);
+                await Task.Delay(5, token);
+                await response.WriteAsync("\n", token);
+            }
+            else await response.WriteAsync(data + (fault == "separator" && finish != null ? "\n" : "\n\n"), token);
             await response.Body.FlushAsync(token);
         }
         await Frame(new { role = "assistant" });
@@ -156,9 +240,10 @@ internal sealed class PhaseFixture
             }
             await Frame(new { content = posts == 4 ? phase.Code : phase.Reference });
         }
-        await Frame(new { }, posts == 3 ? "tool_calls" : "stop");
+        await Frame(new { }, posts == 3 ? "tool_calls" : fault == "finish" ? "length" : "stop");
         await Frame(null);
-        await response.WriteAsync("data: [DONE]\n\n", token);
+        if (fault == "conflict" && posts == 3) await Frame(null, generated: 3);
+        await response.WriteAsync(fault == "truncated" ? "data: [DONE]\n" : "data: [DONE]\n\n", token);
     }
 
     // Exercise the real transport below the SDK when a peer drops the
@@ -176,7 +261,21 @@ internal sealed class PhaseFixture
             var task = transport.SendAsync(request, deadline.Token);
             using (var peer = await listener.AcceptTcpClientAsync(deadline.Token))
             {
-                await peer.GetStream().ReadExactlyAsync(new byte[bytes], deadline.Token);
+                if (bytes != 0)
+                {
+                    var stream = peer.GetStream();
+                    var headers = new byte[4096];
+                    int count = 0;
+                    do
+                    {
+                        await stream.ReadExactlyAsync(headers.AsMemory(count++, 1), deadline.Token);
+                    } while (!headers.AsSpan(0, count).EndsWith("\r\n\r\n"u8));
+                    var length = System.Text.Encoding.ASCII.GetString(headers, 0, count).Split("\r\n")
+                        .Single(line => line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase));
+                    int declared = int.Parse(length.Split(':')[1]);
+                    Check(declared == 4096);
+                    await stream.ReadExactlyAsync(new byte[Math.Min(bytes, declared)], deadline.Token);
+                }
                 peer.Client.LingerState = new(true, 0);
             }
             try { using var response = await task; throw new Exception("Unexpected success"); }

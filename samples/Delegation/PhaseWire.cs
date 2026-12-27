@@ -109,6 +109,8 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
         Check(pricing.TryGetProperty("prompt", out _) && pricing.TryGetProperty("completion", out _));
         foreach (var p in pricing.EnumerateObject())
         {
+            // Discount metadata is numeric. Never apply it to a nonzero price.
+            if (p.Name == "discount" && p.Value.GetRawText() == "0") continue;
             Check(p.Name is "prompt" or "completion" or "request" or "image" or "audio" or "web_search"
                 or "internal_reasoning" or "input_cache_read" or "input_cache_write");
             var price = p.Value.GetString()!;
