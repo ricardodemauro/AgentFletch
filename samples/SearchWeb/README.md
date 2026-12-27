@@ -38,32 +38,40 @@ offline modes. Neither mode reads a key, contacts Ollama or launches Python.
 Both `{"results":null}` and `{"results":[]}` mean no matches. The response
 must still contain `results`. A null item or malformed record fails validation.
 
-### Host integration prerequisites
+### Opt-in Ollama retrieval check on Linux
 
-[Ollama web search](https://docs.ollama.com/api/web-search) requires bearer
-authorization. There is no live Ollama CLI switch. The adapter assumes the
-host authenticates its HTTP requests through a dedicated managed gateway.
-The sample itself sends no `Authorization` header. Configuring a Codex HTTP
-secret alone does not add that missing header. An ordinary CONNECT proxy
-cannot add it inside TLS either.
+The direct `--ollama-retrieve` mode uses the typed adapter once, without a
+model, DDGS or page fetches. The only permitted body requests three results
+for `.NET 10 Microsoft official documentation`. Review the
+[endpoint](https://docs.ollama.com/api/web-search),
+[access terms](https://ollama.com/blog/web-search) and
+[current pricing](https://ollama.com/pricing) before approving a query.
+The announcement describes an individual free tier. Confirm the applicable
+allowance or unit price separately. The balance response alone cannot
+prove a remaining free search allowance.
 
-A future Codex integration would require a separately reviewed, sample-only
-binding that places a managed placeholder in the bearer header for
-`POST https://ollama.com/api/web_search` only. This sample implements no such
-binding. Keep live use disabled until the host supplies authentication, TLS
-validation uses the host trust store, and the account allowance, pricing and
-permission to send the approved public query have been confirmed.
+After independent review and green CI, use a private Linux home outside
+the checkout with a fresh mode-0600 file named `.agentfletch-search`.
+The JSON fields are Build (uppercase SHA-256 of the approved SearchWeb.dll),
+Proxy (the approved credential-free proxy URI), Until (UTC expiry within
+20 minutes), Query (the exact text above) and BillingReviewed (true).
+Never put a credential in this file. The host consumes the approval before
+network access. Any interruption or ambiguous result ends the attempt.
 
-After those checks, in a host using these sample sources, select exactly one
-tool when constructing the agent. Here `approvedProxy` is the administrator's
-trusted proxy URI, without credentials, and `model` is the host's IChatClient.
+Run the compiled consumer with `dotnet SearchWeb.dll --ollama-retrieve`
+only in the approved live process with the ordinary `OLLAMA_API_KEY`.
+Exclude provider variables from every build and test. The host handler
+checks the exact method, URL, approved body and proxy. It sets bearer
+authorization only on the single Ollama request and permits one proxy
+connection. It uses system TLS verification, with no retries or redirects.
+The plain proxy constructor alone provides no authentication.
 
-```csharp
-using var tool = new OllamaSearchTool(".NET 10 Microsoft official documentation", approvedProxy);
-var agent = new AgentDefinition("researcher", "Research", model, [tool], limits: new(maxToolCalls: 1));
-var registry = new AgentRegistry([new(agent, allowedSkills: ["search-web"])], skillRoot);
-// Run registry.Get("researcher").Definition before disposing the tool.
-```
+Record the self-account balance and grouped usage in a quiet UTC hour
+before and after the attempt. Allow delayed reporting through bounded
+read-only checks without repeating a query. A missing counter is
+inconclusive. Output includes the mapped hit count and sanitized public
+Microsoft documentation candidates only. Review their relevance before
+any separate model test. A candidate alone cannot prove citation quality.
 
 The adapter owns a dedicated .NET HttpClient with explicit proxy routing,
 redirects and cookies disabled, and no application retries. The model controls

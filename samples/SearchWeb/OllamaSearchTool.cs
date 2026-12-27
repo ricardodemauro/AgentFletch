@@ -3,19 +3,19 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 
-// Only a trusted host may construct the managed route. Its gateway supplies
-// Authorization for ollama.com. No key enters the tool, CLI or agent transcript.
+// Only a trusted host may construct the managed route. The dedicated live handler
+// supplies Authorization. No key enters tool arguments or agent history.
 internal sealed class OllamaSearchTool : SearchTool, IDisposable
 {
-    private const string Endpoint = "https://ollama.com/api/web_search";
+    internal const string Endpoint = "https://ollama.com/api/web_search";
     private const int MaxBytes = 32 * 1024;
     private readonly HttpClient _client;
 
     public OllamaSearchTool(string approvedQuery, Uri approvedProxy) : base(approvedQuery) =>
         _client = new HttpClient(ManagedHandler(approvedProxy));
 
-    internal OllamaSearchTool(string approvedQuery, OllamaFixture fixture) : base(approvedQuery) =>
-        _client = new HttpClient(fixture);
+    internal OllamaSearchTool(string approvedQuery, HttpMessageHandler handler) : base(approvedQuery) =>
+        _client = new HttpClient(handler);
 
     internal static SocketsHttpHandler ManagedHandler(Uri proxy)
     {

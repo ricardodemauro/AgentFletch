@@ -2,10 +2,12 @@ using System.Text.Json;
 using AgentFletch;
 using Microsoft.Extensions.AI;
 
+if (args is ["--ollama-retrieve"]) return await OllamaRetrieval.Run();
+
 bool ollamaFixture = args is ["--ollama-fixture"];
 if (!ollamaFixture && args.Length != 0 && (args is not ["--live", var path] || !Path.IsPathFullyQualified(path)))
 {
-    Console.Error.WriteLine("Usage: SearchWeb [--ollama-fixture | --live /absolute/path/to/venv/bin/python]");
+    Console.Error.WriteLine("Usage: SearchWeb [--ollama-fixture | --ollama-retrieve | --live /absolute/path/to/venv/bin/python]");
     return 2;
 }
 
@@ -18,7 +20,7 @@ if (args.Length == 2 && transport == null)
 
 using var stop = new CancellationTokenSource();
 
-const string query = ".NET 10 Microsoft official documentation";
+const string query = OllamaRetrieval.Query;
 var root = Path.Combine(AppContext.BaseDirectory, "skills");
 var skill = File.ReadAllText(Path.Combine(root, "search-web", "SKILL.md"));
 if (ollamaFixture)
