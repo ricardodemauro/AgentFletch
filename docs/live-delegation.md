@@ -307,7 +307,12 @@ Use `--phase-c3-test` offline. For a separately reviewed run use
 omit TerminalBuild and leave the other phase flags false. Use zero prior
 reservation for this phase and MaxUsd 0.10. Start before minute 45 UTC.
 Reserve $0.025 per POST for at most four requests. Keep the 4096-byte
-and 512-token limits and reconcile each response before advancing.
+and 1536-token completion limits and reconcile each response before advancing.
+Only C3 uses the higher completion limit, including reasoning. At $0.15/M
+input and $0.60/M output, 131072 input plus 1536 output tokens would cost
+$0.0205824 per request. This estimate does not guarantee a billing cap.
+The driver reports normalized finish categories and rejects incomplete
+arguments even when the provider signals tool calls.
 
 A single worker admits a detached review. Hold the child before its
 model call until the parent returns a pending status on a second prompt.

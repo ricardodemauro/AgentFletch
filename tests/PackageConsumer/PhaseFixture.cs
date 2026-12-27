@@ -88,6 +88,10 @@ internal sealed class PhaseFixture
     internal static async Task Detached()
     {
         await DelegationCase("ollama-c3", 4);
+        await DelegationCase("ollama-c3-length", 1);
+        await DelegationCase("ollama-c3-incomplete", 1);
+        await DelegationCase("ollama-c3-unknown", 1);
+        await DelegationCase("ollama-c3-over", 1);
         await DelegationCase("ollama-c3-route", 1);
         await DelegationCase("ollama-c3-early", 2);
         await DelegationCase("ollama-c3-child", 3);
@@ -138,7 +142,21 @@ internal sealed class PhaseFixture
             try { await fixture.phase.Run(wire); passed = true; }
             catch (InvalidDataException) when (detached && mode != "ollama-c3")
             {
-                Check(wire.Detached!.Step == (expected switch { 1 => "assignment", 2 => "pending-status", 3 => "child-label", _ => "wake-label" }));
+                var c3 = wire.Detached!;
+                if (expected == 1)
+                {
+                    Check(c3.NoDispatch && c3.Terminal(1) == (mode switch
+                    {
+                        "ollama-c3-length" => PhaseC3.Finish.Length,
+                        "ollama-c3-unknown" => PhaseC3.Finish.Unknown,
+                        _ => PhaseC3.Finish.ToolCalls
+                    }));
+                    if (mode == "ollama-c3-incomplete") Check(wire.Gates!.Field == Gate.ArgumentsJson);
+                    if (mode is "ollama-c3-length" or "ollama-c3-unknown") Check(wire.Gates!.Field == Gate.FinishReason);
+                    if (mode == "ollama-c3-route") Check(wire.Gates!.Field == Gate.Target);
+                    if (mode == "ollama-c3-over") Check(wire.Gates!.Field == Gate.Validated && wire.Output == 0);
+                }
+                else Check(c3.Step == (expected switch { 2 => "pending-status", 3 => "child-label", _ => "wake-label" }));
             }
             catch (InvalidDataException) when (linked && mode != "ollama-c2")
             {
@@ -171,6 +189,9 @@ internal sealed class PhaseFixture
             }
             Check(passed == (mode is "ollama-c1" or "ollama-c2" or "ollama-c3") && fixture.posts == expected && fixture.gets == expected);
             if (!passed) return;
+            if (detached)
+                Check(wire.Detached!.Terminal(1) == PhaseC3.Finish.ToolCalls &&
+                    Enumerable.Range(2, 3).All(i => wire.Detached.Terminal(i) == PhaseC3.Finish.Stop) && wire.Output == 1536);
             try { ledger.Reserve(false); throw new Exception("Extra request accepted"); }
             catch (InvalidDataException) { }
         }
@@ -448,6 +469,8 @@ internal sealed class PhaseFixture
         var request = context.Request;
         var response = context.Response;
         var token = context.RequestAborted;
+        bool detached = fault.StartsWith("ollama-c3", StringComparison.Ordinal);
+        int generatedTokens = fault == "ollama-c3-over" ? 1537 : detached ? 1536 : 275;
         if (Ollama && request.Method == "GET")
         {
             Check(request.Headers.Authorization == "Bearer fixture-only");
@@ -462,8 +485,8 @@ internal sealed class PhaseFixture
                 request_count = fault == "ollama-concurrent" ? count * 2 : count,
                 input_tokens = count * (fault == "ollama-count" ? 102 : 101),
                 cached_input_tokens = count * 48,
-                output_tokens = count * 275,
-                usage_usd = count * (fault == "ollama-price" ? 0.00019m : 0.00018m)
+                output_tokens = count * generatedTokens,
+                usage_usd = count * (detached ? 0.00093m : fault == "ollama-price" ? 0.00019m : 0.00018m)
             };
             switch (request.Path + request.QueryString.Value)
             {
@@ -540,7 +563,7 @@ internal sealed class PhaseFixture
         if (Ollama)
         {
             Check(request.ContentLength is > 0 and <= 4096 && body.GetProperty("model").ValueEquals(OllamaModel) &&
-                body.GetProperty("max_completion_tokens").GetInt32() == 512 &&
+                body.GetProperty("max_completion_tokens").GetInt32() == (detached ? 1536 : 512) &&
                 body.GetProperty("stream_options").GetProperty("include_usage").GetBoolean() &&
                 body.EnumerateObject().All(p => p.Name is "stream" or "model" or "messages" or "tools" or "tool_choice"
                     or "max_completion_tokens" or "stream_options"));
@@ -597,8 +620,8 @@ internal sealed class PhaseFixture
                 var usage = new Dictionary<string, object>
                 {
                     ["prompt_tokens"] = fault == "ollama-input" ? 30001 : 101,
-                    ["completion_tokens"] = fault == "ollama-over" ? 513 : 275,
-                    ["total_tokens"] = fault switch { "ollama-input" => 30276, "ollama-over" => 614, "ollama-total" => 375, _ => 376 },
+                    ["completion_tokens"] = fault == "ollama-over" ? 513 : generatedTokens,
+                    ["total_tokens"] = fault switch { "ollama-input" => 30276, "ollama-over" => 614, "ollama-total" => 375, _ => 101 + generatedTokens },
                     ["prompt_tokens_details"] = new { cached_tokens = fault == "ollama-cached" ? 47 : 48 },
                     ["completion_tokens_details"] = new { reasoning_tokens = fault == "ollama-reasoning" ? 276 : 1 }
                 };
@@ -629,7 +652,6 @@ internal sealed class PhaseFixture
         if (fault == "ollama-legacy") await Frame(new { function_call = new { name = Tool } });
         bool handoff = fault.StartsWith("ollama-c1", StringComparison.Ordinal);
         bool linked = fault.StartsWith("ollama-c2", StringComparison.Ordinal);
-        bool detached = fault.StartsWith("ollama-c3", StringComparison.Ordinal);
         bool lookup = detached ? posts == 1 : linked ? posts <= 3 : handoff ? posts < 3 : posts == 3;
         if (detached)
         {
@@ -646,6 +668,7 @@ internal sealed class PhaseFixture
                     expectedResult = "Sealed label"
                 };
                 var args = JsonSerializer.Serialize(new { targetId = fault == "ollama-c3-route" ? "other" : "reviewer", brief });
+                if (fault is "ollama-c3-length" or "ollama-c3-incomplete") args = args[..^1];
                 var first = new { index = 0, id = "call_detach", type = "function", function = new { name = "detach_task", arguments = args[..8] } };
                 await Frame(new { tool_calls = new[] { first } });
                 await Frame(new { tool_calls = new[] { new { index = 0, function = new { arguments = args[8..] } } } });
@@ -752,7 +775,13 @@ internal sealed class PhaseFixture
             if (pi) tail = fault == "ollama-pi-wrong" ? "143 crates." : posts == 1 ? "43 crates." : "35 crates.";
             await Frame(new { content = tail });
         }
-        await Frame(new { }, fault == "ollama-c1-stop" ? "stop" : lookup ? "tool_calls" : fault == "finish" ? "length" : "stop");
+        await Frame(new { }, fault switch
+        {
+            "ollama-c3-length" => "length",
+            "ollama-c3-unknown" => Sentinel,
+            "ollama-c1-stop" => "stop",
+            _ => lookup ? "tool_calls" : fault == "finish" ? "length" : "stop"
+        });
         await Frame(null);
         if (fault == "conflict" && posts == 3) await Frame(null, generated: 3);
         await response.WriteAsync(fault == "truncated" ? "data: [DONE]\n" : "data: [DONE]\n\n", token);

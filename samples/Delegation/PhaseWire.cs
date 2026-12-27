@@ -15,6 +15,7 @@ internal sealed record PhaseApproval(string Build, string Model, string Slug, st
 {
     internal bool IsOllama => Model == OllamaModel;
     internal bool Pi => TerminalBuild != null;
+    internal int MaxCompletion => Detached ? 1536 : 512;
     internal int PostLimit => Linked ? 5 : Diagnostic ? 1 : Handoff ? 3 : Pi ? 2 : 4;
     internal decimal Prior => Pi || Handoff || Linked || Detached ? 0m : OllamaPhase.Prior;
     internal bool Paid => Model == PaidModel;
@@ -83,7 +84,7 @@ internal sealed class PhaseLedger : IDisposable
         {
             reserved += Route.Reserve;
             Check(reserved <= Route.MaxUsd);
-            Write(FormattableString.Invariant($"POST 512 usd={Route.Reserve} reserved={reserved}"));
+            Write(FormattableString.Invariant($"POST {Route.MaxCompletion} usd={Route.Reserve} reserved={reserved}"));
         }
         else Write("GET");
         attempts++;
@@ -217,7 +218,7 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
         else if (Transfer != null) Transfer.Validate(root, Number);
         else ValidateConversation(root);
         var json = JsonNode.Parse(body)!.AsObject();
-        json.Add("max_completion_tokens", 512);
+        json.Add("max_completion_tokens", ledger.Route.MaxCompletion);
         if (IsOllama)
         {
             var payload = JsonSerializer.SerializeToUtf8Bytes(json);

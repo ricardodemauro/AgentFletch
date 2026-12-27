@@ -116,7 +116,7 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
             output = usage.GetProperty("completion_tokens").GetInt32();
             if (wire.IsOllama)
             {
-                Check(input is > 0 and <= OllamaPhase.MaxInput && output is > 0 and <= 512 &&
+                Check(input is > 0 and <= OllamaPhase.MaxInput && output > 0 && output <= ledger.Route.MaxCompletion &&
                     usage.GetProperty("total_tokens").GetInt32() == input + output &&
                     usage.EnumerateObject().All(p => p.Name is "prompt_tokens" or "completion_tokens" or
                         "total_tokens" or "prompt_tokens_details" or "completion_tokens_details"));
@@ -202,6 +202,7 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
         }
         if (choice.TryGetProperty("finish_reason", out var finish) && finish.ValueKind != JsonValueKind.Null)
         {
+            wire.Detached?.RecordFinish(wire.Number, finish);
             if (wire.Lookup) wire.Gates?.At(Gate.FinishReason);
             Check(finish.ValueEquals(wire.Lookup ? "tool_calls" : "stop"));
             if (wire.Lookup)

@@ -30,6 +30,24 @@ internal sealed class PhaseC3(string reference)
     private TaskDelivery? notice;
     private readonly string?[] output = new string?[5];
     private readonly Guid[] ids = new Guid[5];
+    internal enum Finish { Missing, ToolCalls, Stop, Length, ContentFilter, Unknown }
+    private readonly Finish[] finishes = new Finish[5];
+    internal Finish Terminal(int n) => n is >= 1 and <= 4 ? finishes[n] : Finish.Missing;
+    internal bool NoDispatch { get; private set; }
+
+    internal void RecordFinish(int n, JsonElement value)
+    {
+        finishes[n] = value.ValueKind != JsonValueKind.String ? Finish.Unknown : value.GetString() switch
+        {
+            "tool_calls" => Finish.ToolCalls,
+            "stop" => Finish.Stop,
+            "length" => Finish.Length,
+            "content_filter" => Finish.ContentFilter,
+            _ => Finish.Unknown
+        };
+        Console.WriteLine($"C3 request={n} finish={finishes[n]}");
+    }
+
     internal string Step { get; private set; } = "setup";
     internal Func<int, CancellationToken, Task> Before { get; private set; } = null!;
 
@@ -47,7 +65,7 @@ internal sealed class PhaseC3(string reference)
             try { await wire.Phase.Run(wire); }
             catch
             {
-                Console.Error.WriteLine($"C3 stopped request={wire.Number} stage={wire.Stage} check={wire.Detached!.Step} gate={wire.Gates!.Field} reason={wire.Gates.Detail}");
+                Console.Error.WriteLine($"C3 stopped request={wire.Number} stage={wire.Stage} finish={wire.Detached!.Terminal(wire.Number)} check={wire.Detached!.Step} gate={wire.Gates!.Field} reason={wire.Gates.Detail}");
                 throw;
             }
             return 0;
@@ -188,7 +206,16 @@ internal sealed class PhaseC3(string reference)
                 try
                 {
                     var initial = await runner.RunAsync(parent, root, Prompt, token);
-                    Check(initial.Run.Status == RunStatus.Completed && initial.DetachedTaskId != null && wire.Number == 1);
+                    if (initial.Run.Status != RunStatus.Completed)
+                    {
+                        var stopped = await store.ReadAsync(root, token);
+                        var state = await runner.ReadLinkedAsync(root, token);
+                        NoDispatch = initial.DetachedTaskId == null && initial.Run.ToolCalls == 0 &&
+                            stopped.Invocations.IsEmpty && state.Tasks.IsEmpty && state.Receipts.IsEmpty && !held.Entered.Task.IsCompleted;
+                        Console.WriteLine($"C3 no_dispatch_verified={NoDispatch}");
+                        throw new InvalidDataException();
+                    }
+                    Check(initial.DetachedTaskId != null && wire.Number == 1);
                     Step = "detach";
                     var task = await runner.GetDetachedAsync(root, initial.DetachedTaskId!.Value, token);
                     link = task.Link;
