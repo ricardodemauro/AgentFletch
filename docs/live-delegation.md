@@ -33,7 +33,7 @@ configured. After the documented audited restore, use
 first invocation, with a candidate subject to fresh checks:
 
 ```sh
-dotnet "<printed-path>/Delegation.dll" --live openrouter-free --model google/gemma-4-31b-it:free --case smoke
+dotnet "<printed-path>/Delegation.dll" --live openrouter-free --model google/gemma-4-31b-it:free --case conversation
 ```
 
 Require all three options exactly once and a known case. Reject mixed modes,
@@ -55,7 +55,10 @@ paths, credentials, old transcripts or production data.
   10.11.1 and SQLite provider 10.0.16. No new references, project links,
   library source copies, dependency changes or provider code in packages.
 - Branch at [Program.cs](../samples/Delegation/Program.cs) composition before
-  starting ChatServer. Reuse one AgentRunner.CreateDelegating, the shared
+  starting ChatServer. For ordinary cases use one new AgentRunner(store)
+  as in [Standalone](../samples/Standalone/Program.cs) with SQLite, one
+  definition, no delegation routes, control tools, pump or worker. Only
+  for later delegation cases reuse one AgentRunner.CreateDelegating, the shared
   IChatClient, lead and reviewer definitions, explicit routes, SQLite,
   StreamAsync consumption, host pump and DelegationWorker. Keep handoff
   roots separate. Use public store reads, events and task receipts. No
@@ -65,7 +68,7 @@ paths, credentials, old transcripts or production data.
   small ITool with a typed numeric record ID and in-memory synthetic result
   containing a fresh reference code. Reject out-of-range input. Count native
   executions independently. Restrict reviewer records to the reviewer.
-  Give the lead a separate harmless directory lookup for smoke and steering.
+  Give the lead a separate harmless directory lookup for lookup and steering.
   No file, shell, network or provider-hosted tool access. Treat all generated
   text and task data as untrusted. Never execute a reply as console input.
 
@@ -73,7 +76,7 @@ paths, credentials, old transcripts or production data.
 
 The only default is the fixture. The standard live example selects
 `openrouter-free`. The other proposed live invocation is
-`dotnet "<printed-path>/Delegation.dll" --live ollama-cloud --model gemma4:31b --case smoke`.
+`dotnet "<printed-path>/Delegation.dll" --live ollama-cloud --model gemma4:31b --case conversation`.
 Select an immutable sample policy by this closed list before constructing
 the shared adapter. Bind one host, proxy placeholder, request allowlist
 and response validator. Do not load the other provider's credentials.
@@ -82,7 +85,7 @@ Both use the same prompts, role grants, public API calls and case assertions.
 
 The common transport rules are managed proxy only, exact destination,
 zero retries, capped JSON and SSE, exact returned model, clean completion,
-validated frames before tool execution and the shared budget below. Each
+incremental validation before tool execution and the shared budget below. Each
 policy independently constrains wire fields and accounting. No new SDK.
 
 ### OpenRouter free
@@ -139,14 +142,18 @@ a successful earlier probe or a balance check alone cannot authorize a call.
    ```
 
 5. [AgentRunner](../src/AgentFletch/AgentRunner.cs) consumes streaming updates.
-   Buffer a bounded SSE response in memory before exposing any frame to the
-   adapter. Validate status, event framing, consistent exact actual model,
-   one choice, finish, final [usage](https://openrouter.ai/docs/cookbook/administration/usage-accounting),
-   zero cost, is_byok false and clean termination. Reject error frames,
-   conflicting metadata, nonzero charge details, missing proof or aliases.
-   Then replay the original validated bytes locally to the pinned adapter
-   once. This sacrifices first-token timing and may reject valid providers.
-   It prevents executing a tool before checking the final accounting.
+   Wrap the response stream with a bounded incremental SSE validator.
+   Validate status, framing, consistent exact actual model and one choice.
+   For text-only runs reject tool fragments and forward each validated
+   content frame immediately. Hold finish and stream termination until
+   final [usage](https://openrouter.ai/docs/cookbook/administration/usage-accounting),
+   zero cost, is_byok false and clean termination are verified. Never
+   synthesize chunks. Treat early deltas as provisional. Fail the stream
+   on error frames, conflicting metadata, nonzero charges, missing proof
+   or aliases. Independently latch failure if the adapter stops reading.
+   For tool-enabled runs buffer the bounded response until validation,
+   then pass original bytes once. This trades tool-turn latency for
+   accounting checks before any tool effect. Test both paths offline.
    Post-response checks detect violations and cannot reverse a charge.
    If routing controls or provider accounting cannot be trusted, do not run.
 
@@ -199,7 +206,45 @@ and stop on any uncertainty. No BYOK, top-ups, plugins or fallback.
 
 ## Run budget and evidence
 
-Start with smoke only. Each proposed stage below is a ceiling on completion
+### Phase A · Ordinary conversation first
+
+Implement and independently review only this phase first. Launch
+`conversation` with zero tools. Use CreateThreadAsync and consume
+StreamAsync through the actual packaged CLI for both turns.
+
+1. Ask for a short plain-text description of a fictional shipment with a
+   fresh random tracking reference. Require nonempty relevant text and
+   multiple genuine provider content frames with a TextDelta observed
+   before upstream completion. Compare concatenated deltas to committed
+   assistant text. Record event order and timing, never raw content. A
+   single buffered response cannot prove streaming.
+2. After settlement ask for the reference again without including its
+   value. Verify the original user datum in the SQLite snapshot and
+   outbound history, absent from the new prompt and instructions. Require
+   correct recall on the same thread with a distinct run ID.
+3. Only then launch `lookup` on a fresh ordinary thread with one typed
+   directory tool. Generate the unpredictable code inside native execution.
+   Check the requested numeric ID, one invocation, matching call and result
+   IDs and value in stored and outbound messages, then the same code in
+   the final response. No other tools or prefilled result.
+
+For every turn require one RunStarted and one RunEnded with the same
+unique run ID, expected thread, Completed status, matching persisted
+history after settlement and no active run. Check earlier turns remain
+unchanged. Stop on the first failure, skip or inconclusive observation.
+Diagnose it, reproduce defects with mocks, fix and review the regression,
+then repeat the affected gate under a fresh authorization before advancing.
+Do not modify prompts to force a pass or treat provider outages as code bugs.
+
+### Phase B · One increment at a time
+
+Only after Phase A passes on the selected build and model, test steering
+then abort on the ordinary runner. Add linked review, continuation,
+handoff and detached work individually in table order after separate
+review of each increment. No batch launch or automatic next case.
+Carry forward the same stop rule. The following ceilings include Phase A.
+
+ Each proposed stage below is a ceiling on completion
 POST attempts. Reserve before dispatch, including failures. Allow at most
 one OpenRouter catalog GET per attempt, no parallel network calls, one worker consumer,
 one child at a time, two ownership switches and eight tool calls per case.
@@ -209,7 +254,7 @@ tokens using the verified supported wire field. Limit context by runner byte
 budget and catalog context, check reported counts after each turn. Bound
 catalog to 16 MiB and SSE to 256 KiB. Allow 10 seconds per GET, 45 seconds
 per POST including body, 3 minutes per case and 12 minutes overall.
-Across selected providers combined, the campaign ceiling is 25 POSTs, 25 GETs and 12,800 generated tokens.
+Across selected providers combined, the campaign ceiling is 27 POSTs, 27 GETs and 13,824 generated tokens.
 Input bytes bound payload size, not exact billed tokens. No unattended
 restarts, retries, model comparison or replenishment of exhausted budgets.
 
@@ -221,17 +266,18 @@ the corresponding work cannot pass.
 
 | Case | POST cap | User goal and required evidence |
 | --- | ---: | --- |
-| smoke | 2 | Find the directory reference for entry 7. Verify one native lookup, paired call/result in the next request and the fresh code in the answer. Stop the campaign unless this passes. |
-| transfer | 4 | Ask the reviewer to take ownership, verify a record and return the finding to the lead. Require lead → reviewer → lead on one handoff thread, distinct sequential runs, reviewer lookup and matching final reference. |
+| A · conversation | 2 | One POST per turn. Confirm streaming before recall. |
+| A · lookup | 2 | Find the directory reference for entry 7. Verify one native lookup, paired call/result in the next request and the fresh code in the answer. Stop the campaign unless this passes. |
+| steer | 2 | During an active directory query submit a concise formatting correction via a new local steer command using EnqueueAsync with QueuedInputKind.Steering. Verify committed acceptance and single inclusion at the next eligible boundary, paired tool history and corrected answer. Existing queue means FollowUp. |
+| B · abort | 1 | During a real ordinary text request use abort to cancel the active StreamAsync token. Verify cancellation settlement, no further dispatch, late effects or active run. Reserve AbortLinkedAsync and paused-tree checks for delegation roots. |
 | linked | 7 | Ask the lead to retain ownership and have a reviewer verify the destination country, leaving the city unspecified. Wait for an actual child question relayed by the lead, then supply Lima through the lead. Verify matching task and question IDs, one authorized answer, resumed child lookup, Peru outcome and one settled result receipt at the parent. |
 | continue | 5 | Request a review and an independent checklist while waiting. Verify a true continuation, one ContinueParent receipt before result delivery, useful parent progress and later correlated result. Record actual timing separately. |
+| transfer | 4 | Ask the reviewer to take ownership, verify a record and return the finding to the lead. Require lead → reviewer → lead on one handoff thread, distinct sequential runs, reviewer lookup and matching final reference. |
 | detach | 4 | Request background verification and later notification. Require a detached ID, initial parent settlement, worker result, one automatic receiving run on the same parent and one spent receipt with the finding. No manual wake or extra prompt. |
-| steer | 2 | During an active directory query submit a concise formatting correction via a new local steer command using EnqueueAsync with QueuedInputKind.Steering. Verify committed acceptance and single inclusion at the next eligible boundary, paired tool history and corrected answer. Existing queue means FollowUp. |
-| abort | 1 | During an observed in-flight root request use the existing abort command and AbortLinkedAsync. Require accepted cancellation, settled root and paused tree, no further dispatch or late effects. Never target a handoff. |
 
 ### How to drive and judge the CLI
 
-For each row launch the prepared DLL with the selected provider, model and
+For each approved case launch the prepared DLL with the selected provider, model and
 case. Wait for Ready, send the approved natural-language goal, consume
 events concurrently and use status until the relevant transition. For
 transfer use the handoff target. For linked and continue observe the host
@@ -241,21 +287,19 @@ review require the actual lookup result to reach the lead, one terminal
 outcome, matching run and thread identities and no orphan active work.
 For continue require a concrete independent checklist before the result
 receipt. For steer request a one-line response containing the reference
-and check the line count. After settlement send join, status and quit.
+and check the line count. After successful settlement send join, status and quit.
 Verify a clean exit and no unresolved worker IDs.
 
-As an alternative final cancellation test within the abort and detach
-allocation, start a background review, observe its real task ID, send
+As a separately reviewed follow-up within the remaining allocation after detach, start a background review, observe its real task ID, send
 `cancel TASK` while active and verify CancelDetachedAsync acceptance,
 terminal cancellation, no success delivery and an unaffected parent.
 Use a local ID alias mapped by the console. Do not manufacture latency.
-If testing both cancellation paths, run only within remaining budget and
-stop at the first uncertain accounting event. Keep exact race coverage
+Never proceed after uncertain accounting. Keep exact race coverage
 in the fixture.
 
 A missed timing window is inconclusive. An in-flight cancellation may lose
 usage evidence. Count the attempt, record unknown cost and stop even if the
-local abort succeeded. Run cancellation last. On any safety fault close dispatch
+local abort succeeded. Resolve accounting before any later stage. On any safety fault close dispatch
 before releasing the network permit, cancel pending work, join streams and
 worker, check unresolved runs and preserve private state for review if needed.
 Never resume automatically. Remove disposable data after reconciliation.
@@ -291,7 +335,8 @@ account and proxy prerequisites, byte-level evidence and stop behavior.
 Owner or authorized reviewer approval and green exact-head CI remain
 separate gates. Keep #56 open for later implementation and results.
 
-Drive the actual packaged CLI offline through a recording fake terminal
+Verify partial text arrives while the mock withholds finish and that late
+accounting failures prevent success or a second turn. Drive the actual packaged CLI offline through a recording fake terminal
 handler with synthetic SSE. Capture final bytes for each destination.
 Prove zero sends on invalid selection, missing proxy, price or schema drift,
 duplicate fields, unsupported tools, routing injection and exhausted limits.
