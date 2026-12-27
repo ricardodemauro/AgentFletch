@@ -331,25 +331,23 @@ Use `--live ollama --model gpt-oss:120b --phase D` only with an independent
 review of the exact build and a fresh private `~/.agentfletch-phase-d`
 approval. Set Files true, leave the other phase flags false, omit
 TerminalBuild and use zero prior reservation for this phase. MaxUsd is
-0.15 for six reservations of $0.025. Start before minute 40 UTC. The
-completion ceiling is 1536 tokens including reasoning.
-
-Keep the five complete declarations and all prior calls and results.
-The offline compact JSON requests span 2761 to 5042 bytes. With 40-byte
-ASCII call IDs, optional arguments and recursive Markdown filters,
-the largest request is 5447 bytes. Use that measured ceiling only for D.
-Reject larger bodies
-before sending. No truncation or fallback is allowed.
+0.20 for up to eight reservations of $0.025. Start before minute 40 UTC.
+The completion ceiling is 1536 tokens including reasoning. Keep the five
+complete declarations and all prior calls and results. The eight-request
+fixture reaches 6587 bytes with 40-byte call IDs and two verification reads.
+Bound each D request to 16 KiB to allow different result sets and argument
+lengths. Reject larger bodies before sending without truncation or fallback.
 
 The host creates a private temporary directory with one writable work
 grant. SQLite and the editor's restricted build skill are outside that
 grant. Only the skill supplies the randomized replacement convention.
-The brief requires a Markdown filter for both glob and grep. Native grep
-allows omission, which would include the decoy. Accept either `*.md` or
-`**/*.md` on this verified flat tree. Distinguish scenario mismatches from
-argument shape and grant failures without recording argument values.
-Verify glob and grep discovery, a complete UTF-8 read, an exact
-revision-checked edit preserving BOM and line endings, and create-only
-publication of a separate note. Reopen SQLite, match the five tool
-receipts and compare all four files byte for byte before cleanup. Do not
+The target is the Markdown document containing the marker. Discovery is
+model-selected. A missing or null grep pattern searches the whole grant,
+so both that document and the text decoy can appear in the same result.
+The model can also browse Markdown files without grep. Check each proposed
+tool against its declaration and the granted tree. Require the target
+marker and revision from read_file before permitting the exact edit, then
+allow create-only publication of the note. Reopen SQLite, correlate every
+actual tool receipt, and compare all four files byte for byte including
+the BOM and line endings before cleanup. Do not
 retry uncertain effects. No project or user workspace is granted.

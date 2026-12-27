@@ -9,17 +9,17 @@ using static PhaseA;
 
 internal sealed class PhaseD(string reference)
 {
-    internal const int MaxBytes = 5447;
+    internal const int MaxBytes = 16384;
     internal static readonly string[] Names = ["glob", "grep", "read_file", "edit_file", "write_file"];
     private const string Instructions = "Use root work. Call one tool per turn, without prose. Use relative paths.";
-    private const string Prompt = "List Markdown files with glob. Then grep for the literal build-old. Set pattern to *.md in BOTH calls to exclude the text decoy. Read the matching file, edit only that marker with expectedRevision from the read, then create changes.txt in create mode. Reply with the new command only.";
+    private const string Prompt = "Find the Markdown (.md) document containing build-old. Ignore the .txt decoy even if it matches. Read the Markdown file with read_file. Use edit_file to replace only build-old with the skill command, passing expectedRevision from that read. Then use write_file to create changes.txt in create mode. Leave all other files unchanged. Reply with the new command only.";
     private const string Original = "\uFEFFBuild\r\nbuild-old\n";
     private readonly string guide = $"a{reference[..4]}.md", sibling = $"b{reference[4..8]}.md";
     private readonly string command = $"build-{reference[^6..]}";
     private string Skill => $"Replace build-old with {command}. Record only {command} in changes.txt, no newline.";
     private string Edited => Original.Replace("build-old", command);
     private static string Hash(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
-    private readonly List<(string Id, JsonElement Args)> proposals = [];
+    private readonly List<(string Id, string Name, JsonElement Args)> proposals = [];
     private readonly List<string> receipts = [];
     private AgentDefinition selected = null!;
     private string directory = "";
@@ -54,6 +54,16 @@ internal sealed class PhaseD(string reference)
         }
     }
 
+    internal string? CurrentTool { get; private set; }
+    private bool readTarget, edited, written;
+
+    internal void Select(JsonElement name)
+    {
+        Step = "tool-name";
+        Check(CurrentTool == null);
+        CurrentTool = Names.Single(n => name.ValueEquals(n));
+    }
+
     internal void Propose(int n, string id, JsonElement args, string text)
     {
         Step = "identity";
@@ -61,49 +71,48 @@ internal sealed class PhaseD(string reference)
             id.Length is > 0 and <= 40 && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'));
         Step = "grant";
         Check(args.GetProperty("root").ValueEquals("work"));
-        Step = Names[n - 1];
-        int fields = args.EnumerateObject().Count();
-        if (n <= 2)
+        string name = CurrentTool!;
+        Step = name;
+        if (name is "glob" or "grep")
         {
             Step = "contract-discovery-extra-field";
-            Check(args.EnumerateObject().All(p => p.Name is "root" or "pattern" || n == 2 && p.Name == "text"));
-            if (n == 2)
+            Check(args.EnumerateObject().All(p => p.Name is "root" or "pattern" || name == "grep" && p.Name == "text"));
+            if (name == "grep")
             {
                 Step = "contract-grep-text-missing";
                 Check(args.TryGetProperty("text", out var literal));
                 Step = "contract-grep-text-type";
                 Check(literal.ValueKind == JsonValueKind.String);
-                Step = "scenario-grep-marker";
-                Check(literal.ValueEquals("build-old"));
-            }
-            Step = n == 1 ? "contract-glob-pattern-missing" : "scenario-grep-filter-missing";
-            Check(args.TryGetProperty("pattern", out var pattern));
-            if (n == 2)
-            {
-                Step = "scenario-grep-filter-null";
-                Check(pattern.ValueKind != JsonValueKind.Null);
             }
             Step = "contract-discovery-pattern-type";
-            Check(pattern.ValueKind == JsonValueKind.String);
-            // Inspect verifies the exact flat tree before dispatch. Both filters exclude the decoy.
-            Step = n == 1 ? "scenario-glob-filter" : "scenario-grep-filter";
-            Check(pattern.ValueEquals("*.md") || pattern.ValueEquals("**/*.md"));
+            bool supplied = args.TryGetProperty("pattern", out var pattern);
+            Check(pattern.ValueKind == JsonValueKind.String || name == "grep" && (!supplied || pattern.ValueKind == JsonValueKind.Null));
+            Console.WriteLine($"D tool={name} filter={pattern.ValueKind}");
         }
-        if (n is 3 or 4) Check(args.GetProperty("path").ValueEquals(guide));
-        if (n == 3)
-            Check(args.EnumerateObject().All(p => p.Name is "root" or "path" || p.Name == "offset" && p.Value.GetInt32() == 1 ||
-                p.Name == "limit" && p.Value.GetInt32() is >= 2 and <= 200));
-        if (n == 4)
+        else if (name == "read_file")
         {
-            Check(args.GetProperty("oldText").ValueEquals("build-old") && args.GetProperty("newText").ValueEquals(command) &&
-                (fields == 5 || fields == 6 && args.GetProperty("occurrence").GetInt32() == 1));
+            Check(Tree().ContainsKey(args.GetProperty("path").GetString()!) &&
+                args.EnumerateObject().All(p => p.Name is "root" or "path" ||
+                    p.Name == "offset" && p.Value.GetInt32() >= 1 ||
+                    p.Name == "limit" && p.Value.GetInt32() is >= 1 and <= 200));
+        }
+        else if (name == "edit_file")
+        {
+            Check(readTarget && !edited && args.GetProperty("path").ValueEquals(guide) &&
+                args.GetProperty("oldText").ValueEquals("build-old") && args.GetProperty("newText").ValueEquals(command) &&
+                args.EnumerateObject().All(p => p.Name is "root" or "path" or "expectedRevision" or "oldText" or "newText" ||
+                    p.Name == "occurrence" && (p.Value.ValueKind == JsonValueKind.Null || p.Value.GetInt32() == 1)));
             Step = "revision";
             Check(args.GetProperty("expectedRevision").ValueEquals(Hash(Original)));
         }
-        if (n == 5)
-            Check(fields == 4 && args.GetProperty("path").ValueEquals("changes.txt") && args.GetProperty("mode").ValueEquals("create") &&
-                args.GetProperty("content").ValueEquals(command));
-        proposals.Add((id, args));
+        else
+        {
+            Check(name == "write_file" && edited && !written && args.GetProperty("path").ValueEquals("changes.txt") &&
+                args.GetProperty("mode").ValueEquals("create") && args.GetProperty("content").ValueEquals(command) &&
+                args.EnumerateObject().All(p => p.Name is "root" or "path" or "mode" or "content" ||
+                    p.Name == "expectedRevision" && p.Value.ValueKind == JsonValueKind.Null));
+        }
+        proposals.Add((id, name, args));
     }
 
     internal void Compare(int n, JsonElement args) => Check(JsonElement.DeepEquals(proposals[n - 1].Args, args));
@@ -117,23 +126,29 @@ internal sealed class PhaseD(string reference)
     {
         Step = "permission";
         if (authorized != dispatched + 1 || context != new ToolContext(thread, run, proposals[dispatched].Id) ||
-            call.CallId != context.CallId || call.Name != Names[dispatched] || !JsonElement.DeepEquals(proposals[dispatched].Args, call.Arguments))
+            call.CallId != context.CallId || call.Name != proposals[dispatched].Name || !JsonElement.DeepEquals(proposals[dispatched].Args, call.Arguments))
             return false;
-        Inspect(dispatched);
+        Inspect();
         dispatched++;
         return true;
     }
 
-    private void Inspect(int count)
+    private Dictionary<string, string> Tree()
     {
-        Step = "bytes";
         var expected = new Dictionary<string, string>
         {
-            [guide] = count >= 4 ? Edited : Original,
+            [guide] = edited ? Edited : Original,
             [sibling] = "untouched",
             ["decoy.txt"] = "build-old"
         };
-        if (count == 5) expected.Add("changes.txt", command);
+        if (written) expected.Add("changes.txt", command);
+        return expected;
+    }
+
+    private void Inspect()
+    {
+        Step = "bytes";
+        var expected = Tree();
         Check(Directory.GetFileSystemEntries(directory).Length == expected.Count);
         foreach (var (name, content) in expected)
         {
@@ -148,32 +163,55 @@ internal sealed class PhaseD(string reference)
         Step = "tool-result";
         var result = PhaseWire.Parse(Encoding.UTF8.GetBytes(raw));
         Check(result.GetProperty("error").ValueKind == JsonValueKind.Null);
-        if (n <= 2)
+        var (_, name, args) = proposals[n - 1];
+        var tree = Tree();
+        if (name is "glob" or "grep")
         {
-            var items = result.GetProperty("items");
-            Check(!result.GetProperty("truncated").GetBoolean() && result.GetProperty("skipped").GetInt32() == 0 &&
-                items.GetArrayLength() == (n == 1 ? 2 : 1) && items[0].GetProperty("path").ValueEquals(guide));
-            if (n == 1) Check(items[1].GetProperty("path").ValueEquals(sibling));
-            else Check(items[0].GetProperty("line").GetInt32() == 2 && items[0].GetProperty("snippet").ValueEquals("build-old"));
+            Check(!result.GetProperty("truncated").GetBoolean() && result.GetProperty("skipped").GetInt32() == 0);
+            foreach (var hit in result.GetProperty("items").EnumerateArray())
+            {
+                var file = tree[hit.GetProperty("path").GetString()!];
+                Check(hit.GetProperty("kind").ValueEquals("file"));
+                if (name == "grep")
+                {
+                    string line = Lines(file)[hit.GetProperty("line").GetInt32() - 1].TrimEnd('\r', '\n');
+                    Check(hit.GetProperty("snippet").ValueEquals(line) && line.Contains(args.GetProperty("text").GetString()!, StringComparison.Ordinal));
+                }
+            }
         }
         else
         {
-            var content = n switch { 3 => Original, 4 => Edited, _ => command };
+            string path = args.GetProperty("path").GetString()!;
+            string content = name switch { "read_file" => tree[path], "edit_file" => Edited, _ => command };
             Check(result.GetProperty("revision").ValueEquals(Hash(content)) &&
                 result.GetProperty("bytes").GetInt32() == Encoding.UTF8.GetByteCount(content));
-            if (n == 3)
+            if (name == "read_file")
             {
-                var lines = result.GetProperty("lines");
-                Check(lines.GetArrayLength() == 2 && lines[0].GetProperty("text").ValueEquals("Build\r\n") &&
-                    lines[1].GetProperty("text").ValueEquals("build-old\n"));
+                string[] lines = Lines(content);
+                Check(result.GetProperty("totalLines").GetInt32() == lines.Length);
+                foreach (var line in result.GetProperty("lines").EnumerateArray())
+                {
+                    int number = line.GetProperty("number").GetInt32();
+                    Check(line.GetProperty("text").ValueEquals(lines[number - 1]));
+                    if (path == guide && !edited && number == 2) readTarget = true;
+                }
             }
-            else Check(result.GetProperty("path").ValueEquals(n == 4 ? guide : "changes.txt"));
+            else
+            {
+                Check(result.GetProperty("path").ValueEquals(path));
+                if (name == "edit_file") edited = true;
+                else written = true;
+            }
         }
-        Inspect(n);
+        Inspect();
+
+        static string[] Lines(string content) => content.StartsWith('\uFEFF')
+            ? ["Build\r\n", content["\uFEFFBuild\r\n".Length..]] : [content];
     }
 
     internal void Validate(JsonElement root, int n)
     {
+        CurrentTool = null;
         Step = "schema";
         var tools = root.GetProperty("tools");
         Check(tools.GetArrayLength() == 5 && !root.GetRawText().Contains(directory, StringComparison.Ordinal));
@@ -201,7 +239,7 @@ internal sealed class PhaseD(string reference)
             var call = assistant.GetProperty("tool_calls").EnumerateArray().Single();
             var function = call.GetProperty("function");
             Check(assistant.GetProperty("role").ValueEquals("assistant") && call.GetProperty("id").ValueEquals(proposals[i].Id) &&
-                function.GetProperty("name").ValueEquals(Names[i]) && result.GetProperty("role").ValueEquals("tool") &&
+                function.GetProperty("name").ValueEquals(proposals[i].Name) && result.GetProperty("role").ValueEquals("tool") &&
                 result.GetProperty("tool_call_id").ValueEquals(proposals[i].Id));
             Compare(i + 1, JsonElement.Parse(function.GetProperty("arguments").GetString()!));
             string raw = result.GetProperty("content").GetString()!;
@@ -227,10 +265,10 @@ internal sealed class PhaseD(string reference)
             File.WriteAllText(Path.Join(directory, guide), Original);
             File.WriteAllText(Path.Join(directory, sibling), "untouched");
             File.WriteAllText(Path.Join(directory, "decoy.txt"), "build-old");
-            Inspect(0);
+            Inspect();
             var workspace = new AgentWorkspace(directory);
             var tools = FileSystemTools.Create(workspace, [new("work", directory, true)], new(512, 1024, 2, 8, 2048, 4));
-            var editor = new AgentDefinition("editor", Instructions, client, tools, new(6, 5, TimeSpan.FromMinutes(16)), Permit);
+            var editor = new AgentDefinition("editor", Instructions, client, tools, new(wire.PostLimit, wire.PostLimit - 1, TimeSpan.FromMinutes(16)), Permit);
             var registry = new AgentRegistry([new(editor, allowedSkills: ["build"], skillRoot: skills.FullName, workspace: workspace),
                 new(new AgentDefinition("observer", "observe", client), skillRoot: skills.FullName)]);
             selected = registry.Get("editor").Definition;
@@ -253,41 +291,43 @@ internal sealed class PhaseD(string reference)
                 if (failed.Invocations.Length == dispatched && failed.Invocations.All(v => v.Status == InvocationStatus.Succeeded) &&
                     failed.Thread.ActiveRunId == null && dispatched == wire.Number - 1)
                 {
-                    Inspect(dispatched);
+                    Inspect();
                     StoppedSafely = true;
                 }
                 Step = stop;
                 throw new InvalidDataException();
             }
-            Check(result.Run.Id == run && result.Run.ModelCalls == 6 &&
-                result.Run.ToolCalls == 5 && wire.Number == 6 && receipts.Count == 5 && events.All(e => e.RunId == run && e is not (RunError or ToolRejected)));
+            await wire.Reconcile(token);
+            Step = "objective";
+            Check(readTarget && edited && written && dispatched == proposals.Count && dispatched == receipts.Count &&
+                result.Run.Id == run && result.Run.ModelCalls == wire.Number && wire.Number == dispatched + 1 &&
+                result.Run.ToolCalls == dispatched && events.All(e => e.RunId == run && e is not (RunError or ToolRejected)));
             Step = "reopen";
             store = await SqliteAgentStore.OpenAsync(Path.Join(folder.FullName, "state"), token);
             var saved = await store.ReadAsync(thread, token);
             Check(saved.Thread.ActiveRunId == null && saved.Thread.AgentId == "editor" && saved.Runs.Single() == result.Run &&
-                saved.Invocations.Length == 5 && saved.Messages.Length == 12);
-            for (int i = 0; i < 5; i++)
+                saved.Invocations.Length == dispatched && saved.Messages.Length == wire.Number * 2);
+            for (int i = 0; i < dispatched; i++)
             {
-                var (id, args) = proposals[i];
+                var (id, name, args) = proposals[i];
                 var invocation = saved.Invocations.Single(v => v.Call.CallId == id);
                 var begin = events.OfType<ToolStarted>().Single(t => t.CallId == id);
                 var end = events.OfType<ToolEnded>().Single(t => t.CallId == id);
                 var storedCall = (ToolCallBlock)saved.Messages[1 + i * 2].Content.Single();
                 var storedResult = (ToolResultBlock)saved.Messages[2 + i * 2].Content.Single();
-                Check(storedCall.CallId == id && storedCall.Name == Names[i] && JsonElement.DeepEquals(storedCall.Arguments, args) &&
-                    storedResult.Name == Names[i] && storedResult.CallId == id && !storedResult.IsError && storedResult.Text == receipts[i] &&
+                Check(storedCall.CallId == id && storedCall.Name == name && JsonElement.DeepEquals(storedCall.Arguments, args) &&
+                    storedResult.Name == name && storedResult.CallId == id && !storedResult.IsError && storedResult.Text == receipts[i] &&
                     events.IndexOf(begin) < events.IndexOf(end) &&
                     invocation.RunId == run && invocation.Status == InvocationStatus.Succeeded &&
-                    invocation.Call.Name == Names[i] && JsonElement.DeepEquals(invocation.Call.Arguments, args) &&
-                    invocation.Result is { IsError: false } reply && reply.Name == Names[i] && reply.CallId == id && reply.Text == receipts[i] &&
-                    begin.Name == Names[i] && await begin.Dispatched && !end.IsError && end.Result == reply.Text);
+                    invocation.Call.Name == name && JsonElement.DeepEquals(invocation.Call.Arguments, args) &&
+                    invocation.Result is { IsError: false } reply && reply.Name == name && reply.CallId == id && reply.Text == receipts[i] &&
+                    begin.Name == name && await begin.Dispatched && !end.IsError && end.Result == reply.Text);
             }
-            Inspect(5);
+            Inspect();
             Step = "answer";
             string answer = ((TextBlock)saved.Messages[^1].Content.Single()).Text;
             Check(answer == wire.PiText.ToString() && answer.Trim() == command);
-            await wire.Reconcile(token);
-            Console.WriteLine($"Phase D verified mode={wire.Mode} thread={thread} run={run} before={Hash(Original)} after={Hash(Edited)} note={Hash(command)}");
+            Console.WriteLine($"Phase D verified mode={wire.Mode} tools={string.Join(',', proposals.Select(p => p.Name))} thread={thread} run={run} before={Hash(Original)} after={Hash(Edited)} note={Hash(command)}");
         }
         finally
         {

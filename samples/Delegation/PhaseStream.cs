@@ -171,7 +171,7 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
         {
             wire.Stage = "model-proposal";
             wire.Gates?.At(Gate.FragmentCount);
-            Check(wire.Lookup);
+            Check(wire.Files != null || wire.Lookup);
             var fragment = calls.EnumerateArray().Single();
             wire.Gates?.At(Gate.Index);
             Check(fragment.GetProperty("index").GetInt32() == 0);
@@ -189,6 +189,11 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
                 wire.Gates?.At(Gate.ToolType);
                 Check(fragment.GetProperty("type").ValueEquals("function"));
                 wire.Gates?.At(Gate.ToolName);
+                if (wire.Files != null)
+                {
+                    Check(wire.Number < wire.PostLimit);
+                    wire.Files.Select(function.GetProperty("name"));
+                }
                 Check(function.GetProperty("name").ValueEquals(wire.ExpectedTool));
             }
             else

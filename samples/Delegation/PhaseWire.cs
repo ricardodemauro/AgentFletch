@@ -16,7 +16,7 @@ internal sealed record PhaseApproval(string Build, string Model, string Slug, st
     internal bool IsOllama => Model == OllamaModel;
     internal bool Pi => TerminalBuild != null;
     internal int MaxCompletion => Files || Detached ? 1536 : 512;
-    internal int PostLimit => Files ? 6 : Linked ? 5 : Diagnostic ? 1 : Handoff ? 3 : Pi ? 2 : 4;
+    internal int PostLimit => Files ? 8 : Linked ? 5 : Diagnostic ? 1 : Handoff ? 3 : Pi ? 2 : 4;
     internal decimal Prior => Files || Pi || Handoff || Linked || Detached ? 0m : OllamaPhase.Prior;
     internal bool Paid => Model == PaidModel;
     internal decimal Prompt => Paid ? 0.03m : 0m;
@@ -154,8 +154,8 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
     internal PhaseC3? Detached { get; } = ledger.Route.Detached ? new(phase.Reference) : null;
     internal PhaseD? Files { get; } = ledger.Route.Files ? new(phase.Reference) : null;
     internal PhaseC1? Gates => Transfer ?? Linked?.Assignment ?? Detached?.Assignment;
-    internal string ExpectedTool => Files != null ? PhaseD.Names[Number - 1] : Detached != null ? "detach_task" : Linked != null ? PhaseC2.Name(Number) : Transfer == null ? Tool : PhaseC1.Name(Number);
-    internal bool Lookup => Files != null ? Number < PostLimit : Detached != null ? Number == 1 : Linked != null ? Number is >= 1 and <= 3 : Transfer != null ? Number is 1 or 2 : !ledger.Route.Pi && Number == PostLimit - 1;
+    internal string ExpectedTool => Files != null ? Files.CurrentTool! : Detached != null ? "detach_task" : Linked != null ? PhaseC2.Name(Number) : Transfer == null ? Tool : PhaseC1.Name(Number);
+    internal bool Lookup => Files != null ? Files.CurrentTool != null : Detached != null ? Number == 1 : Linked != null ? Number is >= 1 and <= 3 : Transfer != null ? Number is 1 or 2 : !ledger.Route.Pi && Number == PostLimit - 1;
     internal string? PreviousText;
     internal readonly StringBuilder PiText = new();
     internal int Number { get; private set; }
