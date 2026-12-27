@@ -16,6 +16,9 @@ internal sealed class PhaseFixture
     private int gets, posts;
     private string fault = "";
     private const string Sentinel = "fixture-private-header";
+    private static readonly string[] LookupAccounting =
+        ["cost", "byok", "conflict", "paid-server", "paid-details", "paid-fee", "paid-deferred"];
+
     private bool Paid => fault.StartsWith("paid", StringComparison.Ordinal);
     private string Selected => Paid ? PaidModel : Model;
     private string Provider => Paid ? "CoreWeave" : "Google AI Studio";
@@ -33,7 +36,7 @@ internal sealed class PhaseFixture
         fixture.Address = new(app.Urls.Single());
         fixture.CheckApproval();
         foreach (var fault in new[] { "", "paid", "paid-price", "paid-cost", "paid-route", "split", "price", "discount", "redirect", "identity", "model", "choice", "finish",
-            "separator", "truncated", "usage", "duplicate", "argument", "cost", "byok", "conflict", "disconnect", "cancel", "dispose" })
+            "separator", "truncated", "usage", "duplicate", "argument", "disconnect", "cancel", "dispose" }.Concat(LookupAccounting))
         {
             using var capture = new StringWriter();
             var stdout = Console.Out;
@@ -53,7 +56,7 @@ internal sealed class PhaseFixture
             Check(!log.Contains(Sentinel) && !log.Contains("fixture-only") &&
                 !log.Contains("authorization", StringComparison.OrdinalIgnoreCase) && !log.Contains(fixture.phase.Reference));
             if (fault is "" or "paid") Console.Write(log);
-            if (fault is "cost" or "byok" or "conflict")
+            if (LookupAccounting.Contains(fault))
                 Console.WriteLine($"Rejected lookup accounting={fault} posts={fixture.posts} native={fixture.phase.Calls}");
         }
         await Replay();
@@ -118,13 +121,13 @@ internal sealed class PhaseFixture
                     catch (OperationCanceledException) when (fault == "cancel") { }
                 }
                 Check(passed == (fault is "" or "split" or "paid"));
-                if (fault is "cost" or "byok" or "conflict")
+                if (LookupAccounting.Contains(fault))
                     Check(phase.CallId == "call_a" && wire.Settled.IsFaulted && wire.Stage == "accounting");
                 var expected = fault switch
                 {
                     "" or "split" or "paid" => (4, 4, 1),
                     "price" or "discount" or "paid-price" or "paid-route" => (1, 0, 0),
-                    "argument" or "duplicate" or "cost" or "byok" or "conflict" => (3, 3, 0),
+                    _ when fault is "argument" or "duplicate" || LookupAccounting.Contains(fault) => (3, 3, 0),
                     _ => (1, 1, 0)
                 };
                 Check((gets, posts, phase.Calls) == expected);
@@ -152,8 +155,10 @@ internal sealed class PhaseFixture
             }
             var lines = File.ReadAllLines(path);
             Check(lines.Count(line => line.StartsWith("POST 512 ")) == posts && lines.Count(line => line == "GET") == gets);
-            if (mode is "cancel" or "dispose" or "cost" or "byok" or "conflict" or "truncated")
+            if (mode is "cancel" or "dispose" or "truncated" || LookupAccounting.Contains(mode))
                 Check(lines.Last().StartsWith("POST 512 "));
+            if (Paid && LookupAccounting.Contains(mode))
+                Check(lines.Last() == "POST 512 usd=0.005 reserved=0.015" && lines.Count(l => l.StartsWith("post=")) == 2);
             if (mode == "paid")
                 Check(lines.Count(l => l.StartsWith("POST 512 usd=0.005 ")) == 4 &&
                     lines.Last(l => l.StartsWith("POST ")).EndsWith("reserved=0.020") &&
@@ -253,7 +258,15 @@ internal sealed class PhaseFixture
                         prompt_tokens = 4,
                         completion_tokens = generated,
                         total_tokens = 4 + generated,
-                        cost_details = new { upstream_inference_cost = 0 },
+                        server_tool_use = new { web_search_requests = posts == 3 && fault == "paid-server" ? 1 : 0 },
+                        server_tool_use_details = new { tool_calls_requested = posts == 3 && fault == "paid-details" ? 1 : 0 },
+                        deferred_tools_details = posts == 3 && fault == "paid-deferred"
+                            ? new { turns = 2, prompt_tokens = 8, completion_tokens = 4, total_tokens = 12 } : null,
+                        cost_details = new
+                        {
+                            upstream_inference_cost = 0,
+                            server_tool_cost = posts == 3 && fault == "paid-fee" ? 0.00000001m : 0m
+                        },
                         cost = posts == 3 && fault == "cost" || fault == "paid-cost" ? 1m : Paid ? 0.00000046m : 0m,
                         is_byok = posts == 3 && fault == "byok"
                     }

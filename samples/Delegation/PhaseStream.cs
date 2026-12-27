@@ -106,12 +106,18 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
             charge = Amount(usage.GetProperty("cost"));
             var expected = (input * ledger.Route.Prompt + output * ledger.Route.Completion) / 1000000m;
             Check(charge == expected && charge <= ledger.Route.Reserve);
-            if (usage.TryGetProperty("server_tool_use", out var tools) && tools.ValueKind != JsonValueKind.Null)
-                foreach (var tool in tools.EnumerateObject()) Check(tool.Value.GetInt32() == 0);
+            // A matching total does not prove this was a single inference.
+            // Deferred runs can report only the last turn's native tokens.
+            Check(!usage.TryGetProperty("deferred_tools_details", out var deferred) || deferred.ValueKind == JsonValueKind.Null);
+            foreach (var name in new[] { "server_tool_use", "server_tool_use_details" })
+                if (usage.TryGetProperty(name, out var tools) && tools.ValueKind != JsonValueKind.Null)
+                    foreach (var tool in tools.EnumerateObject()) Check(tool.Value.GetInt32() == 0);
+            if (usage.TryGetProperty("server_tool_cost", out var direct) && direct.ValueKind != JsonValueKind.Null)
+                Check(Amount(direct) == 0);
             if (usage.TryGetProperty("cost_details", out var details) && details.ValueKind != JsonValueKind.Null)
                 foreach (var cost in details.EnumerateObject())
                     if (cost.Value.ValueKind != JsonValueKind.Null)
-                        Check(Amount(cost.Value) <= charge);
+                        Check(Amount(cost.Value) <= (cost.Name == "server_tool_cost" ? 0m : charge));
             return;
         }
         Check(!finished && (!chunk.TryGetProperty("usage", out var u) || u.ValueKind == JsonValueKind.Null));
