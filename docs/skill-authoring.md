@@ -86,3 +86,75 @@ exact output and untouched siblings, conflicts, traversal, malformed drafts,
 guest isolation, absence of automatic activation and a separate opt-in load.
 Exercise the approved Python entry point separately. Run package and Pi
 regression checks on every reviewed head. No live calls in routine tests.
+
+## Reproduce the Python check
+
+The devcontainer builds from the existing Noble .NET image. Ubuntu supplies
+Python 3 and venv. The root-owned tooling venv contains pip and the official
+uv 0.13.9 wheel from PyPI. The build tests all three as vscode. To verify
+from a clean checkout with Docker, run the following commands.
+
+```bash
+docker build --no-cache -t agentfletch-dev .devcontainer
+docker run --rm --network none --user vscode agentfletch-dev bash -c \
+  'python3 --version && python3 -m pip --version && uv --version'
+```
+
+For managed builds where the standard image lacks the host's trusted CA,
+pass `--secret id=ca_bundle,src="$SSL_CERT_FILE"` to docker build with
+the approved PEM bundle. This Codex host required that BuildKit option.
+Only pip sees the mount during the install step. Do not copy certificates
+into the image or disable verification.
+
+Codex here supplied Python 3.12.14, pip 26.2.2 and uv 0.13.9. Check versions
+in each environment. The default Codex uv cache was read-only, so disable
+caching. If uv or pip is missing but python3-venv is available, bootstrap
+only in a disposable directory with `python3 -m venv "$tools"` where
+`tools="$(mktemp -d)/tools"`, then `"$tools/bin/python" -m pip install
+--only-binary=:all: --no-deps --index-url https://pypi.org/simple pip==26.2.2 uv==0.13.9`
+and prepend `$tools/bin` to PATH for this shell. Otherwise provision a
+Python 3.12 host with venv support first. Keep credentials out of the shell.
+
+```bash
+set -eu
+python3 --version
+python3 -m pip --version
+uv --version
+export UV_NO_CACHE=1 PIP_NO_CACHE_DIR=1
+v="$(mktemp -d)/venv"
+uv venv --no-python-downloads --python "$(command -v python3)" "$v"
+p="$v/bin/python"
+# Bootstrap pip inside this new venv, including on hosts with older pip.
+uv pip install --python "$p" --only-binary=:all: --no-deps --index-url https://pypi.org/simple pip==26.2.2
+"$p" -m pip install --only-binary=:all: --no-deps --index-url https://pypi.org/simple -r samples/SearchWeb/requirements.txt
+"$p" -m pip check
+uv pip check --python "$p"
+"$p" -m pip show ddgs
+"$p" -I -m pydoc ddgs
+"$p" -I - <<'PY'
+from importlib.metadata import metadata
+from inspect import signature
+from ddgs.ddgs import DDGS
+m = metadata("ddgs")
+print(m["Version"], m.get_all("Project-URL"))
+print(signature(DDGS), signature(DDGS.text), signature(DDGS._get_engines))
+PY
+(cd samples/SearchWeb && "$p" -B -m unittest -v)
+```
+
+The wheel identifies [deedy5/ddgs](https://github.com/deedy5/ddgs).
+Its docs link tracks main, so compare the installed description with the
+[9.16.1 README](https://github.com/deedy5/ddgs/blob/v9.16.1/README.md).
+The concrete constructor takes proxy, timeout and keyword-only verify.
+`text(self, query, **kwargs)` returns a list of dictionaries. The tagged
+docs describe backend, safesearch and max_results. Use the existing
+`DuckOnly(timeout=6, proxy=proxy, verify=ca).text(query, backend="duckduckgo", safesearch="on", max_results=limit)`
+inside search.py. Its private engine hook and strict transport depend on
+this exact version. Neither a default DDGS instance nor the README's auto
+backend enforces this policy.
+
+The deterministic protocol test passes a synthetic page through the real
+library. The separate one-shot direct .NET 10 documentation query received
+HTTP 202 with a challenge marker and zero links. Retrieval is unverified.
+See [SearchWeb](../samples/SearchWeb/README.md) for the host transport,
+failure categories and process limits. Do not retry a challenge.
