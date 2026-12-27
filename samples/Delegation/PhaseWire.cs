@@ -11,12 +11,12 @@ using static PhaseA;
 // truncate it here. Any write consumes approval, including a partial write.
 internal sealed record PhaseApproval(string Build, string Model, string Slug, string Provider,
     Uri Proxy, DateTimeOffset Until, decimal MaxUsd, string ReviewReference,
-    bool NoApplicableByok, bool NoEnforcedExtras, bool ManagedHostPlaceholder, OllamaApproval? Evidence = null, string? TerminalBuild = null, bool Handoff = false, bool Diagnostic = false, bool Linked = false)
+    bool NoApplicableByok, bool NoEnforcedExtras, bool ManagedHostPlaceholder, OllamaApproval? Evidence = null, string? TerminalBuild = null, bool Handoff = false, bool Diagnostic = false, bool Linked = false, bool Detached = false)
 {
     internal bool IsOllama => Model == OllamaModel;
     internal bool Pi => TerminalBuild != null;
     internal int PostLimit => Linked ? 5 : Diagnostic ? 1 : Handoff ? 3 : Pi ? 2 : 4;
-    internal decimal Prior => Pi || Handoff || Linked ? 0m : OllamaPhase.Prior;
+    internal decimal Prior => Pi || Handoff || Linked || Detached ? 0m : OllamaPhase.Prior;
     internal bool Paid => Model == PaidModel;
     internal decimal Prompt => Paid ? 0.03m : 0m;
     internal decimal Completion => Paid ? 0.17m : 0m;
@@ -33,11 +33,11 @@ internal sealed class PhaseLedger : IDisposable
     private int receipts, reads;
     private decimal reserved, spent;
 
-    internal static PhaseLedger Open(string model, string? terminalBuild = null, bool handoff = false, bool diagnostic = false, bool linked = false)
+    internal static PhaseLedger Open(string model, string? terminalBuild = null, bool handoff = false, bool diagnostic = false, bool linked = false, bool detached = false)
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         Check(Path.IsPathFullyQualified(home));
-        var ledger = new PhaseLedger(Path.Combine(home, linked ? ".agentfletch-phase-c2" : diagnostic ? ".agentfletch-c1-probe" : handoff ? ".agentfletch-phase-c1" : terminalBuild == null ? ".agentfletch-phase-a" : ".agentfletch-phase-b"), model, terminalBuild, handoff, diagnostic, linked);
+        var ledger = new PhaseLedger(Path.Combine(home, detached ? ".agentfletch-phase-c3" : linked ? ".agentfletch-phase-c2" : diagnostic ? ".agentfletch-c1-probe" : handoff ? ".agentfletch-phase-c1" : terminalBuild == null ? ".agentfletch-phase-a" : ".agentfletch-phase-b"), model, terminalBuild, handoff, diagnostic, linked, detached);
         try
         {
             foreach (var url in new[] { ledger.Route.Catalog, ledger.Route.IsOllama ? OllamaPhase.Completion : PhaseWire.Completion })
@@ -47,7 +47,7 @@ internal sealed class PhaseLedger : IDisposable
         catch { ledger.Dispose(); throw; }
     }
 
-    internal PhaseLedger(string path, string model, string? terminalBuild = null, bool handoff = false, bool diagnostic = false, bool linked = false)
+    internal PhaseLedger(string path, string model, string? terminalBuild = null, bool handoff = false, bool diagnostic = false, bool linked = false, bool detached = false)
     {
         file = new(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         try
@@ -57,7 +57,8 @@ internal sealed class PhaseLedger : IDisposable
             var bytes = new byte[file.Length];
             file.ReadExactly(bytes);
             Route = PhaseWire.Parse(bytes).Deserialize<PhaseApproval>()!;
-            Check(Route.Linked == linked && (!linked || Route.IsOllama && !Route.Pi && !handoff) &&
+            Check(Route.Detached == detached && (!detached || Route.IsOllama && !Route.Pi && !handoff && !linked) &&
+                Route.Linked == linked && (!linked || Route.IsOllama && !Route.Pi && !handoff) &&
                 Route.Diagnostic == diagnostic && (!diagnostic || handoff) && Route.Handoff == handoff && (!handoff || Route.IsOllama && !Route.Pi) &&
                 Route.TerminalBuild == terminalBuild && (!Route.Pi || Route.IsOllama) &&
                 Route.Build == Build && Route.Model == model && Route.MaxUsd == Route.Reserve * Route.PostLimit + (Route.IsOllama ? Route.Prior : 0m) &&
@@ -148,9 +149,10 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
     internal bool Diagnostic => ledger.Route.Diagnostic;
     internal PhaseC1? Transfer { get; } = ledger.Route.Handoff ? new(phase.Reference) : null;
     internal PhaseC2? Linked { get; } = ledger.Route.Linked ? new(phase.Reference) : null;
-    internal PhaseC1? Gates => Transfer ?? Linked?.Assignment;
-    internal string ExpectedTool => Linked != null ? PhaseC2.Name(Number) : Transfer == null ? Tool : PhaseC1.Name(Number);
-    internal bool Lookup => Linked != null ? Number is >= 1 and <= 3 : Transfer != null ? Number is 1 or 2 : !ledger.Route.Pi && Number == PostLimit - 1;
+    internal PhaseC3? Detached { get; } = ledger.Route.Detached ? new(phase.Reference) : null;
+    internal PhaseC1? Gates => Transfer ?? Linked?.Assignment ?? Detached?.Assignment;
+    internal string ExpectedTool => Detached != null ? "detach_task" : Linked != null ? PhaseC2.Name(Number) : Transfer == null ? Tool : PhaseC1.Name(Number);
+    internal bool Lookup => Detached != null ? Number == 1 : Linked != null ? Number is >= 1 and <= 3 : Transfer != null ? Number is 1 or 2 : !ledger.Route.Pi && Number == PostLimit - 1;
     internal string? PreviousText;
     internal readonly StringBuilder PiText = new();
     internal int Number { get; private set; }
@@ -206,11 +208,12 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
         Check(body.Length <= 32768);
         var root = Parse(body);
         foreach (var key in root.EnumerateObject())
-            Check(key.Name is "model" or "messages" or "tools" or "stream" or "stream_options" || key.Name == "tool_choice" && !ledger.Route.Pi && (Gates != null ? Lookup : Number >= PostLimit - 1) && key.Value.ValueEquals("auto"));
+            Check(key.Name is "model" or "messages" or "tools" or "stream" or "stream_options" || key.Name == "tool_choice" && !ledger.Route.Pi && (Detached != null ? Number is 1 or 3 : Gates != null ? Lookup : Number >= PostLimit - 1) && key.Value.ValueEquals("auto"));
         Check(root.GetProperty("model").ValueEquals(ModelId) && root.GetProperty("stream").GetBoolean());
         var stream = root.GetProperty("stream_options").EnumerateObject().Single();
         Check(stream.Name == "include_usage" && stream.Value.GetBoolean());
-        if (Linked != null) Linked.Validate(root, Number);
+        if (Detached != null) Detached.Validate(root, Number);
+        else if (Linked != null) Linked.Validate(root, Number);
         else if (Transfer != null) Transfer.Validate(root, Number);
         else ValidateConversation(root);
         var json = JsonNode.Parse(body)!.AsObject();
@@ -218,6 +221,7 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
         if (IsOllama)
         {
             var payload = JsonSerializer.SerializeToUtf8Bytes(json);
+            if (Detached != null) Console.WriteLine($"C3 request={Number} bytes={payload.Length}");
             if (Linked != null) Console.WriteLine($"C2 request={Number} bytes={payload.Length}");
             Check(payload.Length <= OllamaPhase.MaxBytes);
             return payload;
@@ -417,12 +421,13 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
         PiText.Clear();
         Stage = "outbound-validation";
         var body = Prepare(await request.Content!.ReadAsByteArrayAsync(token));
+        if (Detached != null) await Detached.Before(Number, token);
         Stage = "catalog";
         CatalogCheck(await ReadJson(null, token));
         if (IsOllama && Number == 1)
         {
             await account.Baseline(ReadJson, PostLimit, token);
-            if (fixture == null) Check(DateTimeOffset.UtcNow.Minute < (Linked != null ? 45 : 50));
+            if (fixture == null) Check(DateTimeOffset.UtcNow.Minute < (Linked != null || Detached != null ? 45 : 50));
         }
         var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, shutdown.Token);
         deadline.CancelAfter(TimeSpan.FromSeconds(45));

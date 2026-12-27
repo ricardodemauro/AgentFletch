@@ -210,7 +210,8 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
                 Check(call != null);
                 wire.Gates?.At(Gate.ArgumentsJson);
                 var args = PhaseWire.Parse(Encoding.UTF8.GetBytes(arguments.ToString()));
-                if (wire.Linked != null) wire.Linked.Propose(wire.Number, call!, args, wire.PiText.ToString());
+                if (wire.Detached != null) wire.Detached.Propose(call!, args, wire.PiText.ToString());
+                else if (wire.Linked != null) wire.Linked.Propose(wire.Number, call!, args, wire.PiText.ToString());
                 else if (wire.Transfer == null) Argument(args);
                 else wire.Transfer.Propose(wire.Number, call!, args, wire.PiText.ToString());
                 wire.Phase.CallId = call;

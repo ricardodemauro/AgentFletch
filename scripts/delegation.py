@@ -11,7 +11,7 @@ packages = importlib.import_module("verify-packages")
 
 
 def prepare(work):
-    sources = ["samples/Delegation/" + name + ".cs" for name in ("Program", "Scenario", "Inspection", "PhaseA", "PhaseB", "PhaseC1", "PhaseC2", "PhaseWire", "PhaseStream", "OllamaPhase")]
+    sources = ["samples/Delegation/" + name + ".cs" for name in ("Program", "Scenario", "Inspection", "PhaseA", "PhaseB", "PhaseC1", "PhaseC2", "PhaseC3", "PhaseWire", "PhaseStream", "OllamaPhase")]
     sources += ["tests/AgentFletch.ChatFixture/ChatServer.cs", "tests/AgentFletch.ChatFixture/Completion.cs",
                 "tests/AgentFletch.ChatFixtureTests/Loopback.cs"]
     sources.append("tests/PackageConsumer/PhaseFixture.cs")
@@ -38,6 +38,7 @@ def verify_cli(dll, fixture=None):
     subprocess.run(["dotnet", str(dll), "--phase-a-test"], check=True, timeout=90)
     subprocess.run(["dotnet", str(dll), "--phase-c1-test"], check=True, timeout=90)
     subprocess.run(["dotnet", str(dll), "--phase-c2-test"], check=True, timeout=90)
+    subprocess.run(["dotnet", str(dll), "--phase-c3-test"], check=True, timeout=90)
     from delegation_test import verify
     verify(dll, fixture)
 

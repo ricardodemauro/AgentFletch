@@ -85,6 +85,15 @@ internal sealed class PhaseFixture
         finally { File.Delete(path); }
     }
 
+    internal static async Task Detached()
+    {
+        await DelegationCase("ollama-c3", 4);
+        await DelegationCase("ollama-c3-route", 1);
+        await DelegationCase("ollama-c3-early", 2);
+        await DelegationCase("ollama-c3-child", 3);
+        await DelegationCase("ollama-c3-wake", 4);
+    }
+
     internal static async Task Linked()
     {
         await DelegationCase("ollama-c2", 5);
@@ -99,6 +108,7 @@ internal sealed class PhaseFixture
 
     private static async Task DelegationCase(string mode, int expected, Gate gate = Gate.None, Reason reason = Reason.Invalid, bool probe = false)
     {
+        bool detached = mode.StartsWith("ollama-c3", StringComparison.Ordinal);
         bool linked = mode.StartsWith("ollama-c2", StringComparison.Ordinal);
         var fixture = new PhaseFixture { phase = new(), fault = mode };
         var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
@@ -113,7 +123,7 @@ internal sealed class PhaseFixture
         {
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             var approval = new PhaseApproval(Build, OllamaModel, "ollama.com", "Ollama", fixture.Address,
-                DateTimeOffset.UtcNow.AddMinutes(5), linked ? 0.125m : probe ? 0.025m : 0.075m, "offline", true, true, false, Evidence with { PriorReservedUsd = 0m }, Handoff: !linked, Diagnostic: probe, Linked: linked);
+                DateTimeOffset.UtcNow.AddMinutes(5), detached ? 0.10m : linked ? 0.125m : probe ? 0.025m : 0.075m, "offline", true, true, false, Evidence with { PriorReservedUsd = 0m }, Handoff: !linked && !detached, Diagnostic: probe, Linked: linked, Detached: detached);
             File.WriteAllText(path, JsonSerializer.Serialize(approval));
             try { using var wrong = new PhaseLedger(path, OllamaModel); throw new Exception("Phase mismatch"); }
             catch (InvalidDataException) { }
@@ -122,10 +132,14 @@ internal sealed class PhaseFixture
                 try { using var wrong = new PhaseLedger(path, OllamaModel, handoff: true); throw new Exception("Probe reused"); }
                 catch (InvalidDataException) { }
             }
-            using var ledger = new PhaseLedger(path, OllamaModel, handoff: !linked, diagnostic: probe, linked: linked);
+            using var ledger = new PhaseLedger(path, OllamaModel, handoff: !linked && !detached, diagnostic: probe, linked: linked, detached: detached);
             using var wire = new PhaseWire(fixture.phase, ledger, fixture);
             bool passed = false;
             try { await fixture.phase.Run(wire); passed = true; }
+            catch (InvalidDataException) when (detached && mode != "ollama-c3")
+            {
+                Check(wire.Detached!.Step == (expected switch { 1 => "assignment", 2 => "pending-status", 3 => "child-label", _ => "wake-label" }));
+            }
             catch (InvalidDataException) when (linked && mode != "ollama-c2")
             {
                 Check(wire.Linked!.Step == (mode switch
@@ -139,7 +153,7 @@ internal sealed class PhaseFixture
                 }));
                 if (mode == "ollama-c2-leak") Check(wire.Gates!.Field == Gate.Code && wire.Gates.Detail == Reason.Mismatch);
             }
-            catch (InvalidDataException) when (!linked && mode != "ollama-c1")
+            catch (InvalidDataException) when (!linked && !detached && mode != "ollama-c1")
             {
                 Check(wire.Stage == (expected == 3 ? "answer" : gate == Gate.Validated ? "probe-validated" : "model-proposal"));
                 if (gate != Gate.None)
@@ -155,7 +169,7 @@ internal sealed class PhaseFixture
                     catch (InvalidDataException) { }
                 }
             }
-            Check(passed == (mode is "ollama-c1" or "ollama-c2") && fixture.posts == expected && fixture.gets == expected);
+            Check(passed == (mode is "ollama-c1" or "ollama-c2" or "ollama-c3") && fixture.posts == expected && fixture.gets == expected);
             if (!passed) return;
             try { ledger.Reserve(false); throw new Exception("Extra request accepted"); }
             catch (InvalidDataException) { }
@@ -615,8 +629,35 @@ internal sealed class PhaseFixture
         if (fault == "ollama-legacy") await Frame(new { function_call = new { name = Tool } });
         bool handoff = fault.StartsWith("ollama-c1", StringComparison.Ordinal);
         bool linked = fault.StartsWith("ollama-c2", StringComparison.Ordinal);
-        bool lookup = linked ? posts <= 3 : handoff ? posts < 3 : posts == 3;
-        if (linked)
+        bool detached = fault.StartsWith("ollama-c3", StringComparison.Ordinal);
+        bool lookup = detached ? posts == 1 : linked ? posts <= 3 : handoff ? posts < 3 : posts == 3;
+        if (detached)
+        {
+            string ticket = phase.Reference[..10];
+            string label = $"{ticket} 3 kg {phase.Reference[^10..]}";
+            if (lookup)
+            {
+                var brief = new
+                {
+                    objective = "Calculate spare capacity",
+                    relevantContext = $"Ticket {ticket} weighs 12 kg",
+                    priorDecisions = "Pickup booked",
+                    constraints = "Use reviewer limit",
+                    expectedResult = "Sealed label"
+                };
+                var args = JsonSerializer.Serialize(new { targetId = fault == "ollama-c3-route" ? "other" : "reviewer", brief });
+                var first = new { index = 0, id = "call_detach", type = "function", function = new { name = "detach_task", arguments = args[..8] } };
+                await Frame(new { tool_calls = new[] { first } });
+                await Frame(new { tool_calls = new[] { new { index = 0, function = new { arguments = args[8..] } } } });
+            }
+            else
+            {
+                string text = posts == 2 && fault != "ollama-c3-early" ? $"Pending {ticket}" : label;
+                if (posts == 3 && fault == "ollama-c3-child" || posts == 4 && fault == "ollama-c3-wake") text = label.Replace("3 kg", "4 kg");
+                await Frame(new { content = text });
+            }
+        }
+        else if (linked)
         {
             var ticket = phase.Reference[..10];
             var bay = phase.Reference[^10..];
