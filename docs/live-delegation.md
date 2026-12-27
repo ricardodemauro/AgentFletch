@@ -82,7 +82,9 @@ a successful earlier probe or a balance check alone cannot authorize a call.
 3. [Loopback.Adapt](../tests/AgentFletch.ChatFixtureTests/Loopback.cs) demonstrates
    the pinned ChatClient, OpenAIClientOptions.Endpoint, HttpClientPipelineTransport,
    ClientRetryPolicy(0) and AsIChatClient(). Keep Loopback's local-only guard
-   intact. Build a separate sample-only transport using those same seams.
+   intact. OpenAI 2.14.0 net10.0 XML documents ChatCompletionOptions
+   MaxOutputTokenCount but no typed provider or max_price member. Build
+   a separate sample-only transport using those same seams.
    Do not assume ChatOptions or SDK extensions serialize OpenRouter fields.
    Use a reviewed System.Net.Http DelegatingHandler immediately before the
    proxy-only transport. Reject synchronous sends and any URI except exact
@@ -127,7 +129,7 @@ tokens using the verified supported wire field. Limit context by runner byte
 budget and catalog context, check reported counts after each turn. Bound
 catalog to 16 MiB and SSE to 256 KiB. Allow 10 seconds per GET, 45 seconds
 per POST including body, 3 minutes per case and 12 minutes overall.
-The campaign ceiling is 24 POSTs, 24 GETs and 12,288 generated tokens.
+The campaign ceiling is 25 POSTs, 25 GETs and 12,800 generated tokens.
 Input bytes bound payload size, not exact billed tokens. No unattended
 restarts, retries, model comparison or replenishment of exhausted budgets.
 
@@ -140,9 +142,9 @@ the corresponding work cannot pass.
 | Case | POST cap | User goal and required evidence |
 | --- | ---: | --- |
 | smoke | 2 | Find the directory reference for entry 7. Verify one native lookup, paired call/result in the next request and the fresh code in the answer. Stop the campaign unless this passes. |
-| transfer | 5 | Ask the reviewer to take ownership, verify a record and return the finding to the lead. Require lead → reviewer → lead on one handoff thread, distinct sequential runs, reviewer lookup and matching final reference. |
-| linked | 6 | Ask the lead to retain ownership and have a reviewer verify the destination country, leaving the city unspecified. Wait for an actual child question relayed by the lead, then supply Lima through the lead. Verify matching task and question IDs, one authorized answer, resumed child lookup, Peru outcome and one settled result receipt at the parent. |
-| continue | 4 | Request a review and an independent checklist while waiting. Verify a true continuation, one ContinueParent receipt before result delivery, useful parent progress and later correlated result. Record actual timing separately. |
+| transfer | 4 | Ask the reviewer to take ownership, verify a record and return the finding to the lead. Require lead → reviewer → lead on one handoff thread, distinct sequential runs, reviewer lookup and matching final reference. |
+| linked | 7 | Ask the lead to retain ownership and have a reviewer verify the destination country, leaving the city unspecified. Wait for an actual child question relayed by the lead, then supply Lima through the lead. Verify matching task and question IDs, one authorized answer, resumed child lookup, Peru outcome and one settled result receipt at the parent. |
+| continue | 5 | Request a review and an independent checklist while waiting. Verify a true continuation, one ContinueParent receipt before result delivery, useful parent progress and later correlated result. Record actual timing separately. |
 | detach | 4 | Request background verification and later notification. Require a detached ID, initial parent settlement, worker result, one automatic receiving run on the same parent and one spent receipt with the finding. No manual wake or extra prompt. |
 | steer | 2 | During an active directory query submit a concise formatting correction via a new local steer command using EnqueueAsync with QueuedInputKind.Steering. Verify committed acceptance and single inclusion at the next eligible boundary, paired tool history and corrected answer. Existing queue means FollowUp. |
 | abort | 1 | During an observed in-flight root request use the existing abort command and AbortLinkedAsync. Require accepted cancellation, settled root and paused tree, no further dispatch or late effects. Never target a handoff. |
