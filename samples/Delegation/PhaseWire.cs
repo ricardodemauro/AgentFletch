@@ -203,12 +203,13 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
         bool recall = Number == 2 || IsOllama && continuation;
         Check(messages.GetArrayLength() == 1 + (recall ? 2 : 0) + (continuation ? 2 : 0));
         Check(messages[0].GetProperty("role").ValueEquals("user"));
-        foreach (var message in messages.EnumerateArray())
+        for (int index = 0; index < messages.GetArrayLength(); index++)
         {
+            var message = messages[index];
             foreach (var field in message.EnumerateObject())
                 Check(field.Name is "role" or "content" || continuation &&
-                    (message.GetProperty("role").ValueEquals("assistant") && field.Name == "tool_calls" ||
-                     message.GetProperty("role").ValueEquals("tool") && field.Name == "tool_call_id"));
+                    (index == messages.GetArrayLength() - 2 && field.Name == "tool_calls" ||
+                     index == messages.GetArrayLength() - 1 && field.Name == "tool_call_id"));
             if (message.TryGetProperty("content", out var content))
                 Check(content.ValueKind is JsonValueKind.Null or JsonValueKind.String);
         }

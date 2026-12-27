@@ -183,20 +183,35 @@ internal sealed class PhaseFixture
                 if (passed)
                 {
                     Check(wire.Settled.IsCompletedSuccessfully);
-                    var mismatch = new
+                    var calls = new[] { new { type = "function", id = phase.CallId, function = new { name = Tool, arguments = "{\"id\":7}" } } };
+                    List<object> messages = [];
+                    if (Ollama)
+                    {
+                        messages.Add(new { role = "user", content = phase.Reference });
+                        messages.Add(new { role = "assistant", content = phase.Reference });
+                    }
+                    messages.Add(new { role = "user", content = "lookup" });
+                    messages.Add(new { role = "assistant", tool_calls = calls });
+                    messages.Add(new { role = "tool", tool_call_id = phase.CallId, content = JsonSerializer.Serialize(phase.Code) });
+                    var continuation = new
                     {
                         model = Selected,
                         stream = true,
                         stream_options = new { include_usage = true },
                         tools = new[] { new { type = "function", function = new { name = Tool } } },
-                        messages = new object[]
-                        {
-                            new { role = "user", content = "lookup" },
-                            new { role = "assistant", tool_calls = new[] { new { type = "function", id = phase.CallId, function = new { name = Tool, arguments = "{\"id\":7}" } } } },
-                            new { role = "tool", tool_call_id = phase.CallId, content = "wrong" }
-                        }
+                        messages
                     };
-                    try { wire.Prepare(JsonSerializer.SerializeToUtf8Bytes(mismatch)); throw new Exception("Mismatched result"); }
+                    wire.Prepare(JsonSerializer.SerializeToUtf8Bytes(continuation));
+                    if (Ollama)
+                    {
+                        var original = messages[1];
+                        messages[1] = new { role = "assistant", content = phase.Reference, tool_calls = calls };
+                        try { wire.Prepare(JsonSerializer.SerializeToUtf8Bytes(continuation)); throw new Exception("Extra historical call"); }
+                        catch (InvalidDataException) { }
+                        messages[1] = original;
+                    }
+                    messages[^1] = new { role = "tool", tool_call_id = phase.CallId, content = "wrong" };
+                    try { wire.Prepare(JsonSerializer.SerializeToUtf8Bytes(continuation)); throw new Exception("Mismatched result"); }
                     catch (InvalidDataException) { }
                     try { ledger.Reserve(false); throw new Exception("Attempt overflow"); }
                     catch (InvalidDataException) { }
