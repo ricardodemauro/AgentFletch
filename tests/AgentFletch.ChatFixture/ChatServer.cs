@@ -11,7 +11,8 @@ namespace AgentFletch.ChatFixture;
 public enum Reply { Text, Tool, RateLimit, Error, Delay, Malformed, Truncated, Disconnect }
 
 public sealed record Step(Reply Reply, ResponseGate? Gate = null, ResponseGate? AfterFirstDelta = null,
-    string Tool = "lookup", string FirstText = "Hello", string LastText = " world", int PauseMs = 0);
+    string Tool = "lookup", string FirstText = "Hello", string LastText = " world", int PauseMs = 0,
+    string CallId = "call_fixture", string FirstArgument = "{\"city\":", string LastArgument = "\"Lima\"}");
 
 public sealed class ResponseGate
 {

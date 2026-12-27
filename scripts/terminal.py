@@ -17,7 +17,7 @@ def prepare(work):
     subprocess.run(["git", "clone", "--no-hardlinks", "--no-checkout", str(ROOT), str(source)], check=True)
     subprocess.run(["git", "checkout", "--detach", BASE], cwd=source, check=True)
     packages.dotnet(source, "restore", "AgentFletch.slnx", "-warnaserror", "-p:NuGetAuditMode=all")
-    packages.pack(work, source, BASE)
+    packages.pack(work, source, BASE, frozen=True)
     project = work / "samples/Terminal"
     for path in [ROOT / "samples/Terminal/Terminal.csproj", *(ROOT / "samples/Terminal").glob("*.cs"),
                  ROOT / "tests/AgentFletch.ChatFixture/ChatServer.cs",

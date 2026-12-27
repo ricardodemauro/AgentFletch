@@ -19,6 +19,25 @@ if (args is ["stdio", var endpoint, var directory, var id])
     return lookup.Calls == 1 ? exit : 1;
 }
 
+if (args is ["reject-child", var sessionPath, var child])
+{
+    var database = await SqliteAgentStore.OpenAsync(sessionPath, token);
+    var childId = Guid.Parse(child);
+    var snapshot = await database.ReadAsync(childId, token);
+    if (snapshot.LinkedRootId == null || snapshot.LinkedRootId == childId)
+        throw new InvalidDataException("Expected child thread.");
+    using var offline = new HandoffClient();
+    var dispatcher = new PiDispatcher(database, new(snapshot.Thread.AgentId, "", offline),
+        new("openai-completions", "fixture", ChatServer.Model));
+    try { await using var connection = await dispatcher.AttachAsync(childId, token); }
+    catch (InvalidOperationException error) when (error.Message == "Incompatible session.")
+    {
+        Console.WriteLine($"Pi rejected {childId}");
+        return 0;
+    }
+    throw new InvalidOperationException("Pi attached to child.");
+}
+
 CheckApi(typeof(AgentRunner), ["Microsoft.Extensions.AI.Abstractions"]);
 CheckApi(typeof(AgentFletch.Workers.DelegationWorker), ["AgentFletch"]);
 CheckApi(typeof(PiDispatcher), ["AgentFletch"]);

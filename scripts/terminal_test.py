@@ -158,7 +158,7 @@ def exercise(dll, work, mode):
 def verify(dll, work):
     pipe = exercise(dll, work, "stdio")
     socket = exercise(dll, work, "ws")
-    check(len(pipe) == len(socket), (len(pipe), len(socket)))
+    check(len(pipe) == len(socket) == 223, (len(pipe), len(socket)))
     for i, (left, right) in enumerate(zip(pipe, socket)):
         check(left == right, (i, left, right))
     print(f"PASS: {len(pipe)} ordered Pi responses and events matched across transports")
