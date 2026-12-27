@@ -95,39 +95,33 @@ ordinary runner, SQLite, pinned streaming adapter and real socket handling
 offline. It never grants live access.
 
 After independent implementation review and separate bounded authorization,
-the [Phase A command](../../docs/live-delegation.md) runs one fixed sequence.
-It takes no user data or key arguments. No second invocation is authorized.
+select one [Phase A command](../../docs/live-delegation.md) for one
+sequence. Neither route is a fallback. No second invocation is authorized.
 Use Linux and the exact reviewed private build. Stop on any nonzero exit,
 missing `Phase A verified`, unknown charge or unverified prerequisite.
 
-The reviewer must independently verify the actual managed proxy and account
-before provisioning a single private, nonreplaceable-by-other-users approval
-file at `~/.agentfletch-phase-a` in the approved runtime. Keep that home
-and build fixed. No approval is included in this repository. This is a
-trusted single-user boundary. Anyone who can replace that file or executable
-can defeat a local allowance. Do not copy, reset or provision it twice.
+The reviewer provisions one private approval file at
+`~/.agentfletch-phase-a` in a trusted fixed home. The operator must protect
+the executable and file against replacement. Do not copy, reset or provision
+it twice. One UTF-8 JSON object, mode 0600, at most 4096 bytes, holds the
+[PhaseApproval](PhaseWire.cs) fields. No approval is shipped.
 
-The file is one UTF-8 JSON object, mode 0600, at most 4096 bytes, with
-the exact [PhaseApproval](PhaseWire.cs) fields. Use the uppercase DLL
-SHA-256 for Build, exact Model, reviewed endpoint Slug, matching returned
-Provider, configured Proxy URI without credentials and UTC Until within
-an hour. Each Boolean records evidence required from the reviewer.
+- Build must be the uppercase DLL SHA-256. Use the matching exact Model,
+  Slug and Provider from the matrix. MaxUsd must be 0 for free or 0.02
+  for capped. Until is a UTC expiration within one hour.
+- Proxy must match the configured proxy URI without credentials.
+  ManagedHostPlaceholder requires independent evidence of managed
+  OPENROUTER_API_KEY substitution only for the intended HTTPS host.
+  Never provision a literal key. GETs carry no authorization.
+- ReviewReference identifies the current nonsecret evidence for this build,
+  account, route and budget. NoApplicableByok requires verification that no
+  applicable workspace or shared provider key can be charged. NoEnforcedExtras
+  requires confirmation that no account defaults can force external
+  plugins, search or other extras despite request overrides.
 
-- FreeRouteOnly requires one exact free endpoint with verified pricing,
-  tool and streaming support and unambiguous returned identity.
-- NoByokOrExtras covers account and shared keys, plugins, search, paid
-  defaults, overrides and fallback.
-- PostOnlyPlaceholder requires a managed OPENROUTER_API_KEY placeholder
-  scoped to the precise HTTPS completion POST. Never supply an actual key.
-  The public catalog GET must remain unauthenticated.
-- NoDirectOrReplay requires blocked direct egress, verified proxy routing
-  and no upstream replay. The socket tests cover the client only.
-
-Do not infer these facts from successful probes. The executable checks
-the review record, configured proxy, catalog and wire evidence. It cannot
-independently inspect upstream proxy behavior or private account settings.
-If evidence is missing, leave the file absent. The console consumes the
-approval before dispatch and appends reservations and verified usage to
-that same file. An unmatched reservation means unknown usage. Preserve
-the file for reconciliation. The temporary synthetic database is removed
-on exit. No paid mode, cloud alternative or delegation step is enabled.
+These are operator checks. The executable validates the record, proxy,
+catalog, requests and receipts. Without reliable evidence leave the file
+absent. It consumes the approval once and appends reservations and settled
+costs. Preserve the file for reconciliation. A missing receipt means unknown
+usage. Upstream replay is unobservable even when client retries are disabled.
+Temporary synthetic SQLite data is removed on exit.

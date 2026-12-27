@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -9,30 +10,40 @@ using static PhaseA;
 // A reviewer provisions one private file outside all builds. Never create or
 // truncate it here. Any write consumes approval, including a partial write.
 internal sealed record PhaseApproval(string Build, string Model, string Slug, string Provider,
-    Uri Proxy, DateTimeOffset Until, bool FreeRouteOnly, bool NoByokOrExtras,
-    bool PostOnlyPlaceholder, bool NoDirectOrReplay);
+    Uri Proxy, DateTimeOffset Until, decimal MaxUsd, string ReviewReference,
+    bool NoApplicableByok, bool NoEnforcedExtras, bool ManagedHostPlaceholder)
+{
+    internal bool Paid => Model == PaidModel;
+    internal decimal Prompt => Paid ? 0.03m : 0m;
+    internal decimal Completion => Paid ? 0.17m : 0m;
+    internal decimal Reserve => Paid ? 0.005m : 0m;
+    internal int Context => Paid ? 131072 : 262144;
+    internal Uri Catalog => new($"https://openrouter.ai/api/v1/models/{Model}/endpoints");
+}
 
 internal sealed class PhaseLedger : IDisposable
 {
     private readonly FileStream file;
     internal PhaseApproval Route { get; }
     private int attempts;
+    private int receipts;
+    private decimal reserved, spent;
 
-    internal static PhaseLedger Open()
+    internal static PhaseLedger Open(string model)
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         Check(Path.IsPathFullyQualified(home));
-        var ledger = new PhaseLedger(Path.Combine(home, ".agentfletch-phase-a"));
+        var ledger = new PhaseLedger(Path.Combine(home, ".agentfletch-phase-a"), model);
         try
         {
-            foreach (var url in new[] { PhaseWire.Catalog, PhaseWire.Completion })
+            foreach (var url in new[] { ledger.Route.Catalog, PhaseWire.Completion })
                 Check(!HttpClient.DefaultProxy.IsBypassed(url) && HttpClient.DefaultProxy.GetProxy(url) == ledger.Route.Proxy);
             return ledger;
         }
         catch { ledger.Dispose(); throw; }
     }
 
-    internal PhaseLedger(string path)
+    internal PhaseLedger(string path, string model)
     {
         file = new(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         try
@@ -42,13 +53,13 @@ internal sealed class PhaseLedger : IDisposable
             var bytes = new byte[file.Length];
             file.ReadExactly(bytes);
             Route = PhaseWire.Parse(bytes).Deserialize<PhaseApproval>()!;
-            Check(Route.Build == Build && Route.Model == Model && Route.FreeRouteOnly && Route.NoByokOrExtras &&
-                Route.PostOnlyPlaceholder && Route.NoDirectOrReplay && Route.Until > DateTimeOffset.UtcNow &&
+            Check(Route.Build == Build && Route.Model == model && Route.MaxUsd == Route.Reserve * 4 &&
+                (Route.Model, Route.Slug, Route.Provider) is (Model, "google-ai-studio", "Google AI Studio") or
+                    (PaidModel, "coreweave/fp4", "CoreWeave") &&
+                !string.IsNullOrWhiteSpace(Route.ReviewReference) && Route.NoApplicableByok && Route.NoEnforcedExtras &&
+                Route.ManagedHostPlaceholder && Route.Until > DateTimeOffset.UtcNow &&
                 Route.Until <= DateTimeOffset.UtcNow.AddHours(1) && Route.Proxy.Scheme is "https" or "http" &&
-                Route.Proxy.UserInfo == "" && Route.Proxy.PathAndQuery == "/" && Route.Proxy.Fragment == "" &&
-                !string.IsNullOrWhiteSpace(Route.Provider) && Route.Provider.Length <= 128 && !Route.Provider.Any(char.IsControl) &&
-                Route.Slug.Length is > 0 and <= 128 && Route.Slug.Split('/').All(part => part.Length > 0 && part is not ("." or "..")) &&
-                Route.Slug.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '/' or '.'));
+                Route.Proxy.UserInfo == "" && Route.Proxy.PathAndQuery == "/" && Route.Proxy.Fragment == "");
             Write("consumed");
         }
         catch { file.Dispose(); throw; }
@@ -57,11 +68,29 @@ internal sealed class PhaseLedger : IDisposable
     internal void Reserve(bool post)
     {
         Check(DateTimeOffset.UtcNow < Route.Until && attempts < 8 && attempts % 2 == (post ? 1 : 0));
-        Write(post ? "POST 512" : "GET");
+        Check(receipts == attempts / 2);
+        if (post)
+        {
+            reserved += Route.Reserve;
+            Check(reserved <= Route.MaxUsd);
+            Write(FormattableString.Invariant($"POST 512 usd={Route.Reserve} reserved={reserved}"));
+        }
+        else Write("GET");
         attempts++;
     }
 
-    internal void Write(string value)
+    internal void Settle(int number, long ms, int input, int output, decimal cost)
+    {
+        Check(number == receipts + 1 && attempts == 2 * number && cost >= 0 && cost <= Route.Reserve &&
+            spent + cost <= reserved);
+        spent += cost;
+        var report = FormattableString.Invariant($"post={number} ms={ms} input={input} output={output} cost={cost} spent={spent}");
+        Write(report);
+        receipts++;
+        Console.WriteLine(report);
+    }
+
+    private void Write(string value)
     {
         file.Write(Encoding.UTF8.GetBytes("\n" + value));
         file.Flush(true);
@@ -72,10 +101,10 @@ internal sealed class PhaseLedger : IDisposable
 
 internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? fixture = null) : HttpMessageHandler
 {
-    internal static readonly Uri Catalog = new("https://openrouter.ai/api/v1/models");
+    internal string ModelId => ledger.Route.Model;
     internal static readonly Uri Completion = new("https://openrouter.ai/api/v1/chat/completions");
     internal PhaseA Phase => phase;
-    internal string Mode => fixture == null ? "openrouter-free" : "offline";
+    internal string Mode => fixture != null ? "offline" : ledger.Route.Paid ? "openrouter-capped" : "openrouter-free";
     internal string Stage = "setup";
     internal string Endpoint => ledger.Route.Slug;
     private readonly CancellationTokenSource shutdown = new();
@@ -99,12 +128,19 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
     internal static JsonElement Parse(ReadOnlySpan<byte> bytes) =>
         JsonElement.Parse(bytes, new JsonDocumentOptions { AllowDuplicateProperties = false });
 
-    internal static void CatalogCheck(JsonElement root)
+    private void CatalogCheck(JsonElement root)
     {
-        var entry = root.GetProperty("data").EnumerateArray().Single(m => m.GetProperty("id").GetString() == Model);
+        var data = root.GetProperty("data");
+        var route = ledger.Route;
+        Check(data.GetProperty("id").ValueEquals(route.Model));
+        var entry = data.GetProperty("endpoints").EnumerateArray().Single(e =>
+            e.GetProperty("tag").ValueEquals(route.Slug) || e.GetProperty("provider_name").ValueEquals(route.Provider));
+        Check(entry.GetProperty("tag").ValueEquals(route.Slug) && entry.GetProperty("provider_name").ValueEquals(route.Provider) &&
+            entry.GetProperty("status").GetInt32() == 0 && entry.GetProperty("max_completion_tokens").GetInt32() >= 512);
         var supported = entry.GetProperty("supported_parameters").EnumerateArray().Select(p => p.GetString()).ToArray();
         Check(supported.Contains("tools") && supported.Contains("tool_choice") &&
-            entry.GetProperty("context_length").GetInt32() >= 65536);
+            supported.Contains("max_tokens") && entry.GetProperty("context_length").GetInt32() == route.Context &&
+            (route.Context * route.Prompt + 512 * route.Completion) / 1000000m <= route.Reserve);
         var pricing = entry.GetProperty("pricing");
         Check(pricing.TryGetProperty("prompt", out _) && pricing.TryGetProperty("completion", out _));
         foreach (var p in pricing.EnumerateObject())
@@ -114,8 +150,14 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
             Check(p.Name is "prompt" or "completion" or "request" or "image" or "audio" or "web_search"
                 or "internal_reasoning" or "input_cache_read" or "input_cache_write");
             var price = p.Value.GetString()!;
-            Check(price == "0" || price.StartsWith("0.", StringComparison.Ordinal) && price.Length > 2 &&
-                price[2..].All(c => c == '0'));
+            decimal expected = p.Name switch
+            {
+                "prompt" or "input_cache_read" => route.Prompt,
+                "completion" => route.Completion,
+                _ => 0m
+            };
+            Check(price.Length is > 0 and <= 20 && price.All(c => char.IsAsciiDigit(c) || c == '.') &&
+                decimal.Parse(price, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture) * 1000000m == expected);
         }
     }
 
@@ -125,7 +167,7 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
         var root = Parse(body);
         foreach (var key in root.EnumerateObject())
             Check(key.Name is "model" or "messages" or "tools" or "stream" or "stream_options" || key.Name == "tool_choice" && Number >= 3 && key.Value.ValueEquals("auto"));
-        Check(root.GetProperty("model").ValueEquals(Model) && root.GetProperty("stream").GetBoolean());
+        Check(root.GetProperty("model").ValueEquals(ModelId) && root.GetProperty("stream").GetBoolean());
         var stream = root.GetProperty("stream_options").EnumerateObject().Single();
         Check(stream.Name == "include_usage" && stream.Value.GetBoolean());
         var messages = root.GetProperty("messages");
@@ -168,10 +210,12 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
         }
         var json = JsonNode.Parse(body)!.AsObject();
         json.Add("max_completion_tokens", 512);
+        string[] disabled = ["web", "file-parser", "response-healing", "context-compression"];
+        json.Add("plugins", JsonSerializer.SerializeToNode(disabled.Select(id => new { id, enabled = false })));
         json.Add("provider", JsonSerializer.SerializeToNode(new
         {
             only = new[] { ledger.Route.Slug },
-            max_price = new { prompt = 0, completion = 0, request = 0 },
+            max_price = new { prompt = ledger.Route.Prompt, completion = ledger.Route.Completion, request = 0 },
             allow_fallbacks = false,
             require_parameters = true
         }));
@@ -208,7 +252,7 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
 
     private async Task<HttpResponseMessage> Send(bool post, byte[]? body, CancellationToken token)
     {
-        var url = post ? Completion : Catalog;
+        var url = post ? Completion : ledger.Route.Catalog;
         if (fixture != null) url = new Uri(fixture.Address, url.AbsolutePath);
         using var request = new HttpRequestMessage(post ? HttpMethod.Post : HttpMethod.Get, url)
         {

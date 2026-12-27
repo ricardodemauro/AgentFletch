@@ -13,6 +13,7 @@ using OpenAI.Chat;
 internal sealed class PhaseA : ITool<PhaseA.Entry, string>
 {
     internal const string Model = "google/gemma-4-31b-it:free";
+    internal const string PaidModel = "openai/gpt-oss-120b";
     internal const string Tool = "directory_lookup";
     internal static readonly string Build = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(typeof(PhaseA).Assembly.Location)));
     internal readonly string Reference = Guid.NewGuid().ToString("N");
@@ -36,11 +37,12 @@ internal sealed class PhaseA : ITool<PhaseA.Entry, string>
             await PhaseFixture.Verify();
             return 0;
         }
-        if (args is not ["--live", "openrouter-free", "--model", Model, "--phase", "A"])
+        if (args is not ["--live", "openrouter-free", "--model", Model, "--phase", "A"] and
+            not ["--live", "openrouter-capped", "--model", PaidModel, "--phase", "A"])
             return 2;
         try
         {
-            using var approval = PhaseLedger.Open();
+            using var approval = PhaseLedger.Open(args[3]);
             using var wire = new PhaseWire(new(), approval);
             try { await wire.Phase.Run(wire); }
             catch
@@ -112,8 +114,8 @@ internal sealed class PhaseA : ITool<PhaseA.Entry, string>
             Transport = new HttpClientPipelineTransport(http),
             RetryPolicy = new ClientRetryPolicy(0)
         };
-        using var client = new CheckedClient(new ChatClient(Model, new ApiKeyCredential(wire.Credential), options).AsIChatClient(), wire);
-        Console.WriteLine($"Phase A build={Build} model={Model} mode={wire.Mode} endpoint={wire.Endpoint}");
+        using var client = new CheckedClient(new ChatClient(wire.ModelId, new ApiKeyCredential(wire.Credential), options).AsIChatClient(), wire);
+        Console.WriteLine($"Phase A build={Build} model={wire.ModelId} mode={wire.Mode} endpoint={wire.Endpoint} upstream_replay=unobservable");
         var directory = Directory.CreateTempSubdirectory("phase-a-");
         try
         {

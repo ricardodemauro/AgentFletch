@@ -2,18 +2,25 @@
 
 Design for [#56](https://github.com/ricardodemauro/AgentFletch/issues/56)
 from [6eb97858](https://github.com/ricardodemauro/AgentFletch/commit/6eb97858d914c79a35b91cfad66900eb635011d6).
-Independent design approval is required before coding. Review the implementation
-and authorize the exact bounded run separately before live use.
+The initial design passed independent review at 9cbb335. The revised routing
+and accounting rules below require independent review before any inference.
+See the [single-use approval procedure](../samples/Delegation/README.md#phase-a--ordinary-runner-acceptance).
 
 ## One sequential path through the packaged console
 
 Keep mocks for all unit, ordinary integration, regression and CI tests. Reserve
 real APIs for final acceptance or separately justified indispensable checks.
 After audited restore use [delegation.py](../scripts/delegation.py) as today.
-Opt-in command for the printed DLL, with a candidate subject to review
+Select exactly one reviewed route for the printed DLL. The free candidate is
 
 ```sh
 dotnet "<printed-path>/Delegation.dll" --live openrouter-free --model google/gemma-4-31b-it:free --phase A
+```
+
+The alternative requires explicit credit approval for this exact build.
+
+```sh
+dotnet "<printed-path>/Delegation.dll" --live openrouter-capped --model openai/gpt-oss-120b --phase A
 ```
 
 Keep the loopback default even with credentials configured. Reject other flags,
@@ -53,7 +60,7 @@ committed history. Require the code in the final text and no further call.
 
 Bind one approval to one build hash, model, provider endpoint and private
 attempt ledger. Across **all processes combined** allow at most four completion
-POST attempts, four catalog GETs and 2,048 generated tokens (512 per POST).
+logical POST attempts, four endpoint GETs and 2,048 generated tokens (512 per POST).
 Use one exclusive ledger owner. Persist each reservation before dispatch,
 including the full output allowance. Count failed and ambiguous attempts.
 Reject concurrent, missing, corrupt or reused approval state. A restart,
@@ -66,51 +73,56 @@ including body and three minutes overall. Close dispatch on cancellation,
 timeout, early disposal or uncertain accounting. Reconcile every reservation
 before declaring success. Unknown usage stays unknown and blocks progress.
 
-## Verify the route before every POST
+## Route and price evidence
 
-- Require prior evidence of a specific reviewed OpenRouter endpoint slug,
-  its unambiguous returned provider identity, tool and streaming capabilities,
-  and an account with no [BYOK](https://openrouter.ai/docs/guides/overview/auth/byok),
-  plugins, search, paid defaults, overrides or fallback. If an endpoint
-  cannot be uniquely constrained or identified, skip before inference.
-- Use only the managed HTTPS proxy. Bind the OPENROUTER_API_KEY network-secret
-  placeholder exclusively to POST https://openrouter.ai/api/v1/chat/completions.
-  Never read the real key. Require unauthenticated GET https://openrouter.ai/api/v1/models
-  before each POST. If proxy injection cannot distinguish the two, stop.
-  No other destinations, redirects, direct bypass, alternate clients or key calls.
-- Require a unique exact [Gemma 4 31B free](https://openrouter.ai/google/gemma-4-31b-it:free)
-  catalog match with tools, sufficient context and explicit exact zero prompt
-  and completion prices. Reject unknown, duplicate, malformed or nonzero
-  prices without rounding. Only the omitted optional request fee may count
-  as zero under [provider routing](https://openrouter.ai/docs/guides/routing/provider-selection).
-- Follow [Loopback.Adapt](../tests/AgentFletch.ChatFixtureTests/Loopback.cs)
-  for ChatClient, AsIChatClient, HttpClientPipelineTransport and ClientRetryPolicy(0).
-  Leave Loopback intact and runner RetryOnce off. A sample-only DelegatingHandler
-  validates the final bounded wire JSON with System.Text.Json.
-  [ModelAttempt](../src/AgentFletch/ModelAttempt.cs) supplies temperature and
-  tools only. Inject exactly one numeric `max_completion_tokens: 512` at
-  this boundary. Reject existing limits, duplicate keys, caller routing and
-  unreviewed fields. Allow only the pinned streaming text/function shape
-  with usage reporting. Revalidate final bytes with this provider object,
-  substituting only the approved exact slug. Never send the placeholder.
+Before each POST, use the authorized HTTPS proxy for an unauthenticated
+GET of the exact model's endpoint catalog. Require one unambiguous active
+match by tag and returned provider name, advertised tools, tool choice,
+max_tokens and capacity. Pin the full slug in provider.only. No fallback,
+automatic routing, top-ups or account changes. Reject any missing,
+ambiguous or changed pricing. Only an omitted optional request fee may
+count as zero under [provider routing](https://openrouter.ai/docs/guides/routing/provider-selection).
+A numeric zero discount never reduces a rate.
 
-```json
-{"provider":{"only":["<reviewed-exact-endpoint-slug>"],"max_price":{"prompt":0,"completion":0,"request":0},"allow_fallbacks":false,"require_parameters":true}}
-```
+| Exact catalog | Endpoint and returned name | Context | USD per million input / output | Reservation per POST |
+| --- | --- | ---: | ---: | ---: |
+| [Gemma 4 31B free](https://openrouter.ai/api/v1/models/google/gemma-4-31b-it:free/endpoints) | google-ai-studio · Google AI Studio | 262144 | 0 / 0 | $0 |
+| [GPT-OSS 120B](https://openrouter.ai/api/v1/models/openai/gpt-oss-120b/endpoints) | coreweave/fp4 · CoreWeave | 131072 | 0.03 / 0.17 | $0.005 |
 
-SDK retry settings and handler counts alone cannot exclude underlying
-HttpClient or proxy replay. Verify the actual pinned transport offline
-against a counting loopback peer under stale connections, resets and
-partial sends. Require a reviewed no-replay path including proxy guarantees.
-If a single reservation can yield multiple sends or proof is unavailable,
-disable live mode. Never probe safety with inference.
+For the paid route, even 131072 input tokens plus 512 output tokens
+at the pinned rates total $0.0040192. Reserve $0.005 before each POST
+and never recycle the difference. Four attempts reserve at most $0.02.
+Input is also bounded by the request byte limit. These are client limits.
+The external service can neither be audited nor capped by a local file.
+Treat any charge outside the expected accounting as a stop condition.
+
+Use the configured managed proxy with normal TLS verification and only
+a domain-scoped network-secret placeholder. A plain runtime variable does
+not establish managed substitution. Add authorization only on the fixed
+completion POST. No direct route, other destination, redirect or proxy
+override. Review the actual account separately. An allowed model or a
+successful probe cannot establish [BYOK](https://openrouter.ai/docs/guides/overview/auth/byok)
+exclusion or the absence of [enforced plugins](https://openrouter.ai/docs/guides/features/plugins).
+The ordinary inference credential is insufficient evidence of administrator
+settings. Never request additional credentials. Skip without reliable evidence.
+
+Keep the pinned adapter, SDK ClientRetryPolicy(0), runner retries off
+and one HTTP/1.1 connection attempt per logical operation. Count upstream
+proxy or provider replay as unobservable. Do not attest to its absence.
+The sample handler rejects caller-supplied routing, limits and plugin
+options, and rebuilds the final request with max_completion_tokens 512,
+require_parameters true, allow_fallbacks false and max_price set to the
+table rates with request zero. Explicitly disable web, file-parser,
+response-healing and context-compression. No server tools, :online,
+external searches or automatic alternative if an option is unsupported.
 
 ## Streaming and per-request accounting
 
 Record each POST separately at the HTTP boundary. [AgentRunner](../src/AgentFletch/AgentRunner.cs)
 returns the latest response usage. Require exact model and mapped provider,
 one logical choice, valid finish, final automatic [usage](https://openrouter.ai/docs/cookbook/administration/usage-accounting)
-with token counts within bounds, explicit zero cost, is_byok false, clean
+with token counts within bounds and explicit cost exactly matching the
+pinned rates, is_byok false, no server-tool use, clean
 SSE termination and body closure. Accept a usage-only frame with empty
 choices. Reject conflicting metadata, error frames or incomplete evidence.
 
@@ -139,8 +151,30 @@ body disposal and redaction. Require no follow-on send after any fault.
 Run full [CI](../.github/workflows/ci.yml) including package isolation
 and the frozen 223-record Pi comparison.
 
-Steering, abort and delegation are later individual decisions. Paid OpenRouter
-is disabled pending explicit budget approval. [Ollama Cloud](https://docs.ollama.com/quickstart)
-gemma4:31b stays disabled pending separate review of its host-bound secret,
-included allowance and protection against paid overflow or automatic top-ups.
-Do not assume OpenRouter accounting or zero cost there.
+## Incremental acceptance matrix
+
+Each row starts with individual offline checks. Advance a live increment
+only after its predecessor succeeds and the exact change passes independent
+review. The following ceilings are a plan, not extra allowances or an
+automatic sequence. With a maximum $0.005 per attempt, the combined
+ceiling is 20 logical attempts and $0.10. Keep one external cumulative
+record across phases. The current executable supports Phase A only.
+
+| Layer | Independent offline evidence | Maximum live POSTs |
+| --- | --- | ---: |
+| HTTP and SDK | One dial, reset, framing, identity, price and receipt rejection | 0 |
+| A · Ordinary runner and streaming | Withheld finish, timed deltas, terminal event | 1 |
+| A · Persistence | Same-thread recall and unchanged SQLite history | 1 |
+| A · Model choice and typed tool | Raw proposal vs adapter, one invocation and exact result | 2 |
+| B · Pi | Frozen stdio and WebSocket contract, then one real turn per transport | 2 |
+| B · Steering and cancellation | Queue ordering, gated abort, settlement and no late effects | 2 |
+| C · Handoff | Same thread, consecutive runs and ownership return | 3 |
+| C · Linked | Task and question IDs, authorized answer, correlated result | 5 |
+| C · Detached | Persisted task ID, automatic parent wake, one receipt and cancellation isolation | 4 |
+| Files and search | Disposable seven-call edit, skill grants, validation and process cleanup | 0 |
+
+Keep timing-sensitive cancellation on deterministic fixtures. Do not repeat
+a public search as part of this matrix. [Ollama Cloud](https://docs.ollama.com/quickstart)
+is a separate candidate only after verification of its managed secret,
+[plan and credit drawdown](https://ollama.com/pricing), token cap and
+metering. There is no provider switch on failure.

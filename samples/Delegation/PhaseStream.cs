@@ -14,6 +14,7 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
     private readonly StringBuilder arguments = new();
     private bool finished;
     private bool done;
+    private decimal charge;
     private int input;
     private int output;
 
@@ -74,10 +75,8 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
                 token.ThrowIfCancellationRequested();
                 Check(done && pending < 0 && offset == used);
             }
-            var report = $"post={wire.Number} ms={(long)Stopwatch.GetElapsedTime(start).TotalMilliseconds} input={input} output={output} cost=0";
+            ledger.Settle(wire.Number, (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds, input, output, charge);
             wire.Stage = "adapter";
-            ledger.Write(report);
-            Console.WriteLine(report);
             await pipe.Writer.WriteAsync(terminal);
             await pipe.Writer.CompleteAsync();
         }
@@ -92,7 +91,7 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
     {
         id ??= chunk.GetProperty("id").GetString();
         Check(!string.IsNullOrWhiteSpace(id) && chunk.GetProperty("id").ValueEquals(id) &&
-            chunk.GetProperty("model").ValueEquals(Model) && chunk.GetProperty("provider").ValueEquals(ledger.Route.Provider) &&
+            chunk.GetProperty("model").ValueEquals(wire.ModelId) && chunk.GetProperty("provider").ValueEquals(ledger.Route.Provider) &&
             !chunk.TryGetProperty("error", out _));
         var choices = chunk.GetProperty("choices");
         if (choices.GetArrayLength() == 0)
@@ -101,13 +100,18 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
             var usage = chunk.GetProperty("usage");
             input = usage.GetProperty("prompt_tokens").GetInt32();
             output = usage.GetProperty("completion_tokens").GetInt32();
-            Check(input is > 0 and <= 65024 && output is > 0 and <= 512 &&
+            Check(input > 0 && input <= ledger.Route.Context - output && output is > 0 and <= 512 &&
                 usage.GetProperty("total_tokens").GetInt32() == input + output &&
                 !usage.GetProperty("is_byok").GetBoolean());
-            Zero(usage.GetProperty("cost"));
+            charge = Amount(usage.GetProperty("cost"));
+            var expected = (input * ledger.Route.Prompt + output * ledger.Route.Completion) / 1000000m;
+            Check(charge == expected && charge <= ledger.Route.Reserve);
+            if (usage.TryGetProperty("server_tool_use", out var tools) && tools.ValueKind != JsonValueKind.Null)
+                foreach (var tool in tools.EnumerateObject()) Check(tool.Value.GetInt32() == 0);
             if (usage.TryGetProperty("cost_details", out var details) && details.ValueKind != JsonValueKind.Null)
                 foreach (var cost in details.EnumerateObject())
-                    if (cost.Value.ValueKind != JsonValueKind.Null) Zero(cost.Value);
+                    if (cost.Value.ValueKind != JsonValueKind.Null)
+                        Check(Amount(cost.Value) <= charge);
             return;
         }
         Check(!finished && (!chunk.TryGetProperty("usage", out var u) || u.ValueKind == JsonValueKind.Null));
@@ -146,9 +150,13 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
         }
     }
 
-    private static void Zero(JsonElement value)
+    private static decimal Amount(JsonElement value)
     {
         var raw = value.GetRawText();
-        Check(raw == "0" || raw.StartsWith("0.", StringComparison.Ordinal) && raw.Length > 2 && raw[2..].All(c => c == '0'));
+        Check(value.ValueKind == JsonValueKind.Number && raw.Length <= 24 && raw[0] != '-');
+        decimal amount = value.GetDecimal();
+        // Reject tiny values rounded to zero and unexpected precision in USD amounts.
+        Check(amount == decimal.Round(amount, 12) && (amount > 0 || raw.All(c => c is '0' or '.')));
+        return amount;
     }
 }

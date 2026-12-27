@@ -16,8 +16,10 @@ internal sealed class PhaseFixture
     private int gets, posts;
     private string fault = "";
     private const string Sentinel = "fixture-private-header";
-    private const string Provider = "Google AI Studio";
-    private const string Slug = "google-ai-studio";
+    private bool Paid => fault.StartsWith("paid", StringComparison.Ordinal);
+    private string Selected => Paid ? PaidModel : Model;
+    private string Provider => Paid ? "CoreWeave" : "Google AI Studio";
+    private string Slug => Paid ? "coreweave/fp4" : "google-ai-studio";
 
     internal static async Task Verify()
     {
@@ -29,7 +31,8 @@ internal sealed class PhaseFixture
         app.Run(fixture.Handle);
         await app.StartAsync();
         fixture.Address = new(app.Urls.Single());
-        foreach (var fault in new[] { "", "split", "price", "discount", "redirect", "identity", "model", "choice", "finish",
+        fixture.CheckApproval();
+        foreach (var fault in new[] { "", "paid", "paid-price", "paid-cost", "paid-route", "split", "price", "discount", "redirect", "identity", "model", "choice", "finish",
             "separator", "truncated", "usage", "duplicate", "argument", "cost", "byok", "conflict", "disconnect", "cancel", "dispose" })
         {
             using var capture = new StringWriter();
@@ -49,12 +52,40 @@ internal sealed class PhaseFixture
             var log = capture.ToString();
             Check(!log.Contains(Sentinel) && !log.Contains("fixture-only") &&
                 !log.Contains("authorization", StringComparison.OrdinalIgnoreCase) && !log.Contains(fixture.phase.Reference));
-            if (fault == "") Console.Write(log);
+            if (fault is "" or "paid") Console.Write(log);
             if (fault is "cost" or "byok" or "conflict")
                 Console.WriteLine($"Rejected lookup accounting={fault} posts={fixture.posts} native={fixture.phase.Calls}");
         }
         await Replay();
         Console.WriteLine("Phase A offline checks passed");
+    }
+
+    private void CheckApproval()
+    {
+        var approval = new PhaseApproval(Build, PaidModel, "coreweave/fp4", "CoreWeave", Address,
+            DateTimeOffset.UtcNow.AddMinutes(5), 0.02m, "offline", true, true, true);
+        var path = Path.GetTempFileName();
+        try
+        {
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            foreach (var invalid in new[] {
+                approval with { MaxUsd = 0.021m }, approval with { NoApplicableByok = false },
+                approval with { NoEnforcedExtras = false }, approval with { ManagedHostPlaceholder = false },
+                approval with { ReviewReference = "" }, approval with { Slug = "coreweave" } })
+            {
+                File.WriteAllText(path, JsonSerializer.Serialize(invalid));
+                try { using var ledger = new PhaseLedger(path, PaidModel); throw new Exception("Accepted unsafe approval"); }
+                catch (InvalidDataException) { }
+            }
+            File.WriteAllText(path, JsonSerializer.Serialize(approval));
+            using var pending = new PhaseLedger(path, PaidModel);
+            pending.Reserve(false);
+            pending.Reserve(true);
+            try { pending.Reserve(false); throw new Exception("Missing receipt accepted"); }
+            catch (InvalidDataException) { }
+        }
+        finally { File.Delete(path); }
+        Console.WriteLine("Approval and unsettled reservation checks passed");
     }
 
     private async Task Case(string mode)
@@ -68,14 +99,14 @@ internal sealed class PhaseFixture
         try
         {
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            File.WriteAllText(path, JsonSerializer.Serialize(new PhaseApproval(Build, Model, Slug, Provider,
-                Address, DateTimeOffset.UtcNow.AddMinutes(5), true, true, true, true)));
-            using (var ledger = new PhaseLedger(path))
+            File.WriteAllText(path, JsonSerializer.Serialize(new PhaseApproval(Build, Selected, Slug, Provider,
+                Address, DateTimeOffset.UtcNow.AddMinutes(5), Paid ? 0.02m : 0m, "offline", true, true, true)));
+            using (var ledger = new PhaseLedger(path, Selected))
             using (var wire = new PhaseWire(phase, ledger, this))
             {
                 if (mode == "")
                 {
-                    try { using var second = new PhaseLedger(path); throw new Exception("Concurrent ledger owner"); }
+                    try { using var second = new PhaseLedger(path, Selected); throw new Exception("Concurrent ledger owner"); }
                     catch (IOException) { }
                 }
                 bool passed = false;
@@ -86,13 +117,13 @@ internal sealed class PhaseFixture
                     catch (InvalidDataException) when (fault != "") { }
                     catch (OperationCanceledException) when (fault == "cancel") { }
                 }
-                Check(passed == (fault is "" or "split"));
+                Check(passed == (fault is "" or "split" or "paid"));
                 if (fault is "cost" or "byok" or "conflict")
                     Check(phase.CallId == "call_a" && wire.Settled.IsFaulted && wire.Stage == "accounting");
                 var expected = fault switch
                 {
-                    "" or "split" => (4, 4, 1),
-                    "price" or "discount" => (1, 0, 0),
+                    "" or "split" or "paid" => (4, 4, 1),
+                    "price" or "discount" or "paid-price" or "paid-route" => (1, 0, 0),
                     "argument" or "duplicate" or "cost" or "byok" or "conflict" => (3, 3, 0),
                     _ => (1, 1, 0)
                 };
@@ -102,7 +133,7 @@ internal sealed class PhaseFixture
                     Check(wire.Settled.IsCompletedSuccessfully);
                     var mismatch = new
                     {
-                        model = Model,
+                        model = Selected,
                         stream = true,
                         stream_options = new { include_usage = true },
                         tools = new[] { new { type = "function", function = new { name = Tool } } },
@@ -120,10 +151,14 @@ internal sealed class PhaseFixture
                 }
             }
             var lines = File.ReadAllLines(path);
-            Check(lines.Count(line => line == "POST 512") == posts && lines.Count(line => line == "GET") == gets);
+            Check(lines.Count(line => line.StartsWith("POST 512 ")) == posts && lines.Count(line => line == "GET") == gets);
             if (mode is "cancel" or "dispose" or "cost" or "byok" or "conflict" or "truncated")
-                Check(lines.Last() == "POST 512");
-            try { using var reuse = new PhaseLedger(path); throw new Exception("Reused ledger"); }
+                Check(lines.Last().StartsWith("POST 512 "));
+            if (mode == "paid")
+                Check(lines.Count(l => l.StartsWith("POST 512 usd=0.005 ")) == 4 &&
+                    lines.Last(l => l.StartsWith("POST ")).EndsWith("reserved=0.020") &&
+                    lines.Last().EndsWith("spent=0.00000184"));
+            try { using var reuse = new PhaseLedger(path, Selected); throw new Exception("Reused ledger"); }
             catch (JsonException) { }
         }
         finally { File.Delete(path); }
@@ -138,7 +173,7 @@ internal sealed class PhaseFixture
         {
             Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(new
             {
-                model = Model,
+                model = Selected,
                 stream = true,
                 stream_options = new { include_usage = true },
                 messages = new[] { new { role = "user", content = phase.Reference } }
@@ -164,12 +199,24 @@ internal sealed class PhaseFixture
         var token = context.RequestAborted;
         if (request.Method == "GET")
         {
-            Check(request.Path == PhaseWire.Catalog.AbsolutePath && !request.Headers.ContainsKey("Authorization") && ++gets == posts + 1);
+            Check(request.Path == $"/api/v1/models/{Selected}/endpoints" && !request.Headers.ContainsKey("Authorization") && ++gets == posts + 1);
             await response.WriteAsJsonAsync(new
             {
-                data = new[] { new { id = Model, supported_parameters = new[] { "tools", "tool_choice", "max_tokens" }, context_length = 262144,
-                    top_provider = new { max_completion_tokens = 32768 },
-                    pricing = new { prompt = fault == "price" ? "0.0001" : "0", completion = "0", discount = fault == "discount" ? 1 : 0 } } }
+                data = new
+                {
+                    id = Selected,
+                    endpoints = new[] { new
+                    {
+                        tag = fault == "paid-route" ? "other" : Slug, provider_name = Provider, status = 0,
+                        supported_parameters = new[] { "tools", "tool_choice", "max_tokens" },
+                        context_length = Paid ? 131072 : 262144, max_completion_tokens = 32768,
+                        pricing = new
+                        {
+                            prompt = fault is "price" or "paid-price" ? "0.0001" : Paid ? "0.00000003" : "0",
+                            completion = Paid ? "0.00000017" : "0", discount = fault == "discount" ? 1 : 0
+                        }
+                    } }
+                }
             }, token);
             return;
         }
@@ -180,7 +227,12 @@ internal sealed class PhaseFixture
         Check(body.GetProperty("max_completion_tokens").GetInt32() == 512 && !body.TryGetProperty("max_tokens", out _) &&
             route.GetProperty("only").EnumerateArray().Single().ValueEquals(Slug) &&
             !route.GetProperty("allow_fallbacks").GetBoolean() && route.GetProperty("require_parameters").GetBoolean() &&
-            new[] { "prompt", "completion", "request" }.All(k => route.GetProperty("max_price").GetProperty(k).GetInt32() == 0));
+            route.GetProperty("max_price").GetProperty("prompt").GetDecimal() == (Paid ? 0.03m : 0m) &&
+            route.GetProperty("max_price").GetProperty("completion").GetDecimal() == (Paid ? 0.17m : 0m) &&
+            route.GetProperty("max_price").GetProperty("request").GetInt32() == 0);
+        var plugins = body.GetProperty("plugins").EnumerateArray().ToArray();
+        Check(plugins.All(p => !p.GetProperty("enabled").GetBoolean()) &&
+            plugins.Select(p => p.GetProperty("id").GetString()).SequenceEqual(["web", "file-parser", "response-healing", "context-compression"]));
         if (fault == "redirect") { response.Redirect("/retry"); return; }
         response.Headers["X-Test-Secret"] = Sentinel;
         response.ContentType = "text/event-stream";
@@ -192,7 +244,7 @@ internal sealed class PhaseFixture
                 id = "chatcmpl-test",
                 @object = "chat.completion.chunk",
                 created = 1700000000,
-                model = fault == "model" ? Sentinel : Model,
+                model = fault == "model" ? Sentinel : Selected,
                 provider = fault == "identity" ? "unexpected" : Provider,
                 choices,
                 usage = delta != null || fault == "usage" ? null :
@@ -202,7 +254,7 @@ internal sealed class PhaseFixture
                         completion_tokens = generated,
                         total_tokens = 4 + generated,
                         cost_details = new { upstream_inference_cost = 0 },
-                        cost = posts == 3 && fault == "cost" ? 1 : 0,
+                        cost = posts == 3 && fault == "cost" || fault == "paid-cost" ? 1m : Paid ? 0.00000046m : 0m,
                         is_byok = posts == 3 && fault == "byok"
                     }
             };
