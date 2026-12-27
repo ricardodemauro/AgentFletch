@@ -27,7 +27,7 @@ internal sealed class OllamaPhase
             InputPerMillion: InputRate, CachedPerMillion: CachedRate, OutputPerMillion: OutputRate
         } evidence &&
         evidence.PriorReservedUsd == route.Prior && !string.IsNullOrWhiteSpace(evidence.ContextReference) &&
-        (ContextTokens * InputRate + 512 * OutputRate) / 1000000m <= route.Reserve;
+        (ContextTokens * InputRate + route.MaxCompletion * OutputRate) / 1000000m <= route.Reserve;
 
     internal static bool Allowed(Uri url) => url.OriginalString == Completion.OriginalString ||
         url.OriginalString == Usage.OriginalString || url.OriginalString == Balance.OriginalString ||

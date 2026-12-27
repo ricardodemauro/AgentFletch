@@ -170,7 +170,7 @@ record across phases. The OpenRouter path supports Phase A only.
 | B · Steering and cancellation | Queue ordering, gated abort, settlement and no late effects | 2 |
 | C1 · Handoff | Same thread, consecutive runs and ownership return | 3 |
 | C2 · Linked | Task and question IDs, authorized answer, correlated result | 5 |
-| C · Detached | Persisted task ID, automatic parent wake, one receipt and cancellation isolation | 4 |
+| C3 · Detached | Persisted task ID, automatic parent wake, one receipt and cancellation isolation | 4 |
 | Files and search | Disposable seven-call edit, skill grants, validation and process cleanup | 0 |
 
 Keep timing-sensitive cancellation on deterministic fixtures. Do not repeat
@@ -298,3 +298,26 @@ the assignment, one question and its addressed answer, the child's label
 and the parent's final reply. Reattach the linked root after each run.
 Replaying all four settled deliveries must produce no events or new runs.
 Keep queue ordering and cancellation in deterministic LinkedTests.
+
+## Direct Ollama C3 · detached worker and automatic wake
+
+Use `--phase-c3-test` offline. For a separately reviewed run use
+`--live ollama --model gpt-oss:120b --phase C3` and a fresh private
+`~/.agentfletch-phase-c3` approval for the exact build. Set Detached true,
+omit TerminalBuild and leave the other phase flags false. Use zero prior
+reservation for this phase and MaxUsd 0.10. Start before minute 45 UTC.
+Reserve $0.025 per POST for at most four requests. Keep the 4096-byte
+and 1536-token completion limits and reconcile each response before advancing.
+Only C3 uses the higher completion limit, including reasoning. At $0.15/M
+input and $0.60/M output, 131072 input plus 1536 output tokens would cost
+$0.0205824 per request. This estimate does not guarantee a billing cap.
+The driver reports normalized finish categories and rejects incomplete
+arguments even when the provider signals tool calls.
+
+A single worker admits a detached review. Hold the child before its
+model call until the parent returns a pending status on a second prompt.
+Release the child to calculate spare capacity and issue a sealed label.
+The worker delivers the result to the idle parent automatically. Verify
+the completed start and result receipts after SQLite reopen. Replay only
+those settled delivery IDs and confirm unchanged run histories. Test task
+cancellation, parent abort and scheduling races with deterministic workers.
