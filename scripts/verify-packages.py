@@ -79,8 +79,10 @@ def consumer(work, name, references, sources):
     if name == "Delegation":
         return project
     if name == "SearchWeb":
+        from search_web_test import verify_process
         shutil.copytree(ROOT / "samples/SearchWeb/skills", project / "bin/Release/net10.0/skills")
         dotnet(project, "run", "-c", "Release", "--no-build")
+        verify_process(project / "bin/Release/net10.0")
         return
     dotnet(project, "run", "-c", "Release", "--no-build", "--", str(work / (name + "-state")))
 

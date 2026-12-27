@@ -12,6 +12,9 @@ each turn. AgentRegistry loads [search-web](skills/search-web/SKILL.md) at
 registration. The host grants the researcher a separate native search_web
 tool. The guest gets neither. Both attempt the same call through AgentRunner.
 A 161-character query and a limit of four also fail before dispatch.
+The researcher has a one-call budget per run. A separate offline run tries
+again with a new call ID after the first result. The runner must stop it with
+RunFailure.Limit before a second dispatch.
 
 The mock reads the returned JSON and cites its titles and URLs. The offline
 answer `Offline example https://example.org/docs` is synthetic. This exercises
@@ -21,7 +24,15 @@ binding and delivery. It cannot measure how a real model follows instructions.
 
 Use a dedicated trusted environment outside the checkout. Tested with CPython
 3.12 on Linux. The unittest command uses fake HTTP responses and the installed
-DDGS parser. Only the last command sends a search.
+DDGS parser. Only the last command attempts a search.
+
+Live mode requires the host administrator's approved HTTPS_PROXY and
+SSL_CERT_FILE. The sole endpoint is HTTPS. The proxy must be a canonical
+http or https URI with a lowercase DNS name or IPv4 address and explicit
+port. Credentials, paths, conflicting https_proxy and unsupported schemes
+are rejected. SSL_CERT_FILE must point to an existing absolute PEM CA bundle.
+If these settings are unavailable, use offline mode. Never substitute a route
+or disable verification. The model cannot specify either setting.
 
 ```bash
 venv="$(mktemp -d)/venv"
@@ -36,7 +47,11 @@ The host approves exactly `.NET 10 Microsoft official documentation` in
 Program.cs. Change that constant only for a reviewed public query. Keep the
 executable, virtual environment, script and skill directory under host control.
 The tool sends JSON on stdin to a fixed script with Python isolated mode and
-an empty environment. This excludes provider keys and proxy variables.
+an environment rebuilt from only SEARCH_PROXY and SEARCH_CA, copied from
+the two approved host values. Provider keys, NO_PROXY and ambient DDGS
+settings are excluded. Python validates the CA bundle before client creation
+and passes the approved proxy and CA file to the concrete DuckDuckGo engine.
+TLS verification stays on. There is no direct or alternate-engine fallback.
 The child still runs with the host account's filesystem and network permissions.
 
 DDGS gets six seconds and the host enforces a twelve-second deadline, kills
@@ -46,7 +61,8 @@ stdout and 4 KiB stderr. The tool returns up to three untrusted hits with
 credentials, explicit ports and long links, and strips queries and fragments.
 This can break parameter-dependent links. No result pages are fetched.
 Read output as plain text. Exit 1 indicates search failure and 2 invalid CLI
-usage. Stop on network failure or rate limiting.
+usage or missing host settings. Ctrl+C during search cancels the runner and
+exits 130 after cleanup. Stop on network failure or rate limiting.
 
 ## Dependency inventory and trade-offs
 
@@ -69,11 +85,14 @@ the private engine hook and HTTP contract before changing the pin.
 
 ## Definition of done
 
-* Run the offline entry point above and check three rejections, exactly one
-  invocation and the fixture citation. Test an unavailable interpreter with
+* Run the offline entry point above and check three rejections, the blocked
+  repeat and one invocation in the successful citation run. Test an unavailable interpreter with
   `dotnet run --project samples/SearchWeb -- --live /missing/venv/bin/python`.
 * Run the [repository checks](../../.agents/skills/agentfletch-verify/SKILL.md)
   and `python3 scripts/verify-packages.py`. The latter repeats the offline run
   using only the locally packed core and Microsoft.Extensions.AI.Abstractions.
-* Record one opt-in attempt including sanitized links or the actual failure.
+  Its disposable process fixture uses the existing Python test harness and
+  a sleeping stub to check routing, isolation, cancellation, timeout and
+  child reaping without installing DDGS or sending a request.
+* For an authorized live attempt, record sanitized links or the actual failure.
   Require independent review and passing CI for the exact head before merge.

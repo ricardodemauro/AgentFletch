@@ -8,14 +8,23 @@ if (args.Length != 0 && (args is not ["--live", var path] || !Path.IsPathFullyQu
     return 2;
 }
 
+var transport = args.Length == 0 ? null : SearchTransport.FromHost(args[1]);
+if (args.Length != 0 && transport == null)
+{
+    Console.Error.WriteLine("Required HTTPS_PROXY or SSL_CERT_FILE missing, conflicting or invalid.");
+    return 2;
+}
+
+using var stop = new CancellationTokenSource();
+
 const string query = ".NET 10 Microsoft official documentation";
 var root = Path.Combine(AppContext.BaseDirectory, "skills");
 var skill = File.ReadAllText(Path.Combine(root, "search-web", "SKILL.md"));
-var tool = new SearchTool(query, args.Length == 0 ? null : args[1]);
+var tool = new SearchTool(query, transport);
 using var researcher = new MockChat($"Research\n\n## Skill: search-web\n{skill}", true);
 using var guest = new MockChat("Research", false);
 var registry = new AgentRegistry([
-    new(new("researcher", "Research", researcher, [tool]), allowedSkills: ["search-web"]),
+    new(new("researcher", "Research", researcher, [tool], limits: new(maxToolCalls: 1)), allowedSkills: ["search-web"]),
     new(new("guest", "Research", guest))
 ], root);
 var runner = new AgentRunner(new InMemoryAgentStore());
@@ -27,8 +36,32 @@ await Run("researcher", query, "Tool request rejected.", 4);
 if (tool.Calls != 0)
     throw new InvalidOperationException("Rejected calls reached the tool.");
 
-var answer = await Run("researcher", query, null);
-if (tool.Calls != 1 || (args.Length == 0 && answer != "Offline example https://example.org/docs"))
+if (transport == null)
+{
+    researcher.Limit = 3;
+    researcher.Repeat = true;
+    var thread = await runner.CreateThreadAsync("researcher");
+    var repeat = await runner.RunAsync(registry.Get("researcher").Definition, thread.Id, query);
+    if (repeat.Run.Failure != RunFailure.Limit || repeat.Run.ModelCalls != 2 || tool.Calls != 1)
+        throw new InvalidOperationException("Repeated search was not stopped before dispatch.");
+    researcher.Repeat = false;
+    Console.WriteLine("Repeat blocked after one dispatch.");
+}
+
+var previousCalls = tool.Calls;
+Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
+string answer;
+try
+{
+    answer = await Run("researcher", query, null);
+}
+catch (OperationCanceledException) when (stop.IsCancellationRequested)
+{
+    return 130;
+}
+if (stop.IsCancellationRequested)
+    return 130;
+if (tool.Calls != previousCalls + 1 || (args.Length == 0 && answer != "Offline example https://example.org/docs"))
     throw new InvalidOperationException("Unexpected search result.");
 return researcher.Failed ? 1 : 0;
 
@@ -38,7 +71,9 @@ async Task<string> Run(string id, string text, string? expected, int limit = 3)
     var model = (MockChat)agent.Model;
     model.Limit = limit;
     var thread = await runner.CreateThreadAsync(id);
-    var result = await runner.RunAsync(agent, thread.Id, text);
+    var result = await runner.RunAsync(agent, thread.Id, text, stop.Token);
+    if (result.Run.Status == RunStatus.Cancelled && stop.IsCancellationRequested)
+        return "";
     if (result.Run.Status != RunStatus.Completed || result.Run.ModelCalls != 2 ||
         result.Messages[^1].Content.Single() is not TextBlock final ||
         (expected != null && final.Text != expected))
@@ -50,6 +85,7 @@ async Task<string> Run(string id, string text, string? expected, int limit = 3)
 // Deliberately try even an undeclared tool. Only the runner may dispatch it.
 internal sealed class MockChat(string expectedSystem, bool allowed) : IChatClient
 {
+    public bool Repeat { get; set; }
     public int Limit { get; set; }
     public bool Failed { get; private set; }
 
@@ -61,10 +97,10 @@ internal sealed class MockChat(string expectedSystem, bool allowed) : IChatClien
             !(options?.Tools ?? []).Select(t => t.Name).SequenceEqual(allowed ? ["search_web"] : Array.Empty<string>()))
             throw new InvalidOperationException("Unexpected skill or tool grant.");
 
-        if (history[^1].Role == ChatRole.User)
+        if (history[^1].Role == ChatRole.User || Repeat)
         {
-            var call = new FunctionCallContent("lookup", "search_web",
-                new Dictionary<string, object?> { ["query"] = history[^1].Text, ["limit"] = Limit });
+            var call = new FunctionCallContent(history[^1].Role == ChatRole.User ? "lookup" : "again", "search_web",
+                new Dictionary<string, object?> { ["query"] = history.Single(m => m.Role == ChatRole.User).Text, ["limit"] = Limit });
             return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, [call]))
             { FinishReason = ChatFinishReason.ToolCalls });
         }

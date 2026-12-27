@@ -1,5 +1,8 @@
 """One JSON request on stdin. Never follow a result or a redirect."""
 import json
+import os
+import re
+import ssl
 import sys
 from urllib.parse import urlsplit
 
@@ -24,7 +27,9 @@ class DuckOnly(DDGS):
         # Prevent DDGS falling back to "auto" on an unavailable backend.
         if (category, backend) != ("text", "duckduckgo"):
             raise ValueError("Unsupported backend")
-        self.engine = StrictDuck(timeout=self._timeout)
+        if not self._proxy or not self._verify:
+            raise ValueError("Verified proxy transport required")
+        self.engine = StrictDuck(timeout=self._timeout, proxy=self._proxy, verify=self._verify)
         return [self.engine]
 
 
@@ -58,7 +63,16 @@ def search(request):
     if (not isinstance(query, str) or not query.strip() or len(query) > 160
             or not query.isprintable() or type(limit) is not int or not 1 <= limit <= 3):
         return {"error": "Invalid search input"}
-    client = DuckOnly(timeout=6)
+    proxy = os.environ.get("SEARCH_PROXY", "")
+    ca = os.environ.get("SEARCH_CA", "")
+    try:
+        if (not re.fullmatch(r"https?://[a-z0-9.-]+:[0-9]{1,5}", proxy)
+                or not urlsplit(proxy).port or not os.path.isabs(ca)):
+            raise ValueError
+        ssl.create_default_context(cafile=ca)
+    except (OSError, ValueError):
+        return {"error": "Invalid required transport"}
+    client = DuckOnly(timeout=6, proxy=proxy, verify=ca)
     try:
         rows = client.text(query, backend="duckduckgo", safesearch="on", max_results=limit)
     except TimeoutException:
