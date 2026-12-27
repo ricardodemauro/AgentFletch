@@ -4,7 +4,9 @@ import os
 import re
 import select
 import subprocess
+import tempfile
 import time
+from pathlib import Path
 
 
 def check(ok, detail):
@@ -17,8 +19,7 @@ def normalized(record):
     return {k: v for k, v in record.items() if k not in ("timestamp", "sessionId")}
 
 
-def exercise(dll, work, mode):
-    events = []
+def exercise(dll, work, mode, version, events):
     state = dll.parent / "state"
     thread = None
 
@@ -61,7 +62,7 @@ def exercise(dll, work, mode):
                 args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log) as client:
             try:
                 startup = until("active=False")
-                check("1.0.0-local.16+1816372b7eb21443a1fbc7066e0dcaef5dff1cf4" in startup, startup)
+                check(startup.splitlines()[0] == f"AgentFletch {version}", startup)
                 current = re.search(r"Thread ([a-f0-9-]{36})", startup)[1]
                 check(thread is None or thread == current, startup)
                 thread = current
@@ -155,10 +156,47 @@ def exercise(dll, work, mode):
     return events
 
 
-def verify(dll, work):
-    pipe = exercise(dll, work, "stdio")
-    socket = exercise(dll, work, "ws")
+def verify(dll, work, version):
+    pipe = exercise(dll, work, "stdio", version, [])
+    socket = exercise(dll, work, "ws", version, [])
     check(len(pipe) == len(socket) == 223, (len(pipe), len(socket)))
     for i, (left, right) in enumerate(zip(pipe, socket)):
         check(left == right, (i, left, right))
     print(f"PASS: {len(pipe)} ordered Pi responses and events matched across transports")
+
+
+def compare(builds):
+    traces = {}
+    problems = []
+    for label, dll, work, version in builds:
+        for mode in ("stdio", "ws"):
+            name = f"{label}-{mode}"
+            print(f"Running {name} with {version}", flush=True)
+            events = traces[name] = []
+            try:
+                exercise(dll, work, mode, version, events)
+            except Exception as error:
+                # Still run the remaining scenarios. Keep only credential-checked records.
+                problems.append(f"{name}: {type(error).__name__}: {error}")
+            print(f"{name}: {len(events)} records", flush=True)
+            if len(events) != 223:
+                problems.append(f"{name}: expected 223 records, got {len(events)}")
+
+    # Canonical key order preserves JSON type distinctions such as true versus 1.
+    reference = traces["frozen-stdio"]
+    for name, events in traces.items():
+        if name == "frozen-stdio":
+            continue
+        for index, (left, right) in enumerate(zip(reference, events), 1):
+            if json.dumps(left, sort_keys=True) != json.dumps(right, sort_keys=True):
+                problems.append(f"{name}: first difference from frozen-stdio at record {index}")
+                break
+
+    if problems:
+        directory = Path(tempfile.mkdtemp(prefix="agentfletch-pi-"))
+        for name, events in traces.items():
+            with (directory / f"{name}.jsonl").open("w") as output:
+                for event in events:
+                    print(json.dumps(event, sort_keys=True), file=output)
+        raise AssertionError("\n".join([*problems, f"Normalized traces: {directory}"]))
+    print("PASS: all four 223-record Pi transcripts match across versions and transports")
