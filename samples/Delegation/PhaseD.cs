@@ -13,12 +13,21 @@ internal sealed class PhaseD(string reference, string? task)
     private string Root => creator == null ? "work" : "draft";
     private string WritePath => creator == null ? "changes.txt" : "SKILL.md";
     private string WriteContent => creator?.Content ?? command;
-    internal const int MaxBytes = 16384;
+    internal const string Integrated = "integrated";
+    internal static int ByteLimit(string? task) => task == Integrated ? 5447 : 16384;
+    internal void CheckSize(int bytes)
+    {
+        if (bytes <= ByteLimit(task)) return;
+        Step = "request-size";
+        throw new InvalidDataException();
+    }
+
     internal static readonly string[] Names = ["glob", "grep", "read_file", "edit_file", "write_file"];
     private const string Instructions = "Use root work and plain relative filenames without ./ prefixes. Call one tool per turn.";
     internal static int Limit(string? task) => task switch
     {
         null => 8,
+        Integrated => 6,
         "edit_file" => 3,
         "glob" or "grep" or "read_file" or "write_file" or CreatorAcceptance.TaskName => 2,
         _ => throw new InvalidDataException()
@@ -26,14 +35,15 @@ internal sealed class PhaseD(string reference, string? task)
 
     private readonly string[] allowed = task switch
     {
-        null => Names,
+        null or Integrated => Names,
         CreatorAcceptance.TaskName => ["write_file"],
         "edit_file" => ["read_file", "edit_file"],
         _ => [task]
     };
-    private bool Writable => task is null or "edit_file" or "write_file";
+    private bool Writable => task is null or Integrated or "edit_file" or "write_file";
     private string Prompt => creator != null ? CreatorAcceptance.Brief : task switch
     {
+        Integrated => "Inventory Markdown files with glob and locate build-old with grep. Ignore .txt. Read the matching file and use its revision for the skill edit. Create changes.txt in create mode without expectedRevision. Preserve other bytes. Use each tool once. Report the new command.",
         "glob" => "Use glob to list the Markdown files in work. Report both .md filenames.",
         "grep" => "Use grep to find the literal build-old in work. Its fields are root, text and optional pattern. Report the matching Markdown filename. Ignore .txt matches.",
         "read_file" => $"Read {guide} in work with read_file. Report the command on line 2.",
@@ -276,11 +286,11 @@ internal sealed class PhaseD(string reference, string? task)
             Step = "discovery-bounds";
             Check(!result.GetProperty("truncated").GetBoolean() && result.GetProperty("skipped").GetInt32() == 0);
             var items = result.GetProperty("items");
-            if (task is "glob" or "grep")
+            if (task is "glob" or "grep" or Integrated)
             {
                 Step = "discovery-objective";
                 var paths = items.EnumerateArray().Select(hit => hit.GetProperty("path").GetString()).ToArray();
-                Check(paths.Contains(guide) && (task != "glob" || paths.Contains(sibling)));
+                Check(paths.Contains(guide) && (name != "glob" || paths.Contains(sibling)));
             }
             foreach (var hit in items.EnumerateArray())
             {
@@ -291,7 +301,7 @@ internal sealed class PhaseD(string reference, string? task)
                 {
                     Step = "grep-hit";
                     string line = Lines(file)[hit.GetProperty("line").GetInt32() - 1].TrimEnd('\r', '\n');
-                    if (task == "grep" && hit.GetProperty("path").ValueEquals(guide))
+                    if (task is ("grep" or Integrated) && hit.GetProperty("path").ValueEquals(guide))
                         Check(line == "build-old");
                     Check(hit.GetProperty("snippet").ValueEquals(line) && line.Contains(args.GetProperty("text").GetString()!, StringComparison.Ordinal));
                 }
@@ -480,6 +490,7 @@ internal sealed class PhaseD(string reference, string? task)
             {
                 "glob" or "grep" => dispatched == 1,
                 "read_file" => readTarget,
+                Integrated => readTarget && edited && written && Names.All(name => proposals.Any(p => p.Name == name)),
                 "edit_file" => readTarget && edited,
                 "write_file" or CreatorAcceptance.TaskName => written,
                 _ => readTarget && edited && written
