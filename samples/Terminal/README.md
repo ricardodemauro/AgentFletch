@@ -38,3 +38,15 @@ Both commands clone the local repo into a fresh private temporary directory, che
 The interactive installation persists under the printed temporary directory until removed or cleaned by the OS. SQLite and note files are in the DLL's private state directory. Use one client at a time under a trusted local account. The account owns all demo threads. The stdio child gets the selected GUID over local process startup. The WebSocket host binds that single thread, with a fresh in-memory random bearer and a loopback-only client. The model adapter rejects other destinations and disables redirects, proxy and SDK retries. No external model or credentials required. The mock is local and unauthenticated, for trusted disposable environments only.
 
 The automated command removes its temporary directory on exit. It drives real stdin, prints a synthetic transcript, collects inbound Pi records separately via `--trace` on stderr and compares parsed JSON in order, excluding generated timestamps and session IDs. Never enable tracing with private data. See [the Pi subset](../../docs/pi-protocol.md) and [CI](../../.github/workflows/ci.yml) for broader transport tests. This is a local package consumer check. It does not validate a live provider, upstream Pi client, hostile multi-user environment, OS-level network isolation or production deployment. Review of the exact head and explicit approval remain required before v2.
+
+## Compare a release candidate with the frozen packages
+
+Run this optional check from a clean checkout with both commits available locally.
+
+```bash
+python3 scripts/terminal.py --compare-current
+```
+
+The command snapshots the commit at HEAD. It builds the same terminal sources and loopback fixtures from that commit twice, using separate package feeds, caches and state directories for HEAD and the frozen revision. Uncommitted library and client changes are excluded. Each process must report the exact package version and source commit at startup.
+
+The check runs the existing scenario over stdio and WebSocket for each build. All four transcripts must contain 223 ordered records and match the frozen stdio reference. Only generated `timestamp` and `sessionId` fields are excluded, including in nested history. The command reports the first differing record (one-based) or count mismatch and saves all four normalized JSONL traces in a private temporary directory on failure. A failed scenario may have only the records from completed stages. Use synthetic inputs only and remove the diagnostic directory after inspection. Successful runs leave no traces. The default `--test` gate continues to exercise only the frozen packages.

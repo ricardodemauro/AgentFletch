@@ -1,0 +1,357 @@
+using System.Text.Json;
+using System.Net;
+using System.Net.Sockets;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
+using static PhaseA;
+
+internal sealed class PhaseFixture
+{
+    private PhaseFixture() { }
+    private CancellationTokenSource stop = null!;
+    internal Uri Address { get; private set; } = null!;
+    private PhaseA phase = null!;
+    private int gets, posts;
+    private string fault = "";
+    private const string Sentinel = "fixture-private-header";
+    private static readonly string[] LookupAccounting =
+        ["cost", "byok", "conflict", "paid-server", "paid-details", "paid-fee", "paid-deferred"];
+
+    private bool Paid => fault.StartsWith("paid", StringComparison.Ordinal);
+    private string Selected => Paid ? PaidModel : Model;
+    private string Provider => Paid ? "CoreWeave" : "Google AI Studio";
+    private string Slug => Paid ? "coreweave/fp4" : "google-ai-studio";
+
+    internal static async Task Verify()
+    {
+        var fixture = new PhaseFixture();
+        var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseKestrel().UseUrls("http://127.0.0.1:0");
+        await using var app = builder.Build();
+        app.Run(fixture.Handle);
+        await app.StartAsync();
+        fixture.Address = new(app.Urls.Single());
+        fixture.CheckApproval();
+        foreach (var fault in new[] { "", "paid", "paid-price", "paid-cost", "paid-route", "split", "price", "discount", "redirect", "identity", "model", "choice", "finish",
+            "separator", "truncated", "usage", "duplicate", "argument", "disconnect", "cancel", "dispose" }.Concat(LookupAccounting))
+        {
+            using var capture = new StringWriter();
+            var stdout = Console.Out;
+            var stderr = Console.Error;
+            try
+            {
+                Console.SetOut(capture);
+                Console.SetError(capture);
+                await fixture.Case(fault);
+            }
+            finally
+            {
+                Console.SetOut(stdout);
+                Console.SetError(stderr);
+            }
+            var log = capture.ToString();
+            Check(!log.Contains(Sentinel) && !log.Contains("fixture-only") &&
+                !log.Contains("authorization", StringComparison.OrdinalIgnoreCase) && !log.Contains(fixture.phase.Reference));
+            if (fault is "" or "paid") Console.Write(log);
+            if (LookupAccounting.Contains(fault))
+                Console.WriteLine($"Rejected lookup accounting={fault} posts={fixture.posts} native={fixture.phase.Calls}");
+        }
+        await Replay();
+        await OllamaContract.Verify();
+        Console.WriteLine("Phase A offline checks passed");
+    }
+
+    private void CheckApproval()
+    {
+        var approval = new PhaseApproval(Build, PaidModel, "coreweave/fp4", "CoreWeave", Address,
+            DateTimeOffset.UtcNow.AddMinutes(5), 0.02m, "offline", true, true, true);
+        var path = Path.GetTempFileName();
+        try
+        {
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            foreach (var invalid in new[] {
+                approval with { MaxUsd = 0.021m }, approval with { NoApplicableByok = false },
+                approval with { NoEnforcedExtras = false }, approval with { ManagedHostPlaceholder = false },
+                approval with { ReviewReference = "" }, approval with { Slug = "coreweave" } })
+            {
+                File.WriteAllText(path, JsonSerializer.Serialize(invalid));
+                try { using var ledger = new PhaseLedger(path, PaidModel); throw new Exception("Accepted unsafe approval"); }
+                catch (InvalidDataException) { }
+            }
+            File.WriteAllText(path, JsonSerializer.Serialize(approval));
+            using var pending = new PhaseLedger(path, PaidModel);
+            pending.Reserve(false);
+            pending.Reserve(true);
+            try { pending.Reserve(false); throw new Exception("Missing receipt accepted"); }
+            catch (InvalidDataException) { }
+        }
+        finally { File.Delete(path); }
+        Console.WriteLine("Approval and unsettled reservation checks passed");
+    }
+
+    private async Task Case(string mode)
+    {
+        using var cancellation = new CancellationTokenSource();
+        stop = cancellation;
+        phase = new();
+        fault = mode;
+        gets = posts = 0;
+        var path = Path.GetTempFileName();
+        try
+        {
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            File.WriteAllText(path, JsonSerializer.Serialize(new PhaseApproval(Build, Selected, Slug, Provider,
+                Address, DateTimeOffset.UtcNow.AddMinutes(5), Paid ? 0.02m : 0m, "offline", true, true, true)));
+            using (var ledger = new PhaseLedger(path, Selected))
+            using (var wire = new PhaseWire(phase, ledger, this))
+            {
+                if (mode == "")
+                {
+                    try { using var second = new PhaseLedger(path, Selected); throw new Exception("Concurrent ledger owner"); }
+                    catch (IOException) { }
+                }
+                bool passed = false;
+                if (mode == "dispose") await DisposeEarly(wire);
+                else
+                {
+                    try { await phase.Run(wire, stop.Token); passed = true; }
+                    catch (InvalidDataException) when (fault != "") { }
+                    catch (OperationCanceledException) when (fault == "cancel") { }
+                }
+                Check(passed == (fault is "" or "split" or "paid"));
+                if (LookupAccounting.Contains(fault))
+                    Check(phase.CallId == "call_a" && wire.Settled.IsFaulted && wire.Stage == "accounting");
+                var expected = fault switch
+                {
+                    "" or "split" or "paid" => (4, 4, 1),
+                    "price" or "discount" or "paid-price" or "paid-route" => (1, 0, 0),
+                    _ when fault is "argument" or "duplicate" || LookupAccounting.Contains(fault) => (3, 3, 0),
+                    _ => (1, 1, 0)
+                };
+                Check((gets, posts, phase.Calls) == expected);
+                if (passed)
+                {
+                    Check(wire.Settled.IsCompletedSuccessfully);
+                    var mismatch = new
+                    {
+                        model = Selected,
+                        stream = true,
+                        stream_options = new { include_usage = true },
+                        tools = new[] { new { type = "function", function = new { name = Tool } } },
+                        messages = new object[]
+                        {
+                            new { role = "user", content = "lookup" },
+                            new { role = "assistant", tool_calls = new[] { new { type = "function", id = phase.CallId, function = new { name = Tool, arguments = "{\"id\":7}" } } } },
+                            new { role = "tool", tool_call_id = phase.CallId, content = "wrong" }
+                        }
+                    };
+                    try { wire.Prepare(JsonSerializer.SerializeToUtf8Bytes(mismatch)); throw new Exception("Mismatched result"); }
+                    catch (InvalidDataException) { }
+                    try { ledger.Reserve(false); throw new Exception("Attempt overflow"); }
+                    catch (InvalidDataException) { }
+                }
+            }
+            var lines = File.ReadAllLines(path);
+            Check(lines.Count(line => line.StartsWith("POST 512 ")) == posts && lines.Count(line => line == "GET") == gets);
+            if (mode is "cancel" or "dispose" or "truncated" || LookupAccounting.Contains(mode))
+                Check(lines.Last().StartsWith("POST 512 "));
+            if (Paid && LookupAccounting.Contains(mode))
+                Check(lines.Last() == "POST 512 usd=0.005 reserved=0.015" && lines.Count(l => l.StartsWith("post=")) == 2);
+            if (mode == "paid")
+                Check(lines.Count(l => l.StartsWith("POST 512 usd=0.005 ")) == 4 &&
+                    lines.Last(l => l.StartsWith("POST ")).EndsWith("reserved=0.020") &&
+                    lines.Last().EndsWith("spent=0.00000184"));
+            try { using var reuse = new PhaseLedger(path, Selected); throw new Exception("Reused ledger"); }
+            catch (JsonException) { }
+        }
+        finally { File.Delete(path); }
+    }
+
+    // Close the response reader before releasing the peer. No cancellation
+    // token is signalled. The next write must fail and leave the POST spent.
+    private async Task DisposeEarly(PhaseWire wire)
+    {
+        using var invoker = new HttpMessageInvoker(wire, false);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "https://openrouter.ai:443/api/v1/chat/completions")
+        {
+            Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                model = Selected,
+                stream = true,
+                stream_options = new { include_usage = true },
+                messages = new[] { new { role = "user", content = phase.Reference } }
+            }))
+        };
+        using (var response = await invoker.SendAsync(request, CancellationToken.None))
+        {
+            var stream = await response.Content.ReadAsStreamAsync();
+            Check(await stream.ReadAsync(new byte[1]) == 1);
+        }
+        phase.FirstDelta.SetResult();
+        try { await wire.Settled.WaitAsync(TimeSpan.FromSeconds(5)); throw new Exception("Accepted early disposal"); }
+        catch (InvalidDataException) { }
+        Check(wire.Settled.IsFaulted && !stop.IsCancellationRequested);
+        try { await wire.Close(); }
+        catch (InvalidDataException) { }
+    }
+
+    private async Task Handle(HttpContext context)
+    {
+        var request = context.Request;
+        var response = context.Response;
+        var token = context.RequestAborted;
+        if (request.Method == "GET")
+        {
+            Check(request.Path == $"/api/v1/models/{Selected}/endpoints" && !request.Headers.ContainsKey("Authorization") && ++gets == posts + 1);
+            await response.WriteAsJsonAsync(new
+            {
+                data = new
+                {
+                    id = Selected,
+                    endpoints = new[] { new
+                    {
+                        tag = fault == "paid-route" ? "other" : Slug, provider_name = Provider, status = 0,
+                        supported_parameters = new[] { "tools", "tool_choice", "max_tokens" },
+                        context_length = Paid ? 131072 : 262144, max_completion_tokens = 32768,
+                        pricing = new
+                        {
+                            prompt = fault is "price" or "paid-price" ? "0.0001" : Paid ? "0.00000003" : "0",
+                            completion = Paid ? "0.00000017" : "0", discount = fault == "discount" ? 1 : 0
+                        }
+                    } }
+                }
+            }, token);
+            return;
+        }
+        Check(request.Method == "POST" && request.Path == PhaseWire.Completion.AbsolutePath &&
+            request.Headers.Authorization == "Bearer fixture-only" && ++posts == gets);
+        var body = await JsonSerializer.DeserializeAsync<JsonElement>(request.Body, cancellationToken: token);
+        var route = body.GetProperty("provider");
+        Check(body.GetProperty("max_completion_tokens").GetInt32() == 512 && !body.TryGetProperty("max_tokens", out _) &&
+            route.GetProperty("only").EnumerateArray().Single().ValueEquals(Slug) &&
+            !route.GetProperty("allow_fallbacks").GetBoolean() && route.GetProperty("require_parameters").GetBoolean() &&
+            route.GetProperty("max_price").GetProperty("prompt").GetDecimal() == (Paid ? 0.03m : 0m) &&
+            route.GetProperty("max_price").GetProperty("completion").GetDecimal() == (Paid ? 0.17m : 0m) &&
+            route.GetProperty("max_price").GetProperty("request").GetInt32() == 0);
+        var plugins = body.GetProperty("plugins").EnumerateArray().ToArray();
+        Check(plugins.All(p => !p.GetProperty("enabled").GetBoolean()) &&
+            plugins.Select(p => p.GetProperty("id").GetString()).SequenceEqual(["web", "file-parser", "response-healing", "context-compression"]));
+        if (fault == "redirect") { response.Redirect("/retry"); return; }
+        response.Headers["X-Test-Secret"] = Sentinel;
+        response.ContentType = "text/event-stream";
+        async Task Frame(object? delta, string? finish = null, int generated = 2)
+        {
+            object[] choices = delta == null ? [] : [new { index = fault == "choice" ? 1 : 0, delta, finish_reason = finish }];
+            var chunk = new
+            {
+                id = "chatcmpl-test",
+                @object = "chat.completion.chunk",
+                created = 1700000000,
+                model = fault == "model" ? Sentinel : Selected,
+                provider = fault == "identity" ? "unexpected" : Provider,
+                choices,
+                usage = delta != null || fault == "usage" ? null :
+                    new
+                    {
+                        prompt_tokens = 4,
+                        completion_tokens = generated,
+                        total_tokens = 4 + generated,
+                        server_tool_use = new { web_search_requests = posts == 3 && fault == "paid-server" ? 1 : 0 },
+                        server_tool_use_details = new { tool_calls_requested = posts == 3 && fault == "paid-details" ? 1 : 0 },
+                        deferred_tools_details = posts == 3 && fault == "paid-deferred"
+                            ? new { turns = 2, prompt_tokens = 8, completion_tokens = 4, total_tokens = 12 } : null,
+                        cost_details = new
+                        {
+                            upstream_inference_cost = 0,
+                            server_tool_cost = posts == 3 && fault == "paid-fee" ? 0.00000001m : 0m
+                        },
+                        cost = posts == 3 && fault == "cost" || fault == "paid-cost" ? 1m : Paid ? 0.00000046m : 0m,
+                        is_byok = posts == 3 && fault == "byok"
+                    }
+            };
+            string data = $"data: {JsonSerializer.Serialize(chunk)}";
+            if (fault == "split")
+            {
+                await response.WriteAsync(data + "\r\n\r", token);
+                await response.Body.FlushAsync(token);
+                await Task.Delay(5, token);
+                await response.WriteAsync("\n", token);
+            }
+            else await response.WriteAsync(data + (fault == "separator" && finish != null ? "\n" : "\n\n"), token);
+            await response.Body.FlushAsync(token);
+        }
+        await Frame(new { role = "assistant" });
+        if (fault == "disconnect") { context.Abort(); return; }
+        if (posts == 3)
+        {
+            var first = new { index = 0, id = "call_a", type = "function", function = new { name = Tool, arguments = "{\"id\":" } };
+            await Frame(new { tool_calls = new[] { first } });
+            if (fault == "duplicate") await Frame(new { tool_calls = new[] { first } });
+            await Frame(new { tool_calls = new[] { new { index = 0, function = new { arguments = fault == "argument" ? "8}" : "7}" } } } });
+        }
+        else
+        {
+            await Frame(new { content = "The shipment is ready. " });
+            if (posts == 1)
+            {
+                await phase.FirstDelta.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+                if (fault == "cancel")
+                {
+                    stop.Cancel();
+                    await Task.Delay(Timeout.Infinite, token);
+                }
+            }
+            await Frame(new { content = posts == 4 ? phase.Code : phase.Reference });
+        }
+        await Frame(new { }, posts == 3 ? "tool_calls" : fault == "finish" ? "length" : "stop");
+        await Frame(null);
+        if (fault == "conflict" && posts == 3) await Frame(null, generated: 3);
+        await response.WriteAsync(fault == "truncated" ? "data: [DONE]\n" : "data: [DONE]\n\n", token);
+    }
+
+    // Exercise the real transport below the SDK when a peer drops the
+    // connection before reading, after a partial body and after receipt.
+    private static async Task Replay()
+    {
+        foreach (int bytes in new[] { 0, 512, 4096 })
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var endpoint = new Uri($"http://{listener.LocalEndpoint}/");
+            using var transport = PhaseWire.Transport(endpoint, true);
+            using var request = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = new ByteArrayContent(new byte[4096]) };
+            var task = transport.SendAsync(request, deadline.Token);
+            using (var peer = await listener.AcceptTcpClientAsync(deadline.Token))
+            {
+                if (bytes != 0)
+                {
+                    var stream = peer.GetStream();
+                    var headers = new byte[4096];
+                    int count = 0;
+                    do
+                    {
+                        await stream.ReadExactlyAsync(headers.AsMemory(count++, 1), deadline.Token);
+                    } while (!headers.AsSpan(0, count).EndsWith("\r\n\r\n"u8));
+                    var length = System.Text.Encoding.ASCII.GetString(headers, 0, count).Split("\r\n")
+                        .Single(line => line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase));
+                    int declared = int.Parse(length.Split(':')[1]);
+                    Check(declared == 4096);
+                    await stream.ReadExactlyAsync(new byte[Math.Min(bytes, declared)], deadline.Token);
+                }
+                peer.Client.LingerState = new(true, 0);
+            }
+            try { using var response = await task; throw new Exception("Unexpected success"); }
+            catch (HttpRequestException) { }
+            Check(!listener.Pending());
+            // A second send on the stale invoker must fail before another dial.
+            using var repeat = new HttpRequestMessage(HttpMethod.Get, endpoint);
+            try { using var response = await transport.SendAsync(repeat, deadline.Token); throw new Exception("Reconnected"); }
+            catch (HttpRequestException) { }
+            Check(!listener.Pending());
+        }
+    }
+}
