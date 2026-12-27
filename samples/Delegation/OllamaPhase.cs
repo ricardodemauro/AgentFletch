@@ -85,10 +85,10 @@ internal sealed class OllamaPhase
             PhaseStream.Amount(balance.GetProperty("purchased").GetProperty("balance_usd")));
     }
 
-    internal async Task Baseline(Func<Uri?, CancellationToken, Task<JsonElement>> get, CancellationToken token)
+    internal async Task Baseline(Func<Uri?, CancellationToken, Task<JsonElement>> get, int posts, CancellationToken token)
     {
         previous = await Read(get, token);
-        Check(previous.Purchased >= 4 * Reservation);
+        Check(previous.Purchased >= posts * Reservation);
     }
 
     // Empirical allowance for a difference of two displayed USD snapshots.

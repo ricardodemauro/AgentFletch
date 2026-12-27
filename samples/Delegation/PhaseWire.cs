@@ -401,7 +401,7 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
         CatalogCheck(await ReadJson(null, token));
         if (IsOllama && Number == 1)
         {
-            await account.Baseline(ReadJson, token);
+            await account.Baseline(ReadJson, PostLimit, token);
             if (fixture == null) Check(DateTimeOffset.UtcNow.Minute < 50);
         }
         var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, shutdown.Token);

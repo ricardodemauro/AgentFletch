@@ -66,7 +66,7 @@ for a shipment total. The second requests the remaining count and the
 earlier reference without repeating it. The driver checks correlated
 acknowledgements, ordered messages and text deltas, turn end, agent end,
 settlement, history, rendered output, persisted runs and matching usage.
-It checks the expected number and reference, without grading the prose.
+It requires a single sentence matching the expected count and fresh reference.
 No tools are installed in this mode. Steering, follow-up, pause, abort,
 recovery and cross-transport parity remain deterministic fixture tests.
 

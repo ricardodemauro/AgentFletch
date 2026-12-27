@@ -16,17 +16,17 @@ using static PhaseA;
 internal sealed class PhaseB(string terminal, PhaseWire wire)
 {
     internal static string First(string reference) =>
-        $"In one short English sentence summarize shipment {reference} containing 17 red and 26 blue crates. Include its exact reference and the total number of crates in digits.";
-    internal const string Second = "Eight crates were unloaded. In one short sentence give the earlier shipment's exact reference and the number of crates remaining, in digits.";
+        $"Shipment {reference} contains 17 red crates and 26 blue crates. Calculate the total. Reply only in this format, replacing N with the total in digits: Shipment {reference} has N crates.";
+    internal const string Second = "Eight crates were unloaded. Calculate the remaining count. Repeat the previous reply with the exact same shipment reference, replacing only the count with the new number in digits.";
+
     internal static bool Answer(string answer, string reference, bool ws) =>
-        answer.Contains(reference, StringComparison.Ordinal) &&
-        answer.Contains("crate", StringComparison.OrdinalIgnoreCase) &&
-        System.Text.RegularExpressions.Regex.IsMatch(answer.Replace(reference, ""), ws ? @"\b35\b" : @"\b43\b");
+        answer.Trim() == $"Shipment {reference} has {(ws ? 35 : 43)} crates.";
 
     private readonly string local = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     private Guid thread;
     private int admitted;
     private string stage = "setup";
+    internal bool RejectedAnswer => stage == "answer";
 
     internal static async Task<int> Start(string path, bool offline)
     {
