@@ -45,6 +45,8 @@ Use .NET 10. The SDK version selector permits stable .NET 10 feature and patch u
 
 ### VS Code / Dev Containers
 
+See [Python tooling and skill authoring](docs/skill-authoring.md) for the isolated environment and approved DDGS checks.
+
 Install the Dev Containers extension and a Docker-compatible runtime, open the repository, then select **Dev Containers: Reopen in Container**. The container installs the C# extension and restores dependencies and the local EF CLI automatically.
 
 ### Existing .NET 10 installation

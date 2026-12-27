@@ -1,6 +1,6 @@
 {
   "name": "AgentFletch (.NET 10)",
-  "image": "mcr.microsoft.com/devcontainers/dotnet:1-10.0-noble",
+  "build": { "dockerfile": "Dockerfile" },
   "remoteUser": "vscode",
   "customizations": {
     "vscode": {
