@@ -54,7 +54,7 @@ internal sealed class OllamaPhase
             Cached - before.Cached, Output - before.Output, Usd - before.Usd);
     }
 
-    private sealed record Snapshot(DateTimeOffset From, Counts Total, Counts ModelUsage, decimal Purchased);
+    private sealed record Snapshot(DateTimeOffset From, Counts Total, Counts ModelUsage, Dictionary<string, Counts> Others, decimal Purchased);
 
     private static async Task<Snapshot> Read(Func<Uri?, CancellationToken, Task<JsonElement>> get, CancellationToken token)
     {
@@ -63,13 +63,21 @@ internal sealed class OllamaPhase
             usage.GetProperty("group_by").ValueEquals("model"));
         var totals = usage.GetProperty("totals");
         Check(!totals.TryGetProperty("remainder", out _));
-        var group = totals.GetProperty("groups").EnumerateArray().SingleOrDefault(g => g.GetProperty("model").ValueEquals(OllamaModel));
+        var groups = new Dictionary<string, Counts>(StringComparer.Ordinal);
+        foreach (var row in totals.GetProperty("groups").EnumerateArray())
+        {
+            var name = row.GetProperty("model").GetString();
+            Check(!string.IsNullOrWhiteSpace(name) && groups.TryAdd(name, Counts.Read(row)));
+        }
+        var total = Counts.Read(totals);
+        Check(total == new Counts(groups.Values.Sum(c => c.Requests), groups.Values.Sum(c => c.Input),
+            groups.Values.Sum(c => c.Cached), groups.Values.Sum(c => c.Output), groups.Values.Sum(c => c.Usd)));
+        groups.Remove(OllamaModel, out var modelUsage);
         var balance = await get(Balance, token);
         var included = balance.GetProperty("included");
         Check(PhaseStream.Amount(included.GetProperty("balance_usd")) == 0 &&
             PhaseStream.Amount(included.GetProperty("allowance_usd")) == 0);
-        return new(usage.GetProperty("from").GetDateTimeOffset(), Counts.Read(totals),
-            group.ValueKind == JsonValueKind.Undefined ? default : Counts.Read(group),
+        return new(usage.GetProperty("from").GetDateTimeOffset(), total, modelUsage, groups,
             PhaseStream.Amount(balance.GetProperty("purchased").GetProperty("balance_usd")));
     }
 
@@ -85,6 +93,8 @@ internal sealed class OllamaPhase
         var before = previous!;
         var after = await Read(get, token);
         var delta = after.Total.Difference(before.Total);
+        Check(before.Others.Count == after.Others.Count &&
+            before.Others.All(p => after.Others.TryGetValue(p.Key, out var value) && p.Value == value));
         Check(before.From == after.From && delta == after.ModelUsage.Difference(before.ModelUsage) &&
             delta.Requests == 1 && delta.Input == input && delta.Output == output &&
             delta.Cached >= 0 && delta.Cached <= input && (cached == null || cached == delta.Cached));

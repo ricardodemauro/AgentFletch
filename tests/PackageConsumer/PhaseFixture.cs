@@ -41,7 +41,7 @@ internal sealed class PhaseFixture
             "separator", "truncated", "usage", "duplicate", "argument", "disconnect", "cancel", "dispose",
             "ollama", "ollama-stale", "ollama-usage", "ollama-over", "ollama-input", "ollama-legacy",
             "ollama-cached", "ollama-debit", "ollama-tool", "ollama-model", "ollama-duplicate", "ollama-extra",
-            "ollama-route", "ollama-reasoning", "ollama-window", "ollama-total", "ollama-server" }.Concat(LookupAccounting))
+            "ollama-route", "ollama-reasoning", "ollama-window", "ollama-baseline", "ollama-other", "ollama-total", "ollama-server" }.Concat(LookupAccounting))
         {
             using var capture = new StringWriter();
             var stdout = Console.Out;
@@ -163,8 +163,8 @@ internal sealed class PhaseFixture
                 var expected = fault switch
                 {
                     "" or "split" or "paid" or "ollama" => (4, 4, 1),
-                    "price" or "discount" or "paid-price" or "paid-route" or "ollama-route" => (1, 0, 0),
-                    "ollama-duplicate" or "ollama-stale" or "ollama-debit" => (3, 3, 0),
+                    "price" or "discount" or "paid-price" or "paid-route" or "ollama-route" or "ollama-baseline" => (1, 0, 0),
+                    "ollama-duplicate" or "ollama-other" or "ollama-stale" or "ollama-debit" => (3, 3, 0),
                     "ollama-extra" => (4, 4, 1),
                     _ when fault is "argument" or "duplicate" || LookupAccounting.Contains(fault) => (3, 3, 0),
                     _ => (1, 1, 0)
@@ -272,6 +272,15 @@ internal sealed class PhaseFixture
                     }, token);
                     break;
                 case "/api/usage?range=24h&scope=self&group_by=model":
+                    var other = group with
+                    {
+                        model = fault == "ollama-other" && posts == 3 ? "changed" : "prior",
+                        request_count = 1,
+                        input_tokens = 20,
+                        cached_input_tokens = 10,
+                        output_tokens = 4,
+                        usage_usd = 0.00000404m
+                    };
                     await response.WriteAsJsonAsync(new
                     {
                         scope = "self",
@@ -280,12 +289,12 @@ internal sealed class PhaseFixture
                         from = DateTimeOffset.UnixEpoch.AddHours(fault == "ollama-window" ? posts : 0),
                         totals = new
                         {
-                            group.request_count,
-                            group.input_tokens,
-                            group.cached_input_tokens,
-                            group.output_tokens,
-                            group.usage_usd,
-                            groups = new[] { group }
+                            request_count = group.request_count + (fault == "ollama-baseline" ? 0 : other.request_count),
+                            input_tokens = group.input_tokens + other.input_tokens,
+                            cached_input_tokens = group.cached_input_tokens + other.cached_input_tokens,
+                            output_tokens = group.output_tokens + other.output_tokens,
+                            usage_usd = group.usage_usd + other.usage_usd,
+                            groups = new[] { group, other }
                         }
                     }, token);
                     break;
