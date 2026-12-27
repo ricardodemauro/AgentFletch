@@ -75,7 +75,7 @@ before declaring success. Unknown usage stays unknown and blocks progress.
 
 ## Route and price evidence
 
-Before each POST, use the authorized HTTPS proxy for an unauthenticated
+For OpenRouter, before each POST, use the authorized HTTPS proxy for an unauthenticated
 GET of the exact model's endpoint catalog. Require one unambiguous active
 match by tag and returned provider name, advertised tools, tool choice,
 max_tokens and capacity. Pin the full slug in provider.only. No fallback,
@@ -118,7 +118,7 @@ external searches or automatic alternative if an option is unsupported.
 
 ## Streaming and per-request accounting
 
-Record each POST separately at the HTTP boundary. [AgentRunner](../src/AgentFletch/AgentRunner.cs)
+For OpenRouter, record each POST separately at the HTTP boundary. [AgentRunner](../src/AgentFletch/AgentRunner.cs)
 returns the latest response usage. Require exact model and mapped provider,
 one logical choice, valid finish, final automatic [usage](https://openrouter.ai/docs/cookbook/administration/usage-accounting)
 with token counts within bounds and explicit cost exactly matching the
@@ -174,44 +174,58 @@ record across phases. The current executable supports Phase A only.
 | Files and search | Disposable seven-call edit, skill grants, validation and process cleanup | 0 |
 
 Keep timing-sensitive cancellation on deterministic fixtures. Do not repeat
-a public search as part of this matrix. [Ollama Cloud](https://docs.ollama.com/quickstart)
-is a separate candidate only after verification of its managed secret,
-[plan and credit drawdown](https://ollama.com/pricing), token cap and
-metering. There is no provider switch on failure.
+a public search as part of this matrix. There is no provider switch on failure.
 
-## Ollama compatibility probe · offline only
+## Direct Ollama Phase A · opt-in only
 
-Run `dotnet "<printed-path>/Delegation.dll" --phase-a-test`. The isolated
-[Ollama contract](../tests/PackageConsumer/OllamaContract.cs) uses a terminal
-in-memory handler with no sockets or environment credentials. It checks
-that the pinned ChatClient and IChatClient serialize a plain streaming
-request for gemma4:31b with max_completion_tokens 512 and accept usage
-without OpenRouter extensions. One synthetic receipt includes cached input.
-The test rejects stale usage and an unchanged included balance. This does
-not exercise cloud access, tool choice, persistence or a complete live run.
+The packaged console also accepts exactly
+`--live ollama --model gpt-oss:120b --phase A`. The same runner, ledger,
+[stream validator](../samples/Delegation/PhaseStream.cs), SDK and typed
+lookup apply. Reopen SQLite and construct a new runner before recall.
+The following rules replace the OpenRouter routing, pricing and accounting
+requirements for this command. No search adapter, plugins or server tools.
 
-Any future live route needs separate review. Require a private execution
-environment and host-scoped HTTP network secret for ollama.com. Do not use
-a raw runtime variable. Verify substitution in a fresh instance before
-use. Never give credentials to builds, fixtures or children. Allow only
-HTTPS via the verified proxy. Preflight the exact model using GET /v1/models.
-Use POST /v1/chat/completions only, with no server tools or search. Apply
-the same single-use four-attempt ledger and stop rules as Phase A.
+Before authorizing the exact reviewed build, verify green CI, the account,
+the [tool-capable model](https://ollama.com/library/gpt-oss),
+[rate card](https://ollama.com/pricing), exclusive account use, no forced
+extras or automatic reload, and remaining cumulative allowance. Supply the
+[single-use approval](../samples/Delegation/README.md#phase-a--ordinary-runner-acceptance)
+only after establishing the billed input bound including provider templates,
+tool formatting and any hidden prompts. **This repository does not establish
+that bound. Leave approval absent while evidence is missing.**
 
-For a proposed 8192-byte synthetic request ceiling, conservatively estimate
-32768 input tokens including formatting and cap generated tokens at 512
-including reasoning. At [published rates](https://ollama.com/pricing) of
-$0.14 per million uncached input and $0.40 per million output tokens this
-estimates $0.00479232 per call. The input estimate is not a provider cap.
-Do not authorize on this estimate alone. Require independent evidence of
-bounded tokenization and applicable rates before reserving $0.005 per call.
+- Set Model to `gpt-oss:120b`, Slug to `ollama.com`, Provider to `Ollama`,
+  MaxUsd to 0.02 and ManagedHostPlaceholder to false. Keep NoApplicableByok
+  and NoEnforcedExtras true. Include [Evidence](../samples/Delegation/OllamaPhase.cs)
+  with a nonsecret InputBoundReference, MaxBilledInput 30000, PriorReservedUsd
+  from the external cumulative record (0 through 0.08), and InputPerMillion,
+  CachedPerMillion and OutputPerMillion of 0.15, 0.014 and 0.60 USD.
+  Reserve the full phase in that record before launching. The ledger depends
+  on the reviewer for evidence and the cross-phase $0.10 limit.
+- Limit final request JSON to 4096 bytes. Set
+  [max_completion_tokens](https://docs.ollama.com/api/openai-chat-completions)
+  to 512 including reasoning. At the reviewed bounds the estimate is
+  (30000 × 0.15 + 512 × 0.60) / 1000000 = $0.0048072 per request.
+  Reserve $0.005 before each of at most four logical POSTs. Byte length
+  alone cannot prove tokenization. Neither the estimate nor the reservation
+  enforces a provider billing cap.
+- Remove provider variables from every build and test process. Only the
+  trusted live process receives OLLAMA_API_KEY. Only its terminal handler
+  attaches the bearer to exact HTTPS URLs on ollama.com via the approved
+  proxy. The SDK uses a dummy value. Check GET /api/tags before each POST
+  to /v1/chat/completions. Keep TLS verification and disable redirects and
+  retries. The catalog confirms presence only. Rates require separate review.
+- Capture a baseline and one post-response pair of personal, model-grouped
+  24-hour [usage](https://docs.ollama.com/api/cloud-usage) and
+  [balance](https://docs.ollama.com/api/balance) GETs, ten account reads at most.
+  Require zero included allowance and sufficient purchased funds. Match raw
+  SSE and SDK token totals for each response. Require the same window start,
+  one matching model and aggregate request delta, cached subset, expected rate
+  calculation and purchased-balance change. These are account correlations.
+  They cannot establish individual charges. Lag, rounding differences, other
+  activity, malformed receipts and uncertain results stop the sequence.
+  Do not retry. Retain the consumed ledger for review.
 
-Compare one baseline and each post-call snapshot of personal
-[usage](https://docs.ollama.com/api/cloud-usage) and
-[balance](https://docs.ollama.com/api/balance) in the same reporting window.
-Use scope=self and group_by=model. Require exactly one attributable request
-and reconcile its token counts, cached portion at $0.05 per million and
-usage_usd with the included-balance drop. Purchased credits must remain
-unchanged. Usage value does not establish a cash debit. Stop before another
-POST on missing or delayed reporting, shared or legacy balances, possible
-auto-reload, competing activity, window changes or discrepancies.
+The offline `--phase-a-test` uses synthetic account responses, a loopback
+peer and dummy credentials through this same package path. It also retains
+the separate SDK compatibility probe. No fixture grants live authorization.

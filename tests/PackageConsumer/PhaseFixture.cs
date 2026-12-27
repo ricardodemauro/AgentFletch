@@ -19,10 +19,12 @@ internal sealed class PhaseFixture
     private static readonly string[] LookupAccounting =
         ["cost", "byok", "conflict", "paid-server", "paid-details", "paid-fee", "paid-deferred"];
 
+    private static readonly OllamaApproval Evidence = new("synthetic", 30000, 0.08m, 0.15m, 0.014m, 0.60m);
+    private bool Ollama => fault.StartsWith("ollama", StringComparison.Ordinal);
     private bool Paid => fault.StartsWith("paid", StringComparison.Ordinal);
-    private string Selected => Paid ? PaidModel : Model;
-    private string Provider => Paid ? "CoreWeave" : "Google AI Studio";
-    private string Slug => Paid ? "coreweave/fp4" : "google-ai-studio";
+    private string Selected => Ollama ? OllamaModel : Paid ? PaidModel : Model;
+    private string Provider => Ollama ? "Ollama" : Paid ? "CoreWeave" : "Google AI Studio";
+    private string Slug => Ollama ? "ollama.com" : Paid ? "coreweave/fp4" : "google-ai-studio";
 
     internal static async Task Verify()
     {
@@ -36,7 +38,10 @@ internal sealed class PhaseFixture
         fixture.Address = new(app.Urls.Single());
         fixture.CheckApproval();
         foreach (var fault in new[] { "", "paid", "paid-price", "paid-cost", "paid-route", "split", "price", "discount", "redirect", "identity", "model", "choice", "finish",
-            "separator", "truncated", "usage", "duplicate", "argument", "disconnect", "cancel", "dispose" }.Concat(LookupAccounting))
+            "separator", "truncated", "usage", "duplicate", "argument", "disconnect", "cancel", "dispose",
+            "ollama", "ollama-stale", "ollama-usage", "ollama-over", "ollama-input", "ollama-legacy",
+            "ollama-cached", "ollama-debit", "ollama-tool", "ollama-model", "ollama-duplicate", "ollama-extra",
+            "ollama-route", "ollama-reasoning", "ollama-window", "ollama-baseline", "ollama-other", "ollama-total", "ollama-server" }.Concat(LookupAccounting))
         {
             using var capture = new StringWriter();
             var stdout = Console.Out;
@@ -55,7 +60,7 @@ internal sealed class PhaseFixture
             var log = capture.ToString();
             Check(!log.Contains(Sentinel) && !log.Contains("fixture-only") &&
                 !log.Contains("authorization", StringComparison.OrdinalIgnoreCase) && !log.Contains(fixture.phase.Reference));
-            if (fault is "" or "paid") Console.Write(log);
+            if (fault is "" or "paid" or "ollama") Console.Write(log);
             if (LookupAccounting.Contains(fault))
                 Console.WriteLine($"Rejected lookup accounting={fault} posts={fixture.posts} native={fixture.phase.Calls}");
         }
@@ -72,6 +77,25 @@ internal sealed class PhaseFixture
         try
         {
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            var cloud = approval with
+            {
+                Model = OllamaModel,
+                Slug = "ollama.com",
+                Provider = "Ollama",
+                ManagedHostPlaceholder = false,
+                Evidence = Evidence
+            };
+            foreach (var invalid in new[] { cloud with { Evidence = null }, cloud with { ManagedHostPlaceholder = true },
+                cloud with { Evidence = Evidence with { InputBoundReference = "" } },
+                cloud with { Evidence = Evidence with { PriorReservedUsd = null } },
+                cloud with { Evidence = Evidence with { PriorReservedUsd = 0.081m } },
+                cloud with { Evidence = Evidence with { OutputPerMillion = 0.59m } },
+                cloud with { Evidence = Evidence with { MaxBilledInput = 32000 } } })
+            {
+                File.WriteAllText(path, JsonSerializer.Serialize(invalid));
+                try { using var ledger = new PhaseLedger(path, OllamaModel); throw new Exception("Unsafe Ollama approval"); }
+                catch (InvalidDataException) { }
+            }
             foreach (var invalid in new[] {
                 approval with { MaxUsd = 0.021m }, approval with { NoApplicableByok = false },
                 approval with { NoEnforcedExtras = false }, approval with { ManagedHostPlaceholder = false },
@@ -104,7 +128,7 @@ internal sealed class PhaseFixture
         {
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             File.WriteAllText(path, JsonSerializer.Serialize(new PhaseApproval(Build, Selected, Slug, Provider,
-                Address, DateTimeOffset.UtcNow.AddMinutes(5), Paid ? 0.02m : 0m, "offline", true, true, true)));
+                Address, DateTimeOffset.UtcNow.AddMinutes(5), Paid || Ollama ? 0.02m : 0m, "offline", true, true, !Ollama, Ollama ? Evidence : null)));
             using (var ledger = new PhaseLedger(path, Selected))
             using (var wire = new PhaseWire(phase, ledger, this))
             {
@@ -112,6 +136,18 @@ internal sealed class PhaseFixture
                 {
                     try { using var second = new PhaseLedger(path, Selected); throw new Exception("Concurrent ledger owner"); }
                     catch (IOException) { }
+                }
+                if (mode == "ollama")
+                {
+                    var oversized = JsonSerializer.SerializeToUtf8Bytes(new
+                    {
+                        model = Selected,
+                        stream = true,
+                        stream_options = new { include_usage = true },
+                        messages = new[] { new { role = "user", content = phase.Reference + new string('x', 4096) } }
+                    });
+                    try { wire.Prepare(oversized); throw new Exception("Oversize request"); }
+                    catch (InvalidDataException) { }
                 }
                 bool passed = false;
                 if (mode == "dispose") await DisposeEarly(wire);
@@ -121,13 +157,15 @@ internal sealed class PhaseFixture
                     catch (InvalidDataException) when (fault != "") { }
                     catch (OperationCanceledException) when (fault == "cancel") { }
                 }
-                Check(passed == (fault is "" or "split" or "paid"));
+                Check(passed == (fault is "" or "split" or "paid" or "ollama"));
                 if (LookupAccounting.Contains(fault))
                     Check(phase.CallId == "call_a" && wire.Settled.IsFaulted && wire.Stage == "accounting");
                 var expected = fault switch
                 {
-                    "" or "split" or "paid" => (4, 4, 1),
-                    "price" or "discount" or "paid-price" or "paid-route" => (1, 0, 0),
+                    "" or "split" or "paid" or "ollama" => (4, 4, 1),
+                    "price" or "discount" or "paid-price" or "paid-route" or "ollama-route" or "ollama-baseline" => (1, 0, 0),
+                    "ollama-duplicate" or "ollama-other" or "ollama-stale" or "ollama-debit" => (3, 3, 0),
+                    "ollama-extra" => (4, 4, 1),
                     _ when fault is "argument" or "duplicate" || LookupAccounting.Contains(fault) => (3, 3, 0),
                     _ => (1, 1, 0)
                 };
@@ -160,6 +198,10 @@ internal sealed class PhaseFixture
                 Check(lines.Last().StartsWith("POST 512 "));
             if (Paid && LookupAccounting.Contains(mode))
                 Check(lines.Last() == "POST 512 usd=0.005 reserved=0.015" && lines.Count(l => l.StartsWith("post=")) == 2);
+            if (mode == "ollama")
+                Check(lines.Count(l => l == "account-get") == 10 && lines.Count(l => l.StartsWith("POST 512 usd=0.005 ")) == 4 &&
+                    lines.Last(l => l.StartsWith("POST ")).EndsWith("reserved=0.020") &&
+                    lines.Count(l => l.Contains("correlated_account_delta_usd=0.00000404")) == 4);
             if (mode == "paid")
                 Check(lines.Count(l => l.StartsWith("POST 512 usd=0.005 ")) == 4 &&
                     lines.Last(l => l.StartsWith("POST ")).EndsWith("reserved=0.020") &&
@@ -203,6 +245,63 @@ internal sealed class PhaseFixture
         var request = context.Request;
         var response = context.Response;
         var token = context.RequestAborted;
+        if (Ollama && request.Method == "GET")
+        {
+            Check(request.Headers.Authorization == "Bearer fixture-only");
+            int count = fault == "ollama-stale" && posts == 3 ? 2 : posts;
+            var group = new
+            {
+                model = fault == "ollama-model" && posts > 0 ? "other" : OllamaModel,
+                request_count = count,
+                input_tokens = count * 20,
+                cached_input_tokens = count * 10,
+                output_tokens = count * 4,
+                usage_usd = count * 0.00000404m
+            };
+            switch (request.Path + request.QueryString.Value)
+            {
+                case "/api/tags":
+                    Check(++gets == posts + 1);
+                    await response.WriteAsJsonAsync(new { models = new[] { new { name = fault == "ollama-route" ? "other" : OllamaModel } } }, token);
+                    break;
+                case "/api/balance":
+                    await response.WriteAsJsonAsync(new
+                    {
+                        included = new { balance_usd = 0, allowance_usd = 0 },
+                        purchased = new { balance_usd = 1m - (fault == "ollama-debit" && posts == 3 ? 0m : group.usage_usd) }
+                    }, token);
+                    break;
+                case "/api/usage?range=24h&scope=self&group_by=model":
+                    var other = group with
+                    {
+                        model = fault == "ollama-other" && posts == 3 ? "changed" : "prior",
+                        request_count = 1,
+                        input_tokens = 20,
+                        cached_input_tokens = 10,
+                        output_tokens = 4,
+                        usage_usd = 0.00000404m
+                    };
+                    await response.WriteAsJsonAsync(new
+                    {
+                        scope = "self",
+                        range = "24h",
+                        group_by = "model",
+                        from = DateTimeOffset.UnixEpoch.AddHours(fault == "ollama-window" ? posts : 0),
+                        totals = new
+                        {
+                            request_count = group.request_count + (fault == "ollama-baseline" ? 0 : other.request_count),
+                            input_tokens = group.input_tokens + other.input_tokens,
+                            cached_input_tokens = group.cached_input_tokens + other.cached_input_tokens,
+                            output_tokens = group.output_tokens + other.output_tokens,
+                            usage_usd = group.usage_usd + other.usage_usd,
+                            groups = new[] { group, other }
+                        }
+                    }, token);
+                    break;
+                default: throw new InvalidDataException();
+            }
+            return;
+        }
         if (request.Method == "GET")
         {
             Check(request.Path == $"/api/v1/models/{Selected}/endpoints" && !request.Headers.ContainsKey("Authorization") && ++gets == posts + 1);
@@ -226,19 +325,30 @@ internal sealed class PhaseFixture
             }, token);
             return;
         }
-        Check(request.Method == "POST" && request.Path == PhaseWire.Completion.AbsolutePath &&
+        Check(request.Method == "POST" && request.Path == (Ollama ? "/v1/chat/completions" : PhaseWire.Completion.AbsolutePath) &&
             request.Headers.Authorization == "Bearer fixture-only" && ++posts == gets);
         var body = await JsonSerializer.DeserializeAsync<JsonElement>(request.Body, cancellationToken: token);
-        var route = body.GetProperty("provider");
-        Check(body.GetProperty("max_completion_tokens").GetInt32() == 512 && !body.TryGetProperty("max_tokens", out _) &&
-            route.GetProperty("only").EnumerateArray().Single().ValueEquals(Slug) &&
-            !route.GetProperty("allow_fallbacks").GetBoolean() && route.GetProperty("require_parameters").GetBoolean() &&
-            route.GetProperty("max_price").GetProperty("prompt").GetDecimal() == (Paid ? 0.03m : 0m) &&
-            route.GetProperty("max_price").GetProperty("completion").GetDecimal() == (Paid ? 0.17m : 0m) &&
-            route.GetProperty("max_price").GetProperty("request").GetInt32() == 0);
-        var plugins = body.GetProperty("plugins").EnumerateArray().ToArray();
-        Check(plugins.All(p => !p.GetProperty("enabled").GetBoolean()) &&
-            plugins.Select(p => p.GetProperty("id").GetString()).SequenceEqual(["web", "file-parser", "response-healing", "context-compression"]));
+        if (Ollama)
+        {
+            Check(request.ContentLength is > 0 and <= 4096 && body.GetProperty("model").ValueEquals(OllamaModel) &&
+                body.GetProperty("max_completion_tokens").GetInt32() == 512 &&
+                body.GetProperty("stream_options").GetProperty("include_usage").GetBoolean() &&
+                body.EnumerateObject().All(p => p.Name is "stream" or "model" or "messages" or "tools" or "tool_choice"
+                    or "max_completion_tokens" or "stream_options"));
+        }
+        else
+        {
+            var route = body.GetProperty("provider");
+            Check(body.GetProperty("max_completion_tokens").GetInt32() == 512 && !body.TryGetProperty("max_tokens", out _) &&
+                route.GetProperty("only").EnumerateArray().Single().ValueEquals(Slug) &&
+                !route.GetProperty("allow_fallbacks").GetBoolean() && route.GetProperty("require_parameters").GetBoolean() &&
+                route.GetProperty("max_price").GetProperty("prompt").GetDecimal() == (Paid ? 0.03m : 0m) &&
+                route.GetProperty("max_price").GetProperty("completion").GetDecimal() == (Paid ? 0.17m : 0m) &&
+                route.GetProperty("max_price").GetProperty("request").GetInt32() == 0);
+            var plugins = body.GetProperty("plugins").EnumerateArray().ToArray();
+            Check(plugins.All(p => !p.GetProperty("enabled").GetBoolean()) &&
+                plugins.Select(p => p.GetProperty("id").GetString()).SequenceEqual(["web", "file-parser", "response-healing", "context-compression"]));
+        }
         if (fault == "redirect") { response.Redirect("/retry"); return; }
         response.Headers["X-Test-Secret"] = Sentinel;
         response.ContentType = "text/event-stream";
@@ -273,6 +383,28 @@ internal sealed class PhaseFixture
                     }
             };
             string data = $"data: {JsonSerializer.Serialize(chunk)}";
+            if (Ollama)
+            {
+                var usage = new Dictionary<string, object>
+                {
+                    ["prompt_tokens"] = fault == "ollama-input" ? 30001 : 20,
+                    ["completion_tokens"] = fault == "ollama-over" ? 513 : 4,
+                    ["total_tokens"] = fault switch { "ollama-input" => 30005, "ollama-over" => 533, "ollama-total" => 23, _ => 24 },
+                    ["prompt_tokens_details"] = new { cached_tokens = fault == "ollama-cached" ? 9 : 10 },
+                    ["completion_tokens_details"] = new { reasoning_tokens = fault == "ollama-reasoning" ? 5 : 1 }
+                };
+                if (fault == "ollama-server") usage.Add("server_tool_use", new { web_search_requests = 1 });
+                var frame = new
+                {
+                    chunk.id,
+                    chunk.@object,
+                    chunk.created,
+                    chunk.model,
+                    choices,
+                    usage = delta == null && fault != "ollama-usage" ? usage : null
+                };
+                data = $"data: {JsonSerializer.Serialize(frame)}";
+            }
             if (fault == "split")
             {
                 await response.WriteAsync(data + "\r\n\r", token);
@@ -285,11 +417,12 @@ internal sealed class PhaseFixture
         }
         await Frame(new { role = "assistant" });
         if (fault == "disconnect") { context.Abort(); return; }
-        if (posts == 3)
+        if (fault == "ollama-legacy") await Frame(new { function_call = new { name = Tool } });
+        if (posts == 3 || fault == "ollama-tool" || fault == "ollama-extra" && posts == 4)
         {
             var first = new { index = 0, id = "call_a", type = "function", function = new { name = Tool, arguments = "{\"id\":" } };
             await Frame(new { tool_calls = new[] { first } });
-            if (fault == "duplicate") await Frame(new { tool_calls = new[] { first } });
+            if (fault is "duplicate" or "ollama-duplicate") await Frame(new { tool_calls = new[] { first } });
             await Frame(new { tool_calls = new[] { new { index = 0, function = new { arguments = fault == "argument" ? "8}" : "7}" } } } });
         }
         else
@@ -346,6 +479,9 @@ internal sealed class PhaseFixture
             }
             try { using var response = await task; throw new Exception("Unexpected success"); }
             catch (HttpRequestException) { }
+            // Linux can observe the immediate reset while reading RemoteEndPoint,
+            // before HttpClient wraps the failure in HttpRequestException.
+            catch (SocketException error) when (bytes == 0 && error.SocketErrorCode == SocketError.NotConnected) { }
             Check(!listener.Pending());
             // A second send on the stale invoker must fail before another dial.
             using var repeat = new HttpRequestMessage(HttpMethod.Get, endpoint);
