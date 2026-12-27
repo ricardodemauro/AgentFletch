@@ -90,6 +90,11 @@ internal sealed class OllamaFixture(string query) : HttpMessageHandler
         await Reject(HttpStatusCode.OK, "{", "Search request or response failed");
         await Reject(HttpStatusCode.OK, new string('x', 32769), "Search output too large");
         await Reject(HttpStatusCode.OK, """{"results":[]}""", "No results");
+        await Reject(HttpStatusCode.OK, """{"results":null}""", "No results");
+        await Reject(HttpStatusCode.OK, "null", "Invalid search results");
+        await Reject(HttpStatusCode.OK, "{}", "Search request or response failed");
+        await Reject(HttpStatusCode.OK, """{"results":[{}]}""", "Search request or response failed");
+        await Reject(HttpStatusCode.OK, """{"results":[{"title":"Doc","url":null,"content":"test"}]}""", "Search request or response failed");
         await Reject(HttpStatusCode.OK, """{"results":[null]}""", "Invalid search results");
         await Reject(HttpStatusCode.OK, """{"results":[],"results":[]}""", "Search request or response failed");
         static string Rows(string url, int count = 1) => JsonSerializer.Serialize(new
