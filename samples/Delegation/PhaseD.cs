@@ -78,6 +78,11 @@ internal sealed class PhaseD(string reference)
             }
             Step = n == 1 ? "contract-glob-pattern-missing" : "scenario-grep-filter-missing";
             Check(args.TryGetProperty("pattern", out var pattern));
+            if (n == 2)
+            {
+                Step = "scenario-grep-filter-null";
+                Check(pattern.ValueKind != JsonValueKind.Null);
+            }
             Step = "contract-discovery-pattern-type";
             Check(pattern.ValueKind == JsonValueKind.String);
             // Inspect verifies the exact flat tree before dispatch. Both filters exclude the decoy.

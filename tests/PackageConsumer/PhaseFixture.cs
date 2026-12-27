@@ -91,6 +91,7 @@ internal sealed class PhaseFixture
         await DelegationCase("ollama-d-wide", 6);
         await DelegationCase("ollama-d-grant", 1);
         await DelegationCase("ollama-d-unfiltered", 2);
+        await DelegationCase("ollama-d-null-filter", 2);
         await DelegationCase("ollama-d-broad", 2);
         await DelegationCase("ollama-d-wrong-marker", 2);
         await DelegationCase("ollama-d-missing-text", 2);
@@ -165,6 +166,7 @@ internal sealed class PhaseFixture
                 {
                     "ollama-d-grant" => "grant",
                     "ollama-d-unfiltered" => "scenario-grep-filter-missing",
+                    "ollama-d-null-filter" => "scenario-grep-filter-null",
                     "ollama-d-broad" => "scenario-grep-filter",
                     "ollama-d-wrong-marker" => "scenario-grep-marker",
                     "ollama-d-missing-text" => "contract-grep-text-missing",
@@ -707,6 +709,7 @@ internal sealed class PhaseFixture
                 {
                     1 => new { root, pattern },
                     2 when fault == "ollama-d-unfiltered" => new { root, text = "build-old" },
+                    2 when fault == "ollama-d-null-filter" => new { root, text = "build-old", pattern = (string?)null },
                     2 when fault == "ollama-d-broad" => new { root, text = "build-old", pattern = "**" },
                     2 when fault == "ollama-d-wrong-marker" => new { root, text = "build", pattern },
                     2 when fault == "ollama-d-missing-text" => new { root, pattern },
