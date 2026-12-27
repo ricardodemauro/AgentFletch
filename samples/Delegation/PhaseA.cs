@@ -98,9 +98,11 @@ internal sealed class PhaseA : ITool<PhaseA.Entry, string>
                 foreach (var call in update.Contents.OfType<FunctionCallContent>())
                 {
                     wire.Stage = "adapter-call";
-                    Check(++calls == 1 && wire.Lookup && call.Name == Tool && call.CallId == phase.CallId &&
+                    Check(++calls == 1 && wire.Lookup && call.Name == wire.ExpectedTool && call.CallId == phase.CallId &&
                         call.Exception == null && call.Arguments != null && !call.InformationalOnly);
-                    Argument(JsonSerializer.SerializeToElement(call.Arguments));
+                    var args = JsonSerializer.SerializeToElement(call.Arguments);
+                    if (wire.Transfer == null) Argument(args);
+                    else wire.Transfer.Compare(wire.Number, args);
                 }
                 yield return update;
             }
@@ -132,6 +134,11 @@ internal sealed class PhaseA : ITool<PhaseA.Entry, string>
             RetryPolicy = new ClientRetryPolicy(0)
         };
         using var client = new CheckedClient(new ChatClient(wire.ModelId, new ApiKeyCredential(wire.Credential), options).AsIChatClient(), wire);
+        if (wire.Transfer != null)
+        {
+            await wire.Transfer.Run(client, wire, token);
+            return;
+        }
         Console.WriteLine($"Phase A build={Build} model={wire.ModelId} mode={wire.Mode} endpoint={wire.Endpoint} upstream_replay=unobservable");
         var directory = Directory.CreateTempSubdirectory("phase-a-");
         try
