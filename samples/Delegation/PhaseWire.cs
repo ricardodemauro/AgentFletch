@@ -400,29 +400,68 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
         var receipt = pending!.Value;
         Check(receipt.Number == Number);
         var cost = await account.Correlate(ReadJson, Input, Output, receipt.Cached,
-            fixture == null ? ct => Task.Delay(TimeSpan.FromSeconds(10), ct) : fixture.Pause, token);
+            fixture == null ? _ => Task.CompletedTask : fixture.Pause, token);
         token.ThrowIfCancellationRequested();
         ledger.Settle(Number, receipt.Ms, Input, Output, cost);
         pending = null;
     }
 
+    // Serialize usage and balance together across baseline, lag checks and turns.
+    private long? lastRead;
+    internal static TimeSpan Remaining(TimeSpan elapsed) => TimeSpan.FromMilliseconds(6250) - elapsed;
+
     private async Task<JsonElement> ReadJson(Uri? accountUrl, CancellationToken token)
     {
-        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, shutdown.Token))
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, shutdown.Token);
+        string operation = accountUrl == null ? "catalog" : accountUrl == OllamaPhase.Usage ? "usage" : "balance";
+        int? status = null;
+        string reason = "transport";
+        try
         {
-            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            if (accountUrl != null && fixture == null && lastRead is long previous)
+            {
+                var wait = Remaining(Stopwatch.GetElapsedTime(previous));
+                if (wait > TimeSpan.Zero) await Task.Delay(wait, timeout.Token);
+            }
+            timeout.CancelAfter(fixture?.GetTimeout ?? TimeSpan.FromSeconds(10));
             using var catalog = await Send(false, null, timeout.Token, accountUrl);
-            Check(catalog.StatusCode == HttpStatusCode.OK && ((OwnedBody)catalog.Content).Media == "application/json");
+            status = (int)catalog.StatusCode;
+            if (catalog.StatusCode != HttpStatusCode.OK)
+            {
+                reason = status == 429 ? "rate-limit" : "http";
+                throw new InvalidDataException();
+            }
+            if (((OwnedBody)catalog.Content).Media != "application/json")
+            {
+                reason = "non-json";
+                throw new InvalidDataException();
+            }
             using var stream = await catalog.Content.ReadAsStreamAsync(timeout.Token);
             using var data = new MemoryStream();
             var buffer = new byte[16384];
             int read;
             while ((read = await stream.ReadAsync(buffer, timeout.Token)) != 0)
             {
-                Check(data.Length + read <= (accountUrl == null ? 16 * 1024 * 1024 : 1024 * 1024));
+                if (data.Length + read > (accountUrl == null ? 16 * 1024 * 1024 : 1024 * 1024))
+                {
+                    reason = "oversize";
+                    throw new InvalidDataException();
+                }
                 data.Write(buffer, 0, read);
             }
-            return Parse(data.ToArray());
+            var result = Parse(data.ToArray());
+            if (accountUrl != null) lastRead = Stopwatch.GetTimestamp();
+            return result;
+        }
+        catch (Exception error)
+        {
+            if (token.IsCancellationRequested || shutdown.IsCancellationRequested) reason = "cancelled";
+            else if (timeout.IsCancellationRequested) reason = "timeout";
+            else if (error is JsonException) reason = "malformed-json";
+            else if (error is InvalidDataException && reason == "transport") reason = "guard";
+            Console.Error.WriteLine(FormattableString.Invariant($"GET operation={operation} status={status ?? 0} reason={reason}"));
+            if (reason == "cancelled") throw;
+            throw new InvalidDataException();
         }
     }
 

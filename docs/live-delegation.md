@@ -230,9 +230,14 @@ There are no automatic inference retries, fallbacks or later phases.
 - Take one baseline pair of personal, model-grouped usage and
   [balance](https://docs.ollama.com/api/balance) GETs. After each POST,
   compare against the last settled snapshot. If either meter is unchanged,
-  allow up to six pairs including the initial check, ten seconds apart,
-  with a 60-second reconciliation deadline and at most 50 account GETs
-  overall. Do not advance the baseline during lag. Reject regressions,
+  allow up to four pairs including the initial check within 60 seconds
+  (at most 34 account GETs for Phase A). The live process waits at least
+  6.25 seconds after each successful account GET before the next one,
+  including between turns. The [ten requests per minute limit](https://docs.ollama.com/api/cloud-usage)
+  is shared across keys and devices. Leave a quiet minute before starting
+  and avoid concurrent polling. GET failures stop immediately and report
+  only the operation, numeric status (0 if unavailable) and category.
+  A 429 ends the run without another request. Do not advance the baseline during lag. Reject regressions,
   unexpected activity, changed nonzero observations and invalid counters.
   Require zero included allowance and sufficient purchased funds. Match raw
   SSE and SDK token totals for each response. Require the same window start,

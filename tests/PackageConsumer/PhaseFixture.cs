@@ -27,6 +27,16 @@ internal sealed class PhaseFixture
     private string fault = "";
     private string? fileTask;
     private bool kimi;
+    internal TimeSpan GetTimeout => fault == "ollama-timeout" && posts == 1
+        ? TimeSpan.FromMilliseconds(500) : TimeSpan.FromSeconds(10);
+    private static readonly Dictionary<string, string> Failures = new()
+    {
+        ["ollama-timeout"] = "usage status=0 reason=timeout",
+        ["ollama-limit"] = "usage status=429 reason=rate-limit",
+        ["ollama-http"] = "balance status=403 reason=http",
+        ["ollama-media"] = "balance status=200 reason=non-json",
+        ["ollama-json"] = "usage status=200 reason=malformed-json"
+    };
     private const string Sentinel = "fixture-private-header";
     private static readonly string[] LookupAccounting =
         ["cost", "byok", "conflict", "paid-server", "paid-details", "paid-fee", "paid-deferred"];
@@ -325,11 +335,14 @@ internal sealed class PhaseFixture
             Check(OllamaPhase.Matches(estimate, edge, edge) && !OllamaPhase.Matches(estimate, outside, outside));
         }
         Check(!OllamaPhase.Matches(estimate, estimate, 0.00018m) && !OllamaPhase.Matches(0.00000404m, 0, 0));
+        Check(PhaseWire.Remaining(TimeSpan.Zero) * 10 > TimeSpan.FromMinutes(1) &&
+            PhaseWire.Remaining(TimeSpan.FromSeconds(5)) == TimeSpan.FromMilliseconds(1250) &&
+            PhaseWire.Remaining(TimeSpan.FromSeconds(7)) < TimeSpan.Zero);
         foreach (var fault in new[] { "", "paid", "paid-price", "paid-cost", "paid-route", "split", "price", "discount", "redirect", "identity", "model", "choice", "finish",
             "separator", "truncated", "usage", "duplicate", "argument", "disconnect", "cancel", "dispose",
             "ollama", "ollama-lag", "ollama-cancel", "ollama-regress", "ollama-lookup-lag", "ollama-concurrent", "ollama-count", "ollama-price", "ollama-norecall", "ollama-stale", "ollama-usage", "ollama-over", "ollama-input", "ollama-legacy",
             "ollama-cached", "ollama-debit", "ollama-tool", "ollama-model", "ollama-duplicate", "ollama-extra",
-            "ollama-route", "ollama-reasoning", "ollama-window", "ollama-baseline", "ollama-funds", "ollama-other", "ollama-total", "ollama-server" }.Concat(LookupAccounting))
+            "ollama-route", "ollama-reasoning", "ollama-window", "ollama-baseline", "ollama-funds", "ollama-other", "ollama-total", "ollama-server" }.Concat(LookupAccounting).Concat(Failures.Keys))
         {
             using var capture = new StringWriter();
             var stdout = Console.Out;
@@ -348,6 +361,9 @@ internal sealed class PhaseFixture
             var log = capture.ToString();
             Check(!log.Contains(Sentinel) && !log.Contains("fixture-only") &&
                 !log.Contains("authorization", StringComparison.OrdinalIgnoreCase) && !log.Contains(fixture.phase.Reference));
+            if (Failures.TryGetValue(fault, out var failure))
+                Check(log.Split(Environment.NewLine).Single(line => line.StartsWith("GET operation=")) ==
+                    "GET operation=" + failure && !log.Contains("Phase A verified"));
             if (fault is "" or "paid" or "ollama") Console.Write(log);
             if (fault is "ollama-stale" or "ollama-cancel")
                 Check(log.Contains("Streaming frames=") && log.Contains("Response and SQLite verified turn=1") &&
@@ -504,6 +520,9 @@ internal sealed class PhaseFixture
             }
             var lines = File.ReadAllLines(path);
             Check(lines.Count(line => line.StartsWith("POST 512 ")) == posts && lines.Count(line => line == "GET") == gets);
+            if (Failures.ContainsKey(mode))
+                Check(lines.Count(line => line == "account-get") == (mode is "ollama-http" or "ollama-media" ? 4 : 3)
+                    && !lines.Any(line => line.StartsWith("post=")));
             if (mode is "cancel" or "dispose" or "truncated" || LookupAccounting.Contains(mode))
                 Check(lines.Last().StartsWith("POST 512 "));
             if (Paid && LookupAccounting.Contains(mode))
@@ -563,6 +582,16 @@ internal sealed class PhaseFixture
         if (Ollama && request.Method == "GET")
         {
             Check(request.Headers.Authorization == "Bearer fixture-only");
+            if (posts == 1 && Failures.ContainsKey(fault) &&
+                request.Path == (fault is "ollama-http" or "ollama-media" ? "/api/balance" : "/api/usage"))
+            {
+                if (fault == "ollama-timeout") await Task.Delay(Timeout.Infinite, token);
+                response.StatusCode = fault switch { "ollama-limit" => 429, "ollama-http" => 403, _ => 200 };
+                response.Headers["X-Fixture"] = Sentinel;
+                response.ContentType = fault == "ollama-media" ? "text/html" : "application/json";
+                await response.WriteAsync(Sentinel, token);
+                return;
+            }
             if (request.Path == "/api/usage") sample++;
             bool delayed = posts > 0 && (fault == "ollama-stale" && posts == 2 ||
                 fault == "ollama-lookup-lag" && posts == 3 || fault == "ollama-cancel" ||
