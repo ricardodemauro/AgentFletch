@@ -178,3 +178,40 @@ a public search as part of this matrix. [Ollama Cloud](https://docs.ollama.com/q
 is a separate candidate only after verification of its managed secret,
 [plan and credit drawdown](https://ollama.com/pricing), token cap and
 metering. There is no provider switch on failure.
+
+## Ollama compatibility probe · offline only
+
+Run `dotnet "<printed-path>/Delegation.dll" --phase-a-test`. The isolated
+[Ollama contract](../tests/PackageConsumer/OllamaContract.cs) uses a terminal
+in-memory handler with no sockets or environment credentials. It checks
+that the pinned ChatClient and IChatClient serialize a plain streaming
+request for gemma4:31b with max_completion_tokens 512 and accept usage
+without OpenRouter extensions. One synthetic receipt includes cached input.
+The test rejects stale usage and an unchanged included balance. This does
+not exercise cloud access, tool choice, persistence or a complete live run.
+
+Any future live route needs separate review. Require a private execution
+environment and host-scoped HTTP network secret for ollama.com. Do not use
+a raw runtime variable. Verify substitution in a fresh instance before
+use. Never give credentials to builds, fixtures or children. Allow only
+HTTPS via the verified proxy. Preflight the exact model using GET /v1/models.
+Use POST /v1/chat/completions only, with no server tools or search. Apply
+the same single-use four-attempt ledger and stop rules as Phase A.
+
+For a proposed 8192-byte synthetic request ceiling, conservatively estimate
+32768 input tokens including formatting and cap generated tokens at 512
+including reasoning. At [published rates](https://ollama.com/pricing) of
+$0.14 per million uncached input and $0.40 per million output tokens this
+estimates $0.00479232 per call. The input estimate is not a provider cap.
+Do not authorize on this estimate alone. Require independent evidence of
+bounded tokenization and applicable rates before reserving $0.005 per call.
+
+Compare one baseline and each post-call snapshot of personal
+[usage](https://docs.ollama.com/api/cloud-usage) and
+[balance](https://docs.ollama.com/api/balance) in the same reporting window.
+Use scope=self and group_by=model. Require exactly one attributable request
+and reconcile its token counts, cached portion at $0.05 per million and
+usage_usd with the included-balance drop. Purchased credits must remain
+unchanged. Usage value does not establish a cash debit. Stop before another
+POST on missing or delayed reporting, shared or legacy balances, possible
+auto-reload, competing activity, window changes or discrepancies.

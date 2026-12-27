@@ -15,6 +15,7 @@ def prepare(work):
     sources += ["tests/AgentFletch.ChatFixture/ChatServer.cs", "tests/AgentFletch.ChatFixture/Completion.cs",
                 "tests/AgentFletch.ChatFixtureTests/Loopback.cs"]
     sources.append("tests/PackageConsumer/PhaseFixture.cs")
+    sources.append("tests/PackageConsumer/OllamaContract.cs")
     refs = [packages.CORE, packages.SQL, "AgentFletch.Workers", "Microsoft.Extensions.AI.OpenAI", "OpenAI"]
     project = packages.consumer(work, "Delegation", refs, sources)
     items = json.loads(subprocess.check_output([

@@ -60,6 +60,7 @@ internal sealed class PhaseFixture
                 Console.WriteLine($"Rejected lookup accounting={fault} posts={fixture.posts} native={fixture.phase.Calls}");
         }
         await Replay();
+        await OllamaContract.Verify();
         Console.WriteLine("Phase A offline checks passed");
     }
 
