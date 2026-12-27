@@ -72,7 +72,12 @@ A guest sees neither the skill nor the tools. No model controls host paths.
 
 Use a restricted two-field frontmatter block (name matching directory and
 single-line description) and instructions with trigger, example, failures
-and tests. A standard-library host CLI validates regular files, bounded
+and tests. This local profile narrows the [Agent Skills description](https://agentskills.io/specification)
+to 4–160 ASCII characters, starting with a letter or digit. It allows letters,
+digits, spaces, commas, periods, hyphens and underscores between letters
+such as in `task_status`. An identifier in the description is literal text.
+The host selects skills by directory and grants tools separately.
+A standard-library host CLI validates regular files, bounded
 strict UTF-8, layout, metadata and required sections without executing
 drafts. Reject extra files and links, including hard links. For DDGS reuse
 the fixed host script, manifest and tests by reference. Generated executable

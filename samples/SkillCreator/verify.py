@@ -26,7 +26,7 @@ class DraftChecks(unittest.TestCase):
     def test_invalid_inputs(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            for name in ("", "../escape", "a/b", "x--y", "X", "x" * 65):
+            for name in ("", "../escape", "a/b", "x--y", "x_y", "X", "x" * 65):
                 cli("reserve", root, name, ok=False)
             self.assertEqual(list(root.iterdir()), [])
             outside = root / "untouched"
@@ -46,6 +46,10 @@ class DraftChecks(unittest.TestCase):
             for bad in (b"\xff", b"x" * 8193, b"missing", EXAMPLE.replace(b"ddgs-docs", b"other"),
                         EXAMPLE.replace(b"description:", b"commands:"), EXAMPLE.replace(b"## Tests", b"")):
                 file.write_bytes(bad)
+                cli("validate", root, NAME, ok=False)
+            for value in (b"_task", b"1_000", b"Use task_status: now", b"Use task_status\nextra: key",
+                          b"Use task_status\t", b"Use task_status " + b"x" * 145):
+                file.write_bytes(EXAMPLE.replace(EXAMPLE.splitlines()[2], b"description: " + value))
                 cli("validate", root, NAME, ok=False)
             file.write_bytes(EXAMPLE)
             (file.parent / "extra.py").touch()
@@ -82,6 +86,7 @@ class DraftChecks(unittest.TestCase):
             data = (root / name / "SKILL.md").read_bytes()
             self.assertEqual(digest, hashlib.sha256(data).hexdigest())
             text = data.decode()
+            self.assertEqual(text.splitlines()[2], "description: Check task_status when asked about a pending task.")
             examples = text.split("## Example\n")[1].split("## Failures")[0].splitlines()
             self.assertEqual([json.loads(row) for row in examples], [
                 {"status": "completed", "result": "report ready"}, {"status": "queued"}])

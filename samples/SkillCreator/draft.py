@@ -42,7 +42,7 @@ def check_text(name, data):
     lines = text.splitlines()
     require(len(lines) >= 5 and lines[0] == lines[3] == "---"
             and lines[1] == f"name: {name}"
-            and re.fullmatch(r"description: [A-Za-z0-9][A-Za-z0-9 ,.-]{3,159}", lines[2]),
+            and re.fullmatch(r"description: [A-Za-z0-9](?:[A-Za-z0-9 ,.-]|(?<=[A-Za-z])_(?=[A-Za-z])){3,159}", lines[2]),
             "expected name and plain description frontmatter")
     sections = [i for i in range(4, len(lines)) if lines[i].startswith("## ")]
     require([lines[i] for i in sections] ==
