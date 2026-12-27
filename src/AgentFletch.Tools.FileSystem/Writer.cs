@@ -88,7 +88,14 @@ internal sealed class Writer(Scope scope, Action<bool>? publicationProbe)
             publicationProbe?.Invoke(false);
             Verify(scope.Resolve(grant, path, true));
             token.ThrowIfCancellationRequested();
-            Linux.Publish(stage, entry.Path, revision == null);
+            try { Linux.Publish(stage, entry.Path, revision == null); }
+            catch (InvalidOperationException)
+            {
+                // A cleanup error must never replace an indeterminate result with
+                // an ordinary io_error. Leave any residue for host reconciliation.
+                owned = false;
+                throw;
+            }
             owned = false;
             try { publicationProbe?.Invoke(true); }
             catch (Exception) { throw new InvalidOperationException("Publication uncertain."); }

@@ -171,6 +171,28 @@ public sealed class FileSystemTests : IDisposable
     }
 
     [Fact]
+    public async Task RestrictiveFilesAndEscapedResults()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var agent = Agent();
+        File.WriteAllText(Target, "aa");
+        var revision = (await Read(agent)).GetProperty("revision").GetString()!;
+        foreach (var mode in new[] { UnixFileMode.UserRead, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute })
+        {
+            File.SetUnixFileMode(Target, mode);
+            Assert.Equal("denied", Error(await Edit(agent, revision)));
+            Assert.Equal("aa", File.ReadAllText(Target));
+        }
+        Assert.Null(Error(await Create(agent, "private")));
+        Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(Path.Join(Root, "private")));
+        File.WriteAllText(Path.Join(Root, "wide"), string.Concat(Enumerable.Repeat(new string('é', 128) + "\n", 100)));
+        var hits = await Call(agent, "grep", new { root = "r", text = "é" });
+        Assert.True(hits.GetProperty("truncated").GetBoolean());
+        Assert.InRange(hits.GetProperty("items").GetArrayLength(), 1, 99);
+        Assert.True(Encoding.UTF8.GetByteCount(hits.GetRawText()) <= 32768);
+    }
+
+    [Fact]
     public async Task RejectBeforePublicationAndCleanUp()
     {
         if (!OperatingSystem.IsLinux()) return;

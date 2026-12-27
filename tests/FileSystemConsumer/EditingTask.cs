@@ -79,8 +79,14 @@ internal sealed class EditingTask : IChatClient
             0 => ("glob", new { root, pattern = "**/*.md" }),
             1 => ("grep", new { root, text = "build-old", pattern = "**/*.md" }),
             2 or 5 => ("read_file", new { root, path = Guide() }),
-            3 => ("edit_file", new { root, path = Guide(), oldText = "build-old", newText = "build-new",
-                expectedRevision = Result(2).GetProperty("revision").GetString() }),
+            3 => ("edit_file", new
+            {
+                root,
+                path = Guide(),
+                oldText = "build-old",
+                newText = "build-new",
+                expectedRevision = Result(2).GetProperty("revision").GetString()
+            }),
             4 => ("write_file", new { root, path = "changes.txt", mode = "create", content = "Updated build command.\n" }),
             _ => ("read_file", new { root, path = "changes.txt" })
         };

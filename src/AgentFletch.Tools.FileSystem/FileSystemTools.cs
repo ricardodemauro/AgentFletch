@@ -90,8 +90,11 @@ internal sealed class Scope
 
     internal Scope(AgentWorkspace workspace, IEnumerable<FileGrant> grants, FileLimits limits)
     {
-        if (limits is not { FileBytes: > 0 and <= 1 << 20, ResultBytes: >= 256 and <= 32768,
-            Depth: > 0 and <= 12, Entries: > 0 and <= 2000, ScanBytes: > 0 and <= 8 << 20, Results: > 0 and <= 100 })
+        if (limits is not
+            {
+                FileBytes: > 0 and <= 1 << 20, ResultBytes: >= 256 and <= 32768,
+                Depth: > 0 and <= 12, Entries: > 0 and <= 2000, ScanBytes: > 0 and <= 8 << 20, Results: > 0 and <= 100
+            })
             throw new ArgumentOutOfRangeException(nameof(limits));
         Limits = limits;
         foreach (var grant in grants)
@@ -108,7 +111,12 @@ internal sealed class Scope
                     || (dir + "/").StartsWith(g.Directory + "/", StringComparison.Ordinal)) ||
                 !_roots.TryAdd(grant.Name, grant))
                 throw new ArgumentException("Invalid or overlapping grant.");
-            try { ValidateRoot(dir); }
+            try
+            {
+                Utf8.GetByteCount(dir);
+                ValidateRoot(dir);
+            }
+            catch (EncoderFallbackException) { throw new ArgumentException("Invalid grant path."); }
             catch (Rejected) { throw new ArgumentException("Unsafe or unavailable directory."); }
             catch (Exception e) when (e is EntryPointNotFoundException or DllNotFoundException)
             {
