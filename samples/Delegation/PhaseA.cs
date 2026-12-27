@@ -101,7 +101,8 @@ internal sealed class PhaseA : ITool<PhaseA.Entry, string>
                     Check(++calls == 1 && wire.Lookup && call.Name == wire.ExpectedTool && call.CallId == phase.CallId &&
                         call.Exception == null && call.Arguments != null && !call.InformationalOnly);
                     var args = JsonSerializer.SerializeToElement(call.Arguments);
-                    if (wire.Transfer == null) Argument(args);
+                    if (wire.Linked != null) wire.Linked.Compare(wire.Number, args);
+                    else if (wire.Transfer == null) Argument(args);
                     else wire.Transfer.Compare(wire.Number, args);
                 }
                 yield return update;
@@ -124,7 +125,7 @@ internal sealed class PhaseA : ITool<PhaseA.Entry, string>
     internal async Task Run(PhaseWire wire, CancellationToken cancellation = default)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        deadline.CancelAfter(TimeSpan.FromMinutes(wire.IsOllama ? 9 : 3));
+        deadline.CancelAfter(TimeSpan.FromMinutes(wire.Linked != null ? 14 : wire.IsOllama ? 9 : 3));
         var token = deadline.Token;
         using var http = new HttpClient(wire, false);
         var options = new OpenAIClientOptions
@@ -134,6 +135,11 @@ internal sealed class PhaseA : ITool<PhaseA.Entry, string>
             RetryPolicy = new ClientRetryPolicy(0)
         };
         using var client = new CheckedClient(new ChatClient(wire.ModelId, new ApiKeyCredential(wire.Credential), options).AsIChatClient(), wire);
+        if (wire.Linked != null)
+        {
+            await wire.Linked.Run(client, wire, token);
+            return;
+        }
         if (wire.Transfer != null)
         {
             await wire.Transfer.Run(client, wire, token);
