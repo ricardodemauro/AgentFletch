@@ -1,5 +1,6 @@
 """Run a trusted, already-built consumer against an ephemeral Linux workspace."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -51,6 +52,47 @@ class DraftChecks(unittest.TestCase):
             cli("validate", root, NAME, ok=False)
             self.assertEqual(outside.read_bytes(), EXAMPLE)
 
+    def test_search_contract(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cli("reserve", root, NAME)
+            file = root / NAME / "SKILL.md"
+            for original, wrong in (
+                (b'"limit":3', b'"limit":3.0'),
+                (b'{"hits":[', b'['),
+                (b'{"hits":[],"error":"Access challenge (HTTP 202)"}', b'"Access challenge (HTTP 202)"'),
+                (b'"error":null', b'"error":null,"error":null'),
+                (b"HTTP 202 as a blocked challenge", b"HTTP 202 is a success"),
+            ):
+                bad = EXAMPLE.replace(original, wrong)
+                if original == b'{"hits":[':
+                    bad = bad.replace(b'],"error":null}', b']')
+                self.assertNotEqual(bad, EXAMPLE)
+                file.write_bytes(bad)
+                cli("validate", root, NAME, ok=False)
+                self.assertEqual(file.read_bytes(), bad)
+
+    def test_unrelated_status_skill(self):
+        name = "task-status"
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cli("reserve", root, name)
+            subprocess.run(["dotnet", DLL, "draft-status", root / name], check=True, timeout=45)
+            digest = cli("validate", root, name)
+            data = (root / name / "SKILL.md").read_bytes()
+            self.assertEqual(digest, hashlib.sha256(data).hexdigest())
+            text = data.decode()
+            examples = text.split("## Example\n")[1].split("## Failures")[0].splitlines()
+            self.assertEqual([json.loads(row) for row in examples], [
+                {"status": "completed", "result": "report ready"}, {"status": "queued"}])
+            self.assertIn("Report result only when completed.", text)
+            self.assertIn("Queued means pending with no result.", text)
+            self.assertNotRegex(text.lower(), r"ddgs|search_web|==|http|202")
+            trusted = root / "registered"
+            (trusted / name).mkdir(parents=True)
+            (trusted / name / "SKILL.md").write_bytes(data)
+            subprocess.run(["dotnet", DLL, "register-reviewed", trusted, digest, name], check=True, timeout=45)
+
     def test_workflow(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -73,6 +115,11 @@ class DraftChecks(unittest.TestCase):
             (trusted / NAME).mkdir(parents=True)
             (trusted / NAME / "SKILL.md").write_bytes(data)
             subprocess.run(["dotnet", DLL, "register", trusted], check=True, timeout=45)
+            load = ["dotnet", DLL, "register-reviewed", trusted]
+            denied = subprocess.run([*load, "0" * 64], capture_output=True, timeout=45)
+            self.assertEqual(denied.returncode, 1)
+            self.assertIn(b"Review digest mismatch.", denied.stderr)
+            subprocess.run([*load, hashlib.sha256(data).hexdigest()], check=True, timeout=45)
 
 
 if __name__ == "__main__":

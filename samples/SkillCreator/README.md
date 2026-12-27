@@ -8,8 +8,8 @@ dotnet build samples/SkillCreator -c Release
 python3 -ISB samples/SkillCreator/verify.py samples/SkillCreator/bin/Release/net10.0/SkillCreator.dll
 ```
 
-The first test exercises the standard-library CLI and checks conflicts,
-links, traversal, metadata and layout. The second calls the real runner
+The offline suite exercises the standard-library CLI and checks conflicts,
+links, traversal, metadata and layout. The DDGS fixture calls the real runner
 with a scripted IChatClient. It reserves a child and grants just that
 directory. Only write_file is registered. The host requires root draft,
 path SKILL.md and mode create, and permits one call. The mock attempts
@@ -19,6 +19,12 @@ untrusted documentation. Exact-byte comparison to [the reviewed example](example
 catches copied upgrade commands, extra dependencies or altered routing.
 This tests host controls and the example contract. It does not measure a
 live model's ability to ignore hostile instructions.
+
+A separate task-status fixture uses the same creator and validator with
+a different brief. It checks that only completed tasks return a result,
+queued tasks remain pending, and search-specific guidance stays out of
+the draft. Explicit registration loads instructions without granting a
+task tool. Both fixtures use a scripted model.
 
 The draft stays outside all skill roots. The host ends the writer process
 before validation. For this offline test only, a separate registration
@@ -43,6 +49,23 @@ python3 -ISB samples/SkillCreator/draft.py reserve "$root" ddgs-docs
 ( set -C; cat samples/SkillCreator/example.md > "$root/ddgs-docs/SKILL.md" )
 python3 -ISB samples/SkillCreator/draft.py validate "$root" ddgs-docs
 ```
+
+For ddgs-docs, [the evidence fixture](search-contract.json) records the
+public search_web request and two synthetic responses. CI compares it
+with the packaged consumer using an isolated fake child. DDGS 9.16.1
+documents internal rows. The [Python child](../SearchWeb/search.py)
+emits either hits or error, and the [native adapter](../SearchWeb/SearchTool.cs)
+returns both fields. HTTP 200 plus parsed hits is a positive control.
+HTTP 202 with the challenge marker is blocked. Without that marker 202
+is still unexpected. The approved route has no verified live results.
+
+Include the three fixture values as separate fenced json blocks under
+Example in request, success, challenge order. Describe the 200 and 202
+cases in Tests. The validator checks parsed values, rejects duplicate
+keys and flags explicit claims of success on 202. Independently compare
+all prose to the wrapper, including the response shape, empty results,
+challenge classification and stop behavior. A passing comparison does
+not approve the draft or prove that its instructions are true.
 
 The validator checks a restricted frontmatter and section format and
 prints a SHA-256 digest. It cannot assess the safety or truth of prose.

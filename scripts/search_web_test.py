@@ -17,8 +17,11 @@ assert sys.flags.isolated
 assert set(os.environ) <= {"SEARCH_PROXY", "SEARCH_CA", "LC_CTYPE"}
 assert os.environ["SEARCH_PROXY"] == "http://route.invalid:8080"
 assert os.environ["SEARCH_CA"] == os.path.abspath("search.py")
-assert "canary" not in sys.stdin.read()
+request = sys.stdin.read()
+assert "canary" not in request
 if os.path.exists("synthetic.json"):
+    with open("request.json", "x") as captured:
+        captured.write(request)
     with open("synthetic.json") as response:
         print(response.read())
     sys.exit(0)
@@ -39,6 +42,7 @@ time.sleep(30)
             raise AssertionError("Unsafe transport accepted or disclosed")
 
     # Cross the real child-process and runner boundaries with synthetic JSON.
+    contract = json.loads((Path(__file__).resolve().parents[1] / "samples/SkillCreator/search-contract.json").read_bytes())
     hit = dict(title="Fixture", url="https://example.org/test", snippet="Synthetic")
     response = output / "synthetic.json"
     invalid = b"Invalid search results"
@@ -59,6 +63,15 @@ time.sleep(30)
         if (run.returncode != code or not run.stdout.rstrip().endswith(expected)
                 or b"canary" in run.stdout + run.stderr):
             raise AssertionError("Incorrect synthetic result handling")
+        captured = output / "request.json"
+        if json.loads(captured.read_bytes()) != contract["request"]:
+            raise AssertionError("Skill input differs from the packaged search_web request")
+        captured.unlink()
+        if code == 0 or payload.get("error") == "Access challenge (HTTP 202)":
+            entry, = (line for line in run.stdout.splitlines() if line.startswith(b"search_web | "))
+            actual = json.loads(entry.split(b" | ", 1)[1])
+            if actual != contract["success" if code == 0 else "challenge"]:
+                raise AssertionError("Skill evidence differs from the packaged search_web response")
     response.unlink()
     print("PASS: synthetic child results, citation, challenge and malformed payloads")
 
