@@ -107,7 +107,7 @@ def build(work, project, name, references):
     if name == "Delegation":
         check(set(assets["packageFolders"]) == {str(cache)}, "Unexpected cache")
         check({k.split("/")[0] for k in libraries if k.startswith(CORE)} ==
-              {CORE, SQL, CORE + ".Workers"}, "Unexpected CLI library graph")
+              {CORE, SQL, FS, CORE + ".Workers"}, "Unexpected CLI library graph")
         for name_pin in ("Microsoft.Extensions.AI.OpenAI", "OpenAI", AI, EF):
             check(f"{name_pin}/{PINS[name_pin]}" in libraries, name_pin)
     if name == "FileSystem":

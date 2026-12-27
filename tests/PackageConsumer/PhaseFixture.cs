@@ -85,6 +85,17 @@ internal sealed class PhaseFixture
         finally { File.Delete(path); }
     }
 
+    internal static async Task Files()
+    {
+        await DelegationCase("ollama-d", 6);
+        await DelegationCase("ollama-d-wide", 6);
+        await DelegationCase("ollama-d-grant", 1);
+        await DelegationCase("ollama-d-traverse", 3);
+        await DelegationCase("ollama-d-stale", 4);
+        await DelegationCase("ollama-d-convention", 4);
+        await DelegationCase("ollama-d-overwrite", 5);
+    }
+
     internal static async Task Detached()
     {
         await DelegationCase("ollama-c3", 4);
@@ -112,6 +123,7 @@ internal sealed class PhaseFixture
 
     private static async Task DelegationCase(string mode, int expected, Gate gate = Gate.None, Reason reason = Reason.Invalid, bool probe = false)
     {
+        bool files = mode.StartsWith("ollama-d-", StringComparison.Ordinal) || mode == "ollama-d";
         bool detached = mode.StartsWith("ollama-c3", StringComparison.Ordinal);
         bool linked = mode.StartsWith("ollama-c2", StringComparison.Ordinal);
         var fixture = new PhaseFixture { phase = new(), fault = mode };
@@ -127,7 +139,7 @@ internal sealed class PhaseFixture
         {
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             var approval = new PhaseApproval(Build, OllamaModel, "ollama.com", "Ollama", fixture.Address,
-                DateTimeOffset.UtcNow.AddMinutes(5), detached ? 0.10m : linked ? 0.125m : probe ? 0.025m : 0.075m, "offline", true, true, false, Evidence with { PriorReservedUsd = 0m }, Handoff: !linked && !detached, Diagnostic: probe, Linked: linked, Detached: detached);
+                DateTimeOffset.UtcNow.AddMinutes(5), files ? 0.15m : detached ? 0.10m : linked ? 0.125m : probe ? 0.025m : 0.075m, "offline", true, true, false, Evidence with { PriorReservedUsd = 0m }, Handoff: !files && !linked && !detached, Diagnostic: probe, Linked: linked, Detached: detached, Files: files);
             File.WriteAllText(path, JsonSerializer.Serialize(approval));
             try { using var wrong = new PhaseLedger(path, OllamaModel); throw new Exception("Phase mismatch"); }
             catch (InvalidDataException) { }
@@ -136,10 +148,21 @@ internal sealed class PhaseFixture
                 try { using var wrong = new PhaseLedger(path, OllamaModel, handoff: true); throw new Exception("Probe reused"); }
                 catch (InvalidDataException) { }
             }
-            using var ledger = new PhaseLedger(path, OllamaModel, handoff: !linked && !detached, diagnostic: probe, linked: linked, detached: detached);
+            using var ledger = new PhaseLedger(path, OllamaModel, handoff: !files && !linked && !detached, diagnostic: probe, linked: linked, detached: detached, files: files);
             using var wire = new PhaseWire(fixture.phase, ledger, fixture);
             bool passed = false;
             try { await fixture.phase.Run(wire); passed = true; }
+            catch (InvalidDataException) when (files && mode is not ("ollama-d" or "ollama-d-wide"))
+            {
+                Check(wire.Files!.StoppedSafely && wire.Files.Step == (mode switch
+                {
+                    "ollama-d-grant" => "grant",
+                    "ollama-d-traverse" => "read_file",
+                    "ollama-d-stale" => "revision",
+                    "ollama-d-convention" => "edit_file",
+                    _ => "write_file"
+                }));
+            }
             catch (InvalidDataException) when (detached && mode != "ollama-c3")
             {
                 var c3 = wire.Detached!;
@@ -171,7 +194,7 @@ internal sealed class PhaseFixture
                 }));
                 if (mode == "ollama-c2-leak") Check(wire.Gates!.Field == Gate.Code && wire.Gates.Detail == Reason.Mismatch);
             }
-            catch (InvalidDataException) when (!linked && !detached && mode != "ollama-c1")
+            catch (InvalidDataException) when (!files && !linked && !detached && mode != "ollama-c1")
             {
                 Check(wire.Stage == (expected == 3 ? "answer" : gate == Gate.Validated ? "probe-validated" : "model-proposal"));
                 if (gate != Gate.None)
@@ -187,7 +210,7 @@ internal sealed class PhaseFixture
                     catch (InvalidDataException) { }
                 }
             }
-            Check(passed == (mode is "ollama-c1" or "ollama-c2" or "ollama-c3") && fixture.posts == expected && fixture.gets == expected);
+            Check(passed == (mode is "ollama-c1" or "ollama-c2" or "ollama-c3" or "ollama-d" or "ollama-d-wide") && fixture.posts == expected && fixture.gets == expected);
             if (!passed) return;
             if (detached)
                 Check(wire.Detached!.Terminal(1) == PhaseC3.Finish.ToolCalls &&
@@ -469,6 +492,7 @@ internal sealed class PhaseFixture
         var request = context.Request;
         var response = context.Response;
         var token = context.RequestAborted;
+        bool files = fault.StartsWith("ollama-d-", StringComparison.Ordinal) || fault == "ollama-d";
         bool detached = fault.StartsWith("ollama-c3", StringComparison.Ordinal);
         int generatedTokens = fault == "ollama-c3-over" ? 1537 : detached ? 1536 : 275;
         if (Ollama && request.Method == "GET")
@@ -562,8 +586,8 @@ internal sealed class PhaseFixture
         var body = await JsonSerializer.DeserializeAsync<JsonElement>(request.Body, cancellationToken: token);
         if (Ollama)
         {
-            Check(request.ContentLength is > 0 and <= 4096 && body.GetProperty("model").ValueEquals(OllamaModel) &&
-                body.GetProperty("max_completion_tokens").GetInt32() == (detached ? 1536 : 512) &&
+            Check(request.ContentLength > 0 && request.ContentLength <= (files ? PhaseD.MaxBytes : 4096) && body.GetProperty("model").ValueEquals(OllamaModel) &&
+                body.GetProperty("max_completion_tokens").GetInt32() == (files || detached ? 1536 : 512) &&
                 body.GetProperty("stream_options").GetProperty("include_usage").GetBoolean() &&
                 body.EnumerateObject().All(p => p.Name is "stream" or "model" or "messages" or "tools" or "tool_choice"
                     or "max_completion_tokens" or "stream_options"));
@@ -652,8 +676,37 @@ internal sealed class PhaseFixture
         if (fault == "ollama-legacy") await Frame(new { function_call = new { name = Tool } });
         bool handoff = fault.StartsWith("ollama-c1", StringComparison.Ordinal);
         bool linked = fault.StartsWith("ollama-c2", StringComparison.Ordinal);
-        bool lookup = detached ? posts == 1 : linked ? posts <= 3 : handoff ? posts < 3 : posts == 3;
-        if (detached)
+        bool lookup = files ? posts <= 5 : detached ? posts == 1 : linked ? posts <= 3 : handoff ? posts < 3 : posts == 3;
+        if (files)
+        {
+            if (posts == 6) Check(request.ContentLength == (fault == "ollama-d-wide" ? 5325 : 4926));
+            string command = $"build-{phase.Reference[^6..]}";
+            if (lookup)
+            {
+                var history = body.GetProperty("messages");
+                JsonElement Result(int index) => JsonElement.Parse(history[1 + index * 2].GetProperty("content").GetString()!);
+                string PathFromGrep() => Result(2).GetProperty("items")[0].GetProperty("path").GetString()!;
+                bool wide = fault == "ollama-d-wide";
+                string root = fault == "ollama-d-grant" ? "host" : "work";
+                const string pattern = "*.md";
+                object proposal = posts switch
+                {
+                    1 => new { root, pattern },
+                    2 => new { root, text = "build-old", pattern },
+                    3 when wide => new { root, path = PathFromGrep(), offset = 1, limit = 200 },
+                    3 => new { root, path = fault == "ollama-d-traverse" ? "../skills/build/SKILL.md" : PathFromGrep() },
+                    4 when wide => new { root, path = PathFromGrep(), oldText = "build-old", newText = command, expectedRevision = Result(3).GetProperty("revision").GetString(), occurrence = 1 },
+                    4 => new { root, path = PathFromGrep(), oldText = "build-old", newText = fault == "ollama-d-convention" ? "build-new" : command, expectedRevision = fault == "ollama-d-stale" ? new string('0', 64) : Result(3).GetProperty("revision").GetString() },
+                    _ => new { root, path = "changes.txt", mode = fault == "ollama-d-overwrite" ? "overwrite" : "create", content = command }
+                };
+                var args = JsonSerializer.Serialize(proposal);
+                var first = new { index = 0, id = $"call_{posts}".PadRight(wide ? 40 : 6, 'a'), type = "function", function = new { name = PhaseD.Names[posts - 1], arguments = args[..8] } };
+                await Frame(new { tool_calls = new[] { first } });
+                await Frame(new { tool_calls = new[] { new { index = 0, function = new { arguments = args[8..] } } } });
+            }
+            else await Frame(new { content = command });
+        }
+        else if (detached)
         {
             string ticket = phase.Reference[..10];
             string label = $"{ticket} 3 kg {phase.Reference[^10..]}";

@@ -171,7 +171,8 @@ record across phases. The OpenRouter path supports Phase A only.
 | C1 · Handoff | Same thread, consecutive runs and ownership return | 3 |
 | C2 · Linked | Task and question IDs, authorized answer, correlated result | 5 |
 | C3 · Detached | Persisted task ID, automatic parent wake, one receipt and cancellation isolation | 4 |
-| Files and search | Disposable seven-call edit, skill grants, validation and process cleanup | 0 |
+| D · Files and skills | Disposable edit, skill isolation and revision validation | 6 |
+| Search | Separate adapter and process checks | 0 |
 
 Keep timing-sensitive cancellation on deterministic fixtures. Do not repeat
 a public search as part of this matrix. There is no provider switch on failure.
@@ -308,7 +309,7 @@ omit TerminalBuild and leave the other phase flags false. Use zero prior
 reservation for this phase and MaxUsd 0.10. Start before minute 45 UTC.
 Reserve $0.025 per POST for at most four requests. Keep the 4096-byte
 and 1536-token completion limits and reconcile each response before advancing.
-Only C3 uses the higher completion limit, including reasoning. At $0.15/M
+C3 and D use the higher completion limit, including reasoning. At $0.15/M
 input and $0.60/M output, 131072 input plus 1536 output tokens would cost
 $0.0205824 per request. This estimate does not guarantee a billing cap.
 The driver reports normalized finish categories and rejects incomplete
@@ -321,3 +322,29 @@ The worker delivers the result to the idle parent automatically. Verify
 the completed start and result receipts after SQLite reopen. Replay only
 those settled delivery IDs and confirm unchanged run histories. Test task
 cancellation, parent abort and scheduling races with deterministic workers.
+
+## Direct Ollama D · Linux filesystem and skill
+
+Run the isolated consumer with `--phase-d-test` offline. This runs real
+native tools against disposable files with synthetic streaming responses.
+Use `--live ollama --model gpt-oss:120b --phase D` only with an independent
+review of the exact build and a fresh private `~/.agentfletch-phase-d`
+approval. Set Files true, leave the other phase flags false, omit
+TerminalBuild and use zero prior reservation for this phase. MaxUsd is
+0.15 for six reservations of $0.025. Start before minute 40 UTC. The
+completion ceiling is 1536 tokens including reasoning.
+
+Keep the five complete declarations and all prior calls and results.
+The offline compact JSON requests span 2645 to 4926 bytes. With 40-byte
+ASCII call IDs and the permitted optional arguments the largest request
+is 5325 bytes. Use that measured ceiling only for D. Reject larger bodies
+before sending. No truncation or fallback is allowed.
+
+The host creates a private temporary directory with one writable work
+grant. SQLite and the editor's restricted build skill are outside that
+grant. Only the skill supplies the randomized replacement convention.
+Verify glob and grep discovery, a complete UTF-8 read, an exact
+revision-checked edit preserving BOM and line endings, and create-only
+publication of a separate note. Reopen SQLite, match the five tool
+receipts and compare all four files byte for byte before cleanup. Do not
+retry uncertain effects. No project or user workspace is granted.

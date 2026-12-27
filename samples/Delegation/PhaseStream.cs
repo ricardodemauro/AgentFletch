@@ -165,7 +165,7 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
         if (delta.TryGetProperty("content", out var text) && text.GetString()?.Length > 0)
         {
             wire.Fragments++;
-            if (ledger.Route.Pi || wire.Gates != null) wire.PiText.Append(text.GetString());
+            if (ledger.Route.Pi || wire.Gates != null || wire.Files != null) wire.PiText.Append(text.GetString());
         }
         if (delta.TryGetProperty("tool_calls", out var calls))
         {
@@ -211,7 +211,8 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
                 Check(call != null);
                 wire.Gates?.At(Gate.ArgumentsJson);
                 var args = PhaseWire.Parse(Encoding.UTF8.GetBytes(arguments.ToString()));
-                if (wire.Detached != null) wire.Detached.Propose(call!, args, wire.PiText.ToString());
+                if (wire.Files != null) wire.Files.Propose(wire.Number, call!, args, wire.PiText.ToString());
+                else if (wire.Detached != null) wire.Detached.Propose(call!, args, wire.PiText.ToString());
                 else if (wire.Linked != null) wire.Linked.Propose(wire.Number, call!, args, wire.PiText.ToString());
                 else if (wire.Transfer == null) Argument(args);
                 else wire.Transfer.Propose(wire.Number, call!, args, wire.PiText.ToString());

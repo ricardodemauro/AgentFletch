@@ -11,12 +11,12 @@ packages = importlib.import_module("verify-packages")
 
 
 def prepare(work):
-    sources = ["samples/Delegation/" + name + ".cs" for name in ("Program", "Scenario", "Inspection", "PhaseA", "PhaseB", "PhaseC1", "PhaseC2", "PhaseC3", "PhaseWire", "PhaseStream", "OllamaPhase")]
+    sources = ["samples/Delegation/" + name + ".cs" for name in ("Program", "Scenario", "Inspection", "PhaseA", "PhaseB", "PhaseC1", "PhaseC2", "PhaseC3", "PhaseD", "PhaseWire", "PhaseStream", "OllamaPhase")]
     sources += ["tests/AgentFletch.ChatFixture/ChatServer.cs", "tests/AgentFletch.ChatFixture/Completion.cs",
                 "tests/AgentFletch.ChatFixtureTests/Loopback.cs"]
     sources.append("tests/PackageConsumer/PhaseFixture.cs")
     sources.append("tests/PackageConsumer/OllamaContract.cs")
-    refs = [packages.CORE, packages.SQL, "AgentFletch.Workers", "Microsoft.Extensions.AI.OpenAI", "OpenAI"]
+    refs = [packages.CORE, packages.SQL, packages.FS, "AgentFletch.Workers", "Microsoft.Extensions.AI.OpenAI", "OpenAI"]
     project = packages.consumer(work, "Delegation", refs, sources)
     items = json.loads(subprocess.check_output([
         "dotnet", "msbuild", "-getItem:Compile,ProjectReference,Reference,PackageReference",
@@ -39,6 +39,7 @@ def verify_cli(dll, fixture=None):
     subprocess.run(["dotnet", str(dll), "--phase-c1-test"], check=True, timeout=90)
     subprocess.run(["dotnet", str(dll), "--phase-c2-test"], check=True, timeout=90)
     subprocess.run(["dotnet", str(dll), "--phase-c3-test"], check=True, timeout=90)
+    subprocess.run(["dotnet", str(dll), "--phase-d-test"], check=True, timeout=90)
     from delegation_test import verify
     verify(dll, fixture)
 
