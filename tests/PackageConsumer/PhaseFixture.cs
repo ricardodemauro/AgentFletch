@@ -26,6 +26,7 @@ internal sealed class PhaseFixture
     }
     private string fault = "";
     private string? fileTask;
+    private bool kimi;
     private const string Sentinel = "fixture-private-header";
     private static readonly string[] LookupAccounting =
         ["cost", "byok", "conflict", "paid-server", "paid-details", "paid-fee", "paid-deferred"];
@@ -33,7 +34,7 @@ internal sealed class PhaseFixture
     private static readonly OllamaApproval Evidence = new("synthetic", 131072, 0.050m, 0.15m, 0.014m, 0.60m);
     private bool Ollama => fault.StartsWith("ollama", StringComparison.Ordinal);
     private bool Paid => fault.StartsWith("paid", StringComparison.Ordinal);
-    private string Selected => Ollama ? OllamaModel : Paid ? PaidModel : Model;
+    private string Selected => kimi ? OllamaPhase.Kimi : Ollama ? OllamaModel : Paid ? PaidModel : Model;
     private string Provider => Ollama ? "Ollama" : Paid ? "CoreWeave" : "Google AI Studio";
     private string Slug => Ollama ? "ollama.com" : Paid ? "coreweave/fp4" : "google-ai-studio";
 
@@ -90,6 +91,9 @@ internal sealed class PhaseFixture
     {
         foreach (string task in PhaseD.Names)
             await DelegationCase("ollama-d-stage", task == "edit_file" ? 3 : 2, fileTask: task);
+        await DelegationCase("ollama-d-stage", 2, fileTask: "grep", kimi: true);
+        await DelegationCase("ollama-d-stage", 2, fileTask: "write_file", kimi: true);
+        await DelegationCase("ollama-d", 6, kimi: true);
         await DelegationCase("ollama-d-cross-grant", 1, fileTask: "read_file");
         await DelegationCase("ollama-d", 6);
         await DelegationCase("ollama-d-wide", 8);
@@ -150,13 +154,13 @@ internal sealed class PhaseFixture
         await DelegationCase("ollama-c2-summary", 5);
     }
 
-    private static async Task DelegationCase(string mode, int expected, Gate gate = Gate.None, Reason reason = Reason.Invalid, bool probe = false, string? fileTask = null)
+    private static async Task DelegationCase(string mode, int expected, Gate gate = Gate.None, Reason reason = Reason.Invalid, bool probe = false, string? fileTask = null, bool kimi = false)
     {
         bool fileSuccess = mode is "ollama-d-stage" or "ollama-d-write-order" or "ollama-d-create-first" or "ollama-d" or "ollama-d-browse" or "ollama-d-wide" or "ollama-d-unfiltered" or "ollama-d-null-filter" or "ollama-d-broad" or "ollama-d-substring";
         bool files = mode.StartsWith("ollama-d-", StringComparison.Ordinal) || mode == "ollama-d";
         bool detached = mode.StartsWith("ollama-c3", StringComparison.Ordinal);
         bool linked = mode.StartsWith("ollama-c2", StringComparison.Ordinal);
-        var fixture = new PhaseFixture { phase = new(), fault = mode, fileTask = fileTask };
+        var fixture = new PhaseFixture { phase = new(), fault = mode, fileTask = fileTask, kimi = kimi };
         var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
         builder.Logging.ClearProviders();
         builder.WebHost.UseKestrel().UseUrls("http://127.0.0.1:0");
@@ -168,17 +172,28 @@ internal sealed class PhaseFixture
         try
         {
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            var approval = new PhaseApproval(Build, OllamaModel, "ollama.com", "Ollama", fixture.Address,
-                DateTimeOffset.UtcNow.AddMinutes(5), files ? PhaseD.Limit(fileTask) * 0.025m : detached ? 0.10m : linked ? 0.125m : probe ? 0.025m : 0.075m, "offline", true, true, false, Evidence with { PriorReservedUsd = 0m }, Handoff: !files && !linked && !detached, Diagnostic: probe, Linked: linked, Detached: detached, Files: files, FileTask: fileTask);
+            var evidence = kimi ? new OllamaApproval("https://ollama.com/library/kimi-k2.7-code", 262144, 0m, 0.95m, 0.19m, 4m)
+                : Evidence with { PriorReservedUsd = 0m };
+            var approval = new PhaseApproval(Build, fixture.Selected, "ollama.com", "Ollama", fixture.Address,
+                DateTimeOffset.UtcNow.AddMinutes(5), files ? PhaseD.Limit(fileTask) * (kimi ? 0.26m : 0.025m) : detached ? 0.10m : linked ? 0.125m : probe ? 0.025m : 0.075m, "offline", true, true, false, evidence, Handoff: !files && !linked && !detached, Diagnostic: probe, Linked: linked, Detached: detached, Files: files, FileTask: fileTask);
+            if (kimi)
+            {
+                Check(!OllamaPhase.Approved(approval with { Files = false }) &&
+                    !OllamaPhase.Approved(approval with { FileTask = "edit_file" }) &&
+                    !OllamaPhase.Approved(approval with { Evidence = evidence with { InputPerMillion = 0.15m } }) &&
+                    !OllamaPhase.Approved(approval with { Evidence = evidence with { CachedPerMillion = 0.014m } }) &&
+                    !OllamaPhase.Approved(approval with { Evidence = evidence with { OutputPerMillion = 0.60m } }) &&
+                    !OllamaPhase.Approved(approval with { Evidence = evidence with { ContextEstimate = 131072 } }));
+            }
             File.WriteAllText(path, JsonSerializer.Serialize(approval));
-            try { using var wrong = new PhaseLedger(path, OllamaModel); throw new Exception("Phase mismatch"); }
+            try { using var wrong = new PhaseLedger(path, fixture.Selected); throw new Exception("Phase mismatch"); }
             catch (InvalidDataException) { }
             if (probe)
             {
-                try { using var wrong = new PhaseLedger(path, OllamaModel, handoff: true); throw new Exception("Probe reused"); }
+                try { using var wrong = new PhaseLedger(path, fixture.Selected, handoff: true); throw new Exception("Probe reused"); }
                 catch (InvalidDataException) { }
             }
-            using var ledger = new PhaseLedger(path, OllamaModel, handoff: !files && !linked && !detached, diagnostic: probe, linked: linked, detached: detached, files: files);
+            using var ledger = new PhaseLedger(path, fixture.Selected, handoff: !files && !linked && !detached, diagnostic: probe, linked: linked, detached: detached, files: files);
             using var wire = new PhaseWire(fixture.phase, ledger, fixture);
             bool passed = false;
             try { await fixture.phase.Run(wire); passed = true; }
@@ -555,31 +570,31 @@ internal sealed class PhaseFixture
             int count = delayed && request.Path == "/api/usage" ? posts - 1 : posts;
             var group = new
             {
-                model = fault == "ollama-model" && posts > 0 ? "other" : OllamaModel,
+                model = fault == "ollama-model" && posts > 0 ? "other" : Selected,
                 request_count = fault == "ollama-concurrent" ? count * 2 : count,
                 input_tokens = count * (fault == "ollama-count" ? 102 : 101),
                 cached_input_tokens = count * 48,
                 output_tokens = count * generatedTokens,
-                usage_usd = count * (detached ? 0.00093m : fault == "ollama-price" ? 0.00019m : 0.00018m)
+                usage_usd = count * (kimi ? 0.00116m : detached ? 0.00093m : fault == "ollama-price" ? 0.00019m : 0.00018m)
             };
             switch (request.Path + request.QueryString.Value)
             {
                 case "/api/tags":
                     sample = 0;
                     Check(++gets == posts + 1);
-                    await response.WriteAsJsonAsync(new { models = new[] { new { name = fault == "ollama-route" ? "other" : OllamaModel } } }, token);
+                    await response.WriteAsJsonAsync(new { models = new[] { new { name = fault == "ollama-route" ? "other" : Selected } } }, token);
                     break;
                 case "/api/balance":
                     await response.WriteAsJsonAsync(new
                     {
                         included = new { balance_usd = 0, allowance_usd = 0 },
-                        purchased = new { balance_usd = fault == "ollama-funds" ? 0.099m : 1m - (fault == "ollama-debit" && posts == 2 || fault == "ollama-regress" && sample == 2 ? 0m : group.usage_usd) }
+                        purchased = new { balance_usd = fault == "ollama-funds" ? 0.099m : (kimi ? 3m : 1m) - (fault == "ollama-debit" && posts == 2 || fault == "ollama-regress" && sample == 2 ? 0m : group.usage_usd) }
                     }, token);
                     break;
                 case "/api/usage?range=24h&scope=self&group_by=model":
                     var other = group with
                     {
-                        model = fault == "ollama-other" && posts == 2 ? "changed" : "prior",
+                        model = kimi ? OllamaModel : fault == "ollama-other" && posts == 2 ? "changed" : "prior",
                         request_count = 1,
                         input_tokens = 20,
                         cached_input_tokens = 10,
@@ -636,7 +651,7 @@ internal sealed class PhaseFixture
         var body = await JsonSerializer.DeserializeAsync<JsonElement>(request.Body, cancellationToken: token);
         if (Ollama)
         {
-            Check(request.ContentLength > 0 && request.ContentLength <= (files ? PhaseD.MaxBytes : 4096) && body.GetProperty("model").ValueEquals(OllamaModel) &&
+            Check(request.ContentLength > 0 && request.ContentLength <= (files ? PhaseD.MaxBytes : 4096) && body.GetProperty("model").ValueEquals(Selected) &&
                 body.GetProperty("max_completion_tokens").GetInt32() == (files || detached ? 1536 : 512) &&
                 body.GetProperty("stream_options").GetProperty("include_usage").GetBoolean() &&
                 body.EnumerateObject().All(p => p.Name is "stream" or "model" or "messages" or "tools" or "tool_choice"

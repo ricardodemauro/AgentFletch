@@ -56,16 +56,16 @@ internal sealed class PhaseD(string reference, string? task)
     internal bool StoppedSafely { get; private set; }
     internal string Step { get; private set; } = "setup";
 
-    internal static async Task<int> Start(bool offline)
+    internal static async Task<int> Start(string? model)
     {
-        if (offline)
+        if (model == null)
         {
             await PhaseFixture.Files();
             return 0;
         }
         try
         {
-            using var ledger = PhaseLedger.Open(OllamaModel, files: true);
+            using var ledger = PhaseLedger.Open(model, files: true);
             using var wire = new PhaseWire(new(), ledger);
             try { await wire.Phase.Run(wire); }
             catch
@@ -463,7 +463,7 @@ internal sealed class PhaseD(string reference, string? task)
                 "grep" => Mentions(guide),
                 _ => Mentions(command)
             });
-            Console.WriteLine($"Phase D verified mode={wire.Mode} task={task ?? "workflow"} tools={string.Join(',', proposals.Select(p => p.Name))} thread={thread} run={run} before={Hash(Original)} after={Hash(Tree()[guide])} note={(written ? Hash(command) : "absent")}");
+            Console.WriteLine($"Phase D verified mode={wire.Mode} model={wire.ModelId} task={task ?? "workflow"} tools={string.Join(',', proposals.Select(p => p.Name))} thread={thread} run={run} before={Hash(Original)} after={Hash(Tree()[guide])} note={(written ? Hash(command) : "absent")}");
         }
         finally
         {
