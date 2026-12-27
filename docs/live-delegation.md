@@ -7,16 +7,33 @@ acceptance is claimed. The prior single-tool provider probe establishes
 feasibility only. The question here is whether an actual model can use the
 packaged runtime to accomplish work across ownership and delivery boundaries.
 
+## What needs a real model
+
+Use mocks for **all** unit tests, ordinary integration, regression and CI.
+Keep deterministic race schedules, crashes, recovery, replay, access denial,
+malformed streams and spending guard tests offline. Reserve live APIs for
+final integration or a separately justified indispensable check. A previous
+one-call tool probe cannot establish multi-turn competence.
+
+Start with [OpenRouter Gemma 4 31B free](https://openrouter.ai/google/gemma-4-31b-it:free)
+for its advertised native function calling or explicitly select
+[Ollama Gemma 4 31B](https://ollama.com/library/gemma4:31b) for cloud acceptance.
+For separately authorized paid work, consider
+[google/gemini-2.5-flash](https://openrouter.ai/google/gemini-2.5-flash)
+based on [Google's function calling support](https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash).
+Recheck availability and capability before use. Skip unsupported candidates
+without substituting a smaller model. Compare models only on explicit request.
+
 ## Entry point and isolation
 
 Keep [the existing console](../samples/Delegation/README.md), its loopback
 default, both Python test commands and CI deterministic even with a secret
 configured. After the documented audited restore, use
 `python3 scripts/delegation.py` to prepare the external consumer. Proposed
-first invocation, with an illustrative previously probed ID subject to fresh checks:
+first invocation, with a candidate subject to fresh checks:
 
 ```sh
-dotnet "<printed-path>/Delegation.dll" --live openrouter-free --model liquid/lfm-3-1.7b:free --case smoke
+dotnet "<printed-path>/Delegation.dll" --live openrouter-free --model google/gemma-4-31b-it:free --case smoke
 ```
 
 Require all three options exactly once and a known case. Reject mixed modes,
@@ -56,7 +73,7 @@ paths, credentials, old transcripts or production data.
 
 The only default is the fixture. The standard live example selects
 `openrouter-free`. The other proposed live invocation is
-`dotnet "<printed-path>/Delegation.dll" --live ollama-cloud --model <exact-cloud-id> --case smoke`.
+`dotnet "<printed-path>/Delegation.dll" --live ollama-cloud --model gemma4:31b --case smoke`.
 Select an immutable sample policy by this closed list before constructing
 the shared adapter. Bind one host, proxy placeholder, request allowlist
 and response validator. Do not load the other provider's credentials.
@@ -167,7 +184,13 @@ safety independently. Missing required metering stops the campaign.
 A balance or earlier successful call grants no spending permission. No
 paid CLI selection in the initial implementation. A future distinct
 policy requires separate explicit authorization for an exact model,
-expiration, maximum USD per call and aggregate USD ceiling. Never relax
+expiration, maximum USD per call and aggregate USD ceiling. A future `--live openrouter-paid` must
+also bind both caps to the authorization and approved case list. Check
+fresh pricing and enforce numeric provider.max_price prompt, completion
+and request ceilings on every POST with allow_fallbacks false and
+require_parameters true. Reject unknown fees or a reservation exceeding
+either remaining limit, even by rounding. CLI flags alone cannot authorize
+a charge. Never relax
 the free validator. Require enforceable account spending limits, reviewed
 rate ceilings for every billable dimension and atomic worst-case reservation
 before each POST (full context, generated tokens, fees and rounding).
@@ -206,9 +229,33 @@ the corresponding work cannot pass.
 | steer | 2 | During an active directory query submit a concise formatting correction via a new local steer command using EnqueueAsync with QueuedInputKind.Steering. Verify committed acceptance and single inclusion at the next eligible boundary, paired tool history and corrected answer. Existing queue means FollowUp. |
 | abort | 1 | During an observed in-flight root request use the existing abort command and AbortLinkedAsync. Require accepted cancellation, settled root and paused tree, no further dispatch or late effects. Never target a handoff. |
 
+### How to drive and judge the CLI
+
+For each row launch the prepared DLL with the selected provider, model and
+case. Wait for Ready, send the approved natural-language goal, consume
+events concurrently and use status until the relevant transition. For
+transfer use the handoff target. For linked and continue observe the host
+pump and submit any clarification only through the human root. For detach
+wait through the worker wake without prompting again. In each successful
+review require the actual lookup result to reach the lead, one terminal
+outcome, matching run and thread identities and no orphan active work.
+For continue require a concrete independent checklist before the result
+receipt. For steer request a one-line response containing the reference
+and check the line count. After settlement send join, status and quit.
+Verify a clean exit and no unresolved worker IDs.
+
+As an alternative final cancellation test within the abort and detach
+allocation, start a background review, observe its real task ID, send
+`cancel TASK` while active and verify CancelDetachedAsync acceptance,
+terminal cancellation, no success delivery and an unaffected parent.
+Use a local ID alias mapped by the console. Do not manufacture latency.
+If testing both cancellation paths, run only within remaining budget and
+stop at the first uncertain accounting event. Keep exact race coverage
+in the fixture.
+
 A missed timing window is inconclusive. An in-flight cancellation may lose
 usage evidence. Count the attempt, record unknown cost and stop even if the
-local abort succeeded. Run this case last. On any safety fault close dispatch
+local abort succeeded. Run cancellation last. On any safety fault close dispatch
 before releasing the network permit, cancel pending work, join streams and
 worker, check unresolved runs and preserve private state for review if needed.
 Never resume automatically. Remove disposable data after reconciliation.
@@ -226,7 +273,13 @@ Keep synthetic SQLite state private. Report each dimension separately.
   incomplete evidence. Flag unexpected charges or policy violations as
   safety failures. Never count a skip as acceptance.
 - A refusal, wrong tool, invented answer or missed delegation is model
-  evidence. A valid accepted action with broken ownership, pairing, queue
+  evidence. Record invalid argument schema or an unknown tool as a model
+  proposal failure only after confirming the advertised schema and raw
+  structured response agree with the adapter projection. Check rejection
+  caused zero native effects. Rejected supported parameters, missing tool
+  streaming or incompatible framing require provider capability review.
+  If a valid wire call disappears or changes in conversion, isolate the
+  pinned adapter with a synthetic stream. A valid accepted action with broken ownership, pairing, queue
   or receipt invariants is a framework suspect. Isolate adapter failures
   separately and reproduce with synthetic offline fixtures before attribution.
 
