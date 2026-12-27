@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using AgentFletch;
 
 internal sealed record SearchInput(
@@ -94,15 +95,7 @@ internal sealed class SearchTool(string approvedQuery, SearchTransport? transpor
             await child.WaitForExitAsync(token);
             if (await stderr == 4096 || child.ExitCode != 0)
                 return new([], "Search failed. Check the DDGS installation.");
-            var reply = JsonSerializer.Deserialize<SearchResult>(buffer.AsSpan(0, length), JsonSerializerOptions.Web);
-            if (reply?.Error is { Length: > 0 and <= 100 } error)
-                return new([], error);
-            if (reply?.Hits is not { Length: > 0 } hits || hits.Length > input.Limit ||
-                hits.Any(h => h?.Title is not { Length: > 0 and <= 320 } || h.Snippet is not { Length: <= 640 } ||
-                    h.Url is not { Length: <= 2048 } || !Uri.TryCreate(h.Url, UriKind.Absolute, out var uri) ||
-                    uri.Scheme is not ("https" or "http") || uri.UserInfo != ""))
-                return new([], "Invalid search results");
-            return reply;
+            return ParseReply(buffer.AsSpan(0, length), input.Limit);
         }
         finally
         {
@@ -111,4 +104,30 @@ internal sealed class SearchTool(string approvedQuery, SearchTransport? transpor
             await child.WaitForExitAsync(CancellationToken.None);
         }
     }
+
+    private static SearchResult ParseReply(ReadOnlySpan<byte> json, int limit)
+    {
+        var reply = JsonSerializer.Deserialize<SearchResult>(json, JsonSerializerOptions.Web);
+        if (reply?.Error is { } error)
+        {
+            // Never relay arbitrary exception text, remote HTML or proxy details.
+            bool known = error is "Invalid required transport" or "Invalid search input" or "Invalid search data"
+                or "DNS failure" or "TLS failure" or "Connection failure" or "DDGS timeout" or "DDGS request failed"
+                or "Rate limited (HTTP 429)" or "Access challenge (HTTP 202)" or "Access challenge (HTTP 200)"
+                or "No results" or "No usable results" or "Unrecognized results page"
+                || Regex.IsMatch(error, @"\AUnexpected HTTP [1-5][0-9]{2}\z");
+            return new([], known ? error : "Invalid search results");
+        }
+        if (reply?.Hits is not { Length: > 0 } hits || hits.Length > limit || !hits.All(ValidHit))
+            return new([], "Invalid search results");
+        return reply;
+    }
+
+    private static bool ValidHit(Hit? hit) =>
+        hit?.Title is { Length: > 0 and <= 320 } && !string.IsNullOrWhiteSpace(hit.Title) &&
+        hit.Snippet is { Length: <= 640 } && hit.Url is { Length: <= 2048 } &&
+        !hit.Title.Any(char.IsControl) && !hit.Snippet.Any(char.IsControl) &&
+        !hit.Url.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || c is '\\' or '<' or '>' or '"') &&
+        Uri.TryCreate(hit.Url, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http" &&
+        uri.UserInfo == "" && uri.IsDefaultPort && uri.Query == "" && uri.Fragment == "";
 }
