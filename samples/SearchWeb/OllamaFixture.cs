@@ -55,7 +55,8 @@ internal sealed class OllamaFixture(string query) : HttpMessageHandler
             throw new Exception("Repeated dispatch accepted");
         }
         catch (InvalidDataException) { }
-        foreach (var (url, text) in new[] { ("https://example.org/api/web_search", query), (OllamaSearchTool.Endpoint, "other") })
+        foreach (var (url, text, limit) in new[] { ("https://example.org/api/web_search", query, 3),
+            (OllamaSearchTool.Endpoint, "other", 3), (OllamaSearchTool.Endpoint, query, 2) })
         {
             using var client = new HttpMessageInvoker(new OllamaRetrieval.Binding(fixture, () =>
             {
@@ -64,7 +65,7 @@ internal sealed class OllamaFixture(string query) : HttpMessageHandler
             }));
             using var request = new HttpRequestMessage(HttpMethod.Post, url)
             {
-                Content = System.Net.Http.Json.JsonContent.Create(new { query = text, max_results = 3 })
+                Content = System.Net.Http.Json.JsonContent.Create(new { query = text, max_results = limit })
             };
             try
             {

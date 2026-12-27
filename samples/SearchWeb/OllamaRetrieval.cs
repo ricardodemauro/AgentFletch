@@ -100,7 +100,7 @@ internal static class OllamaRetrieval
             var body = JsonElement.Parse(await request.Content.ReadAsByteArrayAsync(token),
                 new JsonDocumentOptions { AllowDuplicateProperties = false });
             if (body.EnumerateObject().Count() != 2 || !body.GetProperty("query").ValueEquals(Query) ||
-                body.GetProperty("max_results").GetInt32() is < 1 or > 3)
+                body.GetProperty("max_results").GetInt32() != 3)
                 throw new InvalidDataException();
             var key = credential();
             if (string.IsNullOrWhiteSpace(key) || !key.All(c => c is >= '!' and <= '~'))
