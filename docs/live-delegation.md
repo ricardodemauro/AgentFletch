@@ -10,7 +10,7 @@ and authorize the exact bounded run separately before live use.
 Keep mocks for all unit, ordinary integration, regression and CI tests. Reserve
 real APIs for final acceptance or separately justified indispensable checks.
 After audited restore use [delegation.py](../scripts/delegation.py) as today.
-Proposed opt-in command for the printed DLL, with a candidate subject to review
+Opt-in command for the printed DLL, with a candidate subject to review
 
 ```sh
 dotnet "<printed-path>/Delegation.dll" --live openrouter-free --model google/gemma-4-31b-it:free --phase A
