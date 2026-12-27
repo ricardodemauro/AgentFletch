@@ -35,17 +35,24 @@ and cancellation. A fresh handler then serves exactly one synthetic request
 through the existing researcher, guest and skill registry. Expect
 `Synthetic guide https://example.org/guide`. The package verifier runs both
 offline modes. Neither mode reads a key, contacts Ollama or launches Python.
+Both `{"results":null}` and `{"results":[]}` mean no matches. The response
+must still contain `results`. A null item or malformed record fails validation.
 
 ### Host integration prerequisites
 
 [Ollama web search](https://docs.ollama.com/api/web-search) requires bearer
-authorization. There is no live Ollama CLI switch. Before enabling this in a
-trusted application, confirm the account allowance, current pricing and
-permission to send the approved public query. The administrator must provision
-a dedicated HTTP(S) proxy with a gateway that injects the managed authorization
-header only for `POST https://ollama.com/api/web_search`. An ordinary CONNECT
-proxy alone cannot add this header inside TLS. Use the host trust store for
-normal TLS validation. Keep search disabled if any prerequisite is unavailable.
+authorization. There is no live Ollama CLI switch. The adapter assumes the
+host authenticates its HTTP requests through a dedicated managed gateway.
+The sample itself sends no `Authorization` header. Configuring a Codex HTTP
+secret alone does not add that missing header. An ordinary CONNECT proxy
+cannot add it inside TLS either.
+
+A future Codex integration would require a separately reviewed, sample-only
+binding that places a managed placeholder in the bearer header for
+`POST https://ollama.com/api/web_search` only. This sample implements no such
+binding. Keep live use disabled until the host supplies authentication, TLS
+validation uses the host trust store, and the account allowance, pricing and
+permission to send the approved public query have been confirmed.
 
 After those checks, in a host using these sample sources, select exactly one
 tool when constructing the agent. Here `approvedProxy` is the administrator's

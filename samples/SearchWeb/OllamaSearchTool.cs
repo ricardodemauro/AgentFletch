@@ -73,7 +73,7 @@ internal sealed class OllamaSearchTool : SearchTool, IDisposable
         }
     }
 
-    private sealed record Payload(Item[] Results);
+    private sealed record Payload(Item[]? Results);
     private sealed record Item(string Title, string Url, string Content);
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -86,11 +86,14 @@ internal sealed class OllamaSearchTool : SearchTool, IDisposable
 
     private static SearchResult Parse(ReadOnlySpan<byte> body, int limit)
     {
-        var rows = JsonSerializer.Deserialize<Payload>(body, Json)?.Results;
-        if (rows == null || rows.Length > limit || rows.Any(row => row == null))
+        var payload = JsonSerializer.Deserialize<Payload>(body, Json);
+        if (payload == null)
             return new([], "Invalid search results");
-        if (rows.Length == 0)
+        var rows = payload.Results;
+        if (rows is null or { Length: 0 })
             return new([], "No results");
+        if (rows.Length > limit || rows.Any(row => row == null))
+            return new([], "Invalid search results");
 
         var hits = new List<Hit>();
         foreach (var row in rows)
