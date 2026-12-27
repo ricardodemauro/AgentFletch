@@ -14,7 +14,7 @@ python3 scripts/verify-packages.py
 ```
 
 This builds a temporary NuGet feed and runs five new console projects.
-The [search-web sample](samples/SearchWeb/README.md) checks skill selection and typed tool access offline. Its optional live mode uses DDGS.
+The [search-web sample](samples/SearchWeb/README.md) checks skill selection and typed tool access offline. It also offers separate opt-in Ollama retrieval and DDGS checks.
 Use `python3 scripts/delegation.py` after restore for the interactive
 [delegation console](samples/Delegation/README.md) with handoff, linked review,
 detached workers and SQLite restart. Start with the

@@ -174,7 +174,7 @@ def verify(temp):
         "samples/Standalone/Program.cs", "samples/AgentFletch.Stdio/EchoClient.cs"])
     consumer(work, "SearchWeb", [CORE], [
         "samples/SearchWeb/Program.cs", "samples/SearchWeb/SearchTool.cs",
-        "samples/SearchWeb/OllamaSearchTool.cs", "samples/SearchWeb/OllamaFixture.cs"])
+        "samples/SearchWeb/OllamaSearchTool.cs", "samples/SearchWeb/OllamaRetrieval.cs", "samples/SearchWeb/OllamaFixture.cs"])
     consumer(work, "Sqlite", [SQL], [
         "samples/Sqlite/Program.cs", "samples/AgentFletch.Stdio/EchoClient.cs"])
     consumer(work, "Fixture", [*PACKAGES, CORE + ".Workers", "Microsoft.Extensions.AI.OpenAI", "OpenAI"], [

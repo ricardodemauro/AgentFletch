@@ -7,6 +7,7 @@ using AgentFletch;
 internal sealed class OllamaFixture(string query) : HttpMessageHandler
 {
     public int Calls { get; private set; }
+    private bool Bound { get; init; }
     private HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
     private string Body { get; set; } = """
         {"results":[{"title":"Synthetic guide","url":"https://example.org/guide?canary=1#private","content":"Fixture only"}]}
@@ -22,7 +23,7 @@ internal sealed class OllamaFixture(string query) : HttpMessageHandler
         using var body = JsonDocument.Parse(await request.Content!.ReadAsByteArrayAsync(token));
         var root = body.RootElement;
         if (request.Method != HttpMethod.Post || request.RequestUri?.AbsoluteUri != "https://ollama.com/api/web_search" ||
-            request.Headers.Authorization != null || request.Content.Headers.ContentType?.MediaType != "application/json" ||
+            request.Headers.Authorization?.ToString() != (Bound ? "Bearer fixture-only" : null) || request.Content.Headers.ContentType?.MediaType != "application/json" ||
             root.EnumerateObject().Count() != 2 || root.GetProperty("query").GetString() != query ||
             root.GetProperty("max_results").GetInt32() != ExpectedLimit)
             throw new InvalidOperationException("Unexpected search request.");
@@ -36,8 +37,75 @@ internal sealed class OllamaFixture(string query) : HttpMessageHandler
         return new(Status) { Content = new StringContent(Body, Encoding.UTF8, "application/json") };
     }
 
+    private static async Task VerifyBinding(string query)
+    {
+        var context = new ToolContext(Guid.NewGuid(), Guid.NewGuid(), "binding");
+        int reads = 0;
+        var fixture = new OllamaFixture(query) { Bound = true };
+        using var tool = new OllamaSearchTool(query, new OllamaRetrieval.Binding(fixture, () =>
+        {
+            reads++;
+            return "fixture-only";
+        }));
+        var result = await tool.ExecuteAsync(new(query, 3), context, default);
+        if (result.Hits.Single().Url != "https://example.org/guide") throw new InvalidDataException();
+        try
+        {
+            await tool.ExecuteAsync(new(query, 3), context, default);
+            throw new Exception("Repeated dispatch accepted");
+        }
+        catch (InvalidDataException) { }
+        foreach (var (url, text) in new[] { ("https://example.org/api/web_search", query), (OllamaSearchTool.Endpoint, "other") })
+        {
+            using var client = new HttpMessageInvoker(new OllamaRetrieval.Binding(fixture, () =>
+            {
+                reads++;
+                return "fixture-only";
+            }));
+            using var request = new HttpRequestMessage(HttpMethod.Post, url)
+            {
+                Content = System.Net.Http.Json.JsonContent.Create(new { query = text, max_results = 3 })
+            };
+            try
+            {
+                using var response = await client.SendAsync(request, default);
+                throw new Exception("Unexpected destination or query accepted");
+            }
+            catch (InvalidDataException) { }
+        }
+        if (fixture.Calls != 1 || reads != 1) throw new InvalidDataException();
+
+        const string candidate = "https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-10/overview";
+        if (!OllamaRetrieval.Documentation(candidate) ||
+            OllamaRetrieval.Documentation(candidate.Replace(".com/", ".com.invalid/")) ||
+            OllamaRetrieval.Documentation(candidate + "?secret") || OllamaRetrieval.Documentation(candidate + "/../other"))
+            throw new InvalidDataException();
+
+        if (!OperatingSystem.IsLinux()) return;
+        string path = Path.GetTempFileName();
+        try
+        {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            var now = DateTimeOffset.UtcNow;
+            var approval = new RetrievalApproval(OllamaRetrieval.Build, new Uri("http://proxy.invalid:8080"), now.AddMinutes(1), query, true);
+            foreach (var invalid in new[] { approval with { Build = "wrong" }, approval with { BillingReviewed = false },
+                approval with { Until = now }, approval with { Query = "other" } })
+            {
+                File.WriteAllText(path, JsonSerializer.Serialize(invalid));
+                try { OllamaRetrieval.Consume(path, now); throw new Exception("Invalid approval accepted"); }
+                catch (InvalidDataException) { }
+            }
+            File.WriteAllText(path, JsonSerializer.Serialize(approval));
+            if (OllamaRetrieval.Consume(path, now) != approval) throw new InvalidDataException();
+            try { OllamaRetrieval.Consume(path, now); throw new Exception("Approval reused"); }
+            catch (JsonException) { }
+        }
+        finally { File.Delete(path); }
+    }
+
     public static async Task VerifyAsync(string query)
     {
+        await VerifyBinding(query);
         // Inspect the production route without sending anything.
         var proxy = new Uri("http://proxy.invalid:8080");
         using var route = OllamaSearchTool.ManagedHandler(proxy);
