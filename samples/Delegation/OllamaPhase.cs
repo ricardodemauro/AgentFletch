@@ -11,7 +11,7 @@ internal sealed class OllamaPhase(PhaseApproval route)
     internal const int MaxInput = 30000; // Stop on unexpectedly large reported input for this tiny scenario.
     internal const decimal Reservation = 0.025m;
     internal const decimal Prior = 2 * Reservation;
-    internal const int Samples = 6;
+    internal const int Samples = 4;
     internal const string Kimi = "kimi-k2.7-code";
     internal const decimal KimiReservation = 0.26m;
     private sealed record Rates(int Context, decimal Input, decimal Cached, decimal Output);
@@ -22,7 +22,7 @@ internal sealed class OllamaPhase(PhaseApproval route)
         _ => throw new InvalidDataException()
     };
     internal static readonly Uri Completion = new("https://ollama.com/v1/chat/completions");
-    private static readonly Uri Usage = new("https://ollama.com/api/usage?range=24h&scope=self&group_by=model");
+    internal static readonly Uri Usage = new("https://ollama.com/api/usage?range=24h&scope=self&group_by=model");
     private static readonly Uri Balance = new("https://ollama.com/api/balance");
     private Snapshot? previous;
 
