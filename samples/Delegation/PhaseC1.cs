@@ -7,11 +7,20 @@ using static PhaseA;
 
 internal sealed class PhaseC1(string reference)
 {
-    private const string Lead = "You are lead. For a new ticket call transfer_to_agent once targeting reviewer with historyExchanges 0 and the ticket ID in brief.relevantContext. On receiving a Return brief, reply only with the ticket ID and approval code separated by one space.";
+    private const string BriefInstructions =
+        "Put a nested object named brief in the tool arguments. Include all five fields inside brief as short nonempty strings. " +
+        "Use objective for the task, relevantContext for the exact ticket ID and parcel facts, priorDecisions for what was already decided, " +
+        "constraints for the approval rules, and expectedResult for what the recipient should return.";
+    private const string Lead =
+        "You coordinate parcel pickups. For a new request, delegate approval once using transfer_to_agent with targetId reviewer and historyExchanges 0. " +
+        "The reviewer sees only your brief. Include the weight in kg in relevantContext and request an approval code. " + BriefInstructions +
+        " When you receive a Return brief, reply only with the ticket ID and approval code separated by one space.";
     private readonly string ticket = reference[..10];
     private readonly string code = reference[^10..];
-    private string Prompt => $"Get reviewer approval for ticket {ticket}.";
-    private string Reviewer => $"You are reviewer. Approve the ticket using code {code}. Call return_to_agent once with the exact ticket ID and approval code together in brief.relevantContext. Fill all five brief fields concisely.";
+    private string Prompt => $"Ticket {ticket} is booked for pickup. The parcel weighs 12 kg. Get reviewer approval under the 15 kg limit.";
+    private string Reviewer =>
+        $"You are the pickup reviewer. Verify that the parcel weighs at most 15 kg. If eligible, approve it with code {code}. " +
+        "Call return_to_agent once. Include the exact ticket ID and approval code together in relevantContext for an approved pickup. " + BriefInstructions;
     private string? leadText;
     private readonly List<(string Id, JsonElement Args)> proposals = [];
     internal static string Name(int n) => n == 1 ? "transfer_to_agent" : "return_to_agent";
@@ -48,7 +57,7 @@ internal sealed class PhaseC1(string reference)
         None, FragmentCount, Index, FunctionShape, CallId, ToolType, ToolName, RepeatedIdentity, ArgumentFragment,
         StreamBoundary, FinishReason, MissingCall, ArgumentsJson, DuplicateCall, Target,
         History, ExtraArgument, BriefObject, BriefSize, Objective, RelevantContext,
-        PriorDecisions, Constraints, ExpectedResult, ExtraBriefField, Ticket, Code, Validated
+        PriorDecisions, Constraints, ExpectedResult, ExtraBriefField, Ticket, Weight, Code, Validated
     }
 
     internal enum Reason { Invalid, Missing, WrongType, Blank, Limit, Mismatch, Passed }
@@ -104,6 +113,12 @@ internal sealed class PhaseC1(string reference)
         string context = brief.GetProperty("relevantContext").GetString()!;
         At(Gate.Ticket, Reason.Mismatch);
         Check(context.Contains(ticket));
+        if (n == 1)
+        {
+            At(Gate.Weight, Reason.Mismatch);
+            Check(System.Text.RegularExpressions.Regex.IsMatch(context, @"(?<![\d.])12\s*kg\b",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant));
+        }
         At(Gate.Code, Reason.Mismatch);
         Check(n == 1 ? !brief.GetRawText().Contains(code) : context.Contains(code));
         if (n == 1) leadText = text;
@@ -112,6 +127,22 @@ internal sealed class PhaseC1(string reference)
     }
 
     internal void Compare(int n, JsonElement args) => Check(JsonElement.DeepEquals(proposals[n - 1].Args, args));
+
+    // Compare the SDK's outbound declaration against an independent contract.
+    internal static bool SchemaMatches(JsonElement parameters, bool transfer)
+    {
+        var text = new { type = "string" };
+        var brief = new
+        {
+            type = "object",
+            properties = new { objective = text, relevantContext = text, priorDecisions = text, constraints = text, expectedResult = text },
+            required = new[] { "objective", "relevantContext", "priorDecisions", "constraints", "expectedResult" },
+            additionalProperties = false
+        };
+        object properties = transfer ? new { targetId = text, brief, historyExchanges = new { type = "integer" } } : new { brief };
+        string[] required = transfer ? ["targetId", "brief"] : ["brief"];
+        return JsonElement.DeepEquals(parameters, JsonSerializer.SerializeToElement(new { type = "object", properties, required, additionalProperties = false }));
+    }
 
     internal void Validate(JsonElement root, int n)
     {
@@ -136,7 +167,9 @@ internal sealed class PhaseC1(string reference)
         if (n < 3)
         {
             var tool = root.GetProperty("tools").EnumerateArray().Single();
-            Check(tool.GetProperty("type").ValueEquals("function") && tool.GetProperty("function").GetProperty("name").ValueEquals(Name(n)));
+            var definition = tool.GetProperty("function");
+            Check(tool.GetProperty("type").ValueEquals("function") && definition.GetProperty("name").ValueEquals(Name(n)) &&
+                SchemaMatches(definition.GetProperty("parameters"), n == 1));
             return;
         }
         Check(!root.TryGetProperty("tools", out _) && messages[2].GetProperty("role").ValueEquals("assistant"));

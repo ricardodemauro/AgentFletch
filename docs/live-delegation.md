@@ -263,8 +263,9 @@ reservation zero for this phase and MaxUsd 0.075. Reserve $0.025 per
 request, with three requests maximum. This is an operational allowance.
 The same account reconciliation and stop rules apply.
 
-The lead sees a random ticket. Only the reviewer starts with its approval
-code. Check both model-selected control calls, the five-field briefs
+The lead must pass a random pickup ticket and the 12 kg parcel weight to a
+reviewer who checks the 15 kg limit. Only the reviewer starts with the approval
+code. Check both outbound nested schemas, model-selected calls and five-field briefs
 (up to 768 UTF-8 bytes each), zero shared history, and the final lead
 answer containing both values. Reopen SQLite and correlate three completed
 runs, both switches and invocation results on the original thread. Keep

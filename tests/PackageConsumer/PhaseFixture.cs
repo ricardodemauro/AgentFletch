@@ -140,6 +140,8 @@ internal sealed class PhaseFixture
     internal static async Task Handoff()
     {
         await HandoffCase("ollama-c1", 3);
+        await HandoffCase("ollama-c1-objective", 1, Gate.Objective, Reason.Missing);
+        await HandoffCase("ollama-c1-weight", 1, Gate.Weight, Reason.Mismatch);
         await HandoffCase("ollama-c1-target", 1, Gate.Target, Reason.Mismatch);
         await HandoffCase("ollama-c1-probe", 1, Gate.Validated, Reason.Passed, true);
         await HandoffCase("ollama-c1-empty", 1, Gate.PriorDecisions, Reason.Blank, true);
@@ -593,16 +595,24 @@ internal sealed class PhaseFixture
             var answer = ticket + " " + phase.Reference[^10..];
             if (lookup)
             {
+                var schema = body.GetProperty("tools")[0].GetProperty("function").GetProperty("parameters");
+                Check(PhaseC1.SchemaMatches(schema, posts == 1));
+                var incomplete = System.Text.Json.Nodes.JsonNode.Parse(schema.GetRawText())!;
+                incomplete["properties"]!["brief"]!["required"]!.AsArray().RemoveAt(0);
+                Check(!PhaseC1.SchemaMatches(JsonSerializer.SerializeToElement(incomplete), posts == 1));
                 var brief = new
                 {
-                    objective = "approve",
-                    relevantContext = posts == 1 || fault == "ollama-c1-context" ? ticket : answer,
-                    priorDecisions = fault == "ollama-c1-empty" ? "" : "none",
-                    constraints = "local",
-                    expectedResult = "code"
+                    objective = posts == 1 ? "Review pickup" : "Confirm pickup",
+                    relevantContext = (posts == 1 || fault == "ollama-c1-context" ? ticket : answer) +
+                        (fault == "ollama-c1-weight" ? " 112 kg" : " 12 kg"),
+                    priorDecisions = fault == "ollama-c1-empty" ? "" : "Pickup booked",
+                    constraints = "15 kg limit",
+                    expectedResult = "Approval code"
                 };
                 string args = posts == 1 ? JsonSerializer.Serialize(new { targetId = fault == "ollama-c1-target" ? "other" : "reviewer", brief, historyExchanges = fault == "ollama-c1-history" ? 1 : 0 })
                     : JsonSerializer.Serialize(new { brief });
+                if (fault == "ollama-c1-objective")
+                    args = JsonSerializer.Serialize(new { targetId = "reviewer", brief = new { brief.relevantContext, brief.priorDecisions, brief.constraints, brief.expectedResult } });
                 if (fault == "ollama-c1-absent") args = args.Replace("priorDecisions", Sentinel);
                 if (fault == "ollama-c1-string") args = JsonSerializer.Serialize(new { targetId = "reviewer", brief = JsonSerializer.Serialize(brief) });
                 if (fault == "ollama-c1-bad-json") args = args[..^1];
