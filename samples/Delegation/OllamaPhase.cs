@@ -1,0 +1,96 @@
+using System.Text.Json;
+using static PhaseA;
+
+// A reviewer must establish the billed input bound independently of the JSON byte ceiling.
+internal sealed record OllamaApproval(string InputBoundReference, int MaxBilledInput, decimal? PriorReservedUsd,
+    decimal InputPerMillion, decimal CachedPerMillion, decimal OutputPerMillion);
+
+internal sealed class OllamaPhase
+{
+    internal const int MaxBytes = 4096;
+    internal const int MaxInput = 30000;
+    private const decimal InputRate = 0.15m, CachedRate = 0.014m, OutputRate = 0.60m;
+    internal static readonly Uri Completion = new("https://ollama.com/v1/chat/completions");
+    private static readonly Uri Usage = new("https://ollama.com/api/usage?range=24h&scope=self&group_by=model");
+    private static readonly Uri Balance = new("https://ollama.com/api/balance");
+    private Snapshot? previous;
+
+    internal static bool Approved(PhaseApproval route) =>
+        route is { Model: OllamaModel, Slug: "ollama.com", Provider: "Ollama", ManagedHostPlaceholder: false } &&
+        route.Evidence is
+        {
+            MaxBilledInput: MaxInput, PriorReservedUsd: >= 0 and <= 0.08m,
+            InputPerMillion: InputRate, CachedPerMillion: CachedRate, OutputPerMillion: OutputRate
+        } evidence &&
+        !string.IsNullOrWhiteSpace(evidence.InputBoundReference) &&
+        (MaxInput * InputRate + 512 * OutputRate) / 1000000m <= route.Reserve;
+
+    internal static bool Allowed(Uri url) => url.OriginalString == Completion.OriginalString ||
+        url.OriginalString == Usage.OriginalString || url.OriginalString == Balance.OriginalString ||
+        url.OriginalString == "https://ollama.com/api/tags";
+
+    // Only the terminal, non-fixture transport gets the actual key. The SDK gets a dummy.
+    internal static void Authenticate(HttpRequestMessage request)
+    {
+        var url = request.RequestUri!;
+        Check(Allowed(url) && request.Method == (url == Completion ? HttpMethod.Post : HttpMethod.Get));
+        var key = Environment.GetEnvironmentVariable("OLLAMA_API_KEY");
+        Check(!string.IsNullOrWhiteSpace(key) && key.All(c => c is >= '!' and <= '~'));
+        request.Headers.Authorization = new("Bearer", key);
+    }
+
+    private readonly record struct Counts(long Requests, long Input, long Cached, long Output, decimal Usd)
+    {
+        internal static Counts Read(JsonElement row)
+        {
+            var counts = new Counts(row.GetProperty("request_count").GetInt64(), row.GetProperty("input_tokens").GetInt64(),
+                row.GetProperty("cached_input_tokens").GetInt64(), row.GetProperty("output_tokens").GetInt64(),
+                PhaseStream.Amount(row.GetProperty("usage_usd")));
+            Check(counts is { Requests: >= 0, Cached: >= 0, Output: >= 0 } && counts.Cached <= counts.Input);
+            return counts;
+        }
+
+        internal Counts Difference(Counts before) => new(Requests - before.Requests, Input - before.Input,
+            Cached - before.Cached, Output - before.Output, Usd - before.Usd);
+    }
+
+    private sealed record Snapshot(DateTimeOffset From, Counts Total, Counts ModelUsage, decimal Purchased);
+
+    private static async Task<Snapshot> Read(Func<Uri?, CancellationToken, Task<JsonElement>> get, CancellationToken token)
+    {
+        var usage = await get(Usage, token);
+        Check(usage.GetProperty("scope").ValueEquals("self") && usage.GetProperty("range").ValueEquals("24h") &&
+            usage.GetProperty("group_by").ValueEquals("model"));
+        var totals = usage.GetProperty("totals");
+        Check(!totals.TryGetProperty("remainder", out _));
+        var group = totals.GetProperty("groups").EnumerateArray().SingleOrDefault(g => g.GetProperty("model").ValueEquals(OllamaModel));
+        var balance = await get(Balance, token);
+        var included = balance.GetProperty("included");
+        Check(PhaseStream.Amount(included.GetProperty("balance_usd")) == 0 &&
+            PhaseStream.Amount(included.GetProperty("allowance_usd")) == 0);
+        return new(usage.GetProperty("from").GetDateTimeOffset(), Counts.Read(totals),
+            group.ValueKind == JsonValueKind.Undefined ? default : Counts.Read(group),
+            PhaseStream.Amount(balance.GetProperty("purchased").GetProperty("balance_usd")));
+    }
+
+    internal async Task Baseline(Func<Uri?, CancellationToken, Task<JsonElement>> get, CancellationToken token)
+    {
+        previous = await Read(get, token);
+        Check(previous.Purchased >= 0.02m);
+    }
+
+    internal async Task<decimal> Correlate(Func<Uri?, CancellationToken, Task<JsonElement>> get,
+        int input, int output, int? cached, CancellationToken token)
+    {
+        var before = previous!;
+        var after = await Read(get, token);
+        var delta = after.Total.Difference(before.Total);
+        Check(before.From == after.From && delta == after.ModelUsage.Difference(before.ModelUsage) &&
+            delta.Requests == 1 && delta.Input == input && delta.Output == output &&
+            delta.Cached >= 0 && delta.Cached <= input && (cached == null || cached == delta.Cached));
+        decimal expected = ((input - delta.Cached) * InputRate + delta.Cached * CachedRate + output * OutputRate) / 1000000m;
+        Check(delta.Usd == expected && before.Purchased - after.Purchased == expected);
+        previous = after;
+        return delta.Usd;
+    }
+}

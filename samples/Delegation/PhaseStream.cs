@@ -15,6 +15,7 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
     private bool finished;
     private bool done;
     private decimal charge;
+    private int? cached;
     private int input;
     private int output;
 
@@ -23,7 +24,7 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
         try
         {
             ReadOnlyMemory<byte> terminal = default;
-            using (deadline)
+            using var lifetime = deadline;
             using (response)
             {
                 var token = deadline.Token;
@@ -75,6 +76,12 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
                 token.ThrowIfCancellationRequested();
                 Check(done && pending < 0 && offset == used);
             }
+            if (wire.IsOllama)
+            {
+                Console.WriteLine($"SSE post={wire.Number} input={input} output={output} pending_account_check");
+                charge = await wire.Correlate(cached, deadline.Token);
+            }
+            deadline.Token.ThrowIfCancellationRequested();
             ledger.Settle(wire.Number, (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds, input, output, charge);
             wire.Stage = "adapter";
             await pipe.Writer.WriteAsync(terminal);
@@ -91,8 +98,13 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
     {
         id ??= chunk.GetProperty("id").GetString();
         Check(!string.IsNullOrWhiteSpace(id) && chunk.GetProperty("id").ValueEquals(id) &&
-            chunk.GetProperty("model").ValueEquals(wire.ModelId) && chunk.GetProperty("provider").ValueEquals(ledger.Route.Provider) &&
+            chunk.GetProperty("model").ValueEquals(wire.ModelId) &&
+            (wire.IsOllama ? !chunk.TryGetProperty("provider", out _) : chunk.GetProperty("provider").ValueEquals(ledger.Route.Provider)) &&
             !chunk.TryGetProperty("error", out _));
+        if (wire.IsOllama)
+            Check(chunk.GetProperty("object").ValueEquals("chat.completion.chunk") &&
+                chunk.EnumerateObject().All(p => p.Name is "id" or "object" or "created" or "model" or
+                    "choices" or "usage" or "system_fingerprint"));
         var choices = chunk.GetProperty("choices");
         if (choices.GetArrayLength() == 0)
         {
@@ -100,6 +112,27 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
             var usage = chunk.GetProperty("usage");
             input = usage.GetProperty("prompt_tokens").GetInt32();
             output = usage.GetProperty("completion_tokens").GetInt32();
+            if (wire.IsOllama)
+            {
+                Check(input is > 0 and <= OllamaPhase.MaxInput && output is > 0 and <= 512 &&
+                    usage.GetProperty("total_tokens").GetInt32() == input + output &&
+                    usage.EnumerateObject().All(p => p.Name is "prompt_tokens" or "completion_tokens" or
+                        "total_tokens" or "prompt_tokens_details" or "completion_tokens_details"));
+                if (usage.TryGetProperty("prompt_tokens_details", out var prompt))
+                {
+                    var field = prompt.EnumerateObject().Single();
+                    cached = field.Value.GetInt32();
+                    Check(field.Name == "cached_tokens" && cached >= 0 && cached <= input);
+                }
+                if (usage.TryGetProperty("completion_tokens_details", out var completion))
+                {
+                    var field = completion.EnumerateObject().Single();
+                    Check(field.Name == "reasoning_tokens" && field.Value.GetInt32() is int reasoning && reasoning >= 0 && reasoning <= output);
+                }
+                wire.Input = input;
+                wire.Output = output;
+                return;
+            }
             Check(input > 0 && input <= ledger.Route.Context - output && output is > 0 and <= 512 &&
                 usage.GetProperty("total_tokens").GetInt32() == input + output &&
                 !usage.GetProperty("is_byok").GetBoolean());
@@ -124,6 +157,9 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
         var choice = choices.EnumerateArray().Single();
         Check(choice.GetProperty("index").GetInt32() == 0 && !choice.TryGetProperty("error", out _));
         var delta = choice.GetProperty("delta");
+        if (wire.IsOllama)
+            Check(choice.EnumerateObject().All(p => p.Name is "index" or "delta" or "finish_reason" or "logprobs") &&
+                delta.EnumerateObject().All(p => p.Name is "role" or "content" or "reasoning" or "reasoning_content" or "tool_calls"));
         if (delta.TryGetProperty("content", out var text) && text.GetString()?.Length > 0) wire.Fragments++;
         if (delta.TryGetProperty("tool_calls", out var calls))
         {
@@ -132,6 +168,10 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
             var fragment = calls.EnumerateArray().Single();
             Check(fragment.GetProperty("index").GetInt32() == 0);
             var function = fragment.GetProperty("function");
+            if (wire.IsOllama)
+                Check(fragment.EnumerateObject().All(p => p.Name is "index" or "id" or "type" or "function") &&
+                    function.EnumerateObject().All(p => p.Name is "name" or "arguments") &&
+                    (!fragment.TryGetProperty("type", out var kind) || kind.ValueEquals("function")));
             if (call == null)
             {
                 call = fragment.GetProperty("id").GetString();
@@ -156,7 +196,7 @@ internal sealed class PhaseStream(PhaseWire wire, PhaseLedger ledger, long start
         }
     }
 
-    private static decimal Amount(JsonElement value)
+    internal static decimal Amount(JsonElement value)
     {
         var raw = value.GetRawText();
         Check(value.ValueKind == JsonValueKind.Number && raw.Length <= 24 && raw[0] != '-');

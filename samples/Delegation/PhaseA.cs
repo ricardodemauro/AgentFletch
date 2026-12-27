@@ -14,6 +14,7 @@ internal sealed class PhaseA : ITool<PhaseA.Entry, string>
 {
     internal const string Model = "google/gemma-4-31b-it:free";
     internal const string PaidModel = "openai/gpt-oss-120b";
+    internal const string OllamaModel = "gpt-oss:120b";
     internal const string Tool = "directory_lookup";
     internal static readonly string Build = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(typeof(PhaseA).Assembly.Location)));
     internal readonly string Reference = Guid.NewGuid().ToString("N");
@@ -38,6 +39,7 @@ internal sealed class PhaseA : ITool<PhaseA.Entry, string>
             return 0;
         }
         if (args is not ["--live", "openrouter-free", "--model", Model, "--phase", "A"] and
+            not ["--live", "ollama", "--model", OllamaModel, "--phase", "A"] and
             not ["--live", "openrouter-capped", "--model", PaidModel, "--phase", "A"])
             return 2;
         try
@@ -83,9 +85,16 @@ internal sealed class PhaseA : ITool<PhaseA.Entry, string>
             [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             var phase = wire.Phase;
-            int calls = 0;
+            int calls = 0, receipts = 0;
             await foreach (var update in base.GetStreamingResponseAsync(messages, options, cancellationToken))
             {
+                if (wire.IsOllama)
+                    foreach (var receipt in update.Contents.OfType<UsageContent>())
+                    {
+                        var usage = receipt.Details;
+                        Check(++receipts == 1 && usage.InputTokenCount == wire.Input &&
+                            usage.OutputTokenCount == wire.Output && usage.TotalTokenCount == wire.Input + wire.Output);
+                    }
                 foreach (var call in update.Contents.OfType<FunctionCallContent>())
                 {
                     wire.Stage = "adapter-call";
@@ -96,6 +105,7 @@ internal sealed class PhaseA : ITool<PhaseA.Entry, string>
                 yield return update;
             }
             await wire.Settled.WaitAsync(cancellationToken);
+            Check(!wire.IsOllama || receipts == 1);
             Check(calls == (wire.Number == 3 ? 1 : 0));
             phase.agreed = calls == 1;
             wire.Stage = "runner";
@@ -110,7 +120,7 @@ internal sealed class PhaseA : ITool<PhaseA.Entry, string>
         using var http = new HttpClient(wire, false);
         var options = new OpenAIClientOptions
         {
-            Endpoint = new("https://openrouter.ai/api/v1"),
+            Endpoint = wire.IsOllama ? new("https://ollama.com/v1") : new("https://openrouter.ai/api/v1"),
             Transport = new HttpClientPipelineTransport(http),
             RetryPolicy = new ClientRetryPolicy(0)
         };
@@ -131,6 +141,8 @@ internal sealed class PhaseA : ITool<PhaseA.Entry, string>
             var ids = new HashSet<Guid>();
             thread = (await runner.CreateThreadAsync(chat.Id, token)).Id;
             await Turn(chat, $"Describe a fictional shipment in two English sentences including its tracking reference {Reference}.", 1);
+            store = await SqliteAgentStore.OpenAsync(directory.FullName, token);
+            runner = new AgentRunner(store);
             await Turn(chat, "What was the tracking reference of that shipment?", 2);
             thread = (await runner.CreateThreadAsync(lookup.Id, token)).Id;
             await Turn(lookup, "What is the current directory reference code for entry 7?", 4);

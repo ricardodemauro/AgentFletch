@@ -11,14 +11,15 @@ using static PhaseA;
 // truncate it here. Any write consumes approval, including a partial write.
 internal sealed record PhaseApproval(string Build, string Model, string Slug, string Provider,
     Uri Proxy, DateTimeOffset Until, decimal MaxUsd, string ReviewReference,
-    bool NoApplicableByok, bool NoEnforcedExtras, bool ManagedHostPlaceholder)
+    bool NoApplicableByok, bool NoEnforcedExtras, bool ManagedHostPlaceholder, OllamaApproval? Evidence = null)
 {
+    internal bool IsOllama => Model == OllamaModel;
     internal bool Paid => Model == PaidModel;
     internal decimal Prompt => Paid ? 0.03m : 0m;
     internal decimal Completion => Paid ? 0.17m : 0m;
-    internal decimal Reserve => Paid ? 0.005m : 0m;
+    internal decimal Reserve => Paid || IsOllama ? 0.005m : 0m;
     internal int Context => Paid ? 131072 : 262144;
-    internal Uri Catalog => new($"https://openrouter.ai/api/v1/models/{Model}/endpoints");
+    internal Uri Catalog => IsOllama ? new("https://ollama.com/api/tags") : new($"https://openrouter.ai/api/v1/models/{Model}/endpoints");
 }
 
 internal sealed class PhaseLedger : IDisposable
@@ -26,7 +27,7 @@ internal sealed class PhaseLedger : IDisposable
     private readonly FileStream file;
     internal PhaseApproval Route { get; }
     private int attempts;
-    private int receipts;
+    private int receipts, reads;
     private decimal reserved, spent;
 
     internal static PhaseLedger Open(string model)
@@ -36,7 +37,7 @@ internal sealed class PhaseLedger : IDisposable
         var ledger = new PhaseLedger(Path.Combine(home, ".agentfletch-phase-a"), model);
         try
         {
-            foreach (var url in new[] { ledger.Route.Catalog, PhaseWire.Completion })
+            foreach (var url in new[] { ledger.Route.Catalog, ledger.Route.IsOllama ? OllamaPhase.Completion : PhaseWire.Completion })
                 Check(!HttpClient.DefaultProxy.IsBypassed(url) && HttpClient.DefaultProxy.GetProxy(url) == ledger.Route.Proxy);
             return ledger;
         }
@@ -54,10 +55,11 @@ internal sealed class PhaseLedger : IDisposable
             file.ReadExactly(bytes);
             Route = PhaseWire.Parse(bytes).Deserialize<PhaseApproval>()!;
             Check(Route.Build == Build && Route.Model == model && Route.MaxUsd == Route.Reserve * 4 &&
+                (Route.IsOllama ? OllamaPhase.Approved(Route) : Route.ManagedHostPlaceholder &&
                 (Route.Model, Route.Slug, Route.Provider) is (Model, "google-ai-studio", "Google AI Studio") or
-                    (PaidModel, "coreweave/fp4", "CoreWeave") &&
+                    (PaidModel, "coreweave/fp4", "CoreWeave")) &&
                 !string.IsNullOrWhiteSpace(Route.ReviewReference) && Route.NoApplicableByok && Route.NoEnforcedExtras &&
-                Route.ManagedHostPlaceholder && Route.Until > DateTimeOffset.UtcNow &&
+                Route.Until > DateTimeOffset.UtcNow &&
                 Route.Until <= DateTimeOffset.UtcNow.AddHours(1) && Route.Proxy.Scheme is "https" or "http" &&
                 Route.Proxy.UserInfo == "" && Route.Proxy.PathAndQuery == "/" && Route.Proxy.Fragment == "");
             Write("consumed");
@@ -79,11 +81,25 @@ internal sealed class PhaseLedger : IDisposable
         attempts++;
     }
 
+    internal void AccountRead()
+    {
+        Check(Route.IsOllama && ++reads <= 10 && DateTimeOffset.UtcNow < Route.Until);
+        Write("account-get");
+    }
+
     internal void Settle(int number, long ms, int input, int output, decimal cost)
     {
         Check(number == receipts + 1 && attempts == 2 * number && cost >= 0 && cost <= Route.Reserve &&
             spent + cost <= reserved);
         spent += cost;
+        if (Route.IsOllama)
+        {
+            var correlation = FormattableString.Invariant($"post={number} ms={ms} input={input} output={output} correlated_account_delta_usd={cost}");
+            Write(correlation);
+            receipts++;
+            Console.WriteLine(correlation);
+            return;
+        }
         var report = FormattableString.Invariant($"post={number} ms={ms} input={input} output={output} cost={cost} spent={spent}");
         Write(report);
         receipts++;
@@ -101,10 +117,13 @@ internal sealed class PhaseLedger : IDisposable
 
 internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? fixture = null) : HttpMessageHandler
 {
+    internal bool IsOllama => ledger.Route.IsOllama;
+    internal int Input, Output;
+    private readonly OllamaPhase account = new();
     internal string ModelId => ledger.Route.Model;
     internal static readonly Uri Completion = new("https://openrouter.ai/api/v1/chat/completions");
     internal PhaseA Phase => phase;
-    internal string Mode => fixture != null ? "offline" : ledger.Route.Paid ? "openrouter-capped" : "openrouter-free";
+    internal string Mode => fixture != null ? "offline" : IsOllama ? "ollama" : ledger.Route.Paid ? "openrouter-capped" : "openrouter-free";
     internal string Stage = "setup";
     internal string Endpoint => ledger.Route.Slug;
     private readonly CancellationTokenSource shutdown = new();
@@ -116,7 +135,7 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
         catch { throw new InvalidDataException(); }
         finally { shutdown.Dispose(); }
     }
-    internal string Credential { get; } = fixture != null ? "fixture-only" :
+    internal string Credential { get; } = fixture != null ? "fixture-only" : ledger.Route.IsOllama ? "unused" :
         Environment.GetEnvironmentVariable("OPENROUTER_API_KEY") ?? throw new InvalidOperationException();
     internal int Number { get; private set; }
     internal long Finish;
@@ -130,6 +149,11 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
 
     private void CatalogCheck(JsonElement root)
     {
+        if (IsOllama)
+        {
+            Check(root.GetProperty("models").EnumerateArray().Count(m => m.GetProperty("name").ValueEquals(OllamaModel)) == 1);
+            return;
+        }
         var data = root.GetProperty("data");
         var route = ledger.Route;
         Check(data.GetProperty("id").ValueEquals(route.Model));
@@ -210,6 +234,12 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
         }
         var json = JsonNode.Parse(body)!.AsObject();
         json.Add("max_completion_tokens", 512);
+        if (IsOllama)
+        {
+            var payload = JsonSerializer.SerializeToUtf8Bytes(json);
+            Check(payload.Length <= OllamaPhase.MaxBytes);
+            return payload;
+        }
         string[] disabled = ["web", "file-parser", "response-healing", "context-compression"];
         json.Add("plugins", JsonSerializer.SerializeToNode(disabled.Select(id => new { id, enabled = false })));
         json.Add("provider", JsonSerializer.SerializeToNode(new
@@ -250,23 +280,30 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
         });
     }
 
-    private async Task<HttpResponseMessage> Send(bool post, byte[]? body, CancellationToken token)
+    private async Task<HttpResponseMessage> Send(bool post, byte[]? body, CancellationToken token, Uri? accountUrl = null)
     {
-        var url = post ? Completion : ledger.Route.Catalog;
-        if (fixture != null) url = new Uri(fixture.Address, url.AbsolutePath);
+        var url = accountUrl ?? (post ? (IsOllama ? OllamaPhase.Completion : Completion) : ledger.Route.Catalog);
+        if (IsOllama) Check(OllamaPhase.Allowed(url));
+        if (fixture != null) url = new Uri(fixture.Address, url.PathAndQuery);
         using var request = new HttpRequestMessage(post ? HttpMethod.Post : HttpMethod.Get, url)
         {
             Version = HttpVersion.Version11,
             VersionPolicy = HttpVersionPolicy.RequestVersionExact
         };
         request.Headers.ConnectionClose = true;
+        if (IsOllama && fixture == null)
+        {
+            Check(!HttpClient.DefaultProxy.IsBypassed(url) && HttpClient.DefaultProxy.GetProxy(url) == ledger.Route.Proxy);
+            OllamaPhase.Authenticate(request);
+        }
+        else if (post || IsOllama) request.Headers.Authorization = new("Bearer", Credential);
         if (post)
         {
-            request.Headers.Authorization = new("Bearer", Credential);
             request.Content = new ByteArrayContent(body!);
             request.Content.Headers.ContentType = new("application/json");
         }
-        ledger.Reserve(post);
+        if (accountUrl == null) ledger.Reserve(post);
+        else ledger.AccountRead();
         var transport = Transport(fixture?.Address ?? ledger.Route.Proxy, fixture != null);
         try
         {
@@ -290,18 +327,15 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
         }
     }
 
-    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+    internal Task<decimal> Correlate(int? cached, CancellationToken token) =>
+        account.Correlate(ReadJson, Input, Output, cached, token);
+
+    private async Task<JsonElement> ReadJson(Uri? accountUrl, CancellationToken token)
     {
-        Check(Interlocked.Exchange(ref active, 1) == 0 && !stopped && Settled.IsCompletedSuccessfully &&
-            request.Method == HttpMethod.Post && request.RequestUri?.OriginalString == "https://openrouter.ai:443/api/v1/chat/completions" && ++Number <= 4);
-        stopped = true;
-        Stage = "outbound-validation";
-        var body = Prepare(await request.Content!.ReadAsByteArrayAsync(token));
-        Stage = "catalog";
-        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token))
+        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, shutdown.Token))
         {
             timeout.CancelAfter(TimeSpan.FromSeconds(10));
-            using var catalog = await Send(false, null, timeout.Token);
+            using var catalog = await Send(false, null, timeout.Token, accountUrl);
             Check(catalog.StatusCode == HttpStatusCode.OK && ((OwnedBody)catalog.Content).Media == "application/json");
             using var stream = await catalog.Content.ReadAsStreamAsync(timeout.Token);
             using var data = new MemoryStream();
@@ -309,11 +343,24 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
             int read;
             while ((read = await stream.ReadAsync(buffer, timeout.Token)) != 0)
             {
-                Check(data.Length + read <= 16 * 1024 * 1024);
+                Check(data.Length + read <= (accountUrl == null ? 16 * 1024 * 1024 : 1024 * 1024));
                 data.Write(buffer, 0, read);
             }
-            CatalogCheck(Parse(data.ToArray()));
+            return Parse(data.ToArray());
         }
+    }
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+    {
+        Check(Interlocked.Exchange(ref active, 1) == 0 && !stopped && Settled.IsCompletedSuccessfully &&
+            request.Method == HttpMethod.Post && request.RequestUri?.OriginalString ==
+            (IsOllama ? "https://ollama.com:443/v1/chat/completions" : "https://openrouter.ai:443/api/v1/chat/completions") && ++Number <= 4);
+        stopped = true;
+        Stage = "outbound-validation";
+        var body = Prepare(await request.Content!.ReadAsByteArrayAsync(token));
+        Stage = "catalog";
+        CatalogCheck(await ReadJson(null, token));
+        if (IsOllama && Number == 1) await account.Baseline(ReadJson, token);
         var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, shutdown.Token);
         deadline.CancelAfter(TimeSpan.FromSeconds(45));
         HttpResponseMessage? upstream = null;
