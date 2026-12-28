@@ -110,6 +110,15 @@ def verify(site):
         get('/api/threads', 400, 'POST', {'agentId': 'unknown'})
         thread = json.loads(get('/api/threads', 200, 'POST', {'agentId': 'Echo'}))
         assert get('/t/' + thread['id']) == get('/') and b'<af-chat' in get('/')
+        queue = '/api/threads/' + thread['id'] + '/queue'
+        drain = '/api/threads/' + thread['id'] + '/drain'
+        get(queue, 401, cookies=False)
+        snapshot = json.loads(get(queue))
+        assert not snapshot['steering'] and not snapshot['followUp']
+        request = {'snapshot': snapshot['snapshot']}
+        get(drain, 403, 'POST', request, xsrf=False)
+        get(drain, 403, 'POST', request, origin=False)
+        get(drain, 409, 'POST', request)
         path = '/ws/' + thread['id']
         get(path, 401, upgrade=True, cookies=False)
         get(path, 403, upgrade=True, origin=False)
@@ -123,6 +132,8 @@ def verify(site):
         assert json.loads(get('/api/threads')) == [thread]
         (site.data / (thread['id'] + '.thread')).write_text('Outline')
         assert json.loads(get('/api/threads')) == []
+        get(queue, 404)
+        get(drain, 404, 'POST', request)
         get(path, 404, upgrade=True)
     print('Published SPA, API, private catalog, restart, XSRF and WSS admission verified')
 

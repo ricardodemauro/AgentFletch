@@ -7,6 +7,7 @@ internal sealed class PiSession
 {
     private readonly PiDispatcher _host;
     private readonly AgentRunner _runner;
+    private readonly SessionStore _store;
     private readonly ConcurrentDictionary<PiConnection, byte> _clients = new();
     private CancellationTokenSource? _stop;
     private Task<bool>? _episode;
@@ -17,7 +18,8 @@ internal sealed class PiSession
     {
         Id = id;
         _host = host;
-        _runner = new(new SessionStore(host.Store, this));
+        _store = new(host.Store, this);
+        _runner = new(_store);
     }
 
     internal void Attach(PiConnection client) => _clients.TryAdd(client, 0);
@@ -180,6 +182,47 @@ internal sealed class PiSession
         }
     }
 
+    internal async Task<bool> TryDrainAsync(QueueCondition expected, CancellationToken token)
+    {
+        await Gate.WaitAsync(token);
+        try
+        {
+            if (_episode != null)
+                return false;
+            var state = await _host.Store.ReadAsync(Id, token);
+            if (state.Thread != expected.Thread || state.Thread.ActiveRunId != null ||
+                state.Thread.AgentId != _host.Agent.Id || state.LinkedRootId != null || state.Handoffs != null ||
+                state.PendingInputs.IsEmpty || !state.PendingInputs.SequenceEqual(expected.Pending) ||
+                state.Invocations.Any(i => i.Status is InvocationStatus.Executing or InvocationStatus.Uncertain))
+                return false;
+
+            var stop = new CancellationTokenSource();
+            var stream = _runner.DrainAsync(_host.Agent, Id, stop.Token).GetAsyncEnumerator();
+            try
+            {
+                _store.Admission = token;
+                if (!await stream.MoveNextAsync() || stream.Current is not RunStarted started)
+                    return false;
+                _owner = started.RunId;
+                _stop = stop;
+            }
+            finally
+            {
+                _store.Admission = null;
+                if (_stop == null)
+                {
+                    _owner = null;
+                    _pendingUpdate = default;
+                    stop.Dispose();
+                    await stream.DisposeAsync();
+                }
+            }
+            _episode = PumpAsync(stream, queued: true);
+            return true;
+        }
+        finally { Gate.Release(); }
+    }
+
     internal async Task StopAsync()
     {
         Task<bool>? episode;
@@ -225,7 +268,7 @@ internal sealed class PiSession
         _episode = PumpAsync(stream);
     }
 
-    private async Task<bool> PumpAsync(IAsyncEnumerator<AgentEvent> stream)
+    private async Task<bool> PumpAsync(IAsyncEnumerator<AgentEvent> stream, bool queued = false)
     {
         await Task.Yield();
         var events = new PiEvents(_host.Model, Emit);
@@ -234,7 +277,8 @@ internal sealed class PiSession
         {
             await using (stream)
             {
-                var initial = (await _host.Store.ReadAsync(Id, CancellationToken.None)).Messages[^1];
+                // Drain emits each claimed input itself, including batched inputs.
+                var initial = queued ? null : (await _host.Store.ReadAsync(Id, CancellationToken.None)).Messages[^1];
                 do
                 {
                     var dispatched = stream.Current is ToolStarted tool && await tool.Dispatched;

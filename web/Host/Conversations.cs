@@ -1,8 +1,11 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text.Json;
 using AgentFletch;
 using AgentFletch.Protocol;
 using AgentFletch.Storage.Sqlite;
 
+internal record DrainRequest(string Snapshot);
 internal record CreateRequest(string AgentId);
 internal record Summary(Guid Id, string AgentId, string Title, DateTimeOffset Updated, string? Status);
 
@@ -17,7 +20,7 @@ internal sealed class Conversations(SqliteAgentStore store, string directory)
     // Only threads created by this host have a private catalog entry. A UUID alone grants nothing.
     private string Marker(Guid id) => Path.Combine(directory, $"{id:D}.thread");
 
-    public async Task<Summary?> Find(Guid id, CancellationToken token)
+    private async Task<ThreadSnapshot?> Authorized(Guid id, CancellationToken token)
     {
         var marker = new FileInfo(Marker(id));
         if (!marker.Exists || marker.LinkTarget != null || marker.Length > 32)
@@ -28,11 +31,19 @@ internal sealed class Conversations(SqliteAgentStore store, string directory)
         var state = await store.ReadAsync(id, token);
         if (state.Thread.AgentId != agent || state.LinkedRootId != null || state.Handoffs != null)
             return null;
+        return state;
+    }
+
+    public async Task<Summary?> Find(Guid id, CancellationToken token)
+    {
+        if (await Authorized(id, token) is not { } state)
+            return null;
+        var agent = state.Thread.AgentId;
         var title = state.Messages.FirstOrDefault(m => m.Role == MessageRole.User)?
             .Content.OfType<TextBlock>().FirstOrDefault()?.Text.Split('\n')[0] ?? "New chat";
         if (title.Length > 70)
             title = title[..(char.IsHighSurrogate(title[69]) ? 69 : 70)] + "…";
-        return new(id, agent, title, state.Messages.LastOrDefault()?.CreatedUtc ?? marker.LastWriteTimeUtc,
+        return new(id, agent, title, state.Messages.LastOrDefault()?.CreatedUtc ?? File.GetLastWriteTimeUtc(Marker(id)),
             state.Runs.LastOrDefault()?.Status.ToString());
     }
 
@@ -55,6 +66,34 @@ internal sealed class Conversations(SqliteAgentStore store, string directory)
         await File.WriteAllTextAsync(path + ".tmp", request.AgentId, token);
         File.Move(path + ".tmp", path);
         return Results.Ok(await Find(thread.Id, token));
+    }
+
+    // Queue edits need not advance the run revision. Bind resume to both.
+    private static string Snapshot(ThreadSnapshot state) =>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+            new QueueCondition(state.Thread, state.PendingInputs))));
+
+    public async Task<IResult> Queue(Guid id, CancellationToken token)
+    {
+        if (await Authorized(id, token) is not { } state)
+            return Results.NotFound();
+        return Results.Ok(new
+        {
+            snapshot = Snapshot(state),
+            steering = state.PendingInputs.Where(i => i.Kind == QueuedInputKind.Steering).Select(i => i.Text),
+            followUp = state.PendingInputs.Where(i => i.Kind == QueuedInputKind.FollowUp).Select(i => i.Text)
+        });
+    }
+
+    public async Task<IResult> Drain(Guid id, DrainRequest request, CancellationToken token)
+    {
+        if (await Authorized(id, token) is not { } state)
+            return Results.NotFound();
+        if (request.Snapshot != Snapshot(state))
+            return Results.Conflict();
+        var dispatcher = _attached.GetOrAdd(id, _dispatchers[state.Thread.AgentId]);
+        return await dispatcher.TryDrainAsync(id, new(state.Thread, state.PendingInputs), token)
+            ? Results.StatusCode(StatusCodes.Status202Accepted) : Results.Conflict();
     }
 
     public Task<PiConnection> Attach(Summary thread, CancellationToken token) =>

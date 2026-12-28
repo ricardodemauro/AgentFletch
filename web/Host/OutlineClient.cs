@@ -15,13 +15,13 @@ internal sealed class OutlineClient : IChatClient
         ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var text = (await GetResponseAsync(messages, options, cancellationToken)).Messages.Single().Text;
-        var size = Math.Max(4, text.Length / 24);
+        var size = Math.Max(2, text.Length / 48);
         for (var i = 0; i < text.Length;)
         {
             var end = Math.Min(i + size, text.Length);
             if (end < text.Length && char.IsHighSurrogate(text[end - 1]))
                 end++;
-            await Task.Delay(55, cancellationToken);
+            await Task.Delay(100, cancellationToken);
             yield return new ChatResponseUpdate(ChatRole.Assistant, text[i..end])
             { FinishReason = end == text.Length ? ChatFinishReason.Stop : null };
             i = end;

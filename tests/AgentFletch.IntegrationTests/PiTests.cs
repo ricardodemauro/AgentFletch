@@ -443,6 +443,52 @@ public class PiTests : IDisposable
     }
 
     [Fact(Timeout = 30000)]
+    public async Task ExplicitDrainRequiresExactQueueAndSharesOneEpisodeAcrossConnections()
+    {
+        var gate = new ChatBarrier();
+        var initial = new ChatBarrier();
+        using var model = new ScriptedChatClient(Answer("cancel", initial), Answer("a", gate), Answer("b"));
+        var store = await OpenAsync();
+        var agent = new AgentDefinition("id", "", model);
+        var id = (await store.CreateThreadAsync(agent.Id, Token)).Id;
+        var host = new PiDispatcher(store, agent, Model);
+        await using var observer = await host.AttachAsync(id, Token);
+        await Send(observer, """{"type":"prompt","message":"start"}""");
+        await initial.Entered.WaitAsync(TestContext.Current.CancellationToken);
+        await Send(observer, """{"type":"follow_up","message":"later"}""");
+        await Send(observer, """{"type":"steer","message":"first"}""");
+        await Send(observer, """{"type":"abort"}""");
+        await Until(observer);
+        Assert.True((await Read(observer))["success"]!.GetValue<bool>());
+        var current = await store.ReadAsync(id, Token);
+        Assert.False(await host.TryDrainAsync(id, new(current.Thread, current.PendingInputs.RemoveAt(0)), Token));
+
+        var condition = new QueueCondition(current.Thread, current.PendingInputs);
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        var accepted = await Task.WhenAll(host.TryDrainAsync(id, condition, request.Token),
+            host.TryDrainAsync(id, condition, request.Token));
+        Assert.Single(accepted, value => value);
+        await request.CancelAsync();
+        await gate.Entered.WaitAsync(Token);
+        var first = await Until(observer, "message_update");
+        Match(first[0], """{"type":"queue_update","steering":[],"followUp":["later"]}""");
+        Assert.Single(first, e => e["type"]!.ToString() == "message_end");
+        gate.Release();
+        var rest = await Until(observer);
+        Assert.Single(rest, e => e["type"]!.ToString() == "queue_update");
+        Assert.Single(rest, e => e["type"]!.ToString() == "message_end" && e["message"]!["role"]!.ToString() == "user");
+        Match(rest[^1], """{"type":"agent_settled","aborted":false}""");
+        await Send(observer, """{"type":"get_state"}""");
+        Assert.Equal("response", (await Read(observer))["type"]!.ToString());
+        var saved = await (await OpenAsync()).ReadAsync(id, Token);
+        Assert.Equal(["start", "first", "later"], saved.Runs.Select(run => run.Input));
+        Assert.Equal(RunStatus.Cancelled, saved.Runs[0].Status);
+        Assert.All(saved.Runs.Skip(1), run => Assert.Equal(RunStatus.Completed, run.Status));
+        Assert.Empty(saved.PendingInputs);
+        Assert.False(await host.TryDrainAsync(id, condition, Token));
+    }
+
+    [Fact(Timeout = 30000)]
     public async Task CancellationRetainsLeaseAndDoesNotReplay()
     {
         var gate = new ChatBarrier();
