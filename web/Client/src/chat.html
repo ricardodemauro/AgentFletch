@@ -69,7 +69,7 @@
         <div class="notice" role="alert">
           Delivery uncertain. Check the chat and queue before acting again. Nothing will be resent automatically.
           @if (busy || paused || state() === 'Ready') {
-            <button (click)="checked()">I’ve checked</button>
+            <button [disabled]="verifying()" (click)="checked()">{{verifying() ? 'Checking…' : 'I’ve checked'}}</button>
           }
         </div>
       }

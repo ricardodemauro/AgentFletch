@@ -28,6 +28,7 @@ class Chat {
   pending = signal<Mutation | null>(null);
   uncertain = signal(false);
   queue = signal<Queue>({steering: [], followUp: []});
+  verifying = signal(true);
   private queueRead = 0;
   private drafts = new Map<string, string>();
   private unresolved = new Set<string>();
@@ -58,11 +59,15 @@ class Chat {
   }
 
   private async readQueue() {
+    this.verifying.set(true);
     const ticket = ++this.queueRead;
     const id = this.active()!.id;
     try {
       const queue = await firstValueFrom(this.http.get<Queue>('/api/threads/' + id + '/queue'));
-      if (ticket === this.queueRead) this.queue.set(queue);
+      if (ticket === this.queueRead) {
+        this.queue.set(queue);
+        this.verifying.set(false);
+      }
     } catch {
       if (ticket === this.queueRead) {
         this.error.set('Could not verify the queue. Reconnect to check pending work.');
@@ -235,7 +240,10 @@ class Chat {
     } finally {
       if (gen === this.generation) {
         this.pending.set(null);
-        if (this.socket?.readyState === WebSocket.OPEN) this.command('get_state');
+        if (this.socket?.readyState === WebSocket.OPEN) {
+          this.verifying.set(true);
+          this.command('get_state');
+        }
       }
     }
   }
@@ -248,12 +256,14 @@ class Chat {
   }
 
   private sync() {
+    this.verifying.set(true);
     this.state.set('Connecting');
     this.command('get_messages');
     this.command('get_state');
   }
 
   private connect(thread: Thread, initial?: string) {
+    this.verifying.set(true);
     this.active.set(thread);
     this.uncertain.set(this.unresolved.has(this.marker()));
     try { if (sessionStorage.getItem(this.marker())) this.uncertain.set(true); } catch {}
@@ -297,6 +307,7 @@ class Chat {
           if (event.data!.pendingMessageCount) void this.readQueue();
           else {
             this.queueRead++;
+            this.verifying.set(false);
             this.queue.set({steering: [], followUp: []});
           }
           if (initial && this.state() === 'Ready') this.act('prompt');
@@ -306,7 +317,7 @@ class Chat {
       else if (event.type === 'queue_update') {
         this.queueRead++;
         this.queue.set({steering: event.steering, followUp: event.followUp});
-        if (this.state() === 'Paused') this.command('get_state');
+        if (this.state() === 'Paused' || this.verifying()) this.command('get_state');
       } else if (event.type === 'message_end') {
         this.partial.set('');
         if (event.message.role === 'user' || event.message.stopReason === 'stop')
