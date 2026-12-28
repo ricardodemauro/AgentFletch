@@ -38,3 +38,13 @@ The browser renders Pi queue_update events. On attachment or settlement it uses 
 Drafts stay in memory per open thread across socket reconnects. After a lost acknowledgement, inspect the history and pending messages before dismissing the warning. Only a per-thread warning marker goes into tab session storage when available. Reload, sign-out and closing the tab discard draft text.
 
 For browser verification, send a long multiline Outline prompt. In two tabs add a follow-up and then steering. Check priority and one copy of each after settlement. Repeat with Stop before the first turn completes, refresh and verify Paused in both tabs. Resume from one tab and watch both. On a separate turn stop with pending work, clear it and check after refresh. Delay a response and disconnect before its acknowledgement. Reconnect without submitting and check the retained text, warning and absence of retries.
+
+## Automated browser check
+
+From the repository root, run the following in a development environment that already has Chromium and Playwright for Python. Use the clean publish output created above. The test was exercised with Python 3.12, preinstalled Playwright 1.62.0 and Chromium 156. It does not install a package, download a browser or use a paid provider. Set CHROMIUM to the executable if it is outside PATH. Keep browser tracing and debug logging off to protect the temporary pairing code.
+
+```sh
+python3 web/tests/browser.py "$output"
+```
+
+This opt-in check exercises both desktop and mobile in one isolated profile. It starts the published process twice against one temporary SQLite directory, uses real Pi messages, drops delivery of a single acknowledgement on one tab and holds the actual queue GET until the UI blocks dismissal. It asserts run order, abort, pause, explicit resume, clear, reconnect, sign-out and committed text. The CI publish job independently runs the standard-library admission checks in published.py. The browser script uses existing development tools and is separate from CI and the application dependency graph.
