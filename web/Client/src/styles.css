@@ -98,3 +98,13 @@ button:disabled { cursor:default; color:#63716e }
 .recovery p { margin:5px 0 12px; color:#674119 }
 .recovery .primary { margin:0; font-size:14px }
 .recovery button:disabled,.queue .primary:disabled { background:#e3e9e7; color:#51635d }
+
+af-review { display:flex; flex-direction:column; min-height:0; flex:1 }
+.audit { padding:14px 4px; overflow-wrap:anywhere }
+.audit .actions { font-size:14px; margin-bottom:25px }
+.stage { border-left:2px solid #b2d9cb; padding:6px 14px; margin-left:6px; color:#537169; font-size:14px }
+.stage b { display:inline-block; min-width:90px; color:#20463d }
+.report { padding:15px; border-radius:14px; background:#e6f6ef; color:#114b3f; line-height:1.5 }
+.review-actions { justify-content:space-between; padding:4px 0 max(14px,env(safe-area-inset-bottom)) }
+.queue p { white-space:pre-wrap; overflow-wrap:anywhere; font-size:14px }
+.review-actions button:disabled { background:#e4edea; color:#506660 }

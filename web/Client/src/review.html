@@ -1,0 +1,57 @@
+<main #timeline>
+  <section class="column audit">
+    <div class="actions">
+      <b>Ownership review</b>
+      <span role="status" class="status" [class.ready]="review()?.phase === 'Ready' && !offline()">{{offline() ? 'Reconnecting…' : review() ? review()!.owner + ' · ' + review()!.phase : 'Opening…'}}</span>
+    </div>
+    @if (review(); as view) {
+      @for (step of view.steps; track $index) {
+        @if (step.request) { <article class="user"><div>{{step.request}}</div></article> }
+        <div class="stage"><b>{{step.owner}}</b>{{step.status}}</div>
+        @if (step.result) { <p class="report">{{step.result}}</p> }
+      } @empty {
+        <h1>Does every task have an owner?</h1>
+        <p>Lead hands your list to Reviewer, who checks for an {{'@'}}owner on each nonempty line. Lead returns the counts here.</p>
+      }
+    }
+  </section>
+</main>
+<div class="column bottom">
+  @let disabled = sending() || offline() || uncertain();
+  @if (notice()) { <p role="alert">{{notice()}}</p> }
+  @if (uncertain()) {
+    <div class="notice" role="alert">
+      Delivery uncertain. Check the timeline and queue before sending again.
+      <button [disabled]="offline() || sending() || !review()" (click)="checked()">I’ve checked</button>
+    </div>
+  }
+  @if (review(); as view) {
+    @if (view.phase === 'Blocked') {
+      <p class="outcome">Review interrupted. This thread is read-only. Check the last saved step and start a new chat.</p>
+    } @else if (view.queued) {
+      <section class="queue" aria-label="Queued for Lead">
+        <div class="actions">
+          <b>Queued for Lead</b>
+          @if (view.phase === 'Paused') {
+            <button [disabled]="disabled" (click)="act('clear')">Clear queue</button>
+            <button class="primary" [disabled]="disabled" (click)="act('drain')">Run queued review</button>
+          }
+        </div>
+        <p>{{view.queued}}</p>
+        <p>The original review cannot transfer. Running the queue starts a new review.</p>
+      </section>
+    } @else if (view.canQueue || view.phase === 'Ready') {
+      @if (view.canQueue) {
+        <p class="outcome">Queuing now stops this handoff. Your new list stays with Lead until you run it.</p>
+      }
+      <div class="composer">
+        <textarea aria-label="Task list" rows="3" maxlength="4000" [readOnly]="sending()"
+          placeholder="Book a room &#64;Mia&#10;Print badges" [value]="draft()" (input)="draft.set($any($event.target).value)"></textarea>
+      </div>
+      <div class="actions review-actions">
+        <span>One task per line · {{'@'}}owner</span>
+        <button class="primary" [disabled]="disabled || !draft().trim()" (click)="act(view.canQueue ? 'follow-up' : 'prompt')">{{view.canQueue ? 'Queue for Lead' : 'Review tasks'}}</button>
+      </div>
+    }
+  }
+</div>
