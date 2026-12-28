@@ -48,14 +48,18 @@ Angular Schedules / History --HTTPS--> .NET 10 owner API and host lifecycle
 - [AgentRegistry](../src/AgentFletch/AgentRegistry.cs) resolves immutable
   registrations. Its unrestricted Get is for trusted code. The host filters
   eligible registrations and pins the exact registered ID, root kind and
-  model/profile binding. A missing or changed binding blocks execution. No
-  silent replacement or fallback. Changing agent creates a separate schedule.
+  model/profile binding. Snapshot a host configuration version covering the
+  resolved instructions, skills, tools, grants, workspace policy and limits.
+  A missing or changed binding blocks execution until reviewed. Changing
+  agent creates a separate schedule. Never snapshot secrets.
 - [Conversations](../web/Host/Conversations.cs) uses private catalog markers
   and different coordinators for ordinary, handoff and task roots. The web
   model list is not a universal registry. Add an explicit eligible-binding map.
   Initially provision a dedicated ordinary root and verify catalog ownership
   before activation. A provisioning crash leaves an inactive record to reconcile.
-  Never adopt an arbitrary browser-supplied thread or child ID.
+  Never adopt an arbitrary browser-supplied thread or child ID. Give this
+  root a distinct catalog marker and a read-only conversation view until a
+  shared interactive admission policy exists. Keep PiDispatcher's guard.
 - [DelegationWorker](../src/AgentFletch.Workers/DelegationWorker.cs) already
   owns delivery consumers for a delegating runner. Preserve that single binding.
   A bounded host dispatcher submits wakes through the owning coordinator.
@@ -79,18 +83,23 @@ DST adjustment, recovery and late firing. Revision is a snapshot, never a
 way to mint another admission for an already accounted slot. Reject reuse
 of a manual key with different intent. An edit cuts over at a recorded boundary.
 Fence stale timer generations, retain admitted history and audit superseded
-unclaimed slots. Resolve same-slot edits against the existing occurrence.
+unclaimed slots. For a same-slot edit before claim, keep the stable occurrence key and append
+a new immutable plan version referencing the new revision. Record which plan
+it supersedes. Freeze the version at claim. Already claimed slots keep their
+intent and are never reassigned.
 
 1. In one app transaction save the revision, advance a bounded planning cursor,
    materialize the next planned occurrence and write desired timer state to the
-   outbox. Use a deterministic Quartz trigger key. Prefer a one-shot UTC trigger
+   outbox. Increment a timer generation for each replacement, pause, resume
+   or archive even if the revision is unchanged. Include it in the trigger key. Prefer a one-shot UTC trigger
    per planned slot so preview, scheduling and catch-up share one time calculation.
 2. Apply the change idempotently to the persistent Quartz ADO store. Acknowledge
    the outbox only after checking the projected generation. If the process dies
    between commits, reconcile by key. Reconcile startup and periodically even
    without callbacks. Reject stale operations and repair missing or stale timers.
 3. The Quartz job carries only schedule, revision and occurrence identifiers.
-   Load the durable slot, check generation, due time and state, then atomically
+   Match the trigger key generation against the stored slot, check revision,
+   due time and state, then atomically
    mark it due and plan its successor via the same app transaction pattern.
    Duplicate or early signals cannot admit a second run. A lost in-memory signal
    is harmless because dispatch reads durable work. Record a reconciled missed
@@ -118,8 +127,11 @@ intent digest, expected thread revision, dispatch fence and verified binding.
 The runner generates a candidate RunId internally. Persist the host input with
 explicit provenance on the run, supply it as bounded run context to ModelHistory,
 and show a labeled awakening in History. Do not append a fictitious human
-message or promote external content to system instructions. Review transcript
-ordering, context limits and Pi projection before adding this path.
+message or promote external content to system instructions. [PiSession](../src/AgentFletch.Protocol/PiSession.cs)
+reads `Messages[^1]` for ordinary prompt admission. Bypass that prompt path
+for host starts. Test empty history and an earlier assistant reply so neither
+an indexing failure nor an echo can occur. Project only authorized stored
+messages and keep existing Pi wire types.
 
 - First resolve an existing receipt by owner and key. Identical intent returns
   the recorded run for observation only, even if the thread has advanced.
@@ -174,7 +186,8 @@ describes missing 02:30 becoming 03:00 for fixed Cron and 03:30 for Recurrence.
 This is a reason to test the exact candidate, not a selected policy.
 Review [v4.10.1 occurrence handling](https://github.com/quartznet/quartznet/blob/v4.10.1/src/Quartz/JobExecutionContextOccurrenceExtensions.cs)
 for recovery and manual firings. Before adding packages verify the exact
-Quartz 4.10.1 artifact, .NET 10 support, SQLite provider, serializer and host
+Quartz 4.10.1 artifact against the [tagged project](https://github.com/quartznet/quartznet/blob/v4.10.1/src/Quartz/Quartz.csproj),
+which targets .NET 10 and 11. Check SQLite provider, serializer and host
 needs. Inventory exact direct and transitive versions, licenses, notices,
 vulnerabilities, footprint and alternatives for explicit owner approval.
 No package selection or compatibility claim is made here.
