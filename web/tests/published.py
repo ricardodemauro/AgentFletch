@@ -109,13 +109,14 @@ class Site:
 def verify_notices(output):
     web = Path(__file__).resolve().parents[1]
     notices = output / "notices"
-    sources = [web.parent / "LICENSE", web / "Client/dist/client/3rdpartylicenses.txt",
+    sources = [web.parent / "LICENSE", web.parent / "LICENSE-SCOPE.txt",
+               web.parent / "LICENSES/Apache-2.0.txt", web / "Client/dist/client/3rdpartylicenses.txt",
                *(web / "Notices").glob("*.txt")]
     for source in sources:
         assert source.stat().st_size and (notices / source.name).read_bytes() == source.read_bytes(), source.name
 
     # SQLitePCLRaw relies on the shipped Apache text even if the project license changes.
-    apache = (notices / "LICENSE").read_text(encoding="utf-8").encode()
+    apache = (notices / "Apache-2.0.txt").read_text(encoding="utf-8").encode()
     assert hashlib.sha256(apache).hexdigest() == "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
     angular = (notices / "3rdpartylicenses.txt").read_text(encoding="utf-8")
     assert set(re.findall(r'^Package: (\S+)\nLicense: "([^"]+)"', angular, re.MULTILINE)) == {

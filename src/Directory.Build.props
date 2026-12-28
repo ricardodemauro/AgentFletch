@@ -6,10 +6,12 @@
     <Authors>AgentFletch contributors</Authors>
     <RepositoryUrl>https://github.com/ricardodemauro/AgentFletch</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
-    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
   <ItemGroup>
-    <None Include="$(MSBuildThisFileDirectory)../LICENSE;$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="/" />
+    <None Include="$(MSBuildThisFileDirectory)../LICENSE" Pack="true" PackagePath="/" />
+    <None Include="$(MSBuildThisFileDirectory)../LICENSES/Apache-2.0.txt" Pack="true" PackagePath="LICENSES/" />
+    <None Include="$(MSBuildThisFileDirectory)../LICENSE-SCOPE.txt;$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="/" />
   </ItemGroup>
 </Project>
