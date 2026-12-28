@@ -361,6 +361,25 @@ home for each invocation. The same command runs all tasks individually.
 | `edit_file` | read_file, edit_file | 3 | 0.075 |
 | `write_file` | write_file | 2 | 0.050 |
 | omitted or null | full workflow | 8 | 0.200 |
+| `integrated` | all five tools once, GPT-OSS only | 6 | 0.150 |
+
+The integrated test has a 5,447-byte ceiling per serialized request.
+It asks the model to inventory Markdown files, find the marker, read
+the matching file, apply the skill convention and create a separate note.
+Only the skill supplies the command. Five tool turns leave one response
+for the report. The host checks both discovery receipts, the revision,
+the edit and create effects, and all five invocations after SQLite reopen.
+Oversized history stops before transmission. No messages are dropped.
+
+The brief names the declared grep arguments (root, text and optional
+pattern). An extra field stops this paid sample at proposal validation,
+before dispatch or another request. The ordinary AgentRunner can continue
+within its limits. For example, a grep call with an undeclared path consumes
+one tool call, records a rejected invocation without starting the tool and
+returns a matching error result with the text `Tool request rejected.` to
+the next model turn. The filesystem tool never runs or returns a search
+result in that case. See `UndeclaredGrepFieldRejectsBeforeDispatchAndReturnsMatchedError`
+in [ToolLoopTests](../tests/AgentFletch.UnitTests/ToolLoopTests.cs).
 
 Each staged task checks the actual invocation, result, final answer,
 reopened store and complete directory. Discovery and read tasks receive
@@ -373,7 +392,7 @@ Reserve $0.025 per POST. Start before minute 40 UTC.
 The completion ceiling is 1536 tokens including reasoning. Keep the five
 complete declarations and all prior calls and results. The eight-request
 fixture reaches 6860 bytes with 40-byte call IDs and two verification reads.
-Bound each D request to 16 KiB to allow different result sets and argument
+Outside the integrated test, bound each D request to 16 KiB to allow different result sets and argument
 lengths. Reject larger bodies before sending without truncation or fallback.
 
 The host creates a private temporary directory with one work grant,

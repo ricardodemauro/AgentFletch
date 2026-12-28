@@ -117,6 +117,10 @@ internal sealed class PhaseFixture
         await DelegationCase("ollama-d-author-path", 1, fileTask: CreatorAcceptance.TaskName, kimi: true);
         await DelegationCase("ollama-d-author-extra", 1, fileTask: CreatorAcceptance.TaskName, kimi: true);
         await DelegationCase("ollama-d", 6, kimi: true);
+        await DelegationCase("ollama-d", 6, fileTask: PhaseD.Integrated);
+        await DelegationCase("ollama-d-integrated-offset", 3, fileTask: PhaseD.Integrated);
+        await DelegationCase("ollama-d-integrated-batch", 3, fileTask: PhaseD.Integrated);
+        await DelegationCase("ollama-d-integrated-size", 1, fileTask: PhaseD.Integrated);
         await DelegationCase("ollama-d-cross-grant", 1, fileTask: "read_file");
         await DelegationCase("ollama-d", 6);
         await DelegationCase("ollama-d-wide", 8);
@@ -243,12 +247,23 @@ internal sealed class PhaseFixture
                     report.Contains($"check=stream stream={target} finish={terminal} permitted={expected - 1} ") &&
                     !report.Contains(Sentinel));
             }
+            catch (InvalidDataException) when (mode == "ollama-d-integrated-batch")
+            {
+                Check(wire.Files!.StoppedSafely && wire.Files.Failure(wire).Contains(
+                    "stage=model-proposal check=stream stream=ToolCount finish=Missing permitted=2 "));
+            }
             catch (InvalidDataException) when (files && !fileSuccess)
             {
+                if (mode == "ollama-d-integrated-offset")
+                    Check(wire.Files!.Failure(wire).Contains("stage=model-proposal check=read-offset stream=Contract finish=ToolCalls permitted=2 "));
+                if (mode == "ollama-d-integrated-size")
+                    Check(wire.Number == 2 && wire.Stage == "outbound-validation" && wire.PostLimit == 6);
                 if (mode == "ollama-d-author-path")
                     Check(wire.Files!.Failure(wire).Contains("check=write-path stream=Contract finish=ToolCalls permitted=0 "));
                 Check(wire.Files!.StoppedSafely && wire.Files.Step == (mode switch
                 {
+                    "ollama-d-integrated-offset" => "read-offset",
+                    "ollama-d-integrated-size" => "request-size",
                     "ollama-d-author-deny-review" => "draft-confirmation",
                     "ollama-d-author-path" => "write-path",
                     "ollama-d-author-extra" => "draft-contract",
@@ -721,7 +736,7 @@ internal sealed class PhaseFixture
         var body = await JsonSerializer.DeserializeAsync<JsonElement>(request.Body, cancellationToken: token);
         if (Ollama)
         {
-            Check(request.ContentLength > 0 && request.ContentLength <= (files ? PhaseD.MaxBytes : 4096) && body.GetProperty("model").ValueEquals(Selected) &&
+            Check(request.ContentLength > 0 && request.ContentLength <= (files ? PhaseD.ByteLimit(fileTask) : 4096) && body.GetProperty("model").ValueEquals(Selected) &&
                 body.GetProperty("max_completion_tokens").GetInt32() == (files || detached ? 1536 : 512) &&
                 body.GetProperty("stream_options").GetProperty("include_usage").GetBoolean() &&
                 body.EnumerateObject().All(p => p.Name is "stream" or "model" or "messages" or "tools" or "tool_choice"
@@ -882,7 +897,7 @@ internal sealed class PhaseFixture
                 await Frame(new { content = confirmation });
             }
         }
-        else if (fileTask != null)
+        else if (fileTask is not (null or PhaseD.Integrated))
         {
             lookup = posts < PhaseD.Limit(fileTask);
             string root = "work";
@@ -962,6 +977,7 @@ internal sealed class PhaseFixture
                     2 when fault == "ollama-d-pattern-type" => new { root, text = "build-old", pattern = 1 },
                     2 when fault == "ollama-d-extra" => new { root, text = "build-old", pattern, path = "x" },
                     2 => new { root, text = "build-old", pattern },
+                    3 when fault == "ollama-d-integrated-offset" => new { root, path = Target(), offset = 0 },
                     3 when fault == "ollama-d-read-null-offset" => new { root, path = Target(), offset = (int?)null },
                     3 when fault == "ollama-d-read-null-limit" => new { root, path = Target(), limit = (int?)null },
                     3 when fault == "ollama-d-no-marker" => new { root, path = Target(), limit = 1 },
@@ -984,8 +1000,15 @@ internal sealed class PhaseFixture
                 };
                 var args = JsonSerializer.Serialize(proposal);
                 string toolName = step > 5 || browse && step == 2 ? "read_file" : PhaseD.Names[step - 1];
+                // With the full integrated brief, this makes request two 5,448 bytes.
+                if (fault == "ollama-d-integrated-size") await Frame(new { content = new string('a', 2117) });
                 if (createFirst && posts == 1) await Frame(new { content = "Creating the note." });
-                var first = new { index = 0, id = $"call_{posts}".PadRight(wide ? 40 : 6, 'a'), type = "function", function = new { name = toolName, arguments = args[..8] } };
+                var first = new { index = 0, id = $"call_{posts}".PadRight(wide || fileTask == PhaseD.Integrated ? 40 : 6, 'a'), type = "function", function = new { name = toolName, arguments = args[..8] } };
+                if (fault == "ollama-d-integrated-batch" && posts == 3)
+                {
+                    await Frame(new { tool_calls = new[] { first, first with { index = 1, id = "other" } } });
+                    return;
+                }
                 await Frame(new { tool_calls = new[] { first } });
                 await Frame(new { tool_calls = new[] { new { index = 0, function = new { arguments = args[8..] } } } });
             }

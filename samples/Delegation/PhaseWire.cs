@@ -233,7 +233,8 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
                     Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
                 });
                 Console.WriteLine($"D request={Number} bytes={compact.Length}");
-                Check(compact.Length <= PhaseD.MaxBytes && JsonNode.DeepEquals(json, JsonNode.Parse(compact)));
+                Files.CheckSize(compact.Length);
+                Check(JsonNode.DeepEquals(json, JsonNode.Parse(compact)));
                 return compact;
             }
             var payload = JsonSerializer.SerializeToUtf8Bytes(json);
