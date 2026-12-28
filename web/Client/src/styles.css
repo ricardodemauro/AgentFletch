@@ -113,3 +113,12 @@ af-review { display:flex; flex-direction:column; min-height:0; flex:1 }
 .option { display:flex; align-items:center; gap:8px; margin:15px 0; font-size:14px }
 .option input { width:17px; height:17px; accent-color:#126556 }
 .hint { margin:0 0 12px; font-size:13px; color:#526861 }
+.model { display:block; margin:24px auto 12px; text-align:left; font-size:13px; color:#405952 }
+.model select { display:block; width:100%; padding:13px; margin-top:5px; background:#f2f8f5; border:1px solid #b4cdc5; border-radius:12px; color:#13483e }
+.remote { color:#145749; background:#e8f4ef; min-width:0; overflow-wrap:anywhere }
+.routing { color:#4d635e; font-size:13px; margin:4px 2px 10px }
+header .status { flex-shrink:0 }
+@media(max-width:480px) {
+  header:has(.remote) { flex-wrap:wrap; padding-block:7px }
+  .remote { order:1; text-align:center; width:100% }
+}

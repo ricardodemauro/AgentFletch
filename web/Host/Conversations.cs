@@ -1,23 +1,24 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using AgentFletch;
 using AgentFletch.Protocol;
 using AgentFletch.Storage.Sqlite;
 
 internal record SnapshotRequest(string Snapshot);
-internal record CreateRequest(string AgentId);
-internal record Summary(Guid Id, string AgentId, string Title, DateTimeOffset Updated, string? Status, string Kind = "chat");
-
-internal sealed class Conversations(SqliteAgentStore store, string directory, CancellationToken stopping)
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+internal record CreateRequest(string AgentId, string? ModelId = null);
+internal record Summary(Guid Id, string AgentId, string Title, DateTimeOffset Updated, string? Status, string Kind = "chat", ModelOption? Model = null)
 {
-    public static readonly string[] Agents = ["Outline", "Echo", Reviews.Label, Plans.Label, Plans.BackgroundLabel];
+    internal string Binding => Model == null ? AgentId : $"{AgentId}/{Model.Id}";
+}
+
+internal sealed class Conversations(SqliteAgentStore store, Models models, string directory, CancellationToken stopping)
+{
     public Plans Background { get; } = new(store, directory, id => CatalogAgent(directory, id) == Plans.BackgroundMarker, stopping, detached: true);
     public Plans Planner { get; } = new(store, directory, id => CatalogAgent(directory, id) == Plans.Marker, stopping);
     public Reviews Coordinator { get; } = new(store, id => CatalogAgent(directory, id) == Reviews.Marker, stopping);
-    private readonly Dictionary<string, PiDispatcher> _dispatchers = new[] { "Outline", "Echo" }.ToDictionary(id => id,
-        id => new PiDispatcher(store, new AgentDefinition(id, "", id == "Echo" ? new EchoClient() : new OutlineClient()),
-            new PiModel("local", "mock", id)));
     private readonly ConcurrentDictionary<Guid, PiDispatcher> _attached = new();
 
     // Populated once under the process lock before listening. Disconnects never
@@ -56,7 +57,7 @@ internal sealed class Conversations(SqliteAgentStore store, string directory, Ca
         try
         {
             var marker = new FileInfo(Path.Combine(directory, $"{id:D}.thread"));
-            if (!marker.Exists || marker.LinkTarget != null || marker.Length > 32)
+            if (!marker.Exists || marker.LinkTarget != null || marker.Length > 128)
                 return null;
             return File.ReadAllText(marker.FullName);
         }
@@ -66,12 +67,12 @@ internal sealed class Conversations(SqliteAgentStore store, string directory, Ca
 
     // The ordinary agent binding is immutable. Recheck the private marker
     // on every command and output record, including already-open sockets.
-    public bool StillAuthorized(Summary thread) => CatalogAgent(directory, thread.Id) == thread.AgentId;
+    public bool StillAuthorized(Summary thread) => CatalogAgent(directory, thread.Id) == thread.Binding;
 
     private async Task<ThreadSnapshot?> Authorized(Guid id, CancellationToken token)
     {
         var agent = CatalogAgent(directory, id);
-        if (agent == null || !_dispatchers.ContainsKey(agent))
+        if (agent == null || !models.Bindings.ContainsKey(agent))
             return null;
         var state = await store.ReadAsync(id, token);
         if (state.Thread.AgentId != agent || state.LinkedRootId != null || state.Handoffs != null ||
@@ -94,13 +95,13 @@ internal sealed class Conversations(SqliteAgentStore store, string directory, Ca
                 File.GetLastWriteTimeUtc(Marker(id)), review.Runs.LastOrDefault()?.Status.ToString(), "handoff");
         if (await Authorized(id, token) is not { } state)
             return null;
-        var agent = state.Thread.AgentId;
+        var binding = models.Bindings[state.Thread.AgentId];
         var title = state.Messages.FirstOrDefault(m => m.Role == MessageRole.User)?
             .Content.OfType<TextBlock>().FirstOrDefault()?.Text.Split('\n')[0] ?? "New chat";
         if (title.Length > 70)
             title = title[..(char.IsHighSurrogate(title[69]) ? 69 : 70)] + "…";
-        return new(id, agent, title, state.Messages.LastOrDefault()?.CreatedUtc ?? File.GetLastWriteTimeUtc(Marker(id)),
-            state.Runs.LastOrDefault()?.Status.ToString());
+        return new(id, binding.Agent, title, state.Messages.LastOrDefault()?.CreatedUtc ?? File.GetLastWriteTimeUtc(Marker(id)),
+            state.Runs.LastOrDefault()?.Status.ToString(), Model: binding.Model);
     }
 
     public async Task<IResult> List(CancellationToken token)
@@ -114,14 +115,25 @@ internal sealed class Conversations(SqliteAgentStore store, string directory, Ca
 
     public async Task<IResult> Create(CreateRequest request, CancellationToken token)
     {
-        if (!Agents.Contains(request.AgentId))
+        if (!Models.Agents.Contains(request.AgentId))
+            return Results.BadRequest();
+        var target = request.AgentId;
+        if (target is Models.Assistant or Models.Editor)
+        {
+            target += "/" + request.ModelId;
+            if (!models.Bindings.TryGetValue(target, out var selected))
+                return Results.BadRequest();
+            if (selected.Dispatcher == null)
+                return Results.Conflict();
+        }
+        else if (request.ModelId != null)
             return Results.BadRequest();
         var (thread, binding) = request.AgentId switch
         {
             Plans.BackgroundLabel => (await Background.Create(token), Plans.BackgroundMarker),
             Plans.Label => (await Planner.Create(token), Plans.Marker),
             Reviews.Label => (await Coordinator.Create(token), Reviews.Marker),
-            _ => (await store.CreateThreadAsync(request.AgentId, token), request.AgentId)
+            _ => (await store.CreateThreadAsync(target, token), target)
         };
         var path = Marker(thread.Id);
         await File.WriteAllTextAsync(path + ".tmp", binding, token);
@@ -155,7 +167,7 @@ internal sealed class Conversations(SqliteAgentStore store, string directory, Ca
     {
         if (await Authorized(id, token) is not { } state)
             return Results.NotFound();
-        if (state.Thread.ActiveRunId is not Guid runId || request.Snapshot != Snapshot(state) ||
+        if (models.Bindings[state.Thread.AgentId].Dispatcher == null || state.Thread.ActiveRunId is not Guid runId || request.Snapshot != Snapshot(state) ||
             request.Snapshot != _atStartup.GetValueOrDefault(id))
             return Results.Conflict();
 
@@ -178,13 +190,29 @@ internal sealed class Conversations(SqliteAgentStore store, string directory, Ca
             return Results.NotFound();
         if (request.Snapshot != Snapshot(state))
             return Results.Conflict();
-        var dispatcher = _attached.GetOrAdd(id, _dispatchers[state.Thread.AgentId]);
+        if (models.Bindings[state.Thread.AgentId].Dispatcher is not { } available)
+            return Results.Conflict();
+        var dispatcher = _attached.GetOrAdd(id, available);
         return await dispatcher.TryDrainAsync(id, new(state.Thread, state.PendingInputs), token)
             ? Results.StatusCode(StatusCodes.Status202Accepted) : Results.Conflict();
     }
 
+    // Without a credential there is no execution session or socket.
+    public async Task<IResult> History(Guid id, CancellationToken token)
+    {
+        if (await Authorized(id, token) is not { } state ||
+            models.Bindings[state.Thread.AgentId].Dispatcher != null || CatalogAgent(directory, id) != state.Thread.AgentId)
+            return Results.NotFound();
+        return Results.Ok(state.Messages.Where(m => m.Role is MessageRole.User or MessageRole.Assistant)
+            .Select(m => new
+            {
+                role = m.Role == MessageRole.User ? "user" : "assistant",
+                content = m.Content.Cast<TextBlock>().Select(block => new { type = "text", text = block.Text })
+            }));
+    }
+
     public Task<PiConnection> Attach(Summary thread, CancellationToken token) =>
-        _attached.GetOrAdd(thread.Id, _dispatchers[thread.AgentId])
+        _attached.GetOrAdd(thread.Id, models.Bindings[thread.Binding].Dispatcher!)
             .AttachAsync(thread.Id, allowNewSession: false, token);
 
     public Task Stop() => Task.WhenAll(_attached.Select(entry => entry.Value.StopSessionAsync(entry.Key)).Append(Coordinator.Stop()).Append(Planner.Stop()).Append(Background.Stop()));
