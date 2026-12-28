@@ -21,7 +21,7 @@ Only the host grants access. The model never supplies an owner, thread, run or t
 {"expectedVersion":0,"items":[{"id":"slides","title":"Review slides","status":"in_progress"}]}
 ```
 
-Send the whole desired list in order, including completed items to retain. An empty array clears it. Versions start at zero. Up to 20 unique case-sensitive IDs use 1–32 ASCII letters, digits, underscores or hyphens. Each trimmed single-line title has 1–120 UTF-16 code units. Status is pending, in_progress (at most one), or completed. Retain IDs when editing or reordering. The local mock starts a fresh set of IDs on an explicit new Plan.
+Send the whole desired list in order, including completed items to retain. An empty array clears it. Versions start at zero. Up to 20 unique case-sensitive IDs use 1–32 ASCII letters, digits, underscores or hyphens. Each trimmed single-line title has 1–120 UTF-16 code units. Status is pending, in_progress (at most one), or completed. Retain IDs when editing or reordering. The local mock starts a fresh set of IDs on an explicit new Plan. Its model middleware supplies the current list from the authorized thread for each call, even after older turns leave the context window. A provider host can use the same hook to supply the projection to a trusted adapter. Budget for the input, serialized arguments and result.
 
 Valid native calls return `{schema:"todo.v1",outcome,current:{version,items}}`. Only **applied** advances the version. **unchanged**, **invalid** and **conflict** return current state without modifying it. Treat a conflict as a request to review current state, never retry blindly. Missing or extra fields, type and declared length violations, and denied grants follow the runner's normal tool rejection path before execution.
 

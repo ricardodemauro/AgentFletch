@@ -5,31 +5,36 @@ using AgentFletch.Tools.Todo;
 using Microsoft.Extensions.AI;
 
 // Deterministic local model for both the packaged CLI and web demo.
-// Receives only model-visible history and declarations. No access to the store.
-internal sealed class ChecklistClient : IChatClient
+// The host supplies the authorized list per call, independent of trimmed history.
+internal sealed class ChecklistClient(TodoList? snapshot = null) : IChatClient
 {
     public const string Agent = "Checklist";
 
     public static AgentDefinition Profile(IAgentStore store, Func<Guid, bool> granted) =>
         new(Agent, "", new ChecklistClient(), [new TodoTool(store)],
             limits: new(maxModelCalls: 2, maxToolCalls: 1, maxQueuedInputs: 4, maxQueuedRuns: 4,
-                maxInputChars: 4000, maxContextBytes: 32768, timeout: TimeSpan.FromSeconds(30)),
-            allowTool: (context, call) => call.Name == TodoTool.ToolName && granted(context.ThreadId));
+                maxInputChars: 4000, maxContextBytes: 65536, timeout: TimeSpan.FromSeconds(30)),
+            allowTool: (context, call) => call.Name == TodoTool.ToolName && granted(context.ThreadId),
+            middleware: new(model: [async (context, next, token) =>
+            {
+                var id = context.Run.ThreadId;
+                if (!granted(id)) return;
+                var state = await store.ReadAsync(id, token);
+                if (state.Thread.Id == id && state.Thread.AgentId == Agent && granted(id))
+                    next(new ChecklistClient(TodoTool.Read(state)));
+            }]));
 
     public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var history = messages.ToArray();
-        var last = history[^1];
-        var prior = history.SelectMany(m => m.Contents).OfType<FunctionResultContent>()
-            .Select(r => r.Result as string).LastOrDefault(s => s?.StartsWith('{') == true);
-        var receipt = prior == null ? null : JsonSerializer.Deserialize<TodoResult>(prior, TodoTool.Json);
-        var current = receipt?.Current ?? new TodoList(0, []);
+        var last = messages.Last();
+        var current = snapshot ?? throw new InvalidOperationException("Missing authorized checklist.");
         if (last.Role == ChatRole.Tool)
         {
-            if (last.Contents is not [FunctionResultContent { Result: string result }] || result != prior)
+            if (last.Contents is not [FunctionResultContent { Result: string result }] || !result.StartsWith('{'))
                 return Say("Checklist request rejected.");
+            var receipt = JsonSerializer.Deserialize<TodoResult>(result, TodoTool.Json);
             return Say(receipt?.Outcome switch
             {
                 "applied" when current.Items.Length == 0 => "Checklist cleared.",

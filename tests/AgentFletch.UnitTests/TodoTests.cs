@@ -34,6 +34,27 @@ public class TodoTests
         Assert.Empty(TodoTool.Decide(reordered.Current, new(3, [])).Current.Items);
     }
 
+    [Fact]
+    public async Task MaximumUnicodePlanRemainsEditableBeyondTheHistoryWindow()
+    {
+        var store = new InMemoryAgentStore();
+        var runner = new AgentRunner(store);
+        var thread = await runner.CreateThreadAsync(ChecklistClient.Agent, Token);
+        var agent = ChecklistClient.Profile(store, id => id == thread.Id);
+        var plan = "Plan\n" + string.Join('\n', Enumerable.Repeat(new string('界', 120), 20));
+        var created = await runner.RunAsync(agent, thread.Id, plan, Token);
+        Assert.Equal(RunStatus.Completed, created.Run.Status);
+        // More than 64 KiB of unrelated input, with no checklist tool calls.
+        for (int i = 0; i < 6; i++)
+            Assert.Equal(0, (await runner.RunAsync(agent, thread.Id, new string('界', 4000), Token)).Run.ToolCalls);
+        var edited = await runner.RunAsync(agent, thread.Id, "Done 20", Token);
+        Assert.Equal(RunStatus.Completed, edited.Run.Status);
+        var current = TodoTool.Read(await store.ReadAsync(thread.Id, Token));
+        Assert.Equal(2, current.Version);
+        Assert.Equal(20, current.Items.Length);
+        Assert.Equal("completed", current.Items[^1].Status);
+    }
+
     private static ChatScript Propose(string id, TodoWrite write, bool extra = false)
     {
         var args = JsonSerializer.SerializeToElement(write, TodoTool.Json).Deserialize<Dictionary<string, object?>>()!;
