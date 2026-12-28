@@ -8,7 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
-from browser import button, editor, pair, state, snapshot, TIMEOUT
+from browser import button, editor, enqueue, pair, queue, state, snapshot, TIMEOUT
 from published import Site
 
 
@@ -262,16 +262,42 @@ def verify(site, fixture, browser):
           let r = await fetch('/api/threads/' + location.pathname.split('/')[2] + '/queue');
           return (await r.json()).directoryUsage.receipts === 1;
         }""", timeout=TIMEOUT)
+        # The mock holds the continuation after the durable lookup. A queue
+        # update from another tab must not erase its confirmed receipt.
+        phone.goto(tab.url)
+        state(phone, "Working")
+        expect(phone.locator(".receipt")).to_contain_text("1 confirmed lookup")
+        enqueue(tab, "Save recap", "Follow up")
+        expect(queue(phone)).to_have_count(1)
+        expect(phone.locator(".receipt")).to_contain_text("1 confirmed lookup")
+        enqueue(phone, "Check references", "Steer")
+        expect(queue(tab)).to_have_count(2)
+        editor(tab).fill("Local notes")
         tab.evaluate("window.connection.close()")
         state(tab, "Disconnected")
         button(tab, "Reconnect").click()
         state(tab, "Working")
-        button(tab, "Stop").click()
-        state(tab, "Ready")
-        stopped = snapshot(tab)
-        assert stopped["status"] == "Cancelled" and stopped["directoryUsage"]["receipts"] == 1
-        assert not stopped["directoryUsage"]["complete"]
+        button(phone, "Stop").click()
+        state(tab, "Paused")
+        expect(editor(tab)).to_have_value("Local notes")
+        phone.reload()
+        for page in (tab, phone):
+            state(page, "Paused")
+            expect(queue(page)).to_have_count(2)
+            expect(page.locator("article.user")).to_have_text(["Wait for lookup"])
+            stopped = snapshot(page)
+            assert stopped["steering"] == ["Check references"] and stopped["followUp"] == ["Save recap"]
+            assert stopped["status"] == "Cancelled" and stopped["directoryUsage"]["receipts"] == 1
+            assert not stopped["directoryUsage"]["complete"]
+        button(tab, "Clear queue").click()
+        state(phone, "Ready")
+        expect(phone.locator(".receipt")).to_contain_text("1 confirmed lookup")
+        with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
+            assert db.execute("SELECT count(*) FROM Runs WHERE ThreadId = ? COLLATE NOCASE",
+                              (tab.url.split("/")[-1],)).fetchone() == (1,)
         assert len(count()) == before + 5 + len(negative)
+        phone.goto(link)
+        state(phone, "Ready")
         marker = site.data / (root + '.thread')
         original = marker.read_bytes()
         marker.write_text("Assistant/v1/ollama/gpt-oss:120b")
