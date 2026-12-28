@@ -44,6 +44,14 @@ public sealed class PiDispatcher
         finally { session.Gate.Release(); }
     }
 
+    /// <summary>Exclusive host only. After authorization and reconciliation, resume the
+    /// exact observed idle queue. Admission is independent of subsequent client disconnects.</summary>
+    public Task<bool> TryDrainAsync(Guid authorizedThread, QueueCondition expected, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        return Session(authorizedThread).TryDrainAsync(expected, token);
+    }
+
     /// <summary>For the exclusive session host on shutdown. Cancel local work and
     /// wait for settlement. Stop admitting commands before calling this.</summary>
     public Task StopSessionAsync(Guid authorizedThread) =>

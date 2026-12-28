@@ -68,6 +68,14 @@ app.MapDelete("/api/session", owner.Logout);
 app.MapGet("/api/agents", () => Conversations.Agents);
 app.MapGet("/api/threads", threads.List);
 app.MapPost("/api/threads", threads.Create);
+app.MapGet("/api/threads/{id:guid}/queue", threads.Queue);
+app.MapPost("/api/threads/{id:guid}/drain", async (Guid id, DrainRequest request, HttpContext context) =>
+{
+    if (!owner.Authorized(context, out var expiry))
+        return Results.Unauthorized();
+    using var admission = CancellationTokenSource.CreateLinkedTokenSource(stopping, context.RequestAborted, expiry);
+    return await threads.Drain(id, request, admission.Token);
+});
 app.MapMethods("/ws/{id:guid}", ["GET", "CONNECT"], async (HttpContext context, Guid id) =>
 {
     if (!context.WebSockets.IsWebSocketRequest || !owner.Authorized(context, out var expiry))

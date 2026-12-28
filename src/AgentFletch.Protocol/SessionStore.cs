@@ -7,9 +7,20 @@ namespace AgentFletch.Protocol;
 // could resurrect inputs cleared meanwhile or hide a more recent enqueue.
 internal sealed class SessionStore(IQueuedAgentStore store, PiSession session) : IQueuedAgentStore
 {
+    // Only the first MoveNext of an explicit drain already holds Gate. Consume this
+    // once, before any model dispatch. Later automatic claims acquire Gate normally.
+    internal CancellationToken? Admission { get; set; }
+
     public ValueTask<InputClaim?> StartNextAsync(Guid threadId, long revision, QueueModes modes,
-        RunLimits limits, CancellationToken token) =>
-        ClaimAsync(() => store.StartNextAsync(threadId, revision, session.Modes, limits, token), token);
+        RunLimits limits, CancellationToken token)
+    {
+        if (Admission is { } admission)
+        {
+            Admission = null;
+            return ClaimUnderGateAsync(() => store.StartNextAsync(threadId, revision, session.Modes, limits, admission));
+        }
+        return ClaimAsync(() => store.StartNextAsync(threadId, revision, session.Modes, limits, token), token);
+    }
 
     public ValueTask<InputClaim?> SteerAsync(Run run, long revision, AgentMessage? final,
         QueueMode mode, RunLimits limits, CancellationToken token) =>
@@ -18,14 +29,16 @@ internal sealed class SessionStore(IQueuedAgentStore store, PiSession session) :
     private async ValueTask<InputClaim?> ClaimAsync(Func<ValueTask<InputClaim?>> claim, CancellationToken token)
     {
         await session.Gate.WaitAsync(token);
-        try
-        {
-            var result = await claim();
-            if (result != null)
-                session.Claimed(result);
-            return result;
-        }
+        try { return await ClaimUnderGateAsync(claim); }
         finally { session.Gate.Release(); }
+    }
+
+    private async ValueTask<InputClaim?> ClaimUnderGateAsync(Func<ValueTask<InputClaim?>> claim)
+    {
+        var result = await claim();
+        if (result != null)
+            session.Claimed(result);
+        return result;
     }
 
     public ValueTask<QueuedInput> EnqueueAsync(Guid threadId, string agentId, QueuedInputKind kind, string text,

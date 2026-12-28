@@ -5,8 +5,11 @@ import { bootstrapApplication } from '@angular/platform-browser';
 import { firstValueFrom } from 'rxjs';
 
 interface Thread { id: string; agentId: string; title: string; updated: string; status: string | null }
-interface Message { role: 'user' | 'assistant'; content: {type: string; text: string}[] }
+interface Message { role: 'user' | 'assistant'; stopReason?: string; content: {type: string; text: string}[] }
+type Mutation = 'prompt' | 'steer' | 'follow_up' | 'abort' | 'clear_queue' | 'drain';
+interface Queue { steering: string[]; followUp: string[]; snapshot?: string }
 type Event =
+  | ({ type: 'queue_update' } & Queue)
   | { type: 'response'; command: string; success: boolean;
       data?: { messages?: Message[]; isStreaming?: boolean; pendingMessageCount?: number } }
   | { type: 'agent_start' | 'agent_settled' }
@@ -22,7 +25,57 @@ class Chat {
   private http = inject(HttpClient);
   private socket?: WebSocket;
   private generation = 0;
-  admitting = signal(false);
+  pending = signal<Mutation | null>(null);
+  uncertain = signal(false);
+  queue = signal<Queue>({steering: [], followUp: []});
+  verifying = signal(true);
+  private queueRead = 0;
+  private drafts = new Map<string, string>();
+  private unresolved = new Set<string>();
+
+  // No draft text in browser storage. Only a warning survives a tab reload.
+  private marker() { return 'fletch-check-' + this.active()!.id; }
+
+  private mark(value: boolean) {
+    const key = this.marker();
+    if (value) this.unresolved.add(key);
+    else this.unresolved.delete(key);
+    try {
+      if (value) sessionStorage.setItem(key, '1');
+      else sessionStorage.removeItem(key);
+    } catch { /* In-memory warning still works if storage is disabled. */ }
+  }
+
+  checked() {
+    this.mark(false);
+    this.uncertain.set(false);
+  }
+
+  private remember() {
+    const id = this.active()?.id;
+    if (!id) return;
+    if (this.draft()) this.drafts.set(id, this.draft());
+    else this.drafts.delete(id);
+  }
+
+  private async readQueue() {
+    this.verifying.set(true);
+    const ticket = ++this.queueRead;
+    const id = this.active()!.id;
+    try {
+      const queue = await firstValueFrom(this.http.get<Queue>('/api/threads/' + id + '/queue'));
+      if (ticket === this.queueRead) {
+        this.queue.set(queue);
+        this.verifying.set(false);
+      }
+    } catch {
+      if (ticket === this.queueRead) {
+        this.error.set('Could not verify the queue. Reconnect to check pending work.');
+        this.socket?.close();
+      }
+    }
+  }
+
   session = signal<'loading' | 'locked' | 'open'>('loading');
   agents = signal<string[]>([]);
   agent = signal('');
@@ -49,7 +102,10 @@ class Chat {
     this.messages.set([]);
     this.partial.set('');
     this.error.set('');
-    this.admitting.set(false);
+    this.pending.set(null);
+    this.uncertain.set(false);
+    this.queueRead++;
+    this.queue.set({steering: [], followUp: []});
     this.active.set(undefined);
     this.drawer.set(false);
     this.state.set('Connecting');
@@ -57,6 +113,7 @@ class Chat {
 
   private lock() {
     this.clear();
+    this.drafts.clear();
     this.threads.set([]);
     this.draft.set('');
     this.session.set('locked');
@@ -117,8 +174,9 @@ class Chat {
   }
 
   select(thread?: Thread, navigate = true) {
+    this.remember();
     this.clear();
-    this.draft.set('');
+    this.draft.set(thread ? this.drafts.get(thread.id) ?? '' : '');
     this.agent.set(thread?.agentId ?? this.agents()[0]);
     if (navigate) history.pushState(null, '', thread ? '/t/' + thread.id : '/');
     if (thread) this.connect(thread);
@@ -127,11 +185,11 @@ class Chat {
 
   async send() {
     const message = this.draft().trim();
-    if (!message || message.length > 4000 || this.admitting() || this.state() !== 'Ready') return;
+    if (!message || message.length > 4000 || this.pending() || this.uncertain() || this.state() !== 'Ready') return;
     this.error.set('');
-    this.state.set('Working');
     const gen = this.generation;
     if (!this.active()) {
+      this.state.set('Connecting');
       try {
         const thread = await firstValueFrom(this.http.post<Thread>('/api/threads', { agentId: this.agent() }));
         if (gen !== this.generation) return;
@@ -144,7 +202,7 @@ class Chat {
         this.state.set('Ready');
         this.error.set('Could not confirm creation. Refresh before trying again.');
       }
-    } else this.prompt(message);
+    } else this.act('prompt');
   }
 
   private command(type: string, message?: string) {
@@ -152,10 +210,42 @@ class Chat {
     this.socket.send(JSON.stringify({ id: crypto.randomUUID(), type, message }));
   }
 
-  private prompt(message: string) {
-    this.admitting.set(true);
-    this.state.set('Working');
-    this.command('prompt', message);
+  act(type: Exclude<Mutation, 'drain'>) {
+    if (this.pending() || this.uncertain() || this.socket?.readyState !== WebSocket.OPEN) return;
+    const text = type === 'prompt' || type === 'steer' || type === 'follow_up';
+    if (text && (!this.draft().trim() || this.draft().length > 4000)) return;
+    this.error.set('');
+    if (type === 'prompt') this.state.set('Connecting');
+    this.pending.set(type);
+    this.mark(true);
+    this.command(type, text ? this.draft().trim() : undefined);
+  }
+
+  async resume() {
+    const snapshot = this.queue().snapshot;
+    if (!snapshot || this.state() !== 'Paused' || this.pending() || this.uncertain()) return;
+    const gen = this.generation;
+    this.pending.set('drain');
+    this.mark(true);
+    this.error.set('');
+    try {
+      await firstValueFrom(this.http.post('/api/threads/' + this.active()!.id + '/drain', {snapshot}));
+      if (gen === this.generation) this.checked();
+    } catch (e) {
+      if (gen !== this.generation) return;
+      if (e instanceof HttpErrorResponse && e.status === 409) {
+        this.checked();
+        this.error.set('Queue changed. Check the latest state.');
+      } else this.uncertain.set(true);
+    } finally {
+      if (gen === this.generation) {
+        this.pending.set(null);
+        if (this.socket?.readyState === WebSocket.OPEN) {
+          this.verifying.set(true);
+          this.command('get_state');
+        }
+      }
+    }
   }
 
   reconnect() {
@@ -166,21 +256,26 @@ class Chat {
   }
 
   private sync() {
+    this.verifying.set(true);
     this.state.set('Connecting');
     this.command('get_messages');
     this.command('get_state');
   }
 
   private connect(thread: Thread, initial?: string) {
+    this.verifying.set(true);
     this.active.set(thread);
+    this.uncertain.set(this.unresolved.has(this.marker()));
+    try { if (sessionStorage.getItem(this.marker())) this.uncertain.set(true); } catch {}
     this.state.set('Connecting');
     const socket = this.socket = new WebSocket('wss://' + location.host + '/ws/' + thread.id);
     const gen = this.generation;
     socket.onopen = () => { if (gen === this.generation) this.sync(); };
     socket.onclose = async () => {
       if (gen !== this.generation) return;
-      if (this.admitting()) this.draft.set('');
-      this.admitting.set(false);
+      if (this.pending()) this.uncertain.set(true);
+      this.pending.set(null);
+      this.queueRead++;
       this.state.set('Disconnected');
       this.partial.set('');
       if (!this.error()) this.error.set('Connection lost. Check saved messages before sending again.');
@@ -191,29 +286,42 @@ class Chat {
       if (gen !== this.generation || socket.readyState !== WebSocket.OPEN) return;
       const event: Event = JSON.parse(frame.data);
       if (event.type === 'response') {
-        if (event.command === 'prompt') {
-          this.admitting.set(false);
-          if (event.success) this.draft.set('');
-        }
-        if (!event.success) {
-          if (event.command === 'prompt') {
-            this.error.set('Message declined. Check the thread before sending.');
-            this.sync();
+        if (event.command === this.pending()) {
+          this.pending.set(null);
+          this.checked();
+          if (event.success) {
+            if (['prompt','steer','follow_up'].includes(event.command)) this.draft.set('');
+            if (event.command === 'prompt') this.state.set('Working');
           } else {
-            this.error.set('Cannot load this conversation. Its history may exceed the stream limit.');
-            socket.close();
+            this.error.set('Request declined. Check the thread before sending.');
+            this.command('get_state');
           }
+        } else if (!event.success) {
+          this.error.set('Cannot load this conversation. Its history may exceed the stream limit.');
+          socket.close();
         } else if (event.command === 'get_messages') {
           this.messages.set(event.data!.messages!);
           this.partial.set('');
         } else if (event.command === 'get_state') {
           this.state.set(event.data!.isStreaming ? 'Working' : event.data!.pendingMessageCount ? 'Paused' : 'Ready');
-          if (initial && this.state() === 'Ready') this.prompt(initial);
+          if (event.data!.pendingMessageCount) void this.readQueue();
+          else {
+            this.queueRead++;
+            this.verifying.set(false);
+            this.queue.set({steering: [], followUp: []});
+          }
+          if (initial && this.state() === 'Ready') this.act('prompt');
           initial = undefined;
         }
       } else if (event.type === 'agent_start') this.state.set('Working');
-      else if (event.type === 'message_end' && event.message.role === 'user') {
-        this.messages.update(list => [...list, event.message]);
+      else if (event.type === 'queue_update') {
+        this.queueRead++;
+        this.queue.set({steering: event.steering, followUp: event.followUp});
+        if (this.state() === 'Paused' || this.verifying()) this.command('get_state');
+      } else if (event.type === 'message_end') {
+        this.partial.set('');
+        if (event.message.role === 'user' || event.message.stopReason === 'stop')
+          this.messages.update(list => [...list, event.message]);
       } else if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta') {
         this.partial.update(text => text + event.assistantMessageEvent.delta);
       } else if (event.type === 'agent_settled') {
@@ -230,7 +338,7 @@ class Chat {
   }
 
   key(event: KeyboardEvent) {
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    if (this.state() === 'Ready' && event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       void this.send();
     }
