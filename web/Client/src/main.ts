@@ -22,7 +22,7 @@ class Chat {
   private http = inject(HttpClient);
   private socket?: WebSocket;
   private generation = 0;
-  private pending = '';
+  admitting = signal(false);
   session = signal<'loading' | 'locked' | 'open'>('loading');
   agents = signal<string[]>([]);
   agent = signal('');
@@ -49,7 +49,7 @@ class Chat {
     this.messages.set([]);
     this.partial.set('');
     this.error.set('');
-    this.pending = '';
+    this.admitting.set(false);
     this.active.set(undefined);
     this.drawer.set(false);
     this.state.set('Connecting');
@@ -127,7 +127,7 @@ class Chat {
 
   async send() {
     const message = this.draft().trim();
-    if (!message || message.length > 4000 || this.state() !== 'Ready') return;
+    if (!message || message.length > 4000 || this.admitting() || this.state() !== 'Ready') return;
     this.error.set('');
     this.state.set('Working');
     const gen = this.generation;
@@ -153,8 +153,7 @@ class Chat {
   }
 
   private prompt(message: string) {
-    this.pending = message;
-    this.draft.set('');
+    this.admitting.set(true);
     this.state.set('Working');
     this.command('prompt', message);
   }
@@ -180,6 +179,8 @@ class Chat {
     socket.onopen = () => { if (gen === this.generation) this.sync(); };
     socket.onclose = async () => {
       if (gen !== this.generation) return;
+      if (this.admitting()) this.draft.set('');
+      this.admitting.set(false);
       this.state.set('Disconnected');
       this.partial.set('');
       if (!this.error()) this.error.set('Connection lost. Check saved messages before sending again.');
@@ -190,9 +191,12 @@ class Chat {
       if (gen !== this.generation || socket.readyState !== WebSocket.OPEN) return;
       const event: Event = JSON.parse(frame.data);
       if (event.type === 'response') {
+        if (event.command === 'prompt') {
+          this.admitting.set(false);
+          if (event.success) this.draft.set('');
+        }
         if (!event.success) {
           if (event.command === 'prompt') {
-            this.draft.set(this.pending);
             this.error.set('Message declined. Check the thread before sending.');
             this.sync();
           } else {

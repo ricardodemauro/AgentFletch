@@ -68,8 +68,8 @@
       }
       <div class="composer">
         <textarea rows="2" aria-label="Message" maxlength="4000" [placeholder]="'Message ' + agent() + '…'" [value]="draft()"
-          (input)="draft.set($any($event.target).value)" (keydown)="key($event)" [readOnly]="!active() && state() !== 'Ready'"></textarea>
-        <button aria-label="Send" [disabled]="!draft().trim() || state() !== 'Ready'" (click)="send()">
+          (input)="draft.set($any($event.target).value)" (keydown)="key($event)" [readOnly]="admitting() || state() === 'Connecting' || (!active() && state() !== 'Ready')"></textarea>
+        <button aria-label="Send" [disabled]="admitting() || !draft().trim() || state() !== 'Ready'" (click)="send()">
           <svg class="icon" viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></svg>
         </button>
       </div>
