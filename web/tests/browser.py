@@ -465,6 +465,27 @@ def verify_handoff(site, browser):
     context.close()
 
 
+def workshop_view(site, page, path):
+    endpoint = site.origin + "/api/threads/" + page.url.split("/")[-1] + "/" + path
+    response = page.request.get(endpoint)
+    assert response.ok
+    value = response.json()
+    assert set(value) == {"background", "taskId", "delivered", "phase", "steps", "snapshot", "status", "queued", "owner",
+                          "canNote", "canQueue", "canAbort", "canCancel", "canDrain", "available"}
+    assert all(set(step) == {"owner", "status", "request", "result"} for step in value["steps"])
+    assert all(private not in response.text() for private in
+               ["delegate_task", "detach_task", "ask_parent", "answer_child", "relevantContext", "How many spare packs?"])
+    return value
+
+def workshop_submit(tab, path, action, payload):
+    return tab.evaluate("""async ([path, action, body]) => (await fetch('/api/threads/' +
+      location.pathname.split('/').pop() + '/' + path + '/' + action, {
+      method: 'POST', headers: {'Content-Type':'application/json',
+        'X-XSRF-TOKEN': document.cookie.split('__Host-XSRF-TOKEN=')[1].split(';')[0]},
+      body: JSON.stringify(body)
+    })).status""", [path, action, payload])
+
+
 def verify_linked(site, browser):
     import sqlite3
 
@@ -484,24 +505,10 @@ def verify_linked(site, browser):
         return tab.url
 
     def view(page):
-        endpoint = site.origin + "/api/threads/" + page.url.split("/")[-1] + "/plan"
-        response = page.request.get(endpoint)
-        assert response.ok
-        value = response.json()
-        assert set(value) == {"taskId", "delivered", "phase", "steps", "snapshot", "status", "queued", "owner",
-                              "canNote", "canQueue", "canAbort", "canCancel", "canDrain", "available"}
-        assert all(set(step) == {"owner", "status", "request", "result"} for step in value["steps"])
-        assert all(private not in response.text() for private in
-                   ["delegate_task", "ask_parent", "answer_child", "relevantContext", "How many spare packs?"])
-        return value
+        return workshop_view(site, page, "plan")
 
     def submit(action, payload):
-        return tab.evaluate("""async ([action, body]) => (await fetch('/api/threads/' +
-          location.pathname.split('/').pop() + '/plan/' + action, {
-          method: 'POST', headers: {'Content-Type':'application/json',
-            'X-XSRF-TOKEN': document.cookie.split('__Host-XSRF-TOKEN=')[1].split(';')[0]},
-          body: JSON.stringify(body)
-        })).status""", [action, payload])
+        return workshop_submit(tab, "plan", action, payload)
 
     def db():
         return sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True)
@@ -618,6 +625,156 @@ def verify_linked(site, browser):
     context.close()
 
 
+def verify_background(site, browser):
+    import sqlite3
+    import subprocess
+    import uuid
+
+    context = browser.new_context(ignore_https_errors=True, viewport={"width": 1380, "height": 900})
+    tab, phone = context.new_page(), context.new_page()
+    phone.set_viewport_size({"width": 390, "height": 844})
+    tab.bring_to_front()
+    report = "Prepare 26 packs for 24 attendees, including 2 spares."
+
+    def launch(manual):
+        tab.get_by_label("Agent").select_option("Background workshop")
+        button(tab, "New background check").click()
+        tab.get_by_label("Attendees").fill("24")
+        if manual:
+            tab.get_by_label("Wake Organizer for " + manual).uncheck()
+        button(tab, "Start background check").click()
+        expect(tab.locator(".supply")).to_contain_text("Running", timeout=TIMEOUT)
+        return tab.url
+
+    def message(text):
+        tab.get_by_label("Workshop note").fill(text)
+        button(tab, "Send message").click()
+
+    def receipts(root):
+        with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
+            row = db.execute("""SELECT Task, ChildThread FROM Tasks
+                WHERE Root=? AND WorkerOwned=1 AND ParentThread=Root""", (root,)).fetchone()
+            assert row and row[1] != root
+            deliveries = db.execute("""SELECT d.Delivery, r.Run FROM Deliveries d JOIN Receipts r
+                ON d.Delivery=r.Delivery AND d.Root=r.Root AND d.Destination=r.Destination
+                JOIN Runs u ON u.Id=r.Run AND u.ThreadId=r.Destination
+                WHERE d.Task=? AND d.Root=? ORDER BY d.Position""", (row[0], root)).fetchall()
+            return row[0].lower(), row[1].lower(), deliveries
+
+    def view():
+        return workshop_view(site, tab, "background")
+
+    def send(action, snapshot, task):
+        return workshop_submit(tab, "background", action, {"snapshot": snapshot, "taskId": task})
+
+    with site.running():
+        tab.goto(site.origin)
+        pair(tab, site)
+        state(tab, "Ready")
+        link = launch("questions")
+        root = link.split("/")[-1].upper()
+        wake = button(tab, "Wake Organizer")
+        expect(wake).to_be_visible(timeout=TIMEOUT)
+        pending = view()
+        assert pending["background"]["wake"] == "question" and pending["canNote"]
+        task = pending["taskId"]
+        message("When does check-in open?")
+        expect(tab.get_by_text("Check-in opens at 9 am.", exact=True)).to_be_visible(timeout=TIMEOUT)
+        assert view()["status"] == "WaitingForParent"
+        message("Review the room booking")
+        button(tab, "Stop Organizer").click()
+        state(tab, "Organizer · Paused")
+        tab.reload()
+        state(tab, "Organizer · Paused")
+        assert view()["status"] == "WaitingForParent" and view()["steps"][-1]["status"] == "Cancelled"
+        button(tab, "Resume Organizer").click()
+        expect(wake).to_be_visible()
+        observed = view()
+        assert send("result", observed["snapshot"], task) == 409
+        wake.click()
+        expect(wake).to_have_count(0)
+        assert send("question", observed["snapshot"], task) == 409
+        tab.reload()
+        phone.goto(link)
+        for page in [tab, phone]:
+            expect(page.get_by_text(report, exact=True)).to_be_visible(timeout=TIMEOUT)
+            expect(page.get_by_text(report, exact=True)).to_have_count(1)
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        final = view()
+        assert final["delivered"] and final["taskId"] == task
+        assert final == workshop_view(site, phone, "background")
+        actual, child, records = receipts(root)
+        assert actual == task and len(records) == len(set(run for _, run in records)) == 4
+        assert sum(step["result"] == report for step in final["steps"]) == 1
+        marker = site.data / (child + ".thread")
+        marker.write_text("detached:Organizer")
+        assert tab.request.get(site.origin + "/api/threads/" + child + "/background").status == 404
+        assert tab.request.get(site.origin + "/api/threads/" + root + "/plan").status == 404
+        assert len(tab.request.get(site.origin + "/api/threads").json()) == 1
+        marker.unlink()
+
+        tab.bring_to_front()
+        button(tab, "＋ New chat").click()
+        launch("the result")
+        expect(wake).to_be_visible(timeout=TIMEOUT)
+        held = view()
+        assert held["background"]["wake"] == "result" and not held["delivered"]
+        expect(tab.get_by_text(report, exact=True)).to_have_count(0)
+        assert send("result", held["snapshot"], task) == 409
+        wake.click()
+        expect(tab.get_by_text(report, exact=True)).to_be_visible(timeout=TIMEOUT)
+        assert send("result", held["snapshot"], held["taskId"]) == 409
+
+        button(tab, "＋ New chat").click()
+        launch("questions")
+        expect(wake).to_be_visible(timeout=TIMEOUT)
+        live = view()
+        assert send("cancel", live["snapshot"], task) == 409
+        button(tab, "Cancel Supplies").click()
+        state(tab, "Organizer · Ready")
+        assert view()["status"] == "Cancelled" and view()["delivered"]
+        assert send("question", live["snapshot"], live["taskId"]) == 409
+        expect(tab.get_by_text(report, exact=True)).to_have_count(0)
+        button(tab, "＋ New chat").click()
+        interrupted = launch(None)
+        active_root = interrupted.split("/")[-1].upper()
+        before = receipts(active_root)
+        assert len(before[2]) == 1
+        site.crash()
+    # With the app stopped, use the existing test executable to commit an
+    # uncertain effect. The published app never receives the probe tool.
+    fixture = Path(__file__).resolve().parents[2] / "tests/AgentFletch.TaskFixture/bin/Debug/net10.0/AgentFletch.TaskFixture.dll"
+    held_root = uuid.UUID(subprocess.check_output(
+        ["dotnet", fixture, site.data, "web-hold"], text=True, timeout=40).strip())
+    effects = (site.data / "effects").read_bytes()
+    assert len(effects.splitlines()) == 1
+    with site.running():
+        tab.goto(interrupted)
+        pair(tab, site)
+        state(tab, "Organizer · Blocked")
+        frozen = view()
+        assert not any(value for key, value in frozen.items() if key.startswith("can"))
+        assert send("cancel", frozen["snapshot"], frozen["taskId"]) == 409
+        tab.goto(site.origin + "/t/" + str(held_root))
+        state(tab, "Organizer · Blocked")
+        expect(tab.get_by_role("alert")).to_contain_text("Unresolved effects")
+        held = view()
+        assert held["background"]["held"] and not held["delivered"]
+        assert send("drain", held["snapshot"], held["taskId"]) == 409
+        assert send("result", held["snapshot"], held["taskId"]) == 409
+        tab.reload()
+        state(tab, "Organizer · Blocked")
+        assert view() == held and (site.data / "effects").read_bytes() == effects
+        tab.goto(link)
+        state(tab, "Organizer · Blocked")
+        assert view()["steps"] == final["steps"]
+        assert receipts(root) == (task, child, records) and receipts(active_root) == before
+        (site.data / (root.lower() + ".thread")).unlink()
+        expect(tab.get_by_role("alert")).to_contain_text("unavailable", timeout=TIMEOUT)
+        expect(tab.get_by_text(report, exact=True)).to_have_count(0)
+    context.close()
+
+
 if __name__ == "__main__":
     binary = os.environ.get("CHROMIUM") or shutil.which("chromium") or shutil.which("google-chrome")
     if not binary or not __debug__:
@@ -629,6 +786,7 @@ if __name__ == "__main__":
             verify_recovery(Site(Path(sys.argv[1]), Path(folder) / "crash"), client)
             verify_handoff(Site(Path(sys.argv[1]), Path(folder) / "review"), client)
             verify_linked(Site(Path(sys.argv[1]), Path(folder) / "linked"), client)
-            print("PASS Chromium", client.version, "desktop + mobile, Pi queue, restart, reconnect, crash recovery, sign-out, handoff and linked clarification")
+            verify_background(Site(Path(sys.argv[1]), Path(folder) / "background"), client)
+            print("PASS Chromium", client.version, "desktop + mobile, Pi queue, restart, reconnect, crash recovery, sign-out, handoff, linked and detached clarification")
         finally:
             client.close()

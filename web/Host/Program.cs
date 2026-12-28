@@ -76,6 +76,7 @@ app.MapPost("/api/threads", threads.Create);
 app.MapGet("/api/threads/{id:guid}/queue", threads.Queue);
 MapPanel("review", threads.Coordinator.Handle);
 MapPanel("plan", threads.Planner.Handle);
+MapPanel("background", threads.Background.Handle);
 void MapPanel(string path, Func<Guid, string, ReviewRequest?, CancellationToken, Task<IResult>> handle)
 {
     app.MapGet("/api/threads/{id:guid}/" + path, (Guid id, CancellationToken token) =>
@@ -123,7 +124,11 @@ foreach (var pattern in new[] { "main-*.js", "styles-*.css" })
             file.EndsWith(".js") ? "text/javascript" : "text/css"));
 
 Console.WriteLine($"Open {origin} and use pairing.txt in the private directory.");
-try { await app.RunAsync(); }
+try
+{
+    await threads.Background.StartWorker(stopping);
+    await app.RunAsync();
+}
 finally { await threads.Stop(); }
 
 internal sealed class ReviewBody;

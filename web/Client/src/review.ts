@@ -9,6 +9,7 @@ interface Review {
   steps: {owner: string; status: string; request: string | null; result: string | null}[];
   canQueue: boolean;
   taskId?: string;
+  background?: {wake: 'question' | 'result' | null; requested: boolean; question: boolean; completion: boolean; held: boolean};
   status?: string;
   available?: boolean;
   delivered?: boolean;
@@ -22,6 +23,9 @@ interface Review {
 @Component({ selector: 'af-review', templateUrl: './review.html' })
 export class ReviewPanel {
   linked = input(false);
+  detached = input(false);
+  autoQuestion = signal(true);
+  autoResult = signal(true);
   keepOpen = signal(false);
   validCount() { return /^[1-9][0-9]{0,2}$/.test(this.draft().trim()); }
 
@@ -40,7 +44,7 @@ export class ReviewPanel {
   private timer?: number;
   private epoch = 0;
 
-  private path() { return '/api/threads/' + this.id() + (this.linked() ? '/plan' : '/review'); }
+  private path() { return '/api/threads/' + this.id() + (this.detached() ? '/background' : this.linked() ? '/plan' : '/review'); }
 
   ngOnInit() { void this.read(); }
 
@@ -84,10 +88,10 @@ export class ReviewPanel {
     this.uncertain.set(false);
   }
 
-  async act(action: 'prompt' | 'follow-up' | 'clear' | 'drain' | 'wait' | 'continue' | 'note' | 'abort' | 'cancel') {
+  async act(action: 'prompt' | 'follow-up' | 'clear' | 'drain' | 'wait' | 'continue' | 'note' | 'abort' | 'cancel' | 'detach' | 'question' | 'result') {
     const view = this.review();
     if (!view || this.sending() || this.offline() || this.uncertain()) return;
-    const message = ['prompt', 'follow-up', 'wait', 'continue', 'note'].includes(action) ? this.draft().trim() : undefined;
+    const message = ['prompt', 'follow-up', 'wait', 'continue', 'note', 'detach'].includes(action) ? this.draft().trim() : undefined;
     if (message === '') return;
     clearTimeout(this.timer);
     const ticket = ++this.epoch;
@@ -96,7 +100,12 @@ export class ReviewPanel {
     this.notice.set('');
     try {
       await firstValueFrom(this.http.post(this.path() + '/' + action,
-        {snapshot: view.snapshot, message, taskId: action === 'cancel' ? view.taskId : undefined}, {timeout: 10000}));
+        {
+          snapshot: view.snapshot, message,
+          taskId: ['cancel', 'question', 'result'].includes(action) ? view.taskId : undefined,
+          wakeOnQuestion: action === 'detach' ? this.autoQuestion() : undefined,
+          wakeOnResult: action === 'detach' ? this.autoResult() : undefined
+        }, {timeout: 10000}));
       if (ticket !== this.epoch) return;
       if (message) this.draft.set('');
       this.checked();
