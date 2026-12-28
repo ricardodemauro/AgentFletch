@@ -81,7 +81,7 @@
               </li>
             }
           </ol>
-          <p>{{list.items.length ? 'Use Start 1 or Done 1 to update an item. Clear removes the list.' : 'List cleared. Send Plan with one item per line.'}}</p>
+          <p>{{agent() === 'Cloud checklist' ? 'Ask to add, update or remove items.' : list.items.length ? 'Use Start 1 or Done 1 to update an item. Clear removes the list.' : 'List cleared. Send Plan with one item per line.'}}</p>
         </details>
       }
     }
@@ -90,7 +90,7 @@
         <div class="center welcome">
           <svg class="large"><use href="#bird"/></svg>
           @if (remote()) {
-            <h1>{{agent() === 'Directory' ? 'Look up synthetic entry 7' : agent() === 'Editor' ? 'Polish a draft' : 'What can I help with?'}}</h1>
+            <h1>{{agent() === 'Cloud checklist' ? 'What should go on your checklist?' : agent() === 'Directory' ? 'Look up synthetic entry 7' : agent() === 'Editor' ? 'Polish a draft' : 'What can I help with?'}}</h1>
             @if (!active()) {
               <label class="model">Model for this conversation
                 <select aria-label="Model" [disabled]="!configured() || state() !== 'Ready'" (change)="modelId.set($any($event.target).value)">
@@ -100,7 +100,7 @@
                   }
                 </select>
               </label>
-              <p>{{configured() ? 'This selection stays with the conversation. Start a new chat to change models.' : 'Configure Ollama or OpenRouter on the host and restart it, or choose a local agent.'}}</p>
+              <p>{{configured() ? 'This selection stays with the conversation. Start a new chat to change models.' : agent() === 'Cloud checklist' ? 'Configure Ollama on the host and restart, or choose the local Checklist.' : 'Configure Ollama or OpenRouter on the host and restart it, or choose a local agent.'}}</p>
             }
           } @else if (agent() === 'Checklist') {
             <h1>Make a checklist</h1>
@@ -121,7 +121,11 @@
         @if (queue().directoryUsage; as usage) {
           @if (usage.receipts || usage.reported || !usage.complete) {
             <div class="receipt">
-              <strong>Directory · {{usage.receipts}} confirmed {{usage.receipts === 1 ? 'lookup' : 'lookups'}}</strong>
+              @if (agent() === 'Cloud checklist') {
+                <strong>Checklist · {{usage.receipts}} tool {{usage.receipts === 1 ? 'receipt' : 'receipts'}}</strong>
+              } @else {
+                <strong>Directory · {{usage.receipts}} confirmed {{usage.receipts === 1 ? 'lookup' : 'lookups'}}</strong>
+              }
               @if (usage.reported) {
                 <span>{{usage.input}} input @if (usage.cached !== null) { ({{usage.cached}} cached) } · {{usage.output}} output tokens</span>
               }
@@ -141,10 +145,10 @@
       @let count = queue().steering.length + queue().followUp.length;
       @let blocked = !!pending() || uncertain();
       @if (active()?.model?.configured === false) {
-        <p class="notice">Saved history only. Restore the {{target()?.provider}} key{{agent() === 'Directory' ? ' and Directory grant' : ''}} on the host and restart to continue this chat.</p>
+        <p class="notice">Saved history only. Restore the {{target()?.provider}} key{{agent() === 'Directory' ? ' and Directory grant' : agent() === 'Cloud checklist' ? ' and checklist grant' : ''}} on the host and restart to continue this chat.</p>
       } @else {
       @if (remote() && target()) {
-        <div class="routing">Messages{{agent() === 'Directory' ? ', synthetic lookup results' : ''}} and recent history go to {{target()?.provider}}{{target()?.provider === 'OpenRouter' ? ' via CoreWeave' : ''}}. Charges may apply.</div>
+        <div class="routing">Messages{{agent() === 'Directory' ? ', synthetic lookup results' : agent() === 'Cloud checklist' ? ', checklist items and changes' : ''}} and recent history go to {{target()?.provider}}{{target()?.provider === 'OpenRouter' ? ' via CoreWeave' : ''}}. Charges may apply.</div>
       }
       @if (uncertain()) {
         <div class="notice" role="alert">
