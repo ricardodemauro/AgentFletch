@@ -12,6 +12,12 @@
     <Compile Include="../../samples/AgentFletch.WebSockets/SocketTransport.cs" Link="SocketTransport.cs" />
     <None Include="$(Browser)/index.html;$(Browser)/main-*.js;$(Browser)/styles-*.css"
              Link="wwwroot/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    <!-- Offline distribution files only. Do not add these to the HTTP asset routes. -->
+    <None Include="../../LICENSE;../Client/dist/client/3rdpartylicenses.txt;
+                   ../Notices/README.txt;../Notices/EFCore-MIT.txt;../Notices/Runtime-MIT.txt;
+                   ../Notices/Extensions-MIT.txt;../Notices/Extensions-Notices.txt;
+                   $(NuGetPackageRoot)/microsoft.extensions.dependencymodel/10.0.16/THIRD-PARTY-NOTICES.TXT"
+          Link="notices/%(Filename)%(Extension)" CopyToPublishDirectory="Always" />
   </ItemGroup>
   <Target Name="RequireBrowser" BeforeTargets="Publish">
     <Error Condition="!Exists('$(Browser)/index.html')" Text="Build web/Client before publishing." />
