@@ -1,0 +1,72 @@
+* { box-sizing:border-box }
+body { margin:0; color:#192824; font:15px/1.55 system-ui,sans-serif }
+af-chat { height:100dvh; display:flex }
+.defs { position:absolute; width:0; height:0; pointer-events:none }
+svg { width:32px; height:32px; flex:none }
+.icon { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round }
+.large { width:64px; height:64px }
+button,input,select,textarea { font:inherit; color:inherit; border:none; background:transparent }
+button,select { cursor:pointer }
+button { display:flex; align-items:center; justify-content:center; gap:9px; border-radius:10px; padding:10px }
+button:hover { background:#e4ece9 }
+:focus-visible { outline:3px solid #358475; outline-offset:2px }
+.primary,.composer button { background:#126556; color:white; font-weight:550 }
+.primary:hover,.composer button:hover { background:#0a5144 }
+.primary span { font-size:20px; line-height:1 }
+.center { margin:auto; width:min(90%,410px); text-align:center }
+.center button,.center input { width:100%; margin-top:14px }
+input { border:1px solid #aabdb6; border-radius:10px; padding:12px }
+h1 { font-size:clamp(24px,3vw,32px); letter-spacing:-1px; margin:6px 0 }
+p { margin:6px 0; color:#55645f }
+[role=alert] { color:#973320 }
+aside,.workspace { display:flex; flex-direction:column; min-width:0 }
+aside { width:278px; background:#f5f7f6; padding:0 16px; border-right:1px solid #e6ebe9 }
+.brand,header,footer,article b { display:flex; align-items:center; gap:9px }
+.brand { font-weight:680; letter-spacing:-.7px; font-size:19px; height:78px }
+h2 { font-size:12px; color:#63716e; margin:32px 10px 10px; font-weight:600 }
+nav { flex:1; overflow:auto }
+nav button { width:100%; font-size:14px; text-align:left; min-height:46px }
+nav span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+nav p { font-size:13px; padding:0 10px }
+time { white-space:nowrap; margin-left:auto; font-size:11px; color:#60716b }
+[aria-current=true] { background:#ddede7; color:#124e44; font-weight:550 }
+footer { height:74px; border-top:1px solid #dde5e2; font-weight:550; font-size:14px }
+footer button { margin-left:auto; font-size:13px; color:#53635e }
+i { background:#dbe8e4; border-radius:50%; font-style:normal; width:34px; line-height:34px; text-align:center }
+.workspace { flex:1 }
+header { border-bottom:1px solid #ecf0ee; padding:0 4%; min-height:68px }
+header b,select { font-weight:620; font-size:16px }
+.tag { background:#f0f3f2; padding:2px 8px; border-radius:6px; font-size:12px; color:#51635d }
+.status { margin-left:auto; font-size:13px; color:#475851 }
+.status:before { content:''; display:inline-block; width:7px; height:7px; margin-right:7px; border-radius:50%; background:#cf883b }
+.ready:before { background:#219570 }
+main { flex:1; overflow:auto; display:flex; flex-direction:column; padding:8px 0 20px }
+.column { width:min(90%,720px); margin-inline:auto }
+article { margin:32px 0; font-size:16px; overflow-wrap:anywhere }
+article div { white-space:pre-wrap; line-height:1.75 }
+article b { font-size:14px; margin:0 0 6px -4px; gap:5px }
+article svg { width:26px; height:26px }
+.user { width:fit-content; max-width:86%; margin-left:auto; padding:12px 18px; border-radius:19px 19px 4px 19px; background:#e7f3ef }
+.stream div:after { content:'●'; color:#197762; font-size:12px }
+.composer { border:1px solid #cad6d1; box-shadow:0 3px 16px #10372a0c; border-radius:20px; padding:14px; display:flex; gap:12px; align-items:flex-end }
+.composer:focus-within { border-color:#3e8d7a }
+textarea { flex:1; resize:none; padding:4px; min-width:0; font-size:16px; field-sizing:content; min-height:56px; max-height:22dvh }
+textarea:focus-visible { outline:none }
+.composer button { width:42px; height:42px; border-radius:50% }
+.composer button:disabled { background:#dee7e4; color:#5e746d; cursor:default }
+.bottom button.primary { margin-bottom:10px }
+small { display:block; text-align:center; padding:12px 0 max(16px,env(safe-area-inset-bottom)); font-size:12px; color:#60706b }
+small span { margin:0 6px }
+.mobile { display:none }
+@media(max-width:760px) {
+  aside { display:none }
+  aside.show { display:flex; position:fixed; inset:0 auto 0 0; z-index:2; max-width:85vw }
+  .shade { position:fixed; inset:0; background:#19352e55; z-index:1; border-radius:0 }
+  .mobile { display:block; font-size:19px }
+  header { padding:0 8px; min-height:58px; gap:6px }
+  .status { font-size:12px; margin-right:6px }
+  .column { width:92% }
+  .composer { padding:9px }
+  article { margin:22px 0 }
+  small { font-size:11px }
+}
