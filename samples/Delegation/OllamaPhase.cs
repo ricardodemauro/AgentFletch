@@ -102,6 +102,12 @@ internal sealed class OllamaPhase(PhaseApproval route)
         Check(previous.Purchased >= posts * route.Reserve);
     }
 
+    internal static decimal Estimate(string model, int input, int cached, int output)
+    {
+        var rates = Pricing(model);
+        return ((input - cached) * rates.Input + cached * rates.Cached + output * rates.Output) / 1000000m;
+    }
+
     // Empirical allowance for a difference of two displayed USD snapshots.
     // No documented rounding mode. Require both positive observations to agree.
     internal static bool Matches(decimal estimate, decimal usage, decimal debit, decimal limit = Reservation) =>
@@ -134,7 +140,7 @@ internal sealed class OllamaPhase(PhaseApproval route)
             {
                 Check(delta.Requests == 1 && delta.Input == input && delta.Output == output &&
                     delta.Cached >= 0 && delta.Cached <= input && (cached == null || cached == delta.Cached));
-                decimal expected = ((input - delta.Cached) * rates.Input + delta.Cached * rates.Cached + output * rates.Output) / 1000000m;
+                decimal expected = Estimate(route.Model, input, delta.Cached, output);
                 Check(Matches(expected, delta.Usd, delta.Usd, route.Reserve));
                 if (debit != 0)
                 {

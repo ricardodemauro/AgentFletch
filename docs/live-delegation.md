@@ -440,3 +440,31 @@ The operational reservation of $0.26 per request covers the illustrative
 full 256K context plus 1536 output tokens at the listed prices. Actual
 requests remain limited to 16 KiB. Provider billing can differ from
 estimates. Report the measured debit and per-model token deltas separately.
+
+## Browser accounting stops
+
+Each GPT-OSS 120B browser turn below used two requests. The packaged
+Phase A regression replays the saved counts offline against the same
+decimal estimate and tolerance, even assuming usage equals debit.
+This tests the cost comparison only. The single-request Phase A guard
+still requires its own matching counters and window for each POST.
+
+| Turn | Proposal input / cached / output | Continuation input / cached / output | Estimate USD | Observed debit USD | Difference USD |
+| --- | --- | --- | --- | --- | --- |
+| Directory lookup | 182 / 64 / 40 | 217 / 160 / 9 | 0.000058786 | 0.00007 | 0.000011214 |
+| Cloud checklist creation | 285 / 64 / 121 | 389 / 224 / 25 | 0.000149532 | 0.00016 | 0.000010468 |
+
+The [rate card](https://ollama.com/pricing) lists $0.15 input, $0.014
+cached input and $0.60 output per million tokens. [Cloud usage](https://docs.ollama.com/api/cloud-usage)
+includes cached tokens in input. Subtract them once before pricing
+uncached input. The [balance](https://docs.ollama.com/api/balance)
+reports remaining credits. Neither endpoint documents how individual
+charges are rounded. Rounding each estimate upward to $0.00001 before
+summing happens to reproduce both debits. Two aggregate snapshots cannot
+establish that rule or attribute a cost to each call.
+
+Both differences exceed $0.00001. Keep the stop and the original evidence.
+Directory recall and checklist completion after reopening remain unverified
+live. Before another paid run, obtain a documented billing rule or itemized
+evidence that explains the discrepancy. Verify it offline against both cases
+and retain the independent reservation, token, usage and balance checks.
