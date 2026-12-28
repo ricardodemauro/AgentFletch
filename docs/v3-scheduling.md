@@ -5,6 +5,18 @@ No implementation or dependency approval. The requirements are Quartz timing,
 one registered agent and persistent conversation per schedule, a new run per
 admitted awakening, and visible execution history. The contracts below are proposals.
 
+## Confirmed scheduling decisions
+
+- **Queue only the latest awakening.** While a thread is busy, keep at most
+  one due scheduled occurrence for that schedule that has neither a claim
+  nor an admission. Keep the latest by intended time, even when callbacks
+  arrive out of order. Record each displaced slot as superseded in History
+  with a link to its replacement. Never displace claimed or admitted work.
+  Run now requests, human messages and delivery notices remain independent.
+- **Every scheduled execution has a configurable timeout, default 20 minutes.**
+  The deadline mechanics below are proposed. Busy-thread handling does not
+  decide what to do with missed slots while the host is offline.
+
 ## A daily briefing
 
 An owner assigns **Daily news** to the registered News agent at 08:00 in
@@ -71,7 +83,7 @@ Angular Schedules / History --HTTPS--> .NET 10 owner API and host lifecycle
 | Record | Identity and evidence |
 |---|---|
 | Schedule | Stable ScheduleId, owner, AgentId, unique ThreadId, root kind, binding, current revision, state, concurrency version and planning cursor. Provisioning → active ↔ paused → archived. |
-| ScheduleRevision | Immutable (ScheduleId, revision), effective boundary, title, bounded host instruction, recurrence, zone, timing and overlap policies, authorization policy reference and limits. Preserve previous revisions. Never store credentials. |
+| ScheduleRevision | Immutable (ScheduleId, revision), effective boundary, title, bounded host instruction, recurrence, zone, timing policy, execution timeout, authorization policy reference and limits. Preserve previous revisions. Never store credentials. |
 | Occurrence | Stable OccurrenceId, ScheduleId, immutable revision reference, cause, intended slot, resolved UTC, local label, offset and adjustment. Record planned, fired, admitted, started and finished times separately when known. |
 | Dispatch and admission | Fenced dispatch claim with generation, attempt and expiry. One immutable admission receipt per OccurrenceId and unique initial RunId, bound to owner, root, actor, revision and input digest. Claims are not receipts. |
 | History and outbox | Append transitions and safe reason codes. Keep nullable measured usage and authorized run/task references. Outbox rows carry operation ID, schedule generation and desired timer change. No duplicate messages or raw provider data. |
@@ -153,7 +165,7 @@ messages and keep existing Pi wire types.
   claimed delivery. One admission does not guarantee exactly-once external I/O.
 
 Proposed flow is planned → due → waiting or claimed → admitted → running →
-completed, failed, cancelled or interrupted. Skipped, superseded and cancelled
+completed, failed, cancelled, timed out or interrupted. Skipped, superseded and cancelled
 before admission have no RunId. Blocked work shows the reason and required
 review. Record cancellation requested separately until settlement. Pause stops
 future dispatch. Cancel targets an exact occurrence and, if admitted, its
@@ -166,7 +178,36 @@ boundary before enabling them. Preserve original-owner queues, recovery holds
 and delivery receipts. Link follow-on runs and tasks separately. A completed
 initial run may leave work outstanding. Show that distinction explicitly.
 
-## Time and policy choices for Ricardo
+## Proposed execution deadline
+
+At admission, atomically persist the revision's timeout, admission instant
+and UTC deadline with the receipt. Apply the same rule to Run now. A wake
+due at 08:00 and admitted at 08:07 with the default expires at 08:27.
+Queue wait costs no execution time. Restart at 08:24 leaves at most three
+minutes for eligible work. Neither a restart nor a schedule edit resets it.
+
+- Measure elapsed time with a monotonic clock while running. On recovery
+  use the persisted deadline and fail closed on clock uncertainty. Recheck
+  remaining time before every model request, tool effect, handoff, child
+  admission and continuation. Pass the remaining budget and cancellation
+  signal through each boundary. Preserve tighter agent and operation limits.
+  [RunLimits](../src/AgentFletch/AgentDefinition.cs) currently defaults to
+  two minutes per run. Show any shorter effective limit in the editor.
+  A run-local timeout alone cannot enforce the occurrence deadline.
+- Bind schedule-owned descendants to the occurrence and its deadline. At
+  expiry stop new work, signal cancellation and explicitly call
+  [CancelDetachedAsync](../src/AgentFletch/Delegation.cs) with the verified
+  root and each outstanding schedule-owned task ID. Parent abort alone still
+  leaves detached work alive. Leave unrelated tasks and notices untouched.
+- Record **Timeout requested · pending settlement** durably. Keep the lease
+  while an operation ignores cancellation. Permit settlement and evidence
+  writes, but no new model calls or tool effects. Preserve safe partial
+  results and unresolved effect holds. Recovery must never retry an uncertain
+  effect. Show **Timed out** only after the affected work has settled.
+  If settlement cannot be proved, show blocked recovery and keep the hold.
+  A previously completed run retains its own outcome even if a child times out.
+
+## Time and policy choices still open
 
 Use one backend recurrence function for the next five previews, planned rows,
 reconciliation and history. Elapsed intervals use anchor UTC + N × duration,
@@ -176,7 +217,6 @@ Show zone-rule changes before revising future slots. Never reinterpret history.
 
 | Open decision | Recommendation and trade-off |
 |---|---|
-| Busy thread | Keep only the latest pending scheduled wake. Mark displaced slots superseded with a link. Skipping loses freshness. Queueing all preserves every slot but can create a costly backlog. Never coalesce human input, manual requests or task notices. |
 | Host down or timer late | Decide a lateness threshold and catch-up window separately. Prefer one recent catch-up and audit older misses as skipped. Bound scans and dispatch. Decide whether pause/resume drops outstanding unclaimed work and whether Run now is allowed while paused. |
 | Time zones and DST | Prefer IANA zones, first valid instant after a gap and the earlier instant once on a repeat. Confirm mapping, collision handling and whether owners instead want skip or preserve minutes. |
 | Permissions | Decide eligible agents, unattended tools, spend caps, who can view past runs and whether sign-out affects the grant. Prefer explicit revocable host grants, default deny, recheck before dispatch and effects. Decide whether to support existing roots later. |
@@ -206,8 +246,10 @@ admin endpoints. Keep existing Pi chat events and WebSocket semantics.
 
 - **Schedules** shows agent, recurrence, zone, state, next wake and last
   outcome. A mobile card opens editing, next-five preview, pause and Run now.
+  The editor accepts a positive timeout in minutes and defaults to 20.
 - **History** filters by schedule, agent, time, cause and status. Show planned
-  versus actual times, safe errors, measured usage or unknown, and task
+  versus actual times, deadline, timeout request and settlement times,
+  superseded slots, safe errors, measured usage or unknown, and task
   progress separately. Open the authorized thread at the run when available.
   Reload from durable state. Polling never drives execution.
 
@@ -223,12 +265,20 @@ admin endpoints. Keep existing Pi chat events and WebSocket semantics.
    yield one thread and two runs. A replay yields one receipt and no new call.
 3. **Timer projection.** After package review, test disposable ADO tables,
    lost and duplicate callbacks, crash after projection before acknowledgment,
-   host downtime, busy policies and pause/cancel races. Reconcile without
-   duplicate admission. Verify no private payload enters Quartz.
+   host downtime and pause/cancel races. Race claims with three out-of-order
+   busy slots. Verify only the newest unclaimed slot remains, each superseded
+   slot is linked and claimed work, manual requests, input and notices survive.
+   Reconcile without duplicate admission. Verify no private payload enters Quartz.
 4. **Runtime safety.** Mock model and gated tools prove owner and queue order,
    handoff return, cancellation, shutdown and uncertain-effect quarantine.
    Keep unsupported root kinds disabled until their own crash tests pass.
-5. **Published application.** Drive the Angular/.NET artifact with Chromium
+5. **Deadline.** With a fake clock test the default and an override, queue
+   delay, restart before and after expiry, and a tighter run limit. Gate a
+   model, tool and child at the deadline. Assert zero new effects, exact
+   detached task cancellation and an unaffected sibling. Hold a tool past
+   expiry and verify the lease and pending status until settlement. Reopen
+   History and verify timestamps, partial results, holds and no duplicate calls.
+6. **Published application.** Drive the Angular/.NET artifact with Chromium
    desktop and phone layouts. Preview, save, disconnect, advance a fake clock,
    reconnect, inspect both runs, race two tabs, pause and Run now. Verify
    denied roots, safe projections and no duplicate effects. Require independent
