@@ -31,7 +31,7 @@ public sealed class TodoTool(IAgentStore store) : ITool<TodoWrite, TodoResult>
         "Up to 20 unique stable ids (ASCII letters, digits, _ or -), trimmed single-line titles and statuses pending, in_progress or completed. " +
         "Only one in_progress. On conflict inspect current before revising.";
 
-    private static bool Valid(TodoItem[] items)
+    internal static bool Valid(TodoItem[] items)
     {
         if (items.Length > 20) return false;
         HashSet<string> seen = new(StringComparer.Ordinal);

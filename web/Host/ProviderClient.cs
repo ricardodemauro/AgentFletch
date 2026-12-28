@@ -6,9 +6,9 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 
-// Text by default. Only the host-granted Directory binding admits a tool. No client-supplied URL, headers, routing parameters or tools.
+// Text by default. Only host-granted profiles admit one fixed tool. No client-supplied URL, headers, routing parameters or tools.
 internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSlim slots,
-    Func<HttpMessageHandler> transport, Action<DirectoryUsage>? observe = null, Func<bool>? granted = null, int number = 0) : IChatClient
+    Func<HttpMessageHandler> transport, Action<DirectoryUsage>? observe = null, Func<bool>? granted = null, int number = 0, AgentFletch.ThreadSnapshot? checklist = null) : IChatClient
 {
     private const int MaxBytes = 1024 * 1024;
     private bool Router => target.Provider switch
@@ -41,7 +41,7 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
         };
     }
 
-    private HttpRequestMessage Request(IEnumerable<ChatMessage> messages, ChatOptions? options)
+    private HttpRequestMessage Request(IEnumerable<ChatMessage> messages, ChatOptions? options, ToolTurn? turn)
     {
         var payload = new Dictionary<string, object>
         {
@@ -56,8 +56,8 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
                 return new { role = message.Role.Value, content = message.Text };
             })
         };
-        if (observe != null)
-            DirectoryTurn.Configure(payload, messages, options);
+        if (turn != null)
+            turn.Configure(payload, messages, options);
         if (Router)
         {
             payload["provider"] = new { only = new[] { "coreweave/fp4" }, allow_fallbacks = false, require_parameters = true };
@@ -90,9 +90,9 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
         try
         {
             using var client = new HttpMessageInvoker(transport());
-            using var request = Request(messages, options);
+            var turn = observe == null ? null : new ToolTurn(checklist);
+            using var request = Request(messages, options, turn);
             if (observe != null && granted?.Invoke() != true) throw new InvalidOperationException();
-            var turn = observe == null ? null : new DirectoryTurn();
             DirectoryUsage? usage = null;
             using var response = await client.SendAsync(request, cancellationToken);
             if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentLength > MaxBytes ||
@@ -118,7 +118,7 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
                     if (turn?.Proposed == true && usage == null) throw new InvalidDataException();
                     if (usage != null) observe!(usage);
                     var final = turn?.Proposed == true
-                        ? new ChatResponseUpdate(ChatRole.Assistant, [turn.Complete()]) { FinishReason = ChatFinishReason.ToolCalls }
+                        ? new ChatResponseUpdate(ChatRole.Assistant, [turn.Complete(key)]) { FinishReason = ChatFinishReason.ToolCalls }
                         : new ChatResponseUpdate(ChatRole.Assistant, pending) { FinishReason = ChatFinishReason.Stop };
                     if (usage != null)
                         final.Contents.Add(new UsageContent(new UsageDetails

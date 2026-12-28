@@ -115,8 +115,8 @@ class Chat {
   models = signal<ModelOption[]>([]);
   modelId = signal('');
   completed(list: Checklist) { return list.items.filter(item => item.status === 'completed').length; }
-  remote() { return ['Assistant', 'Editor', 'Directory'].includes(this.agent()); }
-  choices() { return this.models().filter(m => this.agent() !== 'Directory' || m.id === 'v1/ollama/gpt-oss:120b'); }
+  remote() { return ['Assistant', 'Editor', 'Directory', 'Cloud checklist'].includes(this.agent()); }
+  choices() { return this.models().filter(m => !['Directory', 'Cloud checklist'].includes(this.agent()) || m.id === 'v1/ollama/gpt-oss:120b'); }
   configured() { return this.choices().some(m => m.configured); }
   target() { return this.active()?.model ?? this.choices().find(m => m.id === this.modelId()); }
   choose(agent: string) {

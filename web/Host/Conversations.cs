@@ -81,7 +81,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         bool known = agent switch
         {
             DirectoryProfile.Binding => DirectoryProfile.Known(state),
-            ChecklistClient.Agent => state.Invocations.All(i => i.Call.Name == TodoTool.ToolName) &&
+            ChecklistClient.Agent or Models.ListBinding => state.Invocations.All(i => i.Call.Name == TodoTool.ToolName) &&
                 state.Messages.SelectMany(m => m.Content).All(b => b is TextBlock or
                     ToolCallBlock { Name: TodoTool.ToolName } or ToolResultBlock { Name: TodoTool.ToolName }),
             _ => state.Invocations.IsEmpty && state.Messages.All(m => m.Role != MessageRole.Tool &&
@@ -129,7 +129,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         if (!models.Agents.Contains(request.AgentId))
             return Results.BadRequest();
         var target = request.AgentId;
-        if (target is Models.Assistant or Models.Editor or DirectoryProfile.Agent)
+        if (target is Models.Assistant or Models.Editor or DirectoryProfile.Agent or Models.CloudList)
         {
             target += "/" + request.ModelId;
             if (!models.Bindings.TryGetValue(target, out var selected))
@@ -166,8 +166,8 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         return Results.Ok(new
         {
             snapshot,
-            checklist = state.Thread.AgentId == ChecklistClient.Agent ? TodoTool.Read(state) : null,
-            directoryUsage = state.Thread.AgentId == DirectoryProfile.Binding ? DirectoryUsage.Summary(directory, state) : null,
+            checklist = state.Thread.AgentId is ChecklistClient.Agent or Models.ListBinding ? TodoTool.Read(state) : null,
+            directoryUsage = state.Thread.AgentId is DirectoryProfile.Binding or Models.ListBinding ? DirectoryUsage.Summary(directory, state) : null,
             runId = latest?.Id,
             status = latest?.Status.ToString(),
             needsRecovery = _atStartup.GetValueOrDefault(id) == snapshot,

@@ -13,7 +13,7 @@ var agent = new AgentDefinition("planner",
         mayEditChecklist(context.ThreadId));
 ```
 
-Only the host grants access. The model never supplies an owner, thread, run or task ID. Reserve the tool name for this contract throughout a thread. An authorized handoff writer shares the same checklist by thread ID. A writer also gets read access through the result. Agents that see shared history may see previous items even if denied writes, so grant history accordingly. Child threads and unrelated conversations have independent lists. The demo registers the tool only for Checklist, with no delegation or cloud route. No scheduled work is created.
+Only the host grants access. The model never supplies an owner, thread, run or task ID. Reserve the tool name for this contract throughout a thread. An authorized handoff writer shares the same checklist by thread ID. A writer also gets read access through the result. Agents that see shared history may see previous items even if denied writes, so grant history accordingly. Child threads and unrelated conversations have independent lists. The local Checklist never uses a provider. The web host also supports a separately granted Cloud checklist on Ollama. Neither profile delegates. No scheduled work is created.
 
 ## Contract
 

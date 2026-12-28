@@ -37,6 +37,14 @@ The authenticated model catalog at `GET /api/models` returns public IDs, labels 
 
 Assistant and Editor use a text-only IChatClient with the platform proxy and TLS policy. No redirect, automatic retry, fallback, tools or plugin execution. The runner selects up to 32 KiB of context. Each run permits one request up to 64 KiB, 1,536 requested completion tokens, 1 MiB of SSE input, 16,384 text characters and 90 seconds. At most two cloud calls can run at once. Explicit queued inputs can cause separate calls. These operational bounds do not impose a billing cap. Malformed, incomplete, mismatched or tool-bearing streams fail without persisting a partial assistant reply. A provider failure can still leave a saved user message.
 
+### Optional Cloud checklist
+
+Set `AGENTFLETCH_CHECKLIST=1` and configure `OLLAMA_API_KEY` on the host. Restart and choose **New chat → Cloud checklist → Ollama · GPT-OSS 120B**. Ask to add an item, then ask to mark it done. The local Checklist demo stays local. Removing the grant and restarting leaves cloud chat history read-only.
+
+This profile grants only [write_todo](../samples/Todo/README.md) for the current conversation. Ollama receives recent messages, checklist items, changes and results. Even a cleared list may appear in recent history. The model may replace the entire list in one call. Check the panel for committed state, especially after a failed reply. A receipt can also indicate an unchanged list or a version conflict.
+
+Each run allows at most two requests (one tool proposal and a final reply), one tool call and 90 seconds. The same request and completion limits as Assistant apply. The second request requires valid proposal usage. No retry or fallback. The offline provider test checks a streamed plan and completion across a restart with synthetic data, plus wrong-tool rejection and grant removal.
+
 ### Optional synthetic directory
 
 Set `AGENTFLETCH_DIRECTORY=1` on the host and restart to offer **Directory**. Choose **Ollama · GPT-OSS 120B** in a new conversation. Ask for the reference for synthetic entry 7. Only this versioned binding has the host grant. Removing it makes existing Directory chats read-only after restart. The browser cannot define or register tools.
@@ -68,7 +76,7 @@ For browser verification, send a long multiline Outline prompt. In two tabs add 
 
 Closing a tab does not cancel an admitted run. Reconnect to reload the committed transcript and the authorized queue snapshot, including the latest run ID and durable status. If a mutation acknowledgement is missing after 12 seconds, the browser requests a connection check. Inspect the saved messages and queued work before dismissing the warning. No action is automatically replayed.
 
-When the host itself stops abruptly, restart with the same private directory and pair again. Ordinary chat requires text-only history except for verified Directory exchanges. The host takes its process lock, checks catalog membership and records the exact active run, revision and pending inputs before listening. It checks the marker again when attaching, receiving commands and sending records. Revocation prevents subsequent admission but does not roll back work already accepted.
+When the host itself stops abruptly, restart with the same private directory and pair again. Ordinary chat requires text-only history except for the Directory and checklist tool profiles. The host takes its process lock, checks catalog membership and records the exact active run, revision and pending inputs before listening. It checks the marker again when attaching, receiving commands and sending records. Revocation prevents subsequent admission but does not roll back work already accepted.
 
 1. Review the saved messages and paused queue. **Mark interrupted** sends the observed snapshot to POST /api/threads/{id}/recover with session, origin and XSRF checks. SQLite must obtain the run lease and match the current run and revision. A 204 marks the run interrupted without generating a reply. A 409 means the snapshot changed or exclusive ownership was unavailable. Inspect the latest state and resolve any live owner first.
 2. Use **Resume queue** to execute pending inputs or **Clear queue** to discard them. If nothing is pending you may send a fresh prompt. The interrupted input itself is never replayed.

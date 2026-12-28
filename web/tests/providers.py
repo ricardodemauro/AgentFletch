@@ -263,6 +263,52 @@ def verify(site, fixture, browser):
         wire.append(phone.request.get(site.origin + '/api/threads/' + root + '/history').text())
         for sentinel in ('private-call', 'private-extra', 'HARBOR-47', 'toolCall', 'toolResult', 'tool_execution', 'directory_lookup'):
             assert sentinel not in json.dumps(wire) and sentinel not in phone.content(), sentinel
+        denied(phone, agentId="Cloud checklist")
+
+    wire.clear()
+    with site.running(fixture, checklist=True):
+        tab.goto(site.origin)
+        pair(tab, site)
+        state(tab, "Ready")
+        denied(tab, agentId="Cloud checklist", modelId="v1/ollama/kimi-k2.7-code")
+        choose("Cloud checklist", "Ollama")
+        before = len(count())
+        send(tab, "Plan packing.")
+        state(tab, "Ready")
+        expect(tab.locator("article:not(.user)").last).to_have_text("Packing planned.")
+        plan = tab.url
+        item = dict(id="kit", title="Pack kit", status="pending")
+        assert snapshot(tab)["checklist"] == dict(version=1, items=[item])
+        assert len(count()) == before + 2
+
+    with site.running(fixture, checklist=True):
+        phone.goto(plan)
+        pair(phone, site)
+        state(phone, "Ready")
+        expect(phone.locator(".checklist li")).to_contain_text("Pack kit")
+        send(phone, "Finish packing.")
+        state(phone, "Ready")
+        expect(phone.locator("article:not(.user)").last).to_have_text("Packing complete.")
+        expect(phone.locator(".checklist summary")).to_contain_text("1 of 1 done")
+        assert phone.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        saved = snapshot(phone)
+        assert saved["checklist"] == dict(version=2, items=[item | dict(status="completed")])
+        usage = saved["directoryUsage"]
+        assert usage["complete"] and usage["reported"] == 4 and usage["receipts"] == 2
+        send(phone, "Wrong tool")
+        state(phone, "Ready")
+        assert snapshot(phone)["status"] == "Failed" and snapshot(phone)["checklist"] == saved["checklist"]
+        with sqlite3.connect(site.data / "agentfletch.db") as database:
+            assert database.execute("SELECT count(*) FROM ToolInvocations WHERE Name='write_todo' AND Status=3").fetchone() == (2,)
+        assert count()[before:] == ["Ollama"] * 5
+        clean()
+        for sentinel in ("private-call", "tool_execution", "write_todo", "todo.v1", "expectedVersion"):
+            assert sentinel not in json.dumps(wire) and sentinel not in phone.content()
+    with site.running(fixture):
+        tab.goto(plan)
+        pair(tab, site)
+        state(tab, "Read only")
+        assert len(count()) == before + 5
     context.close()
 
 
@@ -274,6 +320,6 @@ if __name__ == "__main__":
         client = playwright.chromium.launch(executable_path=binary)
         try:
             verify(Site(sys.argv[1], folder), Path(sys.argv[2]).resolve(), client)
-            print("PASS Chromium", client.version, "offline routing, Directory, receipts, usage, rejection, restart and reconnect")
+            print("PASS Chromium", client.version, "offline routing, Directory, Cloud checklist, receipts, usage, rejection, restart and reconnect")
         finally:
             client.close()
