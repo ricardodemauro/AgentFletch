@@ -90,6 +90,9 @@ small span { margin:0 6px }
 .choices span { font-size:12px; font-weight:400 }
 button:disabled { cursor:default; color:#63716e }
 @media(max-width:420px) {
+  header:has(select) { flex-wrap:wrap; padding-block:7px }
+  header select { min-width:0 }
+  header:has(select) .tag { order:1; text-align:center; width:100% }
   .actions { gap:4px; font-size:12px }
   .actions button { padding:8px }
   .choices span { width:100% }
