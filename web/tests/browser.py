@@ -1005,6 +1005,10 @@ def verify_checklist(site, browser):
         mobile.reload()
         state(mobile, "Ready")
         expect(mobile.locator(".checklist summary")).to_contain_text("2 of 2 done")
+        mobile.wait_for_function("""() => {
+          const log = document.querySelector("main");
+          return log.scrollHeight - log.clientHeight - log.scrollTop < 2;
+        }""", timeout=TIMEOUT)
         assert snapshot(mobile)["checklist"] == finished
         tab.goto(other)
         state(tab, "Ready")
