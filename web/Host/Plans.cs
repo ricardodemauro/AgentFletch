@@ -223,6 +223,9 @@ internal sealed class Plans
                     return await Start(session, id, _runner.DrainAsync(_parent, id, _stopping, token), true);
                 case "clear" when view.CanDrain && view.Queued != null:
                     await _runner.ClearQueueAsync(id, token);
+                    // A crash may have left a settled note awaiting its next
+                    // queue claim. Only unpaused parents become eligible here.
+                    await Dispatch(session, id);
                     return Results.NoContent();
                 default:
                     return Results.Conflict();

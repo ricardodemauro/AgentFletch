@@ -182,7 +182,8 @@ internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnaps
             canNote = !blocked && CanNote,
             canCancel = !blocked && CanCancel,
             canAbort = !blocked && CanAbort,
-            canDrain = !blocked && CanDrain
+            canDrain = !blocked && CanDrain,
+            clearContinues = !blocked && CanDrain && !Tree.Paused
         };
     }
 

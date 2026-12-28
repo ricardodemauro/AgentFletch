@@ -192,7 +192,7 @@ internal sealed class Reviews
                 case "resume" when recovery?.Action == action:
                 case "prompt" when phase == "Ready":
                 case "drain" when phase == "Paused":
-                    var episode = action == "resume" ? _runner.ResumeHandoffAsync(id, state.Handoffs!.Pending!.RunId, _stopping)
+                    var episode = action == "resume" ? _runner.ResumeHandoffAsync(id, state.Handoffs!.Pending!.RunId, _stopping, token)
                         : action == "prompt" ? _runner.StreamAsync(_lead, id, request.Message!, _stopping, token)
                         : _runner.DrainAsync(_lead, id, _stopping, token);
                     var stream = episode.GetAsyncEnumerator();

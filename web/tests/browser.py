@@ -486,7 +486,7 @@ def workshop_view(site, page, path):
     response = page.request.get(endpoint)
     assert response.ok
     value = response.json()
-    assert set(value) == {"recovery", "background", "taskId", "delivered", "phase", "steps", "snapshot", "status", "queued", "owner",
+    assert set(value) == {"clearContinues", "recovery", "background", "taskId", "delivered", "phase", "steps", "snapshot", "status", "queued", "owner",
                           "canNote", "canQueue", "canAbort", "canCancel", "canDrain", "available"}
     assert all(set(step) == {"owner", "status", "request", "result"} for step in value["steps"])
     assert all(private not in response.text() for private in
@@ -905,6 +905,7 @@ def verify_reservations(site, browser):
 
     review = crash_at("web-reserved", "reserved")
     plan = crash_at("web-ready", "reserved")
+    queued = crash_at("web-queued", "queued")
     held = [(crash_at("web-review-effect", "executing"), "review"),
             (crash_at("web-linked-effect", "executing"), "plan")]
     effects = (site.data / "effects").read_bytes()
@@ -927,6 +928,16 @@ def verify_reservations(site, browser):
             button(tab, "Reopen workshop").click()
             state(tab, "Planner · Ready")
             expect(tab.get_by_text("Prepare 14 packs for 12 attendees, including 2 spares.", exact=True)).to_have_count(1)
+            if not attempt:
+                tab.goto(queued)
+                state(tab, "Planner · Blocked")
+                button(tab, "Reopen workshop").click()
+                state(tab, "Planner · Paused")
+                button(tab, "Clear and continue").click()
+                state(tab, "Planner · Ready")
+                settled = workshop_view(site, tab, "plan")
+                assert settled["delivered"] and settled["queued"] is None
+                assert "Discard" not in json.dumps(settled)
             for url, path in held:
                 tab.goto(url)
                 expect(tab.get_by_role("alert")).to_contain_text("Unresolved effects", timeout=TIMEOUT)

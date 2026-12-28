@@ -82,7 +82,7 @@
         <div class="actions review-actions">
           @if (view.canDrain) {
             <span>{{view.owner}} paused</span>
-            @if (view.queued) { <button [disabled]="disabled" (click)="act('clear')">Clear queue</button> }
+            @if (view.queued) { <button [disabled]="disabled" (click)="act('clear')">{{view.clearContinues ? 'Clear and continue' : 'Clear queue'}}</button> }
             <button class="primary" [disabled]="disabled" (click)="act('drain')">Resume {{view.owner}}</button>
           } @else if (view.canAbort) {
             <button class="stop" [disabled]="disabled" (click)="act('abort')">Stop {{view.owner}}</button>

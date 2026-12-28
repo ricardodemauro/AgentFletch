@@ -9,20 +9,25 @@ using Microsoft.Extensions.AI;
 // parked at a pipe barrier, including while holding an executing lease.
 var (directory, action) = (args[0], args[1]);
 var store = await SqliteAgentStore.OpenAsync(directory);
-if (action is "web-reserved" or "web-ready" or "web-review-effect" or "web-linked-effect")
+if (action is "web-reserved" or "web-ready" or "web-queued" or "web-review-effect" or "web-linked-effect")
 {
     // The browser test kills this owner after publication or inside a real local effect.
     var review = action is "web-reserved" or "web-review-effect";
     var effect = action.EndsWith("-effect", StringComparison.Ordinal);
     var source = review ? "Lead" : "Planner";
     var target = review ? "Reviewer" : "Supplies";
-    var input = review ? "Book hall @Jo" : "Workshop for 12 people. Wait for Supplies.";
+    var queued = action == "web-queued";
+    var input = review ? "Book hall @Jo" : queued ? "Workshop for 12 people. Stay available." : "Workshop for 12 people. Wait for Supplies.";
+    Dictionary<string, object?> arguments = new()
+    {
+        ["targetId"] = target,
+        ["brief"] = new { objective = "check", relevantContext = review ? input : "12", priorDecisions = "none", constraints = "local", expectedResult = "report" }
+    };
+    if (queued)
+        arguments["continue_parent"] = true;
     using var sourceModel = new ScriptedChatClient(effect ? Call("probe", new() { ["input"] = "value" }) :
-        Call(review ? "transfer_to_agent" : "delegate_task", new()
-        {
-            ["targetId"] = target,
-            ["brief"] = new { objective = "check", relevantContext = review ? input : "12", priorDecisions = "none", constraints = "local", expectedResult = "report" }
-        }));
+        Call(review ? "transfer_to_agent" : "delegate_task", arguments),
+        Say("Ready"), Say("Saved a note for Planner (4 characters)."), Call("ask_parent", new() { ["text"] = "How many spare packs?" }));
     var sender = new AgentDefinition(source, "", sourceModel, effect ? [new Probe(directory, "execute")] : [],
         limits: new(maxModelCalls: 1, maxToolCalls: 1, maxQueuedInputs: 1, maxQueuedRuns: 1));
     var receivers = new AgentRegistry([new(sender, [target]), new(new AgentDefinition(target, "", sourceModel))]);
@@ -31,6 +36,28 @@ if (action is "web-reserved" or "web-ready" or "web-review-effect" or "web-linke
     var id = (await engine.CreateThreadAsync(source)).Id;
     await File.WriteAllTextAsync(Path.Combine(directory, $"{id:D}.thread"), review ? "handoff:Lead" : "linked:Planner");
     Console.WriteLine(id);
+    if (queued)
+    {
+        async Task Deliver(DeliveryKind kind)
+        {
+            var notice = (await engine.ReadLinkedAsync(id)).Eligible.Single(d => d.Kind == kind);
+            await foreach (var _ in engine.DeliverAsync(id, notice.DeliveryId)) { }
+        }
+        await engine.RunAsync(sender, id, input);
+        await Deliver(DeliveryKind.ContinueParent);
+        await foreach (var step in engine.StreamAsync(sender, id, "Planner note: Hall"))
+        {
+            if (step is RunStarted)
+                await engine.EnqueueAsync(sender, id, QueuedInputKind.FollowUp, "Queued note: Discard");
+            if (step is RunEnded)
+            {
+                await Deliver(DeliveryKind.Start);
+                Console.WriteLine("queued");
+                await Console.In.ReadLineAsync();
+            }
+        }
+        return;
+    }
     await foreach (var entry in engine.StreamAsync(sender, id, input))
         if (entry is RunEnded)
         {

@@ -85,7 +85,7 @@ Pair again and open the saved thread. Viewing it never starts a model. The owner
 
 - **Resume handoff** consumes only a saved, unclaimed transfer or return. A Reviewer turn that already started cannot be reassigned. An interrupted Lead can run or clear the original Lead queue separately.
 - **Mark interrupted** is an operator decision. First confirm the previous process exited. The store must acquire the run lease. This ends one claimed turn without executing it again. If both Planner and Supplies stopped, inspect each in turn. A child interruption can produce a new outcome without a count. A spent question or result without a reply remains read-only. Start a new workshop for a new calculation.
-- **Reopen workshop** permits eligible outstanding deliveries, including child work. The worker-free inspection runner never wakes Organizer. Reopening enrolls the detached root in the live worker, retaining manual wake settings. **Resume Planner** or **Resume Organizer** is separate when paused. Check queued text before resuming or clearing it.
+- **Reopen workshop** permits eligible outstanding deliveries, including child work. The worker-free inspection runner never wakes Organizer. Reopening enrolls the detached root in the live worker, retaining manual wake settings. **Resume Planner** or **Resume Organizer** is separate when paused. Check queued text before resuming or clearing it. When a crash left a waiting note between turns without a runner pause, **Clear and continue** discards that note and allows eligible deliveries. **Clear queue** retains an actual pause.
 
 ### Operator guide for unresolved effects
 

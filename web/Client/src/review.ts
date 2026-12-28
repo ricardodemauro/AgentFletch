@@ -18,6 +18,7 @@ interface Review {
   canAbort?: boolean;
   canCancel?: boolean;
   canDrain?: boolean;
+  clearContinues?: boolean;
   queued: string | null;
 }
 

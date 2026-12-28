@@ -125,8 +125,14 @@ public sealed partial class AgentRunner(IAgentStore store)
     /// <summary>Explicitly consume a reserved handoff. Already admitted sources yield no events.</summary>
     public IAsyncEnumerable<AgentEvent> ResumeHandoffAsync(Guid threadId, Guid sourceRunId,
         CancellationToken cancellationToken = default) =>
+        ResumeHandoffAsync(threadId, sourceRunId, cancellationToken, default);
+
+    /// <summary>Admission cancellation applies only through the first reservation claim.
+    /// Any subsequent transfers belong to the accepted episode.</summary>
+    public IAsyncEnumerable<AgentEvent> ResumeHandoffAsync(Guid threadId, Guid sourceRunId,
+        CancellationToken cancellationToken, CancellationToken admissionToken) =>
         _policy == null ? throw new InvalidOperationException("Handoff runner required.") :
-            EpisodeAsync(null, threadId, null, cancellationToken, resume: sourceRunId);
+            EpisodeAsync(null, threadId, null, cancellationToken, admissionToken, resume: sourceRunId);
 
     private sealed class Turn(HandoffHistory? history)
     {
@@ -207,7 +213,7 @@ public sealed partial class AgentRunner(IAgentStore store)
 
                 if (resume != null)
                 {
-                    var next = await Handoffs.TryStartContinuationAsync(threadId, resume.Value, snapshot.Thread.Revision, token);
+                    var next = await Handoffs.TryStartContinuationAsync(threadId, resume.Value, snapshot.Thread.Revision, startToken);
                     if (next == null)
                     {
                         if (previous != null)
