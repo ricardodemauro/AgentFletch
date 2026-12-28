@@ -1,17 +1,29 @@
 <main #timeline>
   <section class="column audit">
     <div class="actions">
-      <b>Ownership review</b>
+      <b>{{linked() ? 'Workshop packs' : 'Ownership review'}}</b>
       <span role="status" class="status" [class.ready]="review()?.phase === 'Ready' && !offline()">{{offline() ? 'Reconnecting…' : review() ? review()!.owner + ' · ' + review()!.phase : 'Opening…'}}</span>
     </div>
     @if (review(); as view) {
+      @if (linked() && view.taskId) {
+        <div class="supply">
+          <b>Supplies</b>
+          <span>{{view.status === 'WaitingForParent' ? 'Waiting for Planner' : view.status}}</span>
+          <span>{{view.delivered ? 'Delivered to Planner' : view.available ? 'Planner can continue' : 'Planner waits'}}</span>
+        </div>
+      }
       @for (step of view.steps; track $index) {
         @if (step.request) { <article class="user"><div>{{step.request}}</div></article> }
         <div class="stage"><b>{{step.owner}}</b>{{step.status}}</div>
         @if (step.result) { <p class="report">{{step.result}}</p> }
       } @empty {
+        @if (linked()) {
+          <h1>How many people are coming?</h1>
+          <p>Supplies calculates one pack per attendee and checks the spare pack policy with Planner.</p>
+        } @else {
         <h1>Does every task have an owner?</h1>
         <p>Lead hands your list to Reviewer, who checks for an {{'@'}}owner on each nonempty line. Lead returns the counts here.</p>
+        }
       }
     }
   </section>
@@ -26,7 +38,40 @@
     </div>
   }
   @if (review(); as view) {
-    @if (view.phase === 'Blocked') {
+    @if (linked()) {
+      @if (view.queued) { <section class="queue" aria-label="Queued for Planner"><p>{{view.queued}}</p></section> }
+      @if (view.phase === 'Blocked') {
+        <p class="outcome">Saved workshop · read-only after restart or interruption. Check the last saved steps before starting a new workshop. Nothing will replay.</p>
+      } @else if (!view.steps.length) {
+        <label>Attendees <input type="text" inputmode="numeric" aria-label="Attendees" maxlength="3" placeholder="1–999"
+          [value]="draft()" [readOnly]="sending()" (input)="draft.set($any($event.target).value)"></label>
+        <label class="option"><input type="checkbox" [checked]="keepOpen()" (change)="keepOpen.set($any($event.target).checked)"> Keep Planner available for notes while Supplies works</label>
+        <button class="primary" [disabled]="disabled || !validCount()" (click)="act(keepOpen() ? 'continue' : 'wait')">Calculate packs</button>
+      } @else {
+        @if (view.canNote || view.canQueue) {
+          <div class="composer">
+            <textarea rows="2" aria-label="Workshop note" placeholder="Leave a note for Planner…" maxlength="500"
+              [readOnly]="sending()" [value]="draft()" (input)="draft.set($any($event.target).value)"></textarea>
+          </div>
+        }
+        <div class="actions review-actions">
+          @if (view.canDrain) {
+            <span>Planner paused</span>
+            @if (view.queued) { <button [disabled]="disabled" (click)="act('clear')">Clear queue</button> }
+            <button class="primary" [disabled]="disabled" (click)="act('drain')">Resume Planner</button>
+          } @else if (view.canAbort) {
+            <button class="stop" [disabled]="disabled" (click)="act('abort')">Stop Planner</button>
+          }
+          @if (view.canCancel) {
+            <button [disabled]="disabled" (click)="act('cancel')">Cancel Supplies</button>
+          }
+          @if (view.canNote || view.canQueue) {
+            <button class="primary" [disabled]="disabled || !draft().trim()" (click)="act(view.canQueue ? 'follow-up' : 'note')">{{view.canQueue ? 'Queue note' : 'Send note'}}</button>
+          }
+        </div>
+        @if (view.canAbort) { <p class="hint">Stopping pauses Planner and cancels attached work. A continuing supply check may keep running.</p> }
+      }
+    } @else if (view.phase === 'Blocked') {
       <p class="outcome">Review interrupted. This thread is read-only. Check the last saved step and start a new chat.</p>
     } @else if (view.queued) {
       <section class="queue" aria-label="Queued for Lead">

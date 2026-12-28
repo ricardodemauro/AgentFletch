@@ -108,7 +108,7 @@ def verify(site):
         get('/api/session', 401, 'POST', code)
         owner = site.cookies['__Host-Fletch']
         assert owner['secure'] and owner['httponly'] and owner['samesite'].lower() == 'strict'
-        assert json.loads(get('/api/agents')) == ['Outline', 'Echo', 'Task review']
+        assert json.loads(get('/api/agents')) == ['Outline', 'Echo', 'Task review', 'Workshop planner']
         for path in ['/api/unknown', '/ws/wrong', '/pairing.txt', '/agentfletch.db',
                      '/.env', '/src/main.ts', '/appsettings.json', '/main.js.map']:
             get(path, 404)
@@ -165,7 +165,21 @@ def verify(site):
         get(endpoint + '/prompt', 403, 'POST', proposal, origin=False)
         get(endpoint + '/prompt', 400, 'POST', {**proposal, 'message': 'X' * 4001})
         get(endpoint + '/prompt', 409, 'POST', request)
+        get(root + '/plan', 404)
+        get('/api/threads', 400, 'POST', {'agentId': 'Supplies'})
+        planner = json.loads(get('/api/threads', 200, 'POST', {'agentId': 'Workshop planner'}))
+        assert planner['kind'] == 'linked'
+        plan = '/api/threads/' + planner['id'] + '/plan'
+        get('/ws/' + planner['id'], 404, upgrade=True)
+        for suffix in ['/queue', '/review']:
+            get('/api/threads/' + planner['id'] + suffix, 404)
+        launch = {'snapshot': json.loads(get(plan))['snapshot'], 'message': '1000'}
+        get(plan + '/wait', 403, 'POST', launch, xsrf=False)
+        get(plan + '/wait', 403, 'POST', launch, origin=False)
+        get(plan + '/wait', 400, 'POST', launch)
         get('/api/session', 204, 'DELETE')
+        get(plan, 401)
+        get(plan + '/wait', 401, 'POST', launch)
         get(endpoint, 401)
         get(endpoint + '/prompt', 401, 'POST', proposal)
     print('Published SPA, API, private catalog, restart, XSRF and WSS admission verified')

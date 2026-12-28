@@ -108,3 +108,8 @@ af-review { display:flex; flex-direction:column; min-height:0; flex:1 }
 .review-actions { justify-content:space-between; padding:4px 0 max(14px,env(safe-area-inset-bottom)) }
 .queue p { white-space:pre-wrap; overflow-wrap:anywhere; font-size:14px }
 .review-actions button:disabled { background:#e4edea; color:#506660 }
+.supply { display:flex; gap:12px; flex-wrap:wrap; align-items:center; color:#305e53; font-size:13px; padding:12px 15px; border-radius:12px; background:#f1f7f5 }
+.supply span:last-child { margin-left:auto }
+.option { display:flex; align-items:center; gap:8px; margin:15px 0; font-size:14px }
+.option input { width:17px; height:17px; accent-color:#126556 }
+.hint { margin:0 0 12px; font-size:13px; color:#526861 }
