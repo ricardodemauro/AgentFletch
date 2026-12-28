@@ -36,23 +36,31 @@ def audit(feed, source, commit, *, frozen=False):
     expected_packages = PACKAGES if frozen else CURRENT_PACKAGES
     check(sorted(p.name for p in feed.iterdir()) ==
           sorted(f"{name}.{VERSION}.nupkg" for name in expected_packages), "Unexpected package set")
+    manifests = {"README.md": "src/README.md", "LICENSE": "LICENSE"} if frozen else {
+        "README.md": "src/README.md", "LICENSE.txt": "LICENSE", "LICENSE-SCOPE.txt": "LICENSE-SCOPE.txt",
+        "LICENSES/Apache-2.0.txt": "LICENSES/Apache-2.0.txt"}
+    if not frozen:
+        # v1.1 template with only the project copyright line substituted.
+        check(hashlib.sha256((source / "LICENSE").read_text(encoding="utf-8").encode()).hexdigest() ==
+              "a6cc22bb205b94bd021c0ddbad889db1c7577517018fca5ec8c58f9904708cdd", "MITNC-1.1")
     for name, expected in expected_packages.items():
         with zipfile.ZipFile(feed / f"{name}.{VERSION}.nupkg") as package:
-            files = ["_rels/.rels", "[Content_Types].xml", f"{name}.nuspec", "LICENSE",
-                     "README.md", f"lib/net10.0/{name}.dll",
+            files = ["_rels/.rels", "[Content_Types].xml", f"{name}.nuspec", *manifests, f"lib/net10.0/{name}.dll",
                      "package/services/metadata/core-properties/nuget.psmdcp"]
             check(sorted(package.namelist()) == sorted(files), package.namelist())
             for entry in files:
                 payload = package.read(entry).replace(b"\0", b"")
                 check(str(source / "src").encode() not in payload, f"Local source path in {entry}")
                 check(b"fixture-only" not in payload, f"Fixture credential in {entry}")
-            for entry in ["LICENSE", "README.md"]:
-                manifest_path = source / ("src/README.md" if entry == "README.md" else entry)
+            for entry, path in manifests.items():
+                manifest_path = source / path
                 check(package.read(entry) == manifest_path.read_bytes(), entry)
             meta = ET.fromstring(package.read(f"{name}.nuspec")).find("{*}metadata")
             if commit:
                 check(meta.find("{*}repository").get("commit") == commit, "Wrong candidate commit")
-            for key, value in {"id": name, "version": VERSION, "license": "Apache-2.0",
+            license_node, = meta.findall("{*}license")
+            check(license_node.get("type") == ("expression" if frozen else "file"), name)
+            for key, value in {"id": name, "version": VERSION, "license": "Apache-2.0" if frozen else "LICENSE.txt",
                                "readme": "README.md"}.items():
                 check(meta.findtext("{*}" + key) == value, (name, key))
             group, = meta.findall(".//{*}group")
@@ -139,7 +147,13 @@ def build(work, project, name, references):
         license_id = ET.parse(next(folder.glob("*.nuspec"))).findtext(".//{*}license")
         notices = [f for f in info["files"] if "notice" in f.lower()]
         print(key, license_id, *notices)
-        check(license_id in ("MIT", "Apache-2.0"), key)
+        package_id = key.split("/")[0]
+        if package_id in CURRENT_PACKAGES:
+            # Compare to the exact local feed audited above, including the frozen reference.
+            with zipfile.ZipFile(work / "feed" / f"{package_id}.{VERSION}.nupkg") as local:
+                check(license_id == ET.fromstring(local.read(f"{package_id}.nuspec")).findtext(".//{*}license"), key)
+        else:
+            check(license_id in ("MIT", "Apache-2.0"), key)
         check(not key.startswith("Microsoft.EntityFrameworkCore.Design/"), key)
     dotnet(project, "build", "-c", "Release", "--no-restore", "-warnaserror")
     dotnet(project, "format", "--no-restore", "--verify-no-changes")
@@ -170,6 +184,8 @@ def check_snapshot_mismatch(work):
     other = work / "other-source"
     (other / "src").mkdir(parents=True)
     shutil.copy(ROOT / "LICENSE", other)
+    shutil.copy(ROOT / "LICENSE-SCOPE.txt", other)
+    shutil.copytree(ROOT / "LICENSES", other / "LICENSES")
     (other / "src/README.md").write_bytes(b"different checkout")
     try:
         audit(work / "feed", other, None)

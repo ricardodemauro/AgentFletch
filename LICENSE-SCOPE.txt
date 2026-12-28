@@ -1,0 +1,22 @@
+AgentFletch licensing scope
+
+Upon adoption on main, MIT + No Capture 1.1 applies prospectively only to
+new original material that the project has authority to license on these
+terms. See LICENSE (LICENSE.txt in NuGet packages). This is source-available
+and does not meet the OSI Open Source Definition. Section 1 requires notice
+preservation and flow-down for Covered Artifacts. Review Section 2 before
+redistribution, training or submitting covered material to an AI service.
+
+The baseline at 8a28ec483daa452101210ac22e3a40c3d8e38387 and earlier
+Apache-licensed material, including portions retained in later versions,
+remain available under Apache-2.0. Existing irrevocable copyright grants
+and patent grants subject to Apache Section 3 continue on their original
+terms. See LICENSES/Apache-2.0.txt (Apache-2.0.txt in web notices).
+
+This transition does not relicense third-party or externally derived
+material, including upstream protocol examples, generated third-party
+content or dependencies. Preserve their own terms and notices. No rights
+are asserted here over contributions without authority from the relevant
+rights holders. Check provenance before combining or redistributing files.
+
+Upstream template https://github.com/the-shop/mitnc/blob/v1.1/LICENSE

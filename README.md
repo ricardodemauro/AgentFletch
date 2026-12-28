@@ -1,5 +1,7 @@
 # AgentFletch
 
+See [licensing scope](LICENSE-SCOPE.txt) for the prospective [MITNC-1.1](LICENSE) source-available terms and preserved [Apache-2.0](LICENSES/Apache-2.0.txt) rights.
+
 A lightweight, C#-first framework for building AI agents. The [streaming runner with explicit typed tools](docs/streaming.md) works with a caller-supplied IChatClient and either an in-memory store or a [local SQLite store](docs/sqlite-store.md).
 
 ## Try the local candidate

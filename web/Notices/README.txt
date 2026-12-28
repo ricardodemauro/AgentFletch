@@ -3,7 +3,7 @@ AgentFletch framework-dependent web host
 
 Keep this directory with the application. The files here apply to the
 components identified below. They do not replace upstream terms.
-The AgentFletch license is in LICENSE. The separately installed .NET and
+See LICENSE-SCOPE.txt, LICENSE and Apache-2.0.txt for AgentFletch terms. The separately installed .NET and
 ASP.NET Core shared frameworks are outside this distribution.
 
 Browser
@@ -44,7 +44,7 @@ cover the .NET 10.0.16 apphost template used by the SDK 10.0.405 build.
 
 * Microsoft.Extensions.DependencyModel/10.0.16
 
-Apache-2.0 (LICENSE)
+Apache-2.0 (Apache-2.0.txt)
 Copyright 2014-2024 SourceGear, LLC
 https://github.com/ericsink/SQLitePCL.raw
 
