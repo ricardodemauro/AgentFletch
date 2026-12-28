@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <Browser>../Client/dist/client/browser</Browser>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/AgentFletch.Protocol/AgentFletch.Protocol.csproj" />
+    <ProjectReference Include="../../src/AgentFletch.Storage.Sqlite/AgentFletch.Storage.Sqlite.csproj" />
+    <Compile Include="../../samples/AgentFletch.Stdio/EchoClient.cs" Link="EchoClient.cs" />
+    <Compile Include="../../samples/AgentFletch.WebSockets/SocketTransport.cs" Link="SocketTransport.cs" />
+    <None Include="$(Browser)/index.html;$(Browser)/main-*.js;$(Browser)/styles-*.css"
+             Link="wwwroot/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="RequireBrowser" BeforeTargets="Publish">
+    <Error Condition="!Exists('$(Browser)/index.html')" Text="Build web/Client before publishing." />
+  </Target>
+</Project>

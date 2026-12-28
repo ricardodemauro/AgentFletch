@@ -1,0 +1,132 @@
+"""Exercise the isolated .NET publish folder on loopback. Only stdlib is required."""
+import base64
+from contextlib import contextmanager
+import http.client
+from http.cookies import SimpleCookie
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import ssl
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+import uuid
+
+
+class Site:
+    def __init__(self, output, data):
+        self.output = Path(output).resolve()
+        self.data = Path(data).resolve()
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0))
+            self.port = sock.getsockname()[1]
+        self.origin = f'https://localhost:{self.port}'
+        self.cookies = SimpleCookie()
+
+    @contextmanager
+    def running(self):
+        self.cookies.clear()
+        process = subprocess.Popen(['dotnet', 'AgentFletch.Web.dll', self.data, str(self.port)],
+                                   cwd=self.output, stdout=subprocess.DEVNULL)
+        try:
+            for _ in range(150):
+                if process.poll() is not None:
+                    raise RuntimeError('Published application exited')
+                try:
+                    self.request('/api/session')
+                    break
+                except ConnectionRefusedError:
+                    time.sleep(.1)
+            else:
+                raise TimeoutError('Host startup')
+            yield self
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                assert process.wait(timeout=15) == 0
+
+    def code(self):
+        return (self.data / 'pairing.txt').read_text().strip()
+
+    def request(self, path, status=200, method='GET', body=None, *, cookies=True,
+                origin=True, xsrf=True, upgrade=False, host=None):
+        # Disposable local dev certificate only. Never follow redirects.
+        client = http.client.HTTPSConnection('localhost', self.port, timeout=8,
+                                             context=ssl._create_unverified_context())
+        headers = {'Content-Type': 'application/json'}
+        if host:
+            headers['Host'] = host
+        if origin is not None:
+            headers['Origin'] = self.origin if origin else 'https://untrusted.invalid'
+        if cookies:
+            headers['Cookie'] = '; '.join(f'{k}={v.value}' for k, v in self.cookies.items())
+        if xsrf and '__Host-XSRF-TOKEN' in self.cookies:
+            headers['X-XSRF-TOKEN'] = self.cookies['__Host-XSRF-TOKEN'].value
+        if upgrade:
+            headers.update({'Connection': 'Upgrade', 'Upgrade': 'websocket',
+                            'Sec-WebSocket-Version': '13',
+                            'Sec-WebSocket-Key': base64.b64encode(os.urandom(16)).decode()})
+        try:
+            client.request(method, path, json.dumps(body) if body else None, headers)
+            response = client.getresponse()
+            assert response.status == status, (path, status, response.status)
+            for value in response.headers.get_all('Set-Cookie', []):
+                self.cookies.load(value)
+            if status == 101:
+                assert response.headers['Upgrade'].lower() == 'websocket'
+                return
+            content = response.read()
+            if status >= 400:
+                assert b'<af-chat' not in content and 'text/html' not in response.headers.get('Content-Type', '')
+                return
+            return content
+        finally:
+            client.close()
+
+
+def verify(site):
+    files = [str(p.relative_to(site.output / 'wwwroot')) for p in (site.output / 'wwwroot').rglob('*')]
+    assert len(files) == 3 and all(re.fullmatch(r'index\.html|main-[\w-]+\.js|styles-[\w-]+\.css', p) for p in files)
+    with site.running():
+        get = site.request
+        get('/', 403, host='untrusted.invalid')
+        get('/api/agents', 401)
+        code = {'code': site.code()}
+        get('/api/session', 403, 'POST', code, xsrf=False)
+        get('/api/session', 403, 'POST', code, origin=False)
+        get('/api/session', 204, 'POST', code)
+        get('/api/session', 401, 'POST', code)
+        owner = site.cookies['__Host-Fletch']
+        assert owner['secure'] and owner['httponly'] and owner['samesite'].lower() == 'strict'
+        assert json.loads(get('/api/agents')) == ['Outline', 'Echo']
+        for path in ['/api/unknown', '/ws/wrong', '/pairing.txt', '/agentfletch.db',
+                     '/.env', '/src/main.ts', '/appsettings.json', '/main.js.map']:
+            get(path, 404)
+        get('/api/threads', 403, 'POST', {'agentId': 'Echo'}, xsrf=False)
+        get('/api/threads', 403, 'POST', {'agentId': 'Echo'}, origin=None)
+        get('/api/threads', 400, 'POST', {'agentId': 'unknown'})
+        thread = json.loads(get('/api/threads', 200, 'POST', {'agentId': 'Echo'}))
+        assert get('/t/' + thread['id']) == get('/') and b'<af-chat' in get('/')
+        path = '/ws/' + thread['id']
+        get(path, 401, upgrade=True, cookies=False)
+        get(path, 403, upgrade=True, origin=False)
+        get(path, 403, upgrade=True, origin=None)
+        get('/ws/' + str(uuid.uuid4()), 404, upgrade=True)
+        get(path, 101, upgrade=True, xsrf=False)
+        get('/api/session', 204, 'DELETE')
+        get(path, 401, upgrade=True)
+    with site.running():
+        get('/api/session', 204, 'POST', {'code': site.code()})
+        assert json.loads(get('/api/threads')) == [thread]
+        (site.data / (thread['id'] + '.thread')).write_text('Outline')
+        assert json.loads(get('/api/threads')) == []
+        get(path, 404, upgrade=True)
+    print('Published SPA, API, private catalog, restart, XSRF and WSS admission verified')
+
+
+if __name__ == '__main__':
+    with TemporaryDirectory() as folder:
+        verify(Site(sys.argv[1], folder))

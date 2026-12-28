@@ -34,3 +34,25 @@ jobs:
         run: python3 scripts/verify-packages.py
       - name: Exercise frozen candidate via terminal stdin and both Pi transports
         run: python3 scripts/terminal.py --test
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.405'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: web/Client/.node-version
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts && npm run build
+        working-directory: web/Client
+      - run: dotnet publish web/Host -c Release -o "$RUNNER_TEMP/web" -warnaserror -p:NuGetAuditMode=all
+      - run: dotnet format web/Host --verify-no-changes --no-restore
+      - run: dotnet dev-certs https
+      - run: python3 web/tests/published.py "$RUNNER_TEMP/web"
