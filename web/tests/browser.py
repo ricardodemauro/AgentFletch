@@ -415,6 +415,7 @@ def verify_handoff(site, browser):
             {"owner": "Lead", "status": "Failed", "request": "Original task", "result": None}]
         button(tab, "Run queued review").click()
         state(tab, "Lead · Working")
+        tab.reload()
         state(tab, "Lead · Ready")
         final = read(tab)
         assert final["queued"] is None and final["steps"][:4] == paused["steps"]

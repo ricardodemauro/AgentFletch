@@ -153,7 +153,7 @@ internal sealed class Reviews
                 case "prompt" when phase == "Ready":
                 case "drain" when phase == "Paused":
                     var episode = action == "prompt" ? _runner.StreamAsync(_lead, id, request.Message!, _stopping, token)
-                        : _runner.DrainAsync(_lead, id, _stopping);
+                        : _runner.DrainAsync(_lead, id, _stopping, token);
                     var stream = episode.GetAsyncEnumerator();
                     var admitted = false;
                     try

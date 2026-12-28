@@ -185,6 +185,7 @@ var pending = (await store.ReadAsync(thread.Id, token)).PendingInputs;
 - Failure, cancellation or early disposal stops automatic draining. After
   [recovery](sqlite-store.md), inspect pending work. Clear it or explicitly
   enumerate `runner.DrainAsync(agent, thread.Id, token)` on the idle thread.
+  Hosts can pass a fourth admission token to cancel the first claim on disconnect. After it commits, the execution token alone governs this run and later claims.
   A fresh prompt cannot jump ahead of pending work. No background reader
   resumes a run or repeats an uncertain invocation.
 
