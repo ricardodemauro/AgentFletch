@@ -382,6 +382,21 @@ internal sealed class PhaseFixture
         await app.StartAsync();
         fixture.Address = new(app.Urls.Single());
         fixture.CheckApproval();
+        // Each web turn included a proposal and its continuation. Even with
+        // matching meters, the observed combined debit must stop admission.
+        static void BrowserTurn((int Input, int Cached, int Output) first,
+            (int Input, int Cached, int Output) second, decimal expected, decimal debit)
+        {
+            var total = OllamaPhase.Estimate(OllamaModel, first.Input + second.Input,
+                first.Cached + second.Cached, first.Output + second.Output);
+            Check(total == expected && total ==
+                OllamaPhase.Estimate(OllamaModel, first.Input, first.Cached, first.Output) +
+                OllamaPhase.Estimate(OllamaModel, second.Input, second.Cached, second.Output));
+            Check(!OllamaPhase.Matches(total, debit, debit));
+        }
+        BrowserTurn((182, 64, 40), (217, 160, 9), 0.000058786m, 0.00007m); // Directory
+        BrowserTurn((285, 64, 121), (389, 224, 25), 0.000149532m, 0.00016m); // Cloud checklist
+
         const decimal estimate = 0.000173622m;
         Check(OllamaPhase.Matches(estimate, 0.00018m, 0.00018m));
         foreach (var sign in new[] { -1m, 1m })
