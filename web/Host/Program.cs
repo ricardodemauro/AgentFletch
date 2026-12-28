@@ -43,7 +43,7 @@ internal static class WebEntry
         });
         var app = builder.Build();
         var stopping = app.Lifetime.ApplicationStopping;
-        var models = new Models(store, transport);
+        var models = new Models(store, directory, transport);
         var threads = new Conversations(store, models, directory, stopping);
         await threads.InspectStartupAsync();
         app.UseWebSockets();
@@ -79,7 +79,7 @@ internal static class WebEntry
         app.MapGet("/api/session", owner.Bootstrap);
         app.MapPost("/api/session", owner.Pair);
         app.MapDelete("/api/session", owner.Logout);
-        app.MapGet("/api/agents", () => Models.Agents);
+        app.MapGet("/api/agents", () => models.Agents);
         app.MapGet("/api/models", () => models.Options);
         app.MapGet("/api/threads/{id:guid}/history", threads.History);
         app.MapGet("/api/threads", threads.List);
@@ -121,7 +121,8 @@ internal static class WebEntry
                 return Results.NotFound();
             await using var connection = await threads.Attach(thread, stop.Token);
             using var socket = await context.WebSockets.AcceptWebSocketAsync();
-            await SocketTransport.RunAsync(socket, connection, 32 * 1024, stop.Token, () => threads.StillAuthorized(thread));
+            await SocketTransport.RunAsync(socket, connection, 32 * 1024, stop.Token, () => threads.StillAuthorized(thread),
+                thread.Binding == DirectoryProfile.Binding ? DirectoryProjection.Project : null);
             return Results.Empty;
         });
 

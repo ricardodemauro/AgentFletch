@@ -74,12 +74,12 @@
         <div class="center welcome">
           <svg class="large"><use href="#bird"/></svg>
           @if (remote()) {
-            <h1>{{agent() === 'Editor' ? 'Polish a draft' : 'What can I help with?'}}</h1>
+            <h1>{{agent() === 'Directory' ? 'Look up synthetic entry 7' : agent() === 'Editor' ? 'Polish a draft' : 'What can I help with?'}}</h1>
             @if (!active()) {
               <label class="model">Model for this conversation
                 <select aria-label="Model" [disabled]="!configured() || state() !== 'Ready'" (change)="modelId.set($any($event.target).value)">
                   <option value="" [selected]="!modelId()" disabled>{{configured() ? 'Choose a provider and model' : 'No cloud model configured'}}</option>
-                  @for (item of models(); track item.id) {
+                  @for (item of choices(); track item.id) {
                     <option [value]="item.id" [disabled]="!item.configured" [selected]="modelId() === item.id">{{item.provider}} · {{item.label}}{{item.configured ? '' : ' (key missing)'}}</option>
                   }
                 </select>
@@ -99,6 +99,17 @@
             @for (block of message.content; track $index) { @if (block.type === 'text') {<div>{{block.text}}</div>} }
           </article>
         }
+        @if (queue().directoryUsage; as usage) {
+          @if (usage.receipts || usage.reported || !usage.complete) {
+            <div class="receipt">
+              <strong>Directory · {{usage.receipts}} confirmed {{usage.receipts === 1 ? 'lookup' : 'lookups'}}</strong>
+              @if (usage.reported) {
+                <span>{{usage.input}} input @if (usage.cached !== null) { ({{usage.cached}} cached) } · {{usage.output}} output tokens</span>
+              }
+              @if (!usage.complete) { <span>Usage incomplete</span> }
+            </div>
+          }
+        }
         @if (partial()) { <article class="stream"><b><svg><use href="#bird"/></svg>{{agent()}}</b><div>{{partial()}}</div></article> }
         @else if (catchingUp() && state() === 'Working') { <p>Reconnected during a reply. Waiting for the saved conversation…</p> }
         @else if (state() === 'Working') { <p>Preparing reply…</p> }
@@ -111,10 +122,10 @@
       @let count = queue().steering.length + queue().followUp.length;
       @let blocked = !!pending() || uncertain();
       @if (active()?.model?.configured === false) {
-        <p class="notice">Saved history only. Restore the {{target()?.provider}} key on the host and restart to continue this chat.</p>
+        <p class="notice">Saved history only. Restore the {{target()?.provider}} key{{agent() === 'Directory' ? ' and Directory grant' : ''}} on the host and restart to continue this chat.</p>
       } @else {
       @if (remote() && target()) {
-        <div class="routing">Messages and recent history go to {{target()?.provider}}{{target()?.provider === 'OpenRouter' ? ' via CoreWeave' : ''}}. Charges may apply.</div>
+        <div class="routing">Messages{{agent() === 'Directory' ? ', synthetic lookup results' : ''}} and recent history go to {{target()?.provider}}{{target()?.provider === 'OpenRouter' ? ' via CoreWeave' : ''}}. Charges may apply.</div>
       }
       @if (uncertain()) {
         <div class="notice" role="alert">

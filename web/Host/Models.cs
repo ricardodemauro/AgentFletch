@@ -10,11 +10,13 @@ internal record Binding(string Id, string Agent, ModelOption? Model, PiDispatche
 internal sealed class Models
 {
     public const string Assistant = "Assistant", Editor = "Editor";
-    public static readonly string[] Agents = ["Outline", "Echo", Reviews.Label, Plans.Label, Plans.BackgroundLabel, Assistant, Editor];
+    private static readonly string[] Standard = ["Outline", "Echo", Reviews.Label, Plans.Label, Plans.BackgroundLabel, Assistant, Editor];
+    public string[] Agents { get; } = Environment.GetEnvironmentVariable("AGENTFLETCH_DIRECTORY") == "1"
+        ? [.. Standard, DirectoryProfile.Agent] : Standard;
     public List<ModelOption> Options { get; } = [];
     public Dictionary<string, Binding> Bindings { get; } = new();
 
-    public Models(SqliteAgentStore store, Func<HttpMessageHandler> transport)
+    public Models(SqliteAgentStore store, string directory, Func<HttpMessageHandler> transport)
     {
         foreach (var id in new[] { "Outline", "Echo" })
             Bindings.Add(id, new(id, id, null, new PiDispatcher(store,
@@ -36,16 +38,35 @@ internal sealed class Models
             Bind(Assistant, "Answer the user's questions clearly and accurately. State important uncertainties.");
             Bind(Editor, "Edit the user's writing for clarity. Preserve facts and voice. Return the revision first.");
 
+            if (option.Id == DirectoryProfile.Route)
+                Bind(DirectoryProfile.Agent, "Help with synthetic directory references. Use the lookup for new questions about an entry. Answer from its result. Do not invent codes or include internal tool messages.");
+
             void Bind(string agent, string instructions)
             {
                 var id = $"{agent}/{option.Id}";
-                var limits = new RunLimits(maxModelCalls: 1, maxToolCalls: 0, timeout: TimeSpan.FromSeconds(90),
+                var lookup = agent == DirectoryProfile.Agent;
+                var enabled = !lookup || Agents.Contains(agent);
+                bool Granted(Guid thread) => enabled && Conversations.CatalogAgent(directory, thread) == id;
+                var limits = new RunLimits(maxModelCalls: lookup ? 2 : 1, maxToolCalls: lookup ? 1 : 0, timeout: TimeSpan.FromSeconds(90),
                     maxInputChars: 4000, maxContextBytes: 32768, maxResponseChars: 16384,
                     maxQueuedInputs: 4, maxQueuedRuns: 4);
-                var dispatcher = client == null ? null : new PiDispatcher(store,
-                    new AgentDefinition(id, instructions, client, limits: limits),
+                var dispatcher = !enabled || client == null ? null : new PiDispatcher(store,
+                    new AgentDefinition(id, instructions, client, limits: limits,
+                        tools: lookup ? [new DirectoryProfile()] : null,
+                        allowTool: (context, call) => lookup && Granted(context.ThreadId) &&
+                            call.Name == DirectoryProfile.Lookup && DirectoryProfile.Valid(call.Arguments),
+                        middleware: !lookup ? null : new AgentMiddleware(model: [(context, next, _) =>
+                        {
+                            var run = context.Run.RunId;
+                            var number = context.CallNumber;
+                            var thread = context.Run.ThreadId;
+                            if (Granted(thread))
+                                next(new ProviderClient(option, key!, slots, transport,
+                                    usage => usage.Save(directory, run, number), () => Granted(thread), number));
+                            return ValueTask.CompletedTask;
+                        }])),
                     new PiModel("openai-completions", provider, model));
-                Bindings.Add(id, new(id, agent, option, dispatcher));
+                Bindings.Add(id, new(id, agent, option with { Configured = dispatcher != null }, dispatcher));
             }
         }
     }

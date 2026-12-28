@@ -122,3 +122,4 @@ header .status { flex-shrink:0 }
   header:has(.remote) { flex-wrap:wrap; padding-block:7px }
   .remote { order:1; text-align:center; width:100% }
 }
+.receipt { display:flex; flex-wrap:wrap; gap:4px 14px; padding:10px 14px; color:#42655c; background:#eef7f3; border-radius:10px; font-size:13px }

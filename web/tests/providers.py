@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import sys
 from tempfile import TemporaryDirectory
 
@@ -66,7 +67,7 @@ def verify(site, fixture, browser):
         link = tab.url
         root = link.split("/")[-1]
         assert count() == ["Ollama"]
-        assert any('text_delta' in str(f) for f in wire)
+        assert any('text_delta' in str(f) for f in wire if f.startswith("{"))
         button(tab, "＋ New chat").click()
         choose("Editor", "OpenRouter")
         send(tab, "Polish")
@@ -162,6 +163,104 @@ def verify(site, fixture, browser):
         expect(tab.locator(".remote")).to_contain_text("Kimi K2.7 Code")
         assert count() == ["Ollama"] + ["Router"] * 7 + ["Ollama"] * 4
         clean()
+    # Ordinary Pi turn_end records include an empty toolResults collection.
+    # Check the stricter Directory projection from the first frame of this profile.
+    assert all(json.loads(f).get("toolResults", []) == [] for f in wire if f.startswith("{"))
+    wire.clear()
+
+    def denied(page, **changes):
+        status = page.evaluate("""async body => (await fetch('/api/threads', {method:'POST',
+          headers:{'Content-Type':'application/json','X-XSRF-TOKEN':document.cookie.split('__Host-XSRF-TOKEN=')[1].split(';')[0]},
+          body:JSON.stringify(body)})).status""", dict(agentId="Directory", modelId="v1/ollama/gpt-oss:120b") | changes)
+        assert status == 400
+
+    with site.running(fixture, directory=True):
+        tab.goto(site.origin)
+        pair(tab, site)
+        state(tab, "Ready")
+        choose("Directory", "Ollama")
+        denied(tab, modelId="v1/ollama/kimi-k2.7-code")
+        denied(tab, agentId="Assistant", tools=["directory_lookup"])
+        before = len(count())
+        send(tab, "Look up entry 7 in the sample directory.")
+        state(tab, "Ready")
+        link = tab.url
+        root = link.split("/")[-1]
+        assert snapshot(tab)["status"] == "Completed", (snapshot(tab), count())
+        expect(tab.locator("article:not(.user)")).to_contain_text("The reference is Harbor 47.")
+        expect(tab.locator(".receipt")).to_contain_text("1 confirmed lookup")
+        assert len(count()) == before + 2
+
+    # A new process must load the tool exchange from SQLite, without replay.
+    with site.running(fixture, directory=True):
+        tab.goto(link)
+        pair(tab, site)
+        state(tab, "Ready")
+        send(tab, "What was the reference?")
+        state(tab, "Ready")
+        expect(tab.get_by_text("You looked up Harbor 47.", exact=True)).to_have_count(1)
+        saved = snapshot(tab)["directoryUsage"]
+        assert saved.pop("bytes") > 0
+        assert saved == dict(receipts=1, reported=3, complete=True, input=360, output=45, cached=60)
+        phone.goto(link)
+        state(phone, "Ready")
+        for page, label in [(tab, "desktop"), (phone, "mobile")]:
+            expect(page.locator(".receipt")).to_contain_text("360 input")
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            if os.environ.get("FLETCH_SCREENSHOTS"):
+                page.screenshot(path=Path(os.environ["FLETCH_SCREENSHOTS"]) / f"AgentFletch-directory-{label}.png")
+        assert len(count()) == before + 3
+        ledger = next(site.data.glob("*.usage"))
+        original = ledger.read_bytes()
+        ledger.write_bytes(b"{}")
+        partial = snapshot(phone)["directoryUsage"]
+        assert not partial["complete"] and partial["reported"] == 2
+        ledger.write_bytes(original)
+        for invalid in ("Extra", "Invalid", "Duplicate", "Scope", "Other"):
+            button(tab, "＋ New chat").click()
+            choose("Directory", "Ollama")
+            send(tab, invalid)
+            state(tab, "Ready")
+            assert snapshot(tab)["status"] == "Failed"
+            assert snapshot(tab)["directoryUsage"]["receipts"] == 0
+        assert len(count()) == before + 8
+        with sqlite3.connect(site.data / "agentfletch.db") as database:
+            assert database.execute("SELECT Name,Status FROM ToolInvocations").fetchall() == [("directory_lookup", 3)]
+        button(tab, "＋ New chat").click()
+        choose("Directory", "Ollama")
+        send(tab, "Wait for lookup")
+        tab.wait_for_function("""async () => {
+          let r = await fetch('/api/threads/' + location.pathname.split('/')[2] + '/queue');
+          return (await r.json()).directoryUsage.receipts === 1;
+        }""", timeout=TIMEOUT)
+        tab.evaluate("window.connection.close()")
+        state(tab, "Disconnected")
+        button(tab, "Reconnect").click()
+        state(tab, "Working")
+        button(tab, "Stop").click()
+        state(tab, "Ready")
+        stopped = snapshot(tab)
+        assert stopped["status"] == "Cancelled" and stopped["directoryUsage"]["receipts"] == 1
+        assert not stopped["directoryUsage"]["complete"]
+        assert len(count()) == before + 10
+        marker = site.data / (root + '.thread')
+        original = marker.read_bytes()
+        marker.write_text("Assistant/v1/ollama/gpt-oss:120b")
+        phone.evaluate("window.connection.send(JSON.stringify({type:'prompt',message:'Stale'}))")
+        state(phone, "Disconnected")
+        assert phone.request.get(site.origin + '/api/threads/' + root + '/queue').status == 404
+        marker.write_bytes(original)
+        clean()
+    with site.running(fixture):
+        phone.goto(link)
+        pair(phone, site)
+        state(phone, "Read only")
+        expect(phone.get_by_text("You looked up Harbor 47.", exact=True)).to_be_visible()
+        assert len(count()) == before + 10
+        denied(phone)
+        wire.append(phone.request.get(site.origin + '/api/threads/' + root + '/history').text())
+        for sentinel in ('private-call', 'private-extra', 'HARBOR-47', 'toolCall', 'toolResult', 'tool_execution', 'directory_lookup'):
+            assert sentinel not in json.dumps(wire) and sentinel not in phone.content(), sentinel
     context.close()
 
 

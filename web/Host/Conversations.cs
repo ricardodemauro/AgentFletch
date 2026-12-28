@@ -52,7 +52,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
     // Only threads created by this host have a private catalog entry. A UUID alone grants nothing.
     private string Marker(Guid id) => Path.Combine(directory, $"{id:D}.thread");
 
-    private static string? CatalogAgent(string directory, Guid id)
+    internal static string? CatalogAgent(string directory, Guid id)
     {
         try
         {
@@ -76,8 +76,8 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             return null;
         var state = await store.ReadAsync(id, token);
         if (state.Thread.AgentId != agent || state.LinkedRootId != null || state.Handoffs != null ||
-            !state.Invocations.IsEmpty || state.Messages.Any(m => m.Role == MessageRole.Tool ||
-                m.Content.Any(block => block is not TextBlock)))
+            (agent == DirectoryProfile.Binding ? !DirectoryProfile.Known(state) : !state.Invocations.IsEmpty || state.Messages.Any(m => m.Role == MessageRole.Tool ||
+                m.Content.Any(block => block is not TextBlock))))
             return null;
         return state;
     }
@@ -115,10 +115,10 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
 
     public async Task<IResult> Create(CreateRequest request, CancellationToken token)
     {
-        if (!Models.Agents.Contains(request.AgentId))
+        if (!models.Agents.Contains(request.AgentId))
             return Results.BadRequest();
         var target = request.AgentId;
-        if (target is Models.Assistant or Models.Editor)
+        if (target is Models.Assistant or Models.Editor or DirectoryProfile.Agent)
         {
             target += "/" + request.ModelId;
             if (!models.Bindings.TryGetValue(target, out var selected))
@@ -155,6 +155,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         return Results.Ok(new
         {
             snapshot,
+            directoryUsage = state.Thread.AgentId == DirectoryProfile.Binding ? DirectoryUsage.Summary(directory, state) : null,
             runId = latest?.Id,
             status = latest?.Status.ToString(),
             needsRecovery = _atStartup.GetValueOrDefault(id) == snapshot,
@@ -203,7 +204,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         if (await Authorized(id, token) is not { } state ||
             models.Bindings[state.Thread.AgentId].Dispatcher != null || CatalogAgent(directory, id) != state.Thread.AgentId)
             return Results.NotFound();
-        return Results.Ok(state.Messages.Where(m => m.Role is MessageRole.User or MessageRole.Assistant)
+        return Results.Ok(state.Messages.Where(m => m.Role != MessageRole.Tool && m.Content.All(b => b is TextBlock))
             .Select(m => new
             {
                 role = m.Role == MessageRole.User ? "user" : "assistant",

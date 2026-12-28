@@ -9,12 +9,12 @@ internal static class SocketTransport
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(5);
 
     internal static async Task RunAsync(WebSocket socket, PiConnection connection, int limit, CancellationToken token,
-        Func<bool>? stillAuthorized = null)
+        Func<bool>? stillAuthorized = null, Func<ReadOnlyMemory<byte>, byte[]?>? project = null)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         var commands = Channel.CreateBounded<byte[]>(32);
         var receive = ReceiveAsync(socket, commands.Writer, limit, stop.Token);
-        var send = SendAsync(socket, connection, stop.Token, stillAuthorized);
+        var send = SendAsync(socket, connection, stop.Token, stillAuthorized, project);
         // A synchronous SQLite operation must not delay observing a peer close.
         var dispatch = Task.Run(() => DispatchAsync(commands.Reader, connection, stop.Token, stillAuthorized));
         try
@@ -55,7 +55,7 @@ internal static class SocketTransport
     }
 
     private static async Task SendAsync(WebSocket socket, PiConnection connection, CancellationToken token,
-        Func<bool>? stillAuthorized)
+        Func<bool>? stillAuthorized, Func<ReadOnlyMemory<byte>, byte[]?>? project)
     {
         await foreach (var record in connection.ReadAllAsync(token))
         {
@@ -64,7 +64,13 @@ internal static class SocketTransport
                 return;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(Deadline);
-            await socket.SendAsync(record, WebSocketMessageType.Text, true, timeout.Token);
+            ReadOnlyMemory<byte> output = record;
+            if (project != null)
+            {
+                if (project(record) is not { } filtered) continue;
+                output = filtered;
+            }
+            await socket.SendAsync(output, WebSocketMessageType.Text, true, timeout.Token);
         }
     }
 

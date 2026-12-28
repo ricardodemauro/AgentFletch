@@ -6,9 +6,9 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 
-// Text only. No client-supplied URL, headers, routing parameters or tools.
+// Text by default. Only the host-granted Directory binding admits a tool. No client-supplied URL, headers, routing parameters or tools.
 internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSlim slots,
-    Func<HttpMessageHandler> transport) : IChatClient
+    Func<HttpMessageHandler> transport, Action<DirectoryUsage>? observe = null, Func<bool>? granted = null, int number = 0) : IChatClient
 {
     private const int MaxBytes = 1024 * 1024;
     private bool Router => target.Provider switch
@@ -41,7 +41,7 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
         };
     }
 
-    private HttpRequestMessage Request(IEnumerable<ChatMessage> messages)
+    private HttpRequestMessage Request(IEnumerable<ChatMessage> messages, ChatOptions? options)
     {
         var payload = new Dictionary<string, object>
         {
@@ -56,6 +56,8 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
                 return new { role = message.Role.Value, content = message.Text };
             })
         };
+        if (observe != null)
+            DirectoryTurn.Configure(payload, messages, options);
         if (Router)
         {
             payload["provider"] = new { only = new[] { "coreweave/fp4" }, allow_fallbacks = false, require_parameters = true };
@@ -82,13 +84,16 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
     public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
         ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        if (options != null)
+        if (observe == null ? options != null : target.Id != DirectoryProfile.Route || number is < 1 or > 2)
             throw new InvalidOperationException();
         await slots.WaitAsync(cancellationToken);
         try
         {
             using var client = new HttpMessageInvoker(transport());
-            using var request = Request(messages);
+            using var request = Request(messages, options);
+            if (observe != null && granted?.Invoke() != true) throw new InvalidOperationException();
+            var turn = observe == null ? null : new DirectoryTurn();
+            DirectoryUsage? usage = null;
             using var response = await client.SendAsync(request, cancellationToken);
             if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentLength > MaxBytes ||
                 !string.Equals(response.Content.Headers.ContentType?.MediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase))
@@ -105,9 +110,21 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
             {
                 if (frame.EventType != "message")
                     throw new InvalidDataException();
-                if (frame.Data == "[DONE]" && finished && textSeen)
+                if (frame.Data == "[DONE]" && finished && (textSeen || turn?.Proposed == true))
                 {
-                    yield return new ChatResponseUpdate(ChatRole.Assistant, pending) { FinishReason = ChatFinishReason.Stop };
+                    if (usage != null) observe!(usage);
+                    var final = turn?.Proposed == true
+                        ? new ChatResponseUpdate(ChatRole.Assistant, [turn.Complete()]) { FinishReason = ChatFinishReason.ToolCalls }
+                        : new ChatResponseUpdate(ChatRole.Assistant, pending) { FinishReason = ChatFinishReason.Stop };
+                    if (usage != null)
+                        final.Contents.Add(new UsageContent(new UsageDetails
+                        {
+                            InputTokenCount = usage.Input,
+                            OutputTokenCount = usage.Output,
+                            CachedInputTokenCount = usage.Cached,
+                            TotalTokenCount = usage.Input + usage.Output
+                        }));
+                    yield return final;
                     yield break;
                 }
                 using var document = JsonDocument.Parse(frame.Data, new JsonDocumentOptions { AllowDuplicateProperties = false });
@@ -118,22 +135,34 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
                     (Router ? !chunk.GetProperty("provider").ValueEquals("CoreWeave") : chunk.TryGetProperty("provider", out _)))
                     throw new InvalidDataException();
                 var choices = chunk.GetProperty("choices");
+                if (turn != null && chunk.TryGetProperty("usage", out var counts) && counts.ValueKind != JsonValueKind.Null)
+                {
+                    if (usage != null || (!finished && (!choices.EnumerateArray().Single().TryGetProperty("finish_reason", out var end) || end.ValueKind == JsonValueKind.Null)))
+                        throw new InvalidDataException();
+                    usage = DirectoryUsage.Parse(counts, checked((int)request.Content!.Headers.ContentLength!.Value));
+                }
                 if (finished && choices.GetArrayLength() == 0 && chunk.TryGetProperty("usage", out _))
                     continue;
                 var choice = choices.EnumerateArray().Single();
                 var delta = choice.GetProperty("delta");
                 if (finished || choice.GetProperty("index").GetInt32() != 0 || choice.TryGetProperty("error", out _) ||
-                    delta.TryGetProperty("tool_calls", out _) || delta.TryGetProperty("function_call", out _) ||
+                    delta.TryGetProperty("function_call", out _) ||
                     delta.TryGetProperty("role", out var role) && !role.ValueEquals("assistant"))
                     throw new InvalidDataException();
+                if (delta.TryGetProperty("tool_calls", out var calls))
+                {
+                    if (turn == null || number != 1 || textSeen || pending.Length != 0) throw new InvalidDataException();
+                    turn.Append(calls, key);
+                }
                 if (choice.TryGetProperty("finish_reason", out var reason) && reason.ValueKind != JsonValueKind.Null)
                 {
-                    if (!reason.ValueEquals("stop"))
+                    if (!reason.ValueEquals(turn?.Proposed == true ? "tool_calls" : "stop"))
                         throw new InvalidDataException();
                     finished = true;
                 }
                 if (!delta.TryGetProperty("content", out var content) || content.GetString() is not { Length: > 0 } text)
                     continue;
+                if (turn?.Proposed == true) throw new InvalidDataException();
                 textSeen |= !string.IsNullOrWhiteSpace(text);
                 // Withhold a possible fragmented reflection of the Authorization credential.
                 pending += text;
