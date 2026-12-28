@@ -105,6 +105,7 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
             string? id = null;
             var finished = false;
             var textSeen = false;
+            var contentSeen = false;
             var pending = "";
             await foreach (var frame in parser.EnumerateAsync(cancellationToken))
             {
@@ -112,6 +113,9 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
                     throw new InvalidDataException();
                 if (frame.Data == "[DONE]" && finished && (textSeen || turn?.Proposed == true))
                 {
+                    // A proposal can immediately incur another request. Do not
+                    // release it before its usage has been validated and saved.
+                    if (turn?.Proposed == true && usage == null) throw new InvalidDataException();
                     if (usage != null) observe!(usage);
                     var final = turn?.Proposed == true
                         ? new ChatResponseUpdate(ChatRole.Assistant, [turn.Complete()]) { FinishReason = ChatFinishReason.ToolCalls }
@@ -151,7 +155,7 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
                     throw new InvalidDataException();
                 if (delta.TryGetProperty("tool_calls", out var calls))
                 {
-                    if (turn == null || number != 1 || textSeen || pending.Length != 0) throw new InvalidDataException();
+                    if (turn == null || number != 1 || contentSeen) throw new InvalidDataException();
                     turn.Append(calls, key);
                 }
                 if (choice.TryGetProperty("finish_reason", out var reason) && reason.ValueKind != JsonValueKind.Null)
@@ -163,6 +167,7 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
                 if (!delta.TryGetProperty("content", out var content) || content.GetString() is not { Length: > 0 } text)
                     continue;
                 if (turn?.Proposed == true) throw new InvalidDataException();
+                contentSeen = true;
                 textSeen |= !string.IsNullOrWhiteSpace(text);
                 // Withhold a possible fragmented reflection of the Authorization credential.
                 pending += text;

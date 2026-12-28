@@ -123,10 +123,11 @@ internal sealed class Offline(string log) : HttpMessageHandler
                 id = "fixture-response",
                 model,
                 choices = Array.Empty<object>(),
-                usage = new
+                usage = prompt == "Null usage" ? null : new
                 { prompt_tokens = 120, completion_tokens = 15, total_tokens = 135, prompt_tokens_details = new { cached_tokens = 20 } }
             };
-            body += $"data: {JsonSerializer.Serialize(stats)}\n\n";
+            if (prompt == "Mixed") body = Frame(new { content = " " }) + body;
+            if (prompt != "Missing usage") body += $"data: {JsonSerializer.Serialize(stats)}\n\n";
         }
         var bytesOnWire = Encoding.UTF8.GetBytes(": keepalive\n\n" + body + (prompt == "Missing" ? "" : "data: [DONE]\n\n"));
         // A non-seekable stream leaves Content-Length unknown.

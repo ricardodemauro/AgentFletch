@@ -67,7 +67,7 @@ def verify(site, fixture, browser):
         link = tab.url
         root = link.split("/")[-1]
         assert count() == ["Ollama"]
-        assert any('text_delta' in str(f) for f in wire if f.startswith("{"))
+        assert any('text_delta' in str(f) for f in wire)
         button(tab, "＋ New chat").click()
         choose("Editor", "OpenRouter")
         send(tab, "Polish")
@@ -216,14 +216,16 @@ def verify(site, fixture, browser):
         partial = snapshot(phone)["directoryUsage"]
         assert not partial["complete"] and partial["reported"] == 2
         ledger.write_bytes(original)
-        for invalid in ("Extra", "Invalid", "Duplicate", "Scope", "Other"):
+        negative = ("Extra", "Invalid", "Duplicate", "Scope", "Other", "Mixed", "Missing usage", "Null usage")
+        for index, invalid in enumerate(negative, 1):
             button(tab, "＋ New chat").click()
             choose("Directory", "Ollama")
             send(tab, invalid)
             state(tab, "Ready")
             assert snapshot(tab)["status"] == "Failed"
-            assert snapshot(tab)["directoryUsage"]["receipts"] == 0
-        assert len(count()) == before + 8
+            rejected = snapshot(tab)["directoryUsage"]
+            assert rejected["receipts"] == 0 and not rejected["complete"]
+            assert len(count()) == before + 3 + index
         with sqlite3.connect(site.data / "agentfletch.db") as database:
             assert database.execute("SELECT Name,Status FROM ToolInvocations").fetchall() == [("directory_lookup", 3)]
         button(tab, "＋ New chat").click()
@@ -242,7 +244,7 @@ def verify(site, fixture, browser):
         stopped = snapshot(tab)
         assert stopped["status"] == "Cancelled" and stopped["directoryUsage"]["receipts"] == 1
         assert not stopped["directoryUsage"]["complete"]
-        assert len(count()) == before + 10
+        assert len(count()) == before + 5 + len(negative)
         marker = site.data / (root + '.thread')
         original = marker.read_bytes()
         marker.write_text("Assistant/v1/ollama/gpt-oss:120b")
@@ -256,7 +258,7 @@ def verify(site, fixture, browser):
         pair(phone, site)
         state(phone, "Read only")
         expect(phone.get_by_text("You looked up Harbor 47.", exact=True)).to_be_visible()
-        assert len(count()) == before + 10
+        assert len(count()) == before + 5 + len(negative)
         denied(phone)
         wire.append(phone.request.get(site.origin + '/api/threads/' + root + '/history').text())
         for sentinel in ('private-call', 'private-extra', 'HARBOR-47', 'toolCall', 'toolResult', 'tool_execution', 'directory_lookup'):
@@ -272,6 +274,6 @@ if __name__ == "__main__":
         client = playwright.chromium.launch(executable_path=binary)
         try:
             verify(Site(sys.argv[1], folder), Path(sys.argv[2]).resolve(), client)
-            print("PASS Chromium", client.version, "offline provider routing, persistence, failures and reconnect")
+            print("PASS Chromium", client.version, "offline routing, Directory, receipts, usage, rejection, restart and reconnect")
         finally:
             client.close()
