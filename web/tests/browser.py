@@ -352,6 +352,101 @@ def verify_recovery(site, browser):
     context.close()
 
 
+def verify_handoff(site, browser):
+    import sqlite3
+
+    context = browser.new_context(ignore_https_errors=True, viewport={"width": 1380, "height": 900})
+    tab, phone = context.new_page(), context.new_page()
+    phone.set_viewport_size({"width": 390, "height": 844})
+    tasks = "Book studio @Mia\nCheck projector\nPrint badges @Jo"
+    result = "2 of 3 tasks have an owner. Add an @owner to line 2."
+    field = tab.get_by_label("Task list")
+    with site.running():
+        tab.goto(site.origin)
+        pair(tab, site)
+        state(tab, "Ready")
+        tab.get_by_label("Agent").select_option("Task review")
+        button(tab, "Start task review").click()
+        state(tab, "Lead · Ready")
+        link = tab.url
+        thread = link.split("/")[-1]
+        endpoint = "/api/threads/" + thread + "/review"
+
+        def read(page):
+            response = page.request.get(site.origin + endpoint)
+            assert response.ok
+            view = response.json()
+            assert set(view) == {"steps", "phase", "owner", "snapshot", "queued", "canQueue"}
+            return view
+
+        before = read(tab)
+        field.fill(tasks)
+        button(tab, "Review tasks").click()
+        state(tab, "Lead · Working")
+        phone.goto(link)
+        stale = phone.evaluate("""async ([url, snapshot]) => (await fetch(url + '/prompt', {
+          method: 'POST', headers: {'Content-Type':'application/json',
+            'X-XSRF-TOKEN': document.cookie.split('__Host-XSRF-TOKEN=')[1].split(';')[0]},
+          body: JSON.stringify({snapshot, message:'Never admitted'})
+        })).status""", [endpoint, before["snapshot"]])
+        assert stale == 409
+        state(tab, "Reviewer · Working")
+        tab.reload()
+        for page in (tab, phone):
+            state(page, "Lead · Ready")
+            expect(page.get_by_text(result, exact=True)).to_have_count(1)
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        settled = read(tab)
+        assert settled["steps"] == [
+            {"owner": "Lead", "status": "Passed to Reviewer", "request": tasks, "result": None},
+            {"owner": "Reviewer", "status": "Returned to Lead", "request": None, "result": None},
+            {"owner": "Lead", "status": "Completed", "request": None, "result": result}]
+        assert read(phone) == settled
+
+        field.fill("Original task")
+        button(tab, "Review tasks").click()
+        expect(button(tab, "Queue for Lead")).to_be_visible()
+        field.fill("Set up chairs @Jo")
+        button(tab, "Queue for Lead").click()
+        state(tab, "Lead · Paused")
+        paused = read(tab)
+        assert paused["queued"] == "Set up chairs @Jo"
+        assert paused["steps"][3:] == [
+            {"owner": "Lead", "status": "Failed", "request": "Original task", "result": None}]
+        button(tab, "Run queued review").click()
+        state(tab, "Lead · Working")
+        tab.reload()
+        state(tab, "Lead · Ready")
+        final = read(tab)
+        assert final["queued"] is None and final["steps"][:4] == paused["steps"]
+        assert len(final["steps"]) == 7 and final["steps"][4]["request"] == paused["queued"]
+        assert final["steps"][-1]["result"] == "The task has an owner."
+    with site.running():
+        phone.goto(link)
+        pair(phone, site)
+        state(phone, "Lead · Ready")
+        assert read(phone) == final
+        with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
+            assert db.execute("SELECT COUNT(*) FROM Runs").fetchone() == (7,)
+            assert db.execute("SELECT COUNT(*) FROM ToolInvocations").fetchone() == (5,)
+            assert db.execute("""SELECT COUNT(*) FROM Handoffs h JOIN ToolInvocations t
+                ON h.RunId=t.RunId AND h.CallId=t.CallId""").fetchone() == (4,)
+        phone.get_by_label("Task list").fill("Interrupted review")
+        button(phone, "Review tasks").click()
+        state(phone, "Reviewer · Working")
+        site.crash()
+    with site.running():
+        phone.goto(link)
+        pair(phone, site)
+        state(phone, "Reviewer · Blocked")
+        assert read(phone)["steps"][:-2] == final["steps"]
+        expect(button(phone, "Review tasks")).to_have_count(0)
+        (site.data / (thread + ".thread")).unlink()
+        expect(phone.get_by_role("alert")).to_contain_text("unavailable", timeout=TIMEOUT)
+        expect(phone.get_by_text(result, exact=True)).to_have_count(0)
+    context.close()
+
+
 if __name__ == "__main__":
     binary = os.environ.get("CHROMIUM") or shutil.which("chromium") or shutil.which("google-chrome")
     if not binary or not __debug__:
@@ -361,6 +456,7 @@ if __name__ == "__main__":
         try:
             verify(Site(Path(sys.argv[1]), folder), client)
             verify_recovery(Site(Path(sys.argv[1]), Path(folder) / "crash"), client)
-            print("PASS Chromium", client.version, "desktop + mobile, Pi queue, restart, reconnect, crash recovery and sign-out")
+            verify_handoff(Site(Path(sys.argv[1]), Path(folder) / "review"), client)
+            print("PASS Chromium", client.version, "desktop + mobile, Pi queue, restart, reconnect, crash recovery, sign-out and handoff")
         finally:
             client.close()

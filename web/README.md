@@ -1,6 +1,6 @@
 # Local chat
 
-One ASP.NET Core 10 process serves the Angular browser build, a same-origin API and the existing Pi protocol over WSS. This is a private, single-owner desktop development host. There is no paid inference, agent tool, background worker or provider configuration. Echo returns the input. Outline streams a numbered version of the nonempty lines.
+One ASP.NET Core 10 process serves the Angular browser build, a same-origin API and the existing Pi protocol over WSS. This is a private, single-owner desktop development host. There is no paid inference, external tool, background worker or provider configuration. Echo returns the input. Outline streams a numbered version of the nonempty lines.
 
 ## Run the published app
 
@@ -22,7 +22,7 @@ Use a trusted workstation and browser profile without untrusted local HTTPS serv
 
 ## Boundaries and verification
 
-- GET /api/session bootstraps XSRF. POST and DELETE pair and sign out. The owner can list agents, list and create threads. Each private catalog marker must match the stored agent. This first version reads the local histories to derive titles and dates, suitable for small personal stores.
+- GET /api/session bootstraps XSRF. POST and DELETE pair and sign out. The owner can list agents, list and create threads. Each private catalog marker must match the stored ordinary agent or registered handoff root. This first version reads the local histories to derive titles and dates, suitable for small personal stores.
 - /t/{id} refreshes the SPA. /ws/{id} binds only to an authorized ordinary thread. One dispatcher per agent owns accepted work across tabs. The owner can issue ordinary Pi commands including queue and abort via the protocol. Server-side session switching is disabled.
 - After settlement or reconnect the client reads get_messages and get_state. It never automatically repeats an uncertain prompt. Oversized histories require separate handling. If the browser joins mid-reply it waits for committed history instead of displaying a truncated stream.
 - CI checks the published application in a disposable folder with a local test certificate, including unauthorized and mismatched catalog entries. No Node runtime is needed after publish. Run the browser check with the same output and a new empty private directory. Select Echo and send literal markup, then create an Outline thread. Use Shift+Enter for multiple lines. Open its deep link in a second tab, send again, verify incremental rendering and busy state in both tabs. Refresh mid-turn and confirm one copy after settlement. Switch threads in the mobile drawer, navigate back, stop the host and restart with the same directory. Reconnect, pair again and verify the same transcript. Sign out and verify access is revoked.
@@ -50,6 +50,15 @@ When the host itself stops abruptly, restart with the same private directory and
 
 An owner cannot use this web flow to recover tool effects, delegated runs or an active run admitted by the current process. Those need their own reconciliation policy.
 
+## Same-thread task review
+
+Select **Task review**, start a thread and enter one task per nonempty line. Use a separate @name word for each owner. Two local mock clients exercise the runner’s registered transfer and return tools. Lead sends the list in a bounded brief with zero shared exchanges. Reviewer immediately returns the counts to Lead. The host checks the committed continuation chain, tool receipts and report against the submitted list before showing the result.
+
+A private handoff marker binds the Lead root to one host coordinator. GET /api/threads/{id}/review returns a filtered timeline. The panel polls this projection because raw control events can contain private briefs. No new Pi records are required. POST actions under the same path require the observed thread and queue snapshot. The host serializes admission, continues accepted work on disconnect and rejects stale submissions. Ordinary WSS, queue and recovery endpoints reject these roots. An interrupted active handoff remains read-only after restart.
+
+- **Review tasks** starts a review via prompt. A single follow-up can be queued only while the initial Lead run is active. Accepting it prevents the first transfer and leaves the new list paused with Lead.
+- **Run queued review** uses drain to start a separate review. **Clear queue** discards that list. Neither action repeats the failed original. When delivery is uncertain, compare the timeline and queue with your draft before sending again.
+
 ## Automated browser check
 
 From the repository root, run the following in a development environment that already has Chromium and Playwright for Python. Use the clean publish output created above. The test was exercised with Python 3.12, preinstalled Playwright 1.62.0 and Chromium 156. It does not install a package, download a browser or use a paid provider. Set CHROMIUM to the executable if it is outside PATH. Keep browser tracing and debug logging off to protect the temporary pairing code.
@@ -58,4 +67,4 @@ From the repository root, run the following in a development environment that al
 python3 web/tests/browser.py "$output"
 ```
 
-The two scenarios run on disposable loopback ports in isolated browser contexts with fresh SQLite directories. The first verifies Pi ordering, abort, queue pause across restart, explicit resume, clear and sign-out. The second closes the last reader during a live reply, drops a prompt acknowledgement, then kills its own disposable host during another reply. It checks two competing recovery submissions, queue preservation, explicit resume, exact history and marker revocation. On Linux it also holds the OS lease to prove recovery fails closed. The real acknowledgement deadline is part of this test. No paid model or configured user store is used. The CI publish job independently runs the standard-library admission checks in published.py. The browser script uses existing development tools and is separate from CI and the application dependency graph.
+The three scenarios run on disposable loopback ports in isolated browser contexts with fresh SQLite directories. The first verifies Pi ordering, abort, queue pause across restart, explicit resume, clear and sign-out. The second closes the last reader during a live reply, drops a prompt acknowledgement, then kills its own disposable host during another reply. It checks two competing recovery submissions, queue preservation, explicit resume, exact history and marker revocation. On Linux it also holds the OS lease to prove recovery fails closed. The third checks handoff, return, stale submissions, queue conflict, restart, exact SQLite receipts, interrupted recipient and revocation across desktop and mobile. The real acknowledgement deadline is part of this test. No paid model or configured user store is used. The CI publish job independently runs the standard-library admission checks in published.py. The browser script uses existing development tools and is separate from CI and the application dependency graph.

@@ -39,8 +39,24 @@
         </select>
       }
       <span class="tag">Local mock</span>
-      <span class="status" [class.ready]="state() === 'Ready'" role="status">{{state()}}</span>
+      @if (active()?.kind !== "handoff") { <span class="status" [class.ready]="state() === 'Ready'" role="status">{{state()}}</span> }
     </header>
+    @if (active()?.kind === 'handoff') {
+      @for (thread of [active()!]; track thread.id) {
+        <af-review [id]="thread.id" [(draft)]="draft" [(uncertain)]="uncertain"
+          (mark)="mark($event)" (denied)="unavailable(thread.id)" (locked)="lock()" />
+      }
+    } @else if (agent() === 'Task review') {
+      <main>
+        <div class="center welcome">
+          <svg class="large"><use href="#bird"/></svg>
+          <h1>Check who owns each task</h1>
+          <p>Lead sends your list to Reviewer and brings the report back here.</p>
+          <button class="primary" [disabled]="state() !== 'Ready'" (click)="send()">Start task review</button>
+          @if (error()) { <p role="alert">{{error()}}</p> }
+        </div>
+      </main>
+    } @else {
     <main>
       @if (!messages().length && state() === 'Ready') {
         <div class="center welcome">
@@ -132,5 +148,6 @@
       <small>Stored on this device <span>·</span> Shift + Enter for a new line</small>
       }
     </div>
+    }
   </section>
 }

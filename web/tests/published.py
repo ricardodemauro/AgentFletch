@@ -108,7 +108,7 @@ def verify(site):
         get('/api/session', 401, 'POST', code)
         owner = site.cookies['__Host-Fletch']
         assert owner['secure'] and owner['httponly'] and owner['samesite'].lower() == 'strict'
-        assert json.loads(get('/api/agents')) == ['Outline', 'Echo']
+        assert json.loads(get('/api/agents')) == ['Outline', 'Echo', 'Task review']
         for path in ['/api/unknown', '/ws/wrong', '/pairing.txt', '/agentfletch.db',
                      '/.env', '/src/main.ts', '/appsettings.json', '/main.js.map']:
             get(path, 404)
@@ -148,6 +148,26 @@ def verify(site):
         get(recover, 404, 'POST', request)
         get(drain, 404, 'POST', request)
         get(path, 404, upgrade=True)
+        get('/api/threads', 400, 'POST', {'agentId': 'Reviewer'})
+        review = json.loads(get('/api/threads', 200, 'POST', {'agentId': 'Task review'}))
+        assert review['kind'] == 'handoff'
+        root = '/api/threads/' + review['id']
+        get('/ws/' + review['id'], 404, upgrade=True)
+        get(root + '/queue', 404)
+        for operation in ['/recover', '/drain']:
+            get(root + operation, 404, 'POST', request)
+        get('/api/threads/' + str(uuid.uuid4()) + '/review', 404)
+        (site.data / (thread['id'] + '.thread')).write_text('handoff:Lead')
+        get('/api/threads/' + thread['id'] + '/review', 404)
+        endpoint = root + '/review'
+        proposal = {'snapshot': json.loads(get(endpoint))['snapshot'], 'message': 'Review'}
+        get(endpoint + '/prompt', 403, 'POST', proposal, xsrf=False)
+        get(endpoint + '/prompt', 403, 'POST', proposal, origin=False)
+        get(endpoint + '/prompt', 400, 'POST', {**proposal, 'message': 'X' * 4001})
+        get(endpoint + '/prompt', 409, 'POST', request)
+        get('/api/session', 204, 'DELETE')
+        get(endpoint, 401)
+        get(endpoint + '/prompt', 401, 'POST', proposal)
     print('Published SPA, API, private catalog, restart, XSRF and WSS admission verified')
 
 

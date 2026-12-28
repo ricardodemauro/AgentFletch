@@ -50,8 +50,14 @@ public partial class RestartTests
                 await PauseAsync(directory);
             return claim;
         }
-        public ValueTask<InputClaim?> StartNextAsync(Guid id, long revision, QueueModes modes, RunLimits limits, CancellationToken token) =>
-            store.StartNextAsync(id, revision, modes, limits, token);
+        public Action<bool>? ClaimCheckpoint { get; init; }
+        public async ValueTask<InputClaim?> StartNextAsync(Guid id, long revision, QueueModes modes, RunLimits limits, CancellationToken token)
+        {
+            ClaimCheckpoint?.Invoke(false);
+            var claim = await store.StartNextAsync(id, revision, modes, limits, token);
+            ClaimCheckpoint?.Invoke(true);
+            return claim;
+        }
         public ValueTask<InputClaim?> SteerAsync(Run run, long revision, AgentMessage? final, QueueMode mode, RunLimits limits, CancellationToken token) =>
             store.SteerAsync(run, revision, final, mode, limits, token);
         public ValueTask<QueuedInput> EnqueueAsync(Guid id, string agent, QueuedInputKind kind, string text, string? command,
@@ -93,6 +99,57 @@ public partial class RestartTests
                 await PauseAsync(directory);
             return thread;
         }
+    }
+
+    [Fact]
+    public async Task DrainAdmissionEndsAtFirstDurableClaim()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var store = await SqliteAgentStore.OpenAsync(directory.FullName, Token);
+            var reply = new ChatScript([new ChatResponseUpdate(ChatRole.Assistant, "done")
+                { FinishReason = ChatFinishReason.Stop }]);
+            using var model = new ScriptedChatClient(reply, reply);
+            var agent = new AgentDefinition("lead", "", model);
+            var runner = new AgentRunner(store);
+            var id = (await store.CreateThreadAsync(agent.Id, Token)).Id;
+            await using (var stream = runner.StreamAsync(agent, id, "initial", Token).GetAsyncEnumerator(Token))
+            {
+                Assert.True(await stream.MoveNextAsync());
+                foreach (var text in new[] { "first", "second" })
+                    await runner.EnqueueAsync(agent, id, QueuedInputKind.FollowUp, text, cancellationToken: Token);
+            }
+
+            foreach (var cancelAfterCommit in new[] { false, true })
+            {
+                using var admission = new CancellationTokenSource();
+                var probe = new StopAtCheckpoint(store, directory.FullName, "claim")
+                {
+                    ClaimCheckpoint = committed => { if (committed == cancelAfterCommit) admission.Cancel(); }
+                };
+                var drain = new AgentRunner(probe).DrainAsync(agent, id, Token, admission.Token);
+                if (!cancelAfterCommit)
+                {
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(() => drain.ToListAsync(Token).AsTask());
+                    var paused = await store.ReadAsync(id, Token);
+                    Assert.Single(paused.Runs);
+                    Assert.Equal(["first", "second"], paused.PendingInputs.Select(item => item.Text));
+                    Assert.Empty(model.Requests);
+                }
+                else
+                {
+                    var events = await drain.ToListAsync(Token);
+                    Assert.Equal(2, events.OfType<RunStarted>().Count());
+                    var settled = await store.ReadAsync(id, Token);
+                    Assert.Empty(settled.PendingInputs);
+                    Assert.Equal(["first", "second"], settled.Runs.Skip(1).Select(run => run.Input));
+                    Assert.All(settled.Runs.Skip(1), run => Assert.Equal(RunStatus.Completed, run.Status));
+                    Assert.Equal(2, model.Requests.Length);
+                }
+            }
+        }
+        finally { directory.Delete(true); }
     }
 
     private static async Task ChildAsync(string directory, string phase, Guid threadId)

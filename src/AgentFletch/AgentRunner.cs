@@ -109,11 +109,17 @@ public sealed partial class AgentRunner(IAgentStore store)
 
     /// <summary>Explicitly start pending work on an idle thread after reconciliation.</summary>
     public IAsyncEnumerable<AgentEvent> DrainAsync(AgentDefinition agent, Guid threadId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        DrainAsync(agent, threadId, cancellationToken, default);
+
+    /// <summary>Admission cancellation applies only through the first queue claim.
+    /// Committed work and subsequent claims belong to the host.</summary>
+    public IAsyncEnumerable<AgentEvent> DrainAsync(AgentDefinition agent, Guid threadId,
+        CancellationToken cancellationToken, CancellationToken admissionToken)
     {
         ArgumentNullException.ThrowIfNull(agent);
         _ = Queue;
-        return EpisodeAsync(agent, threadId, null, cancellationToken);
+        return EpisodeAsync(agent, threadId, null, cancellationToken, admissionToken);
     }
 
     /// <summary>Explicitly consume a reserved handoff. Already admitted sources yield no events.</summary>
@@ -142,7 +148,7 @@ public sealed partial class AgentRunner(IAgentStore store)
         int queued = agent?.Limits.MaxQueuedRuns ?? int.MaxValue;
         while (true)
         {
-            using var admission = input != null && admissionToken.CanBeCanceled
+            using var admission = previous == null && admissionToken.CanBeCanceled
                 ? CancellationTokenSource.CreateLinkedTokenSource(token, admissionToken) : null;
             var startToken = admission?.Token ?? token;
             var readToken = previous == null || resume != null ? startToken : CancellationToken.None;
@@ -224,7 +230,7 @@ public sealed partial class AgentRunner(IAgentStore store)
                     InputClaim? next;
                     try
                     {
-                        next = await Queue.StartNextAsync(threadId, snapshot.Thread.Revision, Modes, agent.Limits, token);
+                        next = await Queue.StartNextAsync(threadId, snapshot.Thread.Revision, Modes, agent.Limits, startToken);
                     }
                     catch (OperationCanceledException) when (previous != null && token.IsCancellationRequested)
                     {

@@ -7,12 +7,13 @@ using AgentFletch.Storage.Sqlite;
 
 internal record SnapshotRequest(string Snapshot);
 internal record CreateRequest(string AgentId);
-internal record Summary(Guid Id, string AgentId, string Title, DateTimeOffset Updated, string? Status);
+internal record Summary(Guid Id, string AgentId, string Title, DateTimeOffset Updated, string? Status, string Kind = "chat");
 
-internal sealed class Conversations(SqliteAgentStore store, string directory)
+internal sealed class Conversations(SqliteAgentStore store, string directory, CancellationToken stopping)
 {
-    public static readonly string[] Agents = ["Outline", "Echo"];
-    private readonly Dictionary<string, PiDispatcher> _dispatchers = Agents.ToDictionary(id => id,
+    public static readonly string[] Agents = ["Outline", "Echo", Reviews.Label];
+    public Reviews Coordinator { get; } = new(store, id => CatalogAgent(directory, id) == Reviews.Marker, stopping);
+    private readonly Dictionary<string, PiDispatcher> _dispatchers = Agents.Where(id => id != Reviews.Label).ToDictionary(id => id,
         id => new PiDispatcher(store, new AgentDefinition(id, "", id == "Echo" ? new EchoClient() : new OutlineClient()),
             new PiModel("local", "mock", id)));
     private readonly ConcurrentDictionary<Guid, PiDispatcher> _attached = new();
@@ -40,11 +41,11 @@ internal sealed class Conversations(SqliteAgentStore store, string directory)
     // Only threads created by this host have a private catalog entry. A UUID alone grants nothing.
     private string Marker(Guid id) => Path.Combine(directory, $"{id:D}.thread");
 
-    private string? CatalogAgent(Guid id)
+    private static string? CatalogAgent(string directory, Guid id)
     {
         try
         {
-            var marker = new FileInfo(Marker(id));
+            var marker = new FileInfo(Path.Combine(directory, $"{id:D}.thread"));
             if (!marker.Exists || marker.LinkTarget != null || marker.Length > 32)
                 return null;
             return File.ReadAllText(marker.FullName);
@@ -55,11 +56,11 @@ internal sealed class Conversations(SqliteAgentStore store, string directory)
 
     // The ordinary agent binding is immutable. Recheck the private marker
     // on every command and output record, including already-open sockets.
-    public bool StillAuthorized(Summary thread) => CatalogAgent(thread.Id) == thread.AgentId;
+    public bool StillAuthorized(Summary thread) => CatalogAgent(directory, thread.Id) == thread.AgentId;
 
     private async Task<ThreadSnapshot?> Authorized(Guid id, CancellationToken token)
     {
-        var agent = CatalogAgent(id);
+        var agent = CatalogAgent(directory, id);
         if (agent == null || !_dispatchers.ContainsKey(agent))
             return null;
         var state = await store.ReadAsync(id, token);
@@ -72,6 +73,9 @@ internal sealed class Conversations(SqliteAgentStore store, string directory)
 
     public async Task<Summary?> Find(Guid id, CancellationToken token)
     {
+        if (await Coordinator.Read(id, token) is { } review)
+            return new(id, Reviews.Label, Reviews.Label, review.Messages.LastOrDefault()?.CreatedUtc ??
+                File.GetLastWriteTimeUtc(Marker(id)), review.Runs.LastOrDefault()?.Status.ToString(), "handoff");
         if (await Authorized(id, token) is not { } state)
             return null;
         var agent = state.Thread.AgentId;
@@ -96,15 +100,16 @@ internal sealed class Conversations(SqliteAgentStore store, string directory)
     {
         if (!Agents.Contains(request.AgentId))
             return Results.BadRequest();
-        var thread = await store.CreateThreadAsync(request.AgentId, token);
+        var handoff = request.AgentId == Reviews.Label;
+        var thread = handoff ? await Coordinator.Create(token) : await store.CreateThreadAsync(request.AgentId, token);
         var path = Marker(thread.Id);
-        await File.WriteAllTextAsync(path + ".tmp", request.AgentId, token);
+        await File.WriteAllTextAsync(path + ".tmp", handoff ? Reviews.Marker : request.AgentId, token);
         File.Move(path + ".tmp", path);
         return Results.Ok(await Find(thread.Id, token));
     }
 
     // Queue edits need not advance the run revision. Bind resume to both.
-    private static string Snapshot(ThreadSnapshot state) =>
+    internal static string Snapshot(ThreadSnapshot state) =>
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
             new QueueCondition(state.Thread, state.PendingInputs))));
 
@@ -161,5 +166,5 @@ internal sealed class Conversations(SqliteAgentStore store, string directory)
         _attached.GetOrAdd(thread.Id, _dispatchers[thread.AgentId])
             .AttachAsync(thread.Id, allowNewSession: false, token);
 
-    public Task Stop() => Task.WhenAll(_attached.Select(entry => entry.Value.StopSessionAsync(entry.Key)));
+    public Task Stop() => Task.WhenAll(_attached.Select(entry => entry.Value.StopSessionAsync(entry.Key)).Append(Coordinator.Stop()));
 }

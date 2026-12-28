@@ -22,8 +22,7 @@ using var exclusive = new FileStream(Path.Combine(directory, "owner.lock"), File
 var store = await SqliteAgentStore.OpenAsync(directory);
 var owner = new Owner(directory);
 owner.Reset();
-var threads = new Conversations(store, directory);
-await threads.InspectStartupAsync();
+
 
 var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
 builder.Services.AddRouting();
@@ -36,6 +35,8 @@ builder.WebHost.UseKestrel(options =>
 });
 var app = builder.Build();
 var stopping = app.Lifetime.ApplicationStopping;
+var threads = new Conversations(store, directory, stopping);
+await threads.InspectStartupAsync();
 app.UseWebSockets();
 app.Use(async (context, next) =>
 {
@@ -60,6 +61,9 @@ app.Use(async (context, next) =>
         response.StatusCode = 401;
         return;
     }
+    if (mutation && request.Path.StartsWithSegments("/api/threads") &&
+        context.GetEndpoint()?.Metadata.GetMetadata<ReviewBody>() != null)
+        context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>()!.MaxRequestBodySize = 32 * 1024;
     await next(context);
 });
 
@@ -70,6 +74,15 @@ app.MapGet("/api/agents", () => Conversations.Agents);
 app.MapGet("/api/threads", threads.List);
 app.MapPost("/api/threads", threads.Create);
 app.MapGet("/api/threads/{id:guid}/queue", threads.Queue);
+app.MapGet("/api/threads/{id:guid}/review", (Guid id, CancellationToken token) =>
+    threads.Coordinator.Handle(id, "read", null, token));
+app.MapPost("/api/threads/{id:guid}/review/{action}", async (Guid id, string action, ReviewRequest request, HttpContext context) =>
+{
+    if (!owner.Authorized(context, out var expiry))
+        return Results.Unauthorized();
+    using var admission = CancellationTokenSource.CreateLinkedTokenSource(stopping, context.RequestAborted, expiry);
+    return await threads.Coordinator.Handle(id, action, request, admission.Token);
+}).WithMetadata(new ReviewBody());
 void MapSnapshotAction(string action, Func<Guid, SnapshotRequest, CancellationToken, Task<IResult>> execute)
 {
     app.MapPost("/api/threads/{id:guid}/" + action, async (Guid id, SnapshotRequest request, HttpContext context) =>
@@ -87,7 +100,7 @@ app.MapMethods("/ws/{id:guid}", ["GET", "CONNECT"], async (HttpContext context, 
     if (!context.WebSockets.IsWebSocketRequest || !owner.Authorized(context, out var expiry))
         return Results.BadRequest();
     using var stop = CancellationTokenSource.CreateLinkedTokenSource(stopping, context.RequestAborted, expiry);
-    if (await threads.Find(id, stop.Token) is not { } thread)
+    if (await threads.Find(id, stop.Token) is not { Kind: "chat" } thread)
         return Results.NotFound();
     await using var connection = await threads.Attach(thread, stop.Token);
     using var socket = await context.WebSockets.AcceptWebSocketAsync();
@@ -107,3 +120,5 @@ foreach (var pattern in new[] { "main-*.js", "styles-*.css" })
 Console.WriteLine($"Open {origin} and use pairing.txt in the private directory.");
 try { await app.RunAsync(); }
 finally { await threads.Stop(); }
+
+internal sealed class ReviewBody;

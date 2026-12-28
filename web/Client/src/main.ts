@@ -1,10 +1,11 @@
+import { ReviewPanel } from './review';
 import { Component, HostListener, inject, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { HttpClient, HttpErrorResponse, provideHttpClient, withXsrfConfiguration } from '@angular/common/http';
 import { bootstrapApplication } from '@angular/platform-browser';
 import { firstValueFrom } from 'rxjs';
 
-interface Thread { id: string; agentId: string; title: string; updated: string; status: string | null }
+interface Thread { kind: "chat" | "handoff"; id: string; agentId: string; title: string; updated: string; status: string | null }
 interface Message { role: 'user' | 'assistant'; stopReason?: string; content: {type: string; text: string}[] }
 type Mutation = 'prompt' | 'steer' | 'follow_up' | 'abort' | 'clear_queue' | 'drain' | 'recover';
 interface Queue {
@@ -21,7 +22,7 @@ type Event =
 
 @Component({
   selector: 'af-chat',
-  imports: [DatePipe],
+  imports: [DatePipe, ReviewPanel],
   templateUrl: './chat.html'
 })
 class Chat {
@@ -42,7 +43,7 @@ class Chat {
   // No draft text in browser storage. Only a warning survives a tab reload.
   private marker() { return 'fletch-check-' + this.active()!.id; }
 
-  private mark(value: boolean) {
+  mark(value: boolean) {
     const key = this.marker();
     if (value) this.unresolved.add(key);
     else this.unresolved.delete(key);
@@ -126,7 +127,7 @@ class Chat {
     else if (!this.verifying()) void this.readQueue();
   }
 
-  private unavailable(id: string) {
+  unavailable(id: string) {
     this.drafts.delete(id);
     this.threads.update(list => list.filter(t => t.id !== id));
     this.clear();
@@ -155,7 +156,7 @@ class Chat {
     this.state.set('Connecting');
   }
 
-  private lock() {
+  lock() {
     this.clear();
     this.drafts.clear();
     this.threads.set([]);
@@ -229,7 +230,7 @@ class Chat {
 
   async send() {
     const message = this.draft().trim();
-    if (!message || message.length > 4000 || this.pending() || this.uncertain() || this.state() !== 'Ready') return;
+    if ((!message && this.agent() !== "Task review") || message.length > 4000 || this.pending() || this.uncertain() || this.state() !== 'Ready') return;
     this.error.set('');
     const gen = this.generation;
     if (!this.active()) {
@@ -331,6 +332,10 @@ class Chat {
     this.active.set(thread);
     this.uncertain.set(this.unresolved.has(this.marker()));
     try { if (sessionStorage.getItem(this.marker())) this.uncertain.set(true); } catch {}
+    if (thread.kind === 'handoff') {
+      this.state.set('Ready');
+      return;
+    }
     this.state.set('Connecting');
     const socket = this.socket = new WebSocket('wss://' + location.host + '/ws/' + thread.id);
     const gen = this.generation;
