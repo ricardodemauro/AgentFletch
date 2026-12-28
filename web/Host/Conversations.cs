@@ -5,7 +5,7 @@ using AgentFletch;
 using AgentFletch.Protocol;
 using AgentFletch.Storage.Sqlite;
 
-internal record DrainRequest(string Snapshot);
+internal record SnapshotRequest(string Snapshot);
 internal record CreateRequest(string AgentId);
 internal record Summary(Guid Id, string AgentId, string Title, DateTimeOffset Updated, string? Status);
 
@@ -17,19 +17,55 @@ internal sealed class Conversations(SqliteAgentStore store, string directory)
             new PiModel("local", "mock", id)));
     private readonly ConcurrentDictionary<Guid, PiDispatcher> _attached = new();
 
+    // Populated once under the process lock before listening. Disconnects never
+    // turn a run admitted by this host into a recovery candidate.
+    private readonly Dictionary<Guid, string> _atStartup = new();
+
+    private IEnumerable<Guid> Catalog()
+    {
+        foreach (var path in Directory.EnumerateFiles(directory, "*.thread"))
+            if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "D", out var id))
+                yield return id;
+    }
+
+    public async Task InspectStartupAsync()
+    {
+        foreach (var id in Catalog())
+            if (await Authorized(id, CancellationToken.None) is { } state &&
+                state.Thread.ActiveRunId is Guid active && state.Runs.LastOrDefault() is { Status: RunStatus.Running } run &&
+                run.Id == active)
+                _atStartup[id] = Snapshot(state);
+    }
+
     // Only threads created by this host have a private catalog entry. A UUID alone grants nothing.
     private string Marker(Guid id) => Path.Combine(directory, $"{id:D}.thread");
 
+    private string? CatalogAgent(Guid id)
+    {
+        try
+        {
+            var marker = new FileInfo(Marker(id));
+            if (!marker.Exists || marker.LinkTarget != null || marker.Length > 32)
+                return null;
+            return File.ReadAllText(marker.FullName);
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
+    // The ordinary agent binding is immutable. Recheck the private marker
+    // on every command and output record, including already-open sockets.
+    public bool StillAuthorized(Summary thread) => CatalogAgent(thread.Id) == thread.AgentId;
+
     private async Task<ThreadSnapshot?> Authorized(Guid id, CancellationToken token)
     {
-        var marker = new FileInfo(Marker(id));
-        if (!marker.Exists || marker.LinkTarget != null || marker.Length > 32)
-            return null;
-        var agent = await File.ReadAllTextAsync(marker.FullName, token);
-        if (!_dispatchers.ContainsKey(agent))
+        var agent = CatalogAgent(id);
+        if (agent == null || !_dispatchers.ContainsKey(agent))
             return null;
         var state = await store.ReadAsync(id, token);
-        if (state.Thread.AgentId != agent || state.LinkedRootId != null || state.Handoffs != null)
+        if (state.Thread.AgentId != agent || state.LinkedRootId != null || state.Handoffs != null ||
+            !state.Invocations.IsEmpty || state.Messages.Any(m => m.Role == MessageRole.Tool ||
+                m.Content.Any(block => block is not TextBlock)))
             return null;
         return state;
     }
@@ -50,9 +86,8 @@ internal sealed class Conversations(SqliteAgentStore store, string directory)
     public async Task<IResult> List(CancellationToken token)
     {
         var threads = new List<Summary>();
-        foreach (var path in Directory.EnumerateFiles(directory, "*.thread"))
-            if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "D", out var id)
-                && await Find(id, token) is { } summary)
+        foreach (var id in Catalog())
+            if (await Find(id, token) is { } summary)
                 threads.Add(summary);
         return Results.Ok(threads.OrderByDescending(t => t.Updated));
     }
@@ -77,15 +112,41 @@ internal sealed class Conversations(SqliteAgentStore store, string directory)
     {
         if (await Authorized(id, token) is not { } state)
             return Results.NotFound();
+        var snapshot = Snapshot(state);
+        var latest = state.Runs.LastOrDefault();
         return Results.Ok(new
         {
-            snapshot = Snapshot(state),
+            snapshot,
+            runId = latest?.Id,
+            status = latest?.Status.ToString(),
+            needsRecovery = _atStartup.GetValueOrDefault(id) == snapshot,
             steering = state.PendingInputs.Where(i => i.Kind == QueuedInputKind.Steering).Select(i => i.Text),
             followUp = state.PendingInputs.Where(i => i.Kind == QueuedInputKind.FollowUp).Select(i => i.Text)
         });
     }
 
-    public async Task<IResult> Drain(Guid id, DrainRequest request, CancellationToken token)
+    public async Task<IResult> Recover(Guid id, SnapshotRequest request, CancellationToken token)
+    {
+        if (await Authorized(id, token) is not { } state)
+            return Results.NotFound();
+        if (state.Thread.ActiveRunId is not Guid runId || request.Snapshot != Snapshot(state) ||
+            request.Snapshot != _atStartup.GetValueOrDefault(id))
+            return Results.Conflict();
+
+        // Pi denies mutation of a foreign lease. The store also requires the same
+        // active run and revision and exclusive access to its OS lease file.
+        try
+        {
+            await store.RecoverInterruptedRunAsync(id, runId, state.Thread.Revision, token);
+            return Results.NoContent();
+        }
+        catch (InvalidOperationException)
+        {
+            return Results.Conflict();
+        }
+    }
+
+    public async Task<IResult> Drain(Guid id, SnapshotRequest request, CancellationToken token)
     {
         if (await Authorized(id, token) is not { } state)
             return Results.NotFound();

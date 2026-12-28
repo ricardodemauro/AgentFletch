@@ -70,7 +70,6 @@ def verify(site, browser):
           super.onmessage = e => {
             const frame = JSON.parse(e.data);
             if (window.dropFollowUp && frame.type === 'response' && frame.command === 'follow_up') {
-              window.dropped = true;
               return;
             }
             handler(e);
@@ -85,7 +84,8 @@ def verify(site, browser):
         desktop.get_by_label("Agent").select_option("Outline")
         start(desktop)
         link = desktop.url
-        mobile.goto(link)
+        with mobile.expect_websocket() as connection:
+            mobile.goto(link)
         state(mobile, "Working")
         enqueue(mobile, "Send a recap", "Follow up")
         enqueue(desktop, "Check seating", "Steer")
@@ -106,8 +106,10 @@ def verify(site, browser):
         state(mobile, "Working")
         mobile.evaluate("window.dropFollowUp = true")
         editor(mobile).fill("Keep this pending")
-        mobile.get_by_role("button", name="Follow up").click()
-        mobile.wait_for_function("window.dropped === true")
+        with connection.value.expect_event(
+            "framereceived", predicate=lambda frame: json.loads(frame).get("command") == "follow_up"
+        ):
+            mobile.get_by_role("button", name="Follow up").click()
         expect(queue(desktop)).to_have_count(1)
         mobile.evaluate("window.testSocket.close()")
         button(desktop, "Stop").click()
@@ -176,6 +178,180 @@ def verify(site, browser):
     context.close()
 
 
+def snapshot(tab):
+    return tab.evaluate("""async () => {
+      const response = await fetch('/api/threads/' + location.pathname.split('/')[2] + '/queue');
+      if (!response.ok) throw Error('Cannot inspect this thread');
+      return response.json();
+    }""")
+
+
+def recover_status(tab, observed):
+    return tab.evaluate("""async snapshot => {
+      const xsrf = document.cookie.split('; ').find(x => x.startsWith('__Host-XSRF-TOKEN=')).split('=')[1];
+      const response = await fetch('/api/threads/' + location.pathname.split('/')[2] + '/recover', {
+        method: 'POST', headers: {'Content-Type': 'application/json', 'X-XSRF-TOKEN': xsrf},
+        body: JSON.stringify({snapshot})
+      });
+      return response.status;
+    }""", observed["snapshot"])
+
+
+def verify_recovery(site, browser):
+    context = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 840})
+    tab = context.new_page()
+    tab.add_init_script("""
+      window.WebSocket = class extends WebSocket {
+        set onmessage(handler) {
+          window.testSocket = this;
+          super.onmessage = event => {
+            const frame = JSON.parse(event.data);
+            if (window.dropPrompt && frame.type === 'response' && frame.command === 'prompt') return;
+            handler(event);
+          };
+        }
+      };
+    """)
+    replies = tab.locator("article:not(.user):not(.stream)")
+    users = tab.locator("article.user")
+    with site.running():
+        tab.goto(site.origin)
+        pair(tab, site)
+        state(tab, "Ready")
+        start(tab)
+        link = tab.url
+        live = snapshot(tab)
+        assert live["status"] == "Running" and not live["needsRecovery"]
+        assert recover_status(tab, live) == 409
+        editor(tab).fill("Local draft")
+        tab.evaluate("window.testSocket.close()")
+        state(tab, "Disconnected")
+        button(tab, "Reconnect").click()
+        state(tab, "Working")
+        expect(tab.get_by_text("Reconnected during a reply", exact=False)).to_be_visible()
+        state(tab, "Ready")
+        expect(editor(tab)).to_have_value("Local draft")
+        expect(replies).to_have_count(1)
+        expect(replies).to_contain_text("4. Set up the room for Friday")
+        completed = snapshot(tab)
+        assert completed["runId"] == live["runId"] and completed["status"] == "Completed"
+
+        # Lose just the response on an otherwise healthy socket. The action was
+        # accepted. Expiration must force verification instead of replaying it.
+        tab.evaluate("window.dropPrompt = true")
+        editor(tab).fill("One copy")
+        editor(tab).press("Enter")
+        expect(replies).to_have_count(2)
+        state(tab, "Disconnected")
+        button(tab, "Reconnect").click()
+        state(tab, "Ready")
+        expect(editor(tab)).to_have_value("One copy")
+        expect(button(tab, "Send")).to_be_disabled()
+        button(tab, "I’ve checked").click()
+        expect(users).to_have_count(2)
+        tab.evaluate("window.dropPrompt = false")
+        start(tab)
+        before_queue = snapshot(tab)
+        enqueue(tab, "Process only after resume", "Follow up")
+        orphan = snapshot(tab)
+        assert before_queue["snapshot"] != orphan["snapshot"]
+        assert orphan["status"] == "Running"
+        site.crash()
+        state(tab, "Disconnected")
+
+    with site.running():
+        tab.goto(link)
+        pair(tab, site)
+        state(tab, "Recovery")
+        expect(replies).to_have_count(2)
+        expect(users).to_have_count(3)
+        expect(queue(tab)).to_have_text(["Follow-upProcess only after resume"])
+        assert snapshot(tab) == {**orphan, "needsRecovery": True}
+        assert recover_status(tab, before_queue) == 409
+        if sys.platform == "linux":
+            import fcntl
+            lease = site.data / ("agentfletch-" + orphan["runId"].replace("-", "") + ".lease")
+            with lease.open("r+b") as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                assert recover_status(tab, orphan) == 409
+        peer = context.new_page()
+        peer.set_viewport_size({"width": 390, "height": 844})
+        peer.goto(link)
+        state(peer, "Recovery")
+        expect(button(peer, "Resume queue")).to_have_count(0)
+        expect(button(peer, "Send")).to_have_count(0)
+        assert peer.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+        # A third reader holds an old HTTP response. A fourth misses the
+        # notification and only sends its queue request after recovery.
+        late = context.new_page()
+        missed = context.new_page()
+        missed.add_init_script('window.BroadcastChannel = class extends BroadcastChannel { constructor(n) { super(n); this.close(); } }')
+        waiting = []
+        for reader in (late, missed):
+            reader.route("**/queue", lambda route: waiting.append(route), times=1)
+            with reader.expect_request("**/queue"):
+                reader.goto(link)
+            state(reader, "Connecting")
+        assert len(waiting) == 2
+        stale = waiting[0].fetch()
+        assert stale.json()["needsRecovery"]
+
+        # Both owner tabs submit the same observed snapshot. Release both requests
+        # after admission in the UI, before either has received an HTTP response.
+        held = []
+        for page in (tab, peer):
+            page.route("**/recover", lambda route: held.append(route))
+            with page.expect_request("**/recover"):
+                button(page, "Mark interrupted").click()
+        assert len(held) == 2
+        with tab.expect_response("**/recover") as first, peer.expect_response("**/recover") as second:
+            for route in held:
+                route.continue_()
+        assert sorted([first.value.status, second.value.status]) == [204, 409]
+        state(late, "Paused")
+        waiting[0].fulfill(response=stale)
+        waiting[1].continue_()
+        state(missed, "Paused")
+        for page in (tab, peer, late, missed):
+            page.unroute("**/recover")
+            state(page, "Paused")
+            expect(page.get_by_text("Run interrupted.", exact=False)).to_be_visible()
+            observed = snapshot(page)
+            assert observed["status"] == "Interrupted" and observed["runId"] == orphan["runId"]
+            assert observed["followUp"] == orphan["followUp"] and not observed["needsRecovery"]
+        assert recover_status(tab, orphan) == 409
+        expect(users).to_have_count(3)
+        expect(replies).to_have_count(2)
+        button(tab, "Resume queue").click()
+        state(peer, "Working")
+        state(tab, "Ready")
+        tab.reload()
+        state(tab, "Ready")
+        expect(users).to_have_text([NOTES, "One copy", NOTES, "Process only after resume"])
+        expect(replies).to_have_count(3)
+        expect(replies.last).to_contain_text("1. Process only after resume")
+        final = snapshot(tab)
+        assert final["status"] == "Completed" and final["runId"] != orphan["runId"]
+        assert not final["followUp"]
+        # Revoke an open socket before a new prompt, then verify the saved run is unchanged.
+        marker = site.data / (link.split("/")[-1] + ".thread")
+        binding = marker.read_bytes()
+        marker.unlink()
+        editor(tab).fill("Must never run")
+        editor(tab).press("Enter")
+        expect(tab.get_by_role("alert")).to_contain_text("unavailable")
+        expect(users).to_have_count(0)
+        expect(replies).to_have_count(0)
+        assert recover_status(peer, orphan) == 404
+        peer.reload()
+        expect(peer.get_by_role("alert")).to_contain_text("unavailable")
+        expect(peer.locator("article")).to_have_count(0)
+        marker.write_bytes(binding)
+        assert snapshot(peer) == final
+    context.close()
+
+
 if __name__ == "__main__":
     binary = os.environ.get("CHROMIUM") or shutil.which("chromium") or shutil.which("google-chrome")
     if not binary or not __debug__:
@@ -184,6 +360,7 @@ if __name__ == "__main__":
         client = playwright.chromium.launch(executable_path=binary)
         try:
             verify(Site(Path(sys.argv[1]), folder), client)
-            print("PASS Chromium", client.version, "desktop + mobile, Pi queue, restart, reconnect and sign-out")
+            verify_recovery(Site(Path(sys.argv[1]), Path(folder) / "crash"), client)
+            print("PASS Chromium", client.version, "desktop + mobile, Pi queue, restart, reconnect, crash recovery and sign-out")
         finally:
             client.close()

@@ -57,29 +57,40 @@
           </article>
         }
         @if (partial()) { <article class="stream"><b><svg><use href="#bird"/></svg>{{agent()}}</b><div>{{partial()}}</div></article> }
+        @else if (catchingUp() && state() === 'Working') { <p>Reconnected during a reply. Waiting for the saved conversation…</p> }
         @else if (state() === 'Working') { <p>Preparing reply…</p> }
       </div>
     </main>
     <div class="column bottom">
       @let busy = state() === 'Working';
       @let paused = state() === 'Paused';
+      @let recovery = state() === 'Recovery';
       @let count = queue().steering.length + queue().followUp.length;
       @let blocked = !!pending() || uncertain();
       @if (uncertain()) {
         <div class="notice" role="alert">
-          Delivery uncertain. Check the chat and queue before acting again. Nothing will be resent automatically.
-          @if (busy || paused || state() === 'Ready') {
+          Delivery uncertain. Compare your draft with saved messages and the queue. Remove any text already delivered before sending again.
+          @if (busy || paused || recovery || state() === 'Ready') {
             <button [disabled]="verifying()" (click)="checked()">{{verifying() ? 'Checking…' : 'I’ve checked'}}</button>
           }
         </div>
       }
-      @if ((busy || paused) && count) {
+      @if (recovery) {
+        <section class="recovery" aria-label="Interrupted reply">
+          <b>The host stopped during a reply</b>
+          <p>Review the saved messages, then mark the run interrupted to unlock this chat. Nothing will be retried. Queued work stays paused.</p>
+          <button class="primary" [disabled]="blocked || verifying()" (click)="reconcile('recover')">Mark interrupted</button>
+        </section>
+      } @else if ((paused || state() === 'Ready') && queue().status === 'Interrupted') {
+        <p class="outcome">Run interrupted. No messages were replayed.</p>
+      }
+      @if ((busy || paused || recovery) && count) {
         <section class="queue" aria-label="Pending messages">
           <div class="actions">
-            <b>{{paused ? 'Paused' : 'Queued'}} · {{count}}</b>
-            <button class="clear" [disabled]="blocked" (click)="act('clear_queue')">Clear queue</button>
+            <b>{{busy ? 'Queued' : 'Paused'}} · {{count}}</b>
+            @if (!recovery) { <button class="clear" [disabled]="blocked" (click)="act('clear_queue')">Clear queue</button> }
             @if (paused) {
-              <button class="primary" [disabled]="blocked || !queue().snapshot" (click)="resume()">Resume queue</button>
+              <button class="primary" [disabled]="blocked || verifying() || !queue().snapshot" (click)="reconcile('drain')">Resume queue</button>
             }
           </div>
           <ol>
@@ -96,18 +107,20 @@
       }
       @if (error()) { <p role="alert">{{error()}}</p> }
       @if (state() === 'Disconnected') { <button class="primary" (click)="reconnect()">Reconnect</button> }
-      @if (state() === 'Ready' && ['Failed','Cancelled','Interrupted'].includes(active()?.status || '')) {
+      @if (state() === 'Ready' && ['Failed','Cancelled'].includes(queue().status || '')) {
         <p role="alert">Last run ended without a complete reply.</p>
       }
-      <div class="composer">
-        <textarea rows="2" aria-label="Message" maxlength="4000" [placeholder]="'Message ' + agent() + '…'" [value]="draft()"
-          (input)="draft.set($any($event.target).value)" (keydown)="key($event)" [readOnly]="pending() === 'prompt' || pending() === 'steer' || pending() === 'follow_up' || state() === 'Connecting' || (!active() && state() !== 'Ready')"></textarea>
-        @if (!busy) {
-        <button aria-label="Send" [disabled]="blocked || !draft().trim() || state() !== 'Ready'" (click)="send()">
-          <svg class="icon" viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></svg>
-        </button>
-        }
-      </div>
+      @if (!recovery) {
+        <div class="composer">
+          <textarea rows="2" aria-label="Message" maxlength="4000" [placeholder]="'Message ' + agent() + '…'" [value]="draft()"
+            (input)="draft.set($any($event.target).value)" (keydown)="key($event)" [readOnly]="pending() === 'prompt' || pending() === 'steer' || pending() === 'follow_up' || state() === 'Connecting' || (!active() && state() !== 'Ready')"></textarea>
+          @if (!busy) {
+            <button aria-label="Send" [disabled]="blocked || !draft().trim() || state() !== 'Ready'" (click)="send()">
+              <svg class="icon" viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></svg>
+            </button>
+          }
+        </div>
+      }
       @if (busy) {
         <div class="choices">
           <button [disabled]="blocked || !draft().trim()" (click)="act('steer')">Steer<span>Next safe turn</span></button>
@@ -115,7 +128,7 @@
         </div>
       } @else if (paused) {
         <small>Resume pending work or clear it to send a new message.</small>
-      } @else {
+      } @else if (!recovery) {
       <small>Stored on this device <span>·</span> Shift + Enter for a new line</small>
       }
     </div>
