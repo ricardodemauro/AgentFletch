@@ -6,11 +6,14 @@ import { firstValueFrom } from 'rxjs';
 
 interface Thread { id: string; agentId: string; title: string; updated: string; status: string | null }
 interface Message { role: 'user' | 'assistant'; stopReason?: string; content: {type: string; text: string}[] }
-type Mutation = 'prompt' | 'steer' | 'follow_up' | 'abort' | 'clear_queue' | 'drain';
-interface Queue { steering: string[]; followUp: string[]; snapshot?: string }
+type Mutation = 'prompt' | 'steer' | 'follow_up' | 'abort' | 'clear_queue' | 'drain' | 'recover';
+interface Queue {
+  steering: string[]; followUp: string[]; snapshot?: string;
+  runId?: string | null; status?: string | null; needsRecovery?: boolean;
+}
 type Event =
   | ({ type: 'queue_update' } & Queue)
-  | { type: 'response'; command: string; success: boolean;
+  | { type: 'response'; id: string; command: string; success: boolean;
       data?: { messages?: Message[]; isStreaming?: boolean; pendingMessageCount?: number } }
   | { type: 'agent_start' | 'agent_settled' }
   | { type: 'message_end'; message: Message }
@@ -30,6 +33,9 @@ class Chat {
   queue = signal<Queue>({steering: [], followUp: []});
   verifying = signal(true);
   private queueRead = 0;
+  private acknowledgement?: number;
+  private requestId?: string;
+  catchingUp = signal(false);
   private drafts = new Map<string, string>();
   private unresolved = new Set<string>();
 
@@ -63,13 +69,24 @@ class Chat {
     const ticket = ++this.queueRead;
     const id = this.active()!.id;
     try {
-      const queue = await firstValueFrom(this.http.get<Queue>('/api/threads/' + id + '/queue'));
+      const queue = await firstValueFrom(this.http.get<Queue>('/api/threads/' + id + '/queue', {timeout: 10000}));
       if (ticket === this.queueRead) {
         this.queue.set(queue);
+        if (queue.needsRecovery) {
+          this.state.set('Recovery');
+          this.catchingUp.set(false);
+        } else if (this.catchingUp() && this.state() === 'Connecting') {
+          this.state.set('Working');
+        } else if (this.state() === 'Recovery') {
+          this.sync();
+          return;
+        }
         this.verifying.set(false);
       }
-    } catch {
+    } catch (e) {
       if (ticket === this.queueRead) {
+        if (e instanceof HttpErrorResponse && e.status === 401) return this.lock();
+        if (e instanceof HttpErrorResponse && e.status === 404) return this.unavailable(id);
         this.error.set('Could not verify the queue. Reconnect to check pending work.');
         this.socket?.close();
       }
@@ -85,17 +102,40 @@ class Chat {
   partial = signal('');
   draft = signal('');
   drawer = signal(false);
-  state = signal<'Connecting' | 'Ready' | 'Working' | 'Disconnected' | 'Paused'>('Connecting');
+  state = signal<'Connecting' | 'Ready' | 'Working' | 'Disconnected' | 'Paused' | 'Recovery'>('Connecting');
   error = signal('');
 
   private sessions = new BroadcastChannel('owner');
 
   constructor() {
-    this.sessions.onmessage = () => this.lock();
+    this.sessions.onmessage = event => {
+      if (event.data === 'logout') this.lock();
+      else if (event.data?.recovered === this.active()?.id) this.recheck();
+    };
     void this.start();
   }
 
+  @HostListener('window:focus')
+  recheck() {
+    if (!this.active() || this.socket?.readyState !== WebSocket.OPEN) return;
+    if (this.state() === 'Recovery') this.sync();
+    else if (!this.verifying()) void this.readQueue();
+  }
+
+  private unavailable(id: string) {
+    this.drafts.delete(id);
+    this.threads.update(list => list.filter(t => t.id !== id));
+    this.clear();
+    this.draft.set('');
+    this.agent.set(this.agents()[0]);
+    this.state.set('Ready');
+    history.replaceState(null, '', '/');
+    this.error.set('Access to this conversation is unavailable. Start a new chat.');
+  }
+
   private clear() {
+    clearTimeout(this.acknowledgement);
+    this.catchingUp.set(false);
     this.generation++;
     this.socket?.close();
     this.socket = undefined;
@@ -154,7 +194,7 @@ class Chat {
     this.threads.set(list);
     if (this.active()) {
       const current = list.find(t => t.id === this.active()?.id);
-      if (!current) return this.lock();
+      if (!current) return this.unavailable(this.active()!.id);
       this.active.set(current);
     }
   }
@@ -207,10 +247,21 @@ class Chat {
 
   private command(type: string, message?: string) {
     if (this.socket?.readyState !== WebSocket.OPEN) return this.socket?.close();
-    this.socket.send(JSON.stringify({ id: crypto.randomUUID(), type, message }));
+    const id = crypto.randomUUID();
+    if (type === this.pending()) {
+      this.requestId = id;
+      const socket = this.socket;
+      this.acknowledgement = window.setTimeout(() => {
+        if (socket !== this.socket || id !== this.requestId || !this.pending()) return;
+        this.uncertain.set(true);
+        this.error.set('No acknowledgement received. Reconnect to check saved work.');
+        socket.close();
+      }, 12000);
+    }
+    this.socket.send(JSON.stringify({ id, type, message }));
   }
 
-  act(type: Exclude<Mutation, 'drain'>) {
+  act(type: Exclude<Mutation, 'drain' | 'recover'>) {
     if (this.pending() || this.uncertain() || this.socket?.readyState !== WebSocket.OPEN) return;
     const text = type === 'prompt' || type === 'steer' || type === 'follow_up';
     if (text && (!this.draft().trim() || this.draft().length > 4000)) return;
@@ -221,28 +272,36 @@ class Chat {
     this.command(type, text ? this.draft().trim() : undefined);
   }
 
-  async resume() {
+  async reconcile(action: 'drain' | 'recover') {
     const snapshot = this.queue().snapshot;
-    if (!snapshot || this.state() !== 'Paused' || this.pending() || this.uncertain()) return;
+    const id = this.active()?.id;
+    const required = action === 'recover' ? 'Recovery' : 'Paused';
+    if (!id || !snapshot || this.state() !== required || this.pending() || this.verifying() || this.uncertain()) return;
     const gen = this.generation;
-    this.pending.set('drain');
+    this.pending.set(action);
     this.mark(true);
     this.error.set('');
     try {
-      await firstValueFrom(this.http.post('/api/threads/' + this.active()!.id + '/drain', {snapshot}));
+      await firstValueFrom(this.http.post('/api/threads/' + id + '/' + action, {snapshot}, {timeout: 12000}));
+      if (action === 'recover') this.sessions.postMessage({recovered: id});
       if (gen === this.generation) this.checked();
     } catch (e) {
       if (gen !== this.generation) return;
+      if (e instanceof HttpErrorResponse && e.status === 401) return this.lock();
+      if (e instanceof HttpErrorResponse && e.status === 404) return this.unavailable(id);
       if (e instanceof HttpErrorResponse && e.status === 409) {
         this.checked();
-        this.error.set('Queue changed. Check the latest state.');
+        this.error.set('The run or queue changed, or another process still owns it. Check the latest state.');
       } else this.uncertain.set(true);
     } finally {
       if (gen === this.generation) {
         this.pending.set(null);
         if (this.socket?.readyState === WebSocket.OPEN) {
-          this.verifying.set(true);
-          this.command('get_state');
+          if (action === 'recover') this.sync();
+          else {
+            this.verifying.set(true);
+            this.command('get_state');
+          }
         }
       }
     }
@@ -256,6 +315,7 @@ class Chat {
   }
 
   private sync() {
+    this.queueRead++;
     this.verifying.set(true);
     this.state.set('Connecting');
     this.command('get_messages');
@@ -270,9 +330,11 @@ class Chat {
     this.state.set('Connecting');
     const socket = this.socket = new WebSocket('wss://' + location.host + '/ws/' + thread.id);
     const gen = this.generation;
+    let attaching = true;
     socket.onopen = () => { if (gen === this.generation) this.sync(); };
     socket.onclose = async () => {
       if (gen !== this.generation) return;
+      clearTimeout(this.acknowledgement);
       if (this.pending()) this.uncertain.set(true);
       this.pending.set(null);
       this.queueRead++;
@@ -287,6 +349,8 @@ class Chat {
       const event: Event = JSON.parse(frame.data);
       if (event.type === 'response') {
         if (event.command === this.pending()) {
+          if (event.id !== this.requestId) return;
+          clearTimeout(this.acknowledgement);
           this.pending.set(null);
           this.checked();
           if (event.success) {
@@ -303,21 +367,25 @@ class Chat {
           this.messages.set(event.data!.messages!);
           this.partial.set('');
         } else if (event.command === 'get_state') {
-          this.state.set(event.data!.isStreaming ? 'Working' : event.data!.pendingMessageCount ? 'Paused' : 'Ready');
-          if (event.data!.pendingMessageCount) void this.readQueue();
-          else {
-            this.queueRead++;
-            this.verifying.set(false);
-            this.queue.set({steering: [], followUp: []});
-          }
+          if (attaching && event.data!.isStreaming) this.catchingUp.set(true);
+          this.state.set(event.data!.isStreaming ? (this.catchingUp() ? 'Connecting' : 'Working')
+            : event.data!.pendingMessageCount ? 'Paused' : 'Ready');
+          attaching = false;
+          void this.readQueue();
           if (initial && this.state() === 'Ready') this.act('prompt');
           initial = undefined;
         }
-      } else if (event.type === 'agent_start') this.state.set('Working');
-      else if (event.type === 'queue_update') {
+      } else if (event.type === 'agent_start') {
+        this.state.set('Working');
+        this.queueRead++;
+        if (this.verifying()) void this.readQueue();
+      } else if (event.type === 'queue_update') {
         this.queueRead++;
         this.queue.set({steering: event.steering, followUp: event.followUp});
         if (this.state() === 'Paused' || this.verifying()) this.command('get_state');
+      } else if (this.catchingUp() && event.type !== 'agent_settled') {
+        // A late reader lacks the beginning of the stream. Wait for committed history.
+        return;
       } else if (event.type === 'message_end') {
         this.partial.set('');
         if (event.message.role === 'user' || event.message.stopReason === 'stop')
@@ -325,6 +393,7 @@ class Chat {
       } else if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta') {
         this.partial.update(text => text + event.assistantMessageEvent.delta);
       } else if (event.type === 'agent_settled') {
+        this.catchingUp.set(false);
         this.sync();
         void this.refresh(gen).catch(() => {
           if (gen === this.generation) this.error.set('Thread list out of date. Refresh to check.');

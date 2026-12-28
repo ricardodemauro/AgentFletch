@@ -23,6 +23,7 @@ var store = await SqliteAgentStore.OpenAsync(directory);
 var owner = new Owner(directory);
 owner.Reset();
 var threads = new Conversations(store, directory);
+await threads.InspectStartupAsync();
 
 var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
 builder.Services.AddRouting();
@@ -69,13 +70,18 @@ app.MapGet("/api/agents", () => Conversations.Agents);
 app.MapGet("/api/threads", threads.List);
 app.MapPost("/api/threads", threads.Create);
 app.MapGet("/api/threads/{id:guid}/queue", threads.Queue);
-app.MapPost("/api/threads/{id:guid}/drain", async (Guid id, DrainRequest request, HttpContext context) =>
+void MapSnapshotAction(string action, Func<Guid, SnapshotRequest, CancellationToken, Task<IResult>> execute)
 {
-    if (!owner.Authorized(context, out var expiry))
-        return Results.Unauthorized();
-    using var admission = CancellationTokenSource.CreateLinkedTokenSource(stopping, context.RequestAborted, expiry);
-    return await threads.Drain(id, request, admission.Token);
-});
+    app.MapPost("/api/threads/{id:guid}/" + action, async (Guid id, SnapshotRequest request, HttpContext context) =>
+    {
+        if (!owner.Authorized(context, out var expiry))
+            return Results.Unauthorized();
+        using var admission = CancellationTokenSource.CreateLinkedTokenSource(stopping, context.RequestAborted, expiry);
+        return await execute(id, request, admission.Token);
+    });
+}
+MapSnapshotAction("drain", threads.Drain);
+MapSnapshotAction("recover", threads.Recover);
 app.MapMethods("/ws/{id:guid}", ["GET", "CONNECT"], async (HttpContext context, Guid id) =>
 {
     if (!context.WebSockets.IsWebSocketRequest || !owner.Authorized(context, out var expiry))
@@ -85,7 +91,7 @@ app.MapMethods("/ws/{id:guid}", ["GET", "CONNECT"], async (HttpContext context, 
         return Results.NotFound();
     await using var connection = await threads.Attach(thread, stop.Token);
     using var socket = await context.WebSockets.AcceptWebSocketAsync();
-    await SocketTransport.RunAsync(socket, connection, 32 * 1024, stop.Token);
+    await SocketTransport.RunAsync(socket, connection, 32 * 1024, stop.Token, () => threads.StillAuthorized(thread));
     return Results.Empty;
 });
 

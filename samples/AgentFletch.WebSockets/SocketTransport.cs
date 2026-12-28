@@ -8,14 +8,15 @@ internal static class SocketTransport
 {
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(5);
 
-    internal static async Task RunAsync(WebSocket socket, PiConnection connection, int limit, CancellationToken token)
+    internal static async Task RunAsync(WebSocket socket, PiConnection connection, int limit, CancellationToken token,
+        Func<bool>? stillAuthorized = null)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         var commands = Channel.CreateBounded<byte[]>(32);
         var receive = ReceiveAsync(socket, commands.Writer, limit, stop.Token);
-        var send = SendAsync(socket, connection, stop.Token);
+        var send = SendAsync(socket, connection, stop.Token, stillAuthorized);
         // A synchronous SQLite operation must not delay observing a peer close.
-        var dispatch = Task.Run(() => DispatchAsync(commands.Reader, connection, stop.Token));
+        var dispatch = Task.Run(() => DispatchAsync(commands.Reader, connection, stop.Token, stillAuthorized));
         try
         {
             var first = await Task.WhenAny(receive, send, dispatch, connection.Closed);
@@ -41,20 +42,26 @@ internal static class SocketTransport
         }
     }
 
-    private static async Task DispatchAsync(ChannelReader<byte[]> commands, PiConnection connection, CancellationToken token)
+    private static async Task DispatchAsync(ChannelReader<byte[]> commands, PiConnection connection, CancellationToken token,
+        Func<bool>? stillAuthorized)
     {
         await foreach (var command in commands.ReadAllAsync(token))
         {
             token.ThrowIfCancellationRequested();
+            if (stillAuthorized?.Invoke() == false)
+                return;
             await connection.DispatchAsync(command, token);
         }
     }
 
-    private static async Task SendAsync(WebSocket socket, PiConnection connection, CancellationToken token)
+    private static async Task SendAsync(WebSocket socket, PiConnection connection, CancellationToken token,
+        Func<bool>? stillAuthorized)
     {
         await foreach (var record in connection.ReadAllAsync(token))
         {
             token.ThrowIfCancellationRequested();
+            if (stillAuthorized?.Invoke() == false)
+                return;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(Deadline);
             await socket.SendAsync(record, WebSocketMessageType.Text, true, timeout.Token);

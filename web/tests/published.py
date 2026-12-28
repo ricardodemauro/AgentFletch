@@ -42,11 +42,18 @@ class Site:
                     time.sleep(.1)
             else:
                 raise TimeoutError('Host startup')
+            self.process = process
             yield self
         finally:
             if process.poll() is None:
                 process.terminate()
                 assert process.wait(timeout=15) == 0
+
+    def crash(self):
+        # Only the disposable host started by this test. Skip graceful shutdown.
+        assert self.process.poll() is None
+        self.process.kill()
+        self.process.wait(timeout=10)
 
     def code(self):
         return (self.data / 'pairing.txt').read_text().strip()
@@ -112,10 +119,14 @@ def verify(site):
         assert get('/t/' + thread['id']) == get('/') and b'<af-chat' in get('/')
         queue = '/api/threads/' + thread['id'] + '/queue'
         drain = '/api/threads/' + thread['id'] + '/drain'
+        recover = '/api/threads/' + thread['id'] + '/recover'
         get(queue, 401, cookies=False)
         snapshot = json.loads(get(queue))
         assert not snapshot['steering'] and not snapshot['followUp']
         request = {'snapshot': snapshot['snapshot']}
+        get(recover, 403, 'POST', request, xsrf=False)
+        get(recover, 403, 'POST', request, origin=False)
+        get(recover, 409, 'POST', request)
         get(drain, 403, 'POST', request, xsrf=False)
         get(drain, 403, 'POST', request, origin=False)
         get(drain, 409, 'POST', request)
@@ -126,6 +137,7 @@ def verify(site):
         get('/ws/' + str(uuid.uuid4()), 404, upgrade=True)
         get(path, 101, upgrade=True, xsrf=False)
         get('/api/session', 204, 'DELETE')
+        get(recover, 401, 'POST', request)
         get(path, 401, upgrade=True)
     with site.running():
         get('/api/session', 204, 'POST', {'code': site.code()})
@@ -133,6 +145,7 @@ def verify(site):
         (site.data / (thread['id'] + '.thread')).write_text('Outline')
         assert json.loads(get('/api/threads')) == []
         get(queue, 404)
+        get(recover, 404, 'POST', request)
         get(drain, 404, 'POST', request)
         get(path, 404, upgrade=True)
     print('Published SPA, API, private catalog, restart, XSRF and WSS admission verified')

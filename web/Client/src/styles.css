@@ -94,3 +94,7 @@ button:disabled { cursor:default; color:#63716e }
   .actions button { padding:8px }
   .choices span { width:100% }
 }
+.recovery,.outcome { margin-bottom:10px; padding:14px 16px; border-radius:14px; background:#fff6e6; color:#674119; font-size:14px }
+.recovery p { margin:5px 0 12px; color:#674119 }
+.recovery .primary { margin:0; font-size:14px }
+.recovery button:disabled,.queue .primary:disabled { background:#e3e9e7; color:#51635d }
