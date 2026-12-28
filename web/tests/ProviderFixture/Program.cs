@@ -1,3 +1,4 @@
+using System.IO.Pipelines;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -62,13 +63,16 @@ internal sealed class Offline(string log) : HttpMessageHandler
             "Reflect" => Frame(new { content = key[..8] }) + Frame(new { content = key[8..] }, "stop"),
             "Tools" => Frame(new { tool_calls = new[] { key } }, "stop"),
             "Missing" => Frame(new { content = "incomplete" }, "stop"),
-            "Oversize" => new string('x', 1024 * 1024 + 1),
+            // A valid reply after a long, unterminated SSE comment would
+            // succeed if the parser could bypass the streaming limit.
+            "Oversize" => ":" + new string('x', 1024 * 1024 + 1) + "\n\n" + Frame(new { content = "too late" }, "stop"),
             _ => Frame(new { role = "assistant", reasoning = "private-reasoning", content = route + " " }) +
                 Frame(new { content = agent + (prompt == "Recall" ? " remembered" : " ready") }, "stop")
         };
-        return new(HttpStatusCode.OK)
-        {
-            Content = new StringContent(": keepalive\n\n" + body + (prompt == "Missing" ? "" : "data: [DONE]\n\n"), Encoding.UTF8, "text/event-stream")
-        };
+        var bytesOnWire = Encoding.UTF8.GetBytes(": keepalive\n\n" + body + (prompt == "Missing" ? "" : "data: [DONE]\n\n"));
+        // A non-seekable stream leaves Content-Length unknown.
+        var content = new StreamContent(PipeReader.Create(new MemoryStream(bytesOnWire)).AsStream());
+        content.Headers.ContentType = new("text/event-stream");
+        return new(HttpStatusCode.OK) { Content = content };
     }
 }
