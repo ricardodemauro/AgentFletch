@@ -2,8 +2,8 @@
 
 Run `dotnet run --project samples/FetchPage` on .NET 10. This executes
 offline tests with a terminal fake HTTP handler and an AgentRunner mock
-that cites a fact from the matching receipt. No credentials or network
-access are needed. The package verifier runs the same program.
+that cites a fact from the matching receipt. The TLS test uses only loopback.
+No credentials or external access are needed. The package verifier runs the same program.
 
 ## Consumer setup
 
