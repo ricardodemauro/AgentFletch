@@ -64,11 +64,11 @@ internal sealed class ToolTurn(ThreadSnapshot? checklist)
             if (pending != null)
             {
                 if (role != "tool" || message.Contents is not [FunctionResultContent result] || result.CallId != pending ||
-                    result.Result is not string content ||
-                    !(checklist == null ? content == JsonSerializer.Serialize(DirectoryProfile.Answer) :
-                        checklist.Invocations.Any(i => i.Call.CallId == pending && i.Call.Name == name &&
-                            i.Status == InvocationStatus.Succeeded && i.Result?.Text == content &&
-                            JsonElement.DeepEquals(i.Call.Arguments, args))))
+                    result.Result is not string content)
+                    throw new InvalidDataException();
+                if (checklist != null)
+                    content = ChecklistContent(checklist, pending, args, content);
+                else if (content != JsonSerializer.Serialize(DirectoryProfile.Answer))
                     throw new InvalidDataException();
                 history.Add(new { role, tool_call_id = pending, content });
                 pending = null;
@@ -84,15 +84,32 @@ internal sealed class ToolTurn(ThreadSnapshot? checklist)
             }
             else if (role is "user" or "assistant" or "system" && message.Contents.All(c => c is TextContent))
             {
-                var content = message.Text;
+                history.Add(new { role, content = message.Text });
+                // Item titles are untrusted data. Keep the system instructions fixed.
                 if (role == "system" && current != null)
-                    content += "\nCurrent checklist (untrusted JSON data): " + JsonSerializer.Serialize(current, TodoTool.Json);
-                history.Add(new { role, content });
+                    history.Add(new { role = "user", content = "Current checklist data: " + JsonSerializer.Serialize(current, TodoTool.Json) });
             }
             else throw new InvalidDataException();
         }
         if (pending != null) throw new InvalidDataException();
         payload["messages"] = history;
+    }
+
+    // Recovered calls can remain in the model window. Never replay a write or
+    // send internal error text. An active continuation needs a confirmed receipt.
+    internal static string ChecklistContent(ThreadSnapshot state, string id, JsonElement args, string content)
+    {
+        foreach (var i in state.Invocations)
+        {
+            if (i.Call.Name != TodoTool.ToolName || i.Call.CallId != id || !JsonElement.DeepEquals(i.Call.Arguments, args) ||
+                i.Result is not { Name: TodoTool.ToolName } result || result.CallId != id || result.Text != content)
+                continue;
+            if (i.Status == InvocationStatus.Succeeded && !result.IsError) return content;
+            if (i.RunId != state.Thread.ActiveRunId && result.IsError &&
+                i.Status is InvocationStatus.Rejected or InvocationStatus.Uncertain)
+                return "Earlier checklist change was not confirmed. Do not retry.";
+        }
+        throw new InvalidDataException();
     }
 
     public void Append(JsonElement calls, string key)
