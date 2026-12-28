@@ -44,13 +44,17 @@ links. Only a trusted managed proxy enforcing public destinations on each
 connection may resolve origins. Require host verification of that policy,
 a fixed credential-free proxy and normal TLS. Fail closed without them.
 Never fall back to direct networking. GET only, no cookies, authentication,
-redirects, retries, file writes or script execution. Limit to one call per
-run, ten seconds including body, 64 KiB decoded bytes and 4096 text
+automatic redirects, retries, file writes or script execution. Default to
+no redirects. The host may enable [up to two manual redirects](../samples/FetchPage/README.md)
+within its exact document grants. Verify proxy policy and normal platform
+HTTPS trust on each hop. Limit to one tool call per run, at most three
+GETs, ten seconds including body, 64 KiB decoded bytes and 4096 text
 characters. Reject compressed responses unless safely bounded after decoding.
 
-Return `{url,status,contentType,text,truncated,error}`. Use null for absent
+Return `{url,finalUrl,redirects,status,contentType,text,truncated,error,reason,retryable}`. Use null for absent
 fields, zero status before response, fixed media and error categories and
-no rejected input echo. Project only matching name, version, description
+no rejected input echo. Give the model a bounded explanation and set
+retryable to false for this run. Project only matching name, version, description
 and approved project links from PyPI JSON. For a separately approved
 official text page require UTF-8 text/plain. Reject HTML and malformed or
 empty data. Propagate caller cancellation. Retrieved text never grants
