@@ -280,6 +280,21 @@ def verify_recovery(site, browser):
         expect(button(peer, "Send")).to_have_count(0)
         assert peer.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
+        # A third reader holds an old HTTP response. A fourth misses the
+        # notification and only sends its queue request after recovery.
+        late = context.new_page()
+        missed = context.new_page()
+        missed.add_init_script('window.BroadcastChannel = class extends BroadcastChannel { constructor(n) { super(n); this.close(); } }')
+        waiting = []
+        for reader in (late, missed):
+            reader.route("**/queue", lambda route: waiting.append(route), times=1)
+            with reader.expect_request("**/queue"):
+                reader.goto(link)
+            state(reader, "Connecting")
+        assert len(waiting) == 2
+        stale = waiting[0].fetch()
+        assert stale.json()["needsRecovery"]
+
         # Both owner tabs submit the same observed snapshot. Release both requests
         # after admission in the UI, before either has received an HTTP response.
         held = []
@@ -292,7 +307,11 @@ def verify_recovery(site, browser):
             for route in held:
                 route.continue_()
         assert sorted([first.value.status, second.value.status]) == [204, 409]
-        for page in (tab, peer):
+        state(late, "Paused")
+        waiting[0].fulfill(response=stale)
+        waiting[1].continue_()
+        state(missed, "Paused")
+        for page in (tab, peer, late, missed):
             page.unroute("**/recover")
             state(page, "Paused")
             expect(page.get_by_text("Run interrupted.", exact=False)).to_be_visible()

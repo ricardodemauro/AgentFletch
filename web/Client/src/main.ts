@@ -75,11 +75,14 @@ class Chat {
         if (queue.needsRecovery) {
           this.state.set('Recovery');
           this.catchingUp.set(false);
-        } else if (this.catchingUp() && this.state() === 'Connecting') {
-          this.state.set('Working');
-        } else if (this.state() === 'Recovery') {
+        } else if (this.state() === 'Recovery' ||
+                   (queue.status === 'Interrupted' && (this.catchingUp() || this.state() === 'Working'))) {
+          // Recovery has no Pi settlement event. Another tab may have finished
+          // between get_state and this read, even if its notification was lost.
           this.sync();
           return;
+        } else if (this.catchingUp() && this.state() === 'Connecting') {
+          this.state.set('Working');
         }
         this.verifying.set(false);
       }
@@ -110,7 +113,8 @@ class Chat {
   constructor() {
     this.sessions.onmessage = event => {
       if (event.data === 'logout') this.lock();
-      else if (event.data?.recovered === this.active()?.id) this.recheck();
+      else if (this.active() && event.data?.recovered === this.active()?.id &&
+               this.socket?.readyState === WebSocket.OPEN) this.sync();
     };
     void this.start();
   }
@@ -367,7 +371,8 @@ class Chat {
           this.messages.set(event.data!.messages!);
           this.partial.set('');
         } else if (event.command === 'get_state') {
-          if (attaching && event.data!.isStreaming) this.catchingUp.set(true);
+          if (!event.data!.isStreaming) this.catchingUp.set(false);
+          else if (attaching) this.catchingUp.set(true);
           this.state.set(event.data!.isStreaming ? (this.catchingUp() ? 'Connecting' : 'Working')
             : event.data!.pendingMessageCount ? 'Paused' : 'Ready');
           attaching = false;
