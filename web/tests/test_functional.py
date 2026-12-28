@@ -1,7 +1,11 @@
 """No browser, secrets, or provider calls."""
 import unittest
 from unittest.mock import patch
-from functional_meter import D, Meter, reconcile, managed_proxy, digest
+from urllib.error import HTTPError
+from urllib.request import HTTPSHandler
+from contextlib import redirect_stdout
+from io import StringIO
+from functional_meter import D, Meter, reconcile, managed_proxy, digest, exchange, USAGE, BALANCE, COMPLETION
 from reopen import mock, usage, continuation, main, UPDATE
 from tempfile import TemporaryDirectory
 from pathlib import Path
@@ -48,6 +52,23 @@ class Accounting(unittest.TestCase):
                 reconcile(BEFORE,partial,r)
         with self.assertRaises(ValueError):
             reconcile(BEFORE,[a,BEFORE,a,a],r)
+
+    def test_connect_preserves_origin_authority_and_reports_only_status(self):
+        # Inspect the prepared request after urllib has populated Host. Never dial.
+        def deny(request):
+            self.assertEqual(request.host, 'proxy.invalid:8080')
+            self.assertEqual(request.get_header('Host'), 'ollama.com')
+            self.assertEqual(request._tunnel_host, 'ollama.com')
+            raise HTTPError(request.full_url, 403, 'private text', {}, None)
+
+        with patch.dict('os.environ', OLLAMA_API_KEY='fixture-only'), \
+                patch('functional_meter.managed_proxy', return_value='proxy.invalid:8080'), \
+                patch.object(HTTPSHandler, 'https_open', side_effect=deny):
+            for path, operation in ((USAGE,'usage'), (BALANCE,'balance'), (COMPLETION,'completion')):
+                output = StringIO()
+                with redirect_stdout(output), self.assertRaises(HTTPError):
+                    exchange('fixture', path, b'{}' if path == COMPLETION else None)
+                self.assertEqual(output.getvalue().strip(), 'HTTP failure '+operation+' 403')
 
     def test_no_direct_route(self):
         value = 'http://proxy.invalid:8080'

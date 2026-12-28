@@ -4,6 +4,7 @@ import json
 import os
 import time
 import urllib.request as http
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from functional import MODEL, digest, require
 
@@ -43,12 +44,21 @@ def exchange(proxy, path, body=None):
     key = os.environ['OLLAMA_API_KEY']
     require(0 < len(key) <= 4096 and all('!' <= c <= '~' for c in key))
     mime = 'application/json' if body is None else 'text/event-stream'
-    headers = {'Authorization':'Bearer '+key, 'Accept':mime}
+    # set_proxy runs before urllib's default Host selection in this explicit
+    # CONNECT path. Pin the inner HTTP authority to the TLS destination.
+    headers = {'Authorization':'Bearer '+key, 'Accept':mime, 'Host':'ollama.com'}
     if body is not None:
         headers['Content-Type'] = 'application/json'
     request = http.Request('https://ollama.com/'+path, body, headers)
     request.set_proxy(managed_proxy(proxy), 'http')
-    with http.build_opener(http.ProxyHandler({}), NoRedirect).open(request, timeout=12) as response:
+    try:
+        response = http.build_opener(http.ProxyHandler({}), NoRedirect).open(request, timeout=12)
+    except HTTPError as exc:
+        operation = {USAGE:'usage', BALANCE:'balance', COMPLETION:'completion'}[path]
+        print('HTTP failure', operation, exc.code, flush=True)
+        exc.close()
+        raise
+    with response:
         require(response.status == 200 and response.headers.get_content_type() == mime)
         limit = 1048576 if body is not None else 102400
         raw = response.read(limit+1)
