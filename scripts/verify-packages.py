@@ -194,7 +194,8 @@ def verify(temp):
         "samples/SearchWeb/Program.cs", "samples/SearchWeb/SearchTool.cs",
         "samples/SearchWeb/OllamaSearchTool.cs", "samples/SearchWeb/OllamaRetrieval.cs", "samples/SearchWeb/OllamaFixture.cs"])
     consumer(work, "Sqlite", [SQL], [
-        "samples/Sqlite/Program.cs", "samples/AgentFletch.Stdio/EchoClient.cs"])
+        "samples/Sqlite/Program.cs", "samples/AgentFletch.Stdio/EchoClient.cs",
+        "samples/Todo/TodoTool.cs", "samples/Todo/ChecklistClient.cs"])
     consumer(work, "Fixture", [*PACKAGES, CORE + ".Workers", "Microsoft.Extensions.AI.OpenAI", "OpenAI"], [
         "tests/PackageConsumer/Program.cs", "tests/PackageConsumer/Transport.cs",
         "tests/AgentFletch.ChatFixture/ChatServer.cs", "tests/AgentFletch.ChatFixture/Completion.cs",

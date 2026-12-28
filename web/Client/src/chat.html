@@ -69,6 +69,22 @@
         </div>
       </main>
     } @else {
+    @if (queue().checklist; as list) {
+      @if (list.version) {
+        <details class="column checklist" open>
+          <summary>Working checklist · {{completed(list)}} of {{list.items.length}} done</summary>
+          <ol aria-label="Working checklist">
+            @for (item of list.items; track item.id) {
+              <li [attr.data-status]="item.status">
+                <span>{{item.title}}</span>
+                <strong>{{item.status === 'completed' ? 'Done' : item.status === 'in_progress' ? 'In progress' : 'Pending'}}</strong>
+              </li>
+            }
+          </ol>
+          <p>{{list.items.length ? 'Use Start 1 or Done 1 to update an item. Clear removes the list.' : 'List cleared. Send Plan with one item per line.'}}</p>
+        </details>
+      }
+    }
     <main>
       @if (!messages().length && state() === 'Ready') {
         <div class="center welcome">
@@ -86,6 +102,9 @@
               </label>
               <p>{{configured() ? 'This selection stays with the conversation. Start a new chat to change models.' : 'Configure Ollama or OpenRouter on the host and restart it, or choose a local agent.'}}</p>
             }
+          } @else if (agent() === 'Checklist') {
+            <h1>Make a checklist</h1>
+            <p>Start with Plan on its own line. Add one item per line, up to 20. A new plan replaces this chat’s list.</p>
           } @else {
           <h1>{{agent() === 'Outline' ? 'Turn notes into a list' : 'Check a message'}}</h1>
           <p>{{agent() === 'Outline' ? 'Write one idea per line. Outline numbers each one.' : 'Echo repeats your message back to you.'}}</p>

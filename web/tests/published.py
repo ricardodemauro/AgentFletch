@@ -117,7 +117,7 @@ def verify(site):
         get('/api/session', 401, 'POST', code)
         owner = site.cookies['__Host-Fletch']
         assert owner['secure'] and owner['httponly'] and owner['samesite'].lower() == 'strict'
-        assert json.loads(get('/api/agents')) == ['Outline', 'Echo', 'Task review', 'Workshop planner', 'Background workshop', 'Assistant', 'Editor']
+        assert json.loads(get('/api/agents')) == ['Outline', 'Echo', 'Task review', 'Workshop planner', 'Background workshop', 'Assistant', 'Editor', 'Checklist']
         options = json.loads(get('/api/models'))
         assert len(options) == 3 and not any(option['configured'] for option in options)
         for option in options:

@@ -950,6 +950,77 @@ def verify_reservations(site, browser):
     context.close()
 
 
+def verify_checklist(site, browser):
+    import sqlite3
+    context = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 820})
+    tab = context.new_page()
+    mobile = context.new_page()
+    mobile.set_viewport_size({"width": 390, "height": 844})
+    wire = []
+    for page in (tab, mobile):
+        page.on("websocket", lambda ws: ws.on("framereceived", lambda frame: wire.append(str(frame))))
+
+    def send(page, text, version, statuses):
+        users = page.locator("article.user")
+        before = users.count()
+        editor(page).fill(text)
+        button(page, "Send").click()
+        expect(users).to_have_count(before + 1, timeout=TIMEOUT)
+        expect(users.last).to_have_text(text)
+        state(page, "Ready")
+        listing = page.get_by_role("list", name="Working checklist")
+        expect(listing.locator("strong")).to_have_text(statuses, timeout=TIMEOUT)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        saved = snapshot(page)["checklist"]
+        assert saved["version"] == version
+        assert [i["id"] for i in saved["items"]] == ["v1-1", "v1-2"]
+        return saved
+
+    with site.running():
+        tab.goto(site.origin)
+        pair(tab, site)
+        state(tab, "Ready")
+        tab.get_by_label("Agent", exact=True).select_option("Checklist")
+        send(tab, "Plan\nReview slides\nSend invitations", 1, ["Pending", "Pending"])
+        link = tab.url
+        active = send(tab, "Start 1", 2, ["In progress", "Pending"])
+        assert send(tab, "Plan\n" + "x" * 121, 2, ["In progress", "Pending"]) == active
+        expect(tab.get_by_text("Checklist request rejected.", exact=True)).to_be_visible()
+        button(tab, "＋ New chat").click()
+        tab.get_by_label("Agent", exact=True).select_option("Checklist")
+        send(tab, "Plan\nOther item\nOther work", 1, ["Pending", "Pending"])
+        assert "Review slides" not in tab.locator("main").inner_text()
+        other = tab.url
+        site.crash()
+
+    with site.running():
+        mobile.goto(link)
+        pair(mobile, site)
+        state(mobile, "Ready")
+        assert snapshot(mobile)["checklist"] == active
+        send(mobile, "Done 1", 3, ["Done", "Pending"])
+        finished = send(mobile, "Done 2", 4, ["Done", "Done"])
+        assert send(mobile, "Done 2", 4, ["Done", "Done"]) == finished
+        expect(mobile.get_by_text("Checklist already up to date.", exact=True)).to_be_visible()
+        mobile.reload()
+        state(mobile, "Ready")
+        expect(mobile.locator(".checklist summary")).to_contain_text("2 of 2 done")
+        assert snapshot(mobile)["checklist"] == finished
+        tab.goto(other)
+        state(tab, "Ready")
+        assert snapshot(tab)["checklist"]["version"] == 1
+        assert "Review slides" not in tab.locator(".checklist").inner_text()
+        assert "Other item" not in mobile.locator(".checklist").inner_text()
+        with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
+            assert db.execute("SELECT count(*) FROM ToolInvocations WHERE Name='write_todo' AND Status=3").fetchone() == (6,)
+        marker = site.data / (link.split("/")[-1] + ".thread")
+        marker.write_text("Outline")
+        assert mobile.request.get(site.origin + "/api/threads/" + marker.stem + "/queue").status == 404
+        for private in ("write_todo", "tool_execution", "toolResult", "expectedVersion", "todo.v1"):
+            assert private not in json.dumps(wire)
+    context.close()
+
+
 if __name__ == "__main__":
     binary = os.environ.get("CHROMIUM") or shutil.which("chromium") or shutil.which("google-chrome")
     if not binary or not __debug__:
@@ -958,11 +1029,12 @@ if __name__ == "__main__":
         client = playwright.chromium.launch(executable_path=binary)
         try:
             verify(Site(Path(sys.argv[1]), folder), client)
+            verify_checklist(Site(Path(sys.argv[1]), Path(folder) / "checklist"), client)
             verify_recovery(Site(Path(sys.argv[1]), Path(folder) / "crash"), client)
             verify_reservations(Site(Path(sys.argv[1]), Path(folder) / "reserved"), client)
             verify_handoff(Site(Path(sys.argv[1]), Path(folder) / "review"), client)
             verify_linked(Site(Path(sys.argv[1]), Path(folder) / "linked"), client)
             verify_background(Site(Path(sys.argv[1]), Path(folder) / "background"), client)
-            print("PASS Chromium", client.version, "desktop + mobile, Pi queue, restart, reconnect, crash recovery, sign-out, handoff, linked and detached clarification")
+            print("PASS Chromium", client.version, "desktop + mobile, checklist, Pi queue, restart, reconnect, crash recovery, sign-out, handoff, linked and detached clarification")
         finally:
             client.close()

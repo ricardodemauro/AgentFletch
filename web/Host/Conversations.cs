@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using AgentFletch;
 using AgentFletch.Protocol;
+using AgentFletch.Tools.Todo;
 using AgentFletch.Storage.Sqlite;
 
 internal record SnapshotRequest(string Snapshot);
@@ -75,11 +76,18 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         if (agent == null || !models.Bindings.ContainsKey(agent))
             return null;
         var state = await store.ReadAsync(id, token);
-        if (state.Thread.AgentId != agent || state.LinkedRootId != null || state.Handoffs != null ||
-            (agent == DirectoryProfile.Binding ? !DirectoryProfile.Known(state) : !state.Invocations.IsEmpty || state.Messages.Any(m => m.Role == MessageRole.Tool ||
-                m.Content.Any(block => block is not TextBlock))))
+        if (state.Thread.AgentId != agent || state.LinkedRootId != null || state.Handoffs != null)
             return null;
-        return state;
+        bool known = agent switch
+        {
+            DirectoryProfile.Binding => DirectoryProfile.Known(state),
+            ChecklistClient.Agent => state.Invocations.All(i => i.Call.Name == TodoTool.ToolName) &&
+                state.Messages.SelectMany(m => m.Content).All(b => b is TextBlock or
+                    ToolCallBlock { Name: TodoTool.ToolName } or ToolResultBlock { Name: TodoTool.ToolName }),
+            _ => state.Invocations.IsEmpty && state.Messages.All(m => m.Role != MessageRole.Tool &&
+                m.Content.All(block => block is TextBlock))
+        };
+        return known ? state : null;
     }
 
     public async Task<Summary?> Find(Guid id, CancellationToken token)
@@ -96,8 +104,11 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         if (await Authorized(id, token) is not { } state)
             return null;
         var binding = models.Bindings[state.Thread.AgentId];
-        var title = state.Messages.FirstOrDefault(m => m.Role == MessageRole.User)?
-            .Content.OfType<TextBlock>().FirstOrDefault()?.Text.Split('\n')[0] ?? "New chat";
+        var first = state.Messages.FirstOrDefault(m => m.Role == MessageRole.User)?
+            .Content.OfType<TextBlock>().FirstOrDefault()?.Text;
+        var title = binding.Agent == ChecklistClient.Agent
+            ? first?.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Skip(1).FirstOrDefault() ?? "Checklist"
+            : first?.Split('\n')[0] ?? "New chat";
         if (title.Length > 70)
             title = title[..(char.IsHighSurrogate(title[69]) ? 69 : 70)] + "…";
         return new(id, binding.Agent, title, state.Messages.LastOrDefault()?.CreatedUtc ?? File.GetLastWriteTimeUtc(Marker(id)),
@@ -155,6 +166,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         return Results.Ok(new
         {
             snapshot,
+            checklist = state.Thread.AgentId == ChecklistClient.Agent ? TodoTool.Read(state) : null,
             directoryUsage = state.Thread.AgentId == DirectoryProfile.Binding ? DirectoryUsage.Summary(directory, state) : null,
             runId = latest?.Id,
             status = latest?.Status.ToString(),

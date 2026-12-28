@@ -123,3 +123,11 @@ header .status { flex-shrink:0 }
   .remote { order:1; text-align:center; width:100% }
 }
 .receipt { display:flex; flex-wrap:wrap; gap:4px 14px; padding:10px 14px; color:#42655c; background:#eef7f3; border-radius:10px; font-size:13px }
+.checklist { margin-top:10px; border:1px solid #cfe4db; border-radius:14px; max-height:28dvh; overflow:auto; flex:none; background:#f6fbf9; font-size:14px }
+.checklist summary { position:sticky; top:0; background:#ecf7f2; padding:10px 14px; color:#155949; font-weight:600; cursor:pointer }
+.checklist ol { padding:0 14px 0 34px; margin:6px 0 }
+.checklist li { padding:4px 0; overflow-wrap:anywhere }
+.checklist strong { margin-left:10px; color:#546560; font-size:12px; white-space:nowrap }
+.checklist [data-status=in_progress] strong { color:#87530a }
+.checklist [data-status=completed] span { text-decoration:line-through; color:#536661 }
+.checklist p { margin:6px 14px 10px; font-size:13px }

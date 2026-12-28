@@ -9,7 +9,9 @@ interface ModelOption {id: string; provider: string; model: string; label: strin
 interface Thread { model: ModelOption | null; kind: "chat" | "handoff" | "linked" | "detached"; id: string; agentId: string; title: string; updated: string; status: string | null }
 interface Message { role: 'user' | 'assistant'; stopReason?: string; content: {type: string; text: string}[] }
 type Mutation = 'prompt' | 'steer' | 'follow_up' | 'abort' | 'clear_queue' | 'drain' | 'recover';
+interface Checklist { version: number; items: {id: string; title: string; status: 'pending' | 'in_progress' | 'completed'}[] }
 interface Queue {
+  checklist?: Checklist | null;
   directoryUsage?: {receipts: number; reported: number; complete: boolean; input: number; output: number; cached: number | null} | null;
   steering: string[]; followUp: string[]; snapshot?: string;
   runId?: string | null; status?: string | null; needsRecovery?: boolean;
@@ -104,6 +106,7 @@ class Chat {
   agent = signal('');
   models = signal<ModelOption[]>([]);
   modelId = signal('');
+  completed(list: Checklist) { return list.items.filter(item => item.status === 'completed').length; }
   remote() { return ['Assistant', 'Editor', 'Directory'].includes(this.agent()); }
   choices() { return this.models().filter(m => this.agent() !== 'Directory' || m.id === 'v1/ollama/gpt-oss:120b'); }
   configured() { return this.choices().some(m => m.configured); }
@@ -429,7 +432,7 @@ class Chat {
         if (this.verifying()) void this.readQueue();
       } else if (event.type === 'queue_update') {
         this.queueRead++;
-        this.queue.set({steering: event.steering, followUp: event.followUp});
+        this.queue.set({steering: event.steering, followUp: event.followUp, checklist: this.queue().checklist});
         if (this.state() === 'Paused' || this.verifying()) this.command('get_state');
       } else if ((attaching || this.catchingUp()) && event.type !== 'agent_settled') {
         // A late reader lacks the beginning of the stream. Wait for committed history.
