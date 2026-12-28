@@ -4,6 +4,7 @@ import { firstValueFrom } from 'rxjs';
 
 interface Review {
   snapshot: string;
+  recovery?: {detail: string; action: 'interrupt' | 'reopen' | 'resume' | null};
   owner: string;
   phase: 'Working' | 'Paused' | 'Ready' | 'Blocked';
   steps: {owner: string; status: string; request: string | null; result: string | null}[];
@@ -17,6 +18,7 @@ interface Review {
   canAbort?: boolean;
   canCancel?: boolean;
   canDrain?: boolean;
+  clearContinues?: boolean;
   queued: string | null;
 }
 
@@ -88,7 +90,7 @@ export class ReviewPanel {
     this.uncertain.set(false);
   }
 
-  async act(action: 'prompt' | 'follow-up' | 'clear' | 'drain' | 'wait' | 'continue' | 'note' | 'abort' | 'cancel' | 'detach' | 'question' | 'result') {
+  async act(action: 'interrupt' | 'reopen' | 'resume' | 'prompt' | 'follow-up' | 'clear' | 'drain' | 'wait' | 'continue' | 'note' | 'abort' | 'cancel' | 'detach' | 'question' | 'result') {
     const view = this.review();
     if (!view || this.sending() || this.offline() || this.uncertain()) return;
     const message = ['prompt', 'follow-up', 'wait', 'continue', 'note', 'detach'].includes(action) ? this.draft().trim() : undefined;
@@ -102,7 +104,7 @@ export class ReviewPanel {
       await firstValueFrom(this.http.post(this.path() + '/' + action,
         {
           snapshot: view.snapshot, message,
-          taskId: ['cancel', 'question', 'result'].includes(action) ? view.taskId : undefined,
+          taskId: ['cancel', 'question', 'result', 'interrupt', 'reopen'].includes(action) ? view.taskId : undefined,
           wakeOnQuestion: action === 'detach' ? this.autoQuestion() : undefined,
           wakeOnResult: action === 'detach' ? this.autoResult() : undefined
         }, {timeout: 10000}));

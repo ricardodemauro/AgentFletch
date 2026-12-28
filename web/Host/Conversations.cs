@@ -12,8 +12,8 @@ internal record Summary(Guid Id, string AgentId, string Title, DateTimeOffset Up
 internal sealed class Conversations(SqliteAgentStore store, string directory, CancellationToken stopping)
 {
     public static readonly string[] Agents = ["Outline", "Echo", Reviews.Label, Plans.Label, Plans.BackgroundLabel];
-    public Plans Background { get; } = new(store, id => CatalogAgent(directory, id) == Plans.BackgroundMarker, stopping, detached: true);
-    public Plans Planner { get; } = new(store, id => CatalogAgent(directory, id) == Plans.Marker, stopping);
+    public Plans Background { get; } = new(store, directory, id => CatalogAgent(directory, id) == Plans.BackgroundMarker, stopping, detached: true);
+    public Plans Planner { get; } = new(store, directory, id => CatalogAgent(directory, id) == Plans.Marker, stopping);
     public Reviews Coordinator { get; } = new(store, id => CatalogAgent(directory, id) == Reviews.Marker, stopping);
     private readonly Dictionary<string, PiDispatcher> _dispatchers = new[] { "Outline", "Echo" }.ToDictionary(id => id,
         id => new PiDispatcher(store, new AgentDefinition(id, "", id == "Echo" ? new EchoClient() : new OutlineClient()),
@@ -34,10 +34,18 @@ internal sealed class Conversations(SqliteAgentStore store, string directory, Ca
     public async Task InspectStartupAsync()
     {
         foreach (var id in Catalog())
+        {
+            switch (CatalogAgent(directory, id))
+            {
+                case Plans.Marker: await Planner.InspectStartup(id); continue;
+                case Plans.BackgroundMarker: await Background.InspectStartup(id); continue;
+                case Reviews.Marker: await Coordinator.InspectStartup(id); continue;
+            }
             if (await Authorized(id, CancellationToken.None) is { } state &&
                 state.Thread.ActiveRunId is Guid active && state.Runs.LastOrDefault() is { Status: RunStatus.Running } run &&
                 run.Id == active)
                 _atStartup[id] = Snapshot(state);
+        }
     }
 
     // Only threads created by this host have a private catalog entry. A UUID alone grants nothing.

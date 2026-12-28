@@ -333,6 +333,33 @@ public sealed class HandoffTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task ReservationAdmissionEndsAtFirstClaim(bool sqlite)
+    {
+        var store = await Store(sqlite);
+        using var lead = new ScriptedChatClient(Call(), Say("done"));
+        using var reviewer = new ScriptedChatClient(Call(null));
+        var a = new AgentDefinition("a", "", lead);
+        var b = new AgentDefinition("b", "", reviewer);
+        var runner = new AgentRunner(store, Registry(a, b), [Route]);
+        var id = (await runner.CreateThreadAsync("a", Token)).Id;
+        var source = await Publish(runner, a, id);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            Read(runner.ResumeHandoffAsync(id, source, Token, new CancellationToken(true))));
+        Assert.Equal(source, (await store.ReadAsync(id, Token)).Handoffs!.Pending!.RunId);
+
+        using var admission = new CancellationTokenSource();
+        await foreach (var item in runner.ResumeHandoffAsync(id, source, Token, admission.Token))
+            if (item is RunStarted)
+                await admission.CancelAsync();
+        var state = await store.ReadAsync(id, Token);
+        Assert.Equal("a", state.Thread.AgentId);
+        Assert.Equal(3, state.Runs.Length);
+        Assert.All(state.Runs, run => Assert.Equal(RunStatus.Completed, run.Status));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task InterruptedGapAndEmptyRecipientRunPreserveOwner(bool sqlite)
     {
         var store = await Store(sqlite);

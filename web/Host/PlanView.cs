@@ -20,13 +20,51 @@ internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnaps
     };
     private bool Running => Busy || child?.Thread.ActiveRunId != null || !Tree.Pending.IsEmpty;
     public bool Empty => root.Runs.IsEmpty;
-    public string Snapshot => $"{state.Version}-{Conversations.Snapshot(root)}";
+    public string Snapshot => $"{state.Version}-{TaskId:N}-{Conversations.Snapshot(root)}-{(child == null ? "" : Conversations.Snapshot(child))}";
+    public ThreadSnapshot? Abandoned => Busy ? root : child?.Thread.ActiveRunId != null ? child : null;
+
+    public Recovery Decision(IEnumerable<TaskRunObservation> holds)
+    {
+        var actors = holds.Select(h => h.ThreadId == root.Thread.Id ? Owner :
+            h.ThreadId == child?.Thread.Id ? Child : throw new InvalidDataException()).Distinct().ToArray();
+        if (Abandoned is { } journal)
+        {
+            var run = journal.Runs[^1];
+            if (journal.Invocations.Where(c => c.RunId == run.Id).Any(c => Recovery.Unsafe(c) ||
+                c.Call.Name is not ("delegate_task" or "detach_task" or "ask_parent" or "answer_child")))
+                return Recovery.Held(journal.Thread.AgentId);
+            var step = run.DeliveryId == null ? (run == root.Runs[0] ? "Assignment" : "Note") :
+                Tree.Receipts.Single(r => r.RunId == run.Id).Delivery.Kind.ToString();
+            var decision = Recovery.Claimed(journal.Thread.AgentId, step);
+            return actors.Length == 0 ? decision : decision with
+            {
+                Detail = $"{decision.Detail} Unresolved effects for {string.Join(" and ", actors)} will remain held."
+            };
+        }
+        if (actors.Length != 0)
+            return Recovery.Held(string.Join(" and ", actors));
+        if (Interrupted)
+        {
+            var spent = Tree.Receipts.FirstOrDefault(r => r.Status is not (RunStatus.Completed or RunStatus.Running) &&
+                r.Delivery.Kind is DeliveryKind.Question or DeliveryKind.Result);
+            return new($"{Owner} · {spent?.Delivery.Kind.ToString() ?? "Assignment"} was consumed without a reply. Start a new workshop. This one stays read-only.");
+        }
+        var next = Tree.Pending.IsEmpty ? "No outstanding deliveries." :
+            "Pending work: " + string.Join(", ", Tree.Pending.Select(item => item.Kind.ToString())) + ".";
+        return new(next + (CanDrain ? $" {Owner} will stay paused." : " Reopen to allow eligible work under the saved wake settings."), "reopen");
+    }
+
+    public bool Matches(TaskRunObservation observed) => Abandoned is { } journal &&
+        observed.RootId == root.Thread.Id && observed.ThreadId == journal.Thread.Id &&
+        observed.RunId == journal.Thread.ActiveRunId && observed.OwnerNonce != Guid.Empty &&
+        observed.Status == RunStatus.Running && observed.Version == state.Version &&
+        observed.DeliveryId == journal.Runs[^1].DeliveryId && observed.Revision == journal.Thread.Revision;
+
     public bool Interrupted => !Empty && !Busy && (Assignment == null ||
-        Assignment.Status == DelegationStatus.Interrupted ||
         Tree.Receipts.Any(r => r.Status is not (RunStatus.Completed or RunStatus.Running) &&
             (r.Delivery.Kind == DeliveryKind.Result ||
              r.Delivery.Kind == DeliveryKind.Question && Assignment.Outcome == null)));
-    public bool CanDrain => Tree.Paused && !Busy;
+    public bool CanDrain => (Tree.Paused || Queued != null) && !Busy;
     public bool CanCancel => Assignment is { Outcome: null, Status: not DelegationStatus.Cancelling };
     public bool CanAbort => !Tree.Paused && (detached
         ? Busy && root.Runs[^1].DeliveryId == null && root.Runs.Length > 1
@@ -39,7 +77,7 @@ internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnaps
         root.Runs[^1].Input.StartsWith(PlannerClient.Note, StringComparison.Ordinal);
     private bool Delivered => Tree.Receipts.Any(r => r.Delivery.Kind == DeliveryKind.Result && r.Status == RunStatus.Completed);
 
-    public object Project(bool blocked, bool held = false)
+    public object Project(bool blocked, bool held, string snapshot, Recovery? recovery = null)
     {
         var steps = new List<ReviewStep>();
         var receipts = Tree.Receipts.ToDictionary(r => r.RunId);
@@ -52,6 +90,15 @@ internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnaps
 
         // A receipt alone means admission. Show a result only after checking
         // both sides of the clarification and the final Planner response.
+        if (root.PendingInputs.Any(i => detached || i.Kind != QueuedInputKind.FollowUp ||
+                !i.Text.StartsWith(PlannerClient.Follow, StringComparison.Ordinal)) ||
+            child?.PendingInputs.IsEmpty == false ||
+            runs.Values.Any(r => r.DeliveryId != null && !receipts.ContainsKey(r.Id)) ||
+            child?.Runs.Any(r => r.DeliveryId == null) == true ||
+            Tree.Pending.Any(item => item.TaskId != TaskId ||
+                item.ToThreadId != (item.Kind is DeliveryKind.Start or DeliveryKind.Answer ? child : root)?.Thread.Id ||
+                Tree.Receipts.Any(r => r.Delivery.DeliveryId == item.DeliveryId)))
+            throw new InvalidDataException();
         foreach (var receipt in Tree.Receipts)
         {
             var item = receipt.Delivery;
@@ -113,7 +160,8 @@ internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnaps
         var phase = blocked ? "Blocked" : CanDrain ? "Paused" : Running ? "Working" : "Ready";
         return new
         {
-            snapshot = Snapshot,
+            snapshot,
+            recovery,
             phase,
             owner = Owner,
             background = detached ? new
@@ -134,7 +182,8 @@ internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnaps
             canNote = !blocked && CanNote,
             canCancel = !blocked && CanCancel,
             canAbort = !blocked && CanAbort,
-            canDrain = !blocked && CanDrain
+            canDrain = !blocked && CanDrain,
+            clearContinues = !blocked && CanDrain && !Tree.Paused
         };
     }
 
