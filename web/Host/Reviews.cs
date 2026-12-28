@@ -20,6 +20,8 @@ internal sealed class Reviews
         public SemaphoreSlim Gate { get; } = new(1);
         public Task Episode { get; set; } = Task.CompletedTask;
         public volatile bool Faulted;
+        public string? Frozen;
+        public readonly Guid Epoch = Guid.NewGuid();
     }
 
     private readonly ConcurrentDictionary<Guid, Session> _sessions = new();
@@ -46,6 +48,31 @@ internal sealed class Reviews
         var state = await _store.ReadAsync(id, token);
         return state is { LinkedRootId: null, Handoffs.RootId: Lead, Thread.AgentId: Lead or Reviewer }
             && _allowed(id) ? state : null;
+    }
+
+    public async Task InspectStartup(Guid id)
+    {
+        if (await Read(id, _stopping) is { } state)
+            _sessions[id] = new() { Frozen = Conversations.Snapshot(state) };
+    }
+
+    private static Recovery? Decision(Session session, ThreadSnapshot state, string snapshot)
+    {
+        var actor = state.Thread.AgentId;
+        if (state.Invocations.Any(Recovery.Unsafe))
+            return Recovery.Held(actor);
+        if (actor == Reviewer && state.Thread.ActiveRunId == null && state.Handoffs!.Pending == null)
+            return new("Reviewer already claimed this turn. It cannot be reassigned or repeated. Start a new review.");
+        if (session.Frozen != snapshot || session.Faulted)
+            return null;
+        if (state.Thread.ActiveRunId is Guid active && state.Runs.LastOrDefault() is { Status: RunStatus.Running } run &&
+            run.Id == active && state.Invocations.Where(c => c.RunId == active).All(c =>
+                c.Call.Name == (actor == Lead ? "transfer_to_agent" : "return_to_agent")))
+            return Recovery.Claimed(actor, run.ContinuationOf == null ? "Review" : actor == Lead ? "Return" : "Handoff");
+        if (state.Handoffs!.Pending is { } pending && pending.ToId == actor &&
+            state.Thread.ActiveRunId == null && state.PendingInputs.IsEmpty)
+            return new($"{actor} has an unclaimed {(pending.IsReturn ? "return" : "handoff")}. Resume only this reserved turn.", "resume");
+        return null;
     }
 
     // Project only committed control transitions. Never serialize Run.Input (a
@@ -97,6 +124,10 @@ internal sealed class Reviews
                 phase = 0;
             steps.Add(new(owner, status, initial ? request : null, result));
         }
+        if (previous != state.Handoffs.Pending?.RunId ||
+            (state.Handoffs.Changes.LastOrDefault()?.ToId ?? Lead) != state.Thread.AgentId ||
+            state.PendingInputs.Any(i => i.Kind != QueuedInputKind.FollowUp))
+            throw new InvalidDataException();
         return [.. steps];
     }
 
@@ -124,8 +155,11 @@ internal sealed class Reviews
         {
             if (await Read(id, token) is not { } state)
                 return Results.NotFound();
-            var snapshot = Conversations.Snapshot(state);
+            var steps = Timeline(state);
+            var current = Conversations.Snapshot(state);
+            var snapshot = $"{session.Epoch:N}-{current}";
             var phase = Phase(session, state);
+            var recovery = phase == "Blocked" ? Decision(session, state, current) : null;
             var canQueue = phase == "Working" && CanQueue(state);
             if (request == null)
                 return Results.Ok(new
@@ -134,26 +168,32 @@ internal sealed class Reviews
                     phase,
                     canQueue,
                     owner = state.Thread.AgentId,
-                    steps = Timeline(state),
+                    steps,
+                    recovery,
                     queued = state.PendingInputs.SingleOrDefault()?.Text
                 });
             token.ThrowIfCancellationRequested();
-            if (snapshot != request.Snapshot || !_allowed(id))
+            if (snapshot != request.Snapshot || request.TaskId != null || !_allowed(id))
                 return Results.Conflict();
             if (action is "prompt" or "follow-up" && (string.IsNullOrWhiteSpace(request.Message) || request.Message.Length > 4000))
                 return Results.BadRequest();
             var observed = new QueueCondition(state.Thread, state.PendingInputs);
             switch (action)
             {
+                case "interrupt" when recovery?.Action == action:
+                    await _store.RecoverInterruptedRunAsync(id, state.Thread.ActiveRunId!.Value, state.Thread.Revision, token);
+                    return Results.NoContent();
                 case "follow-up" when canQueue:
                     await _store.EnqueueAsync(id, Lead, QueuedInputKind.FollowUp, request.Message!, null, _lead.Limits, observed, token);
                     return Results.NoContent();
                 case "clear" when phase == "Paused":
                     await _store.ClearQueueAsync(id, observed, token);
                     return Results.NoContent();
+                case "resume" when recovery?.Action == action:
                 case "prompt" when phase == "Ready":
                 case "drain" when phase == "Paused":
-                    var episode = action == "prompt" ? _runner.StreamAsync(_lead, id, request.Message!, _stopping, token)
+                    var episode = action == "resume" ? _runner.ResumeHandoffAsync(id, state.Handoffs!.Pending!.RunId, _stopping)
+                        : action == "prompt" ? _runner.StreamAsync(_lead, id, request.Message!, _stopping, token)
                         : _runner.DrainAsync(_lead, id, _stopping, token);
                     var stream = episode.GetAsyncEnumerator();
                     var admitted = false;

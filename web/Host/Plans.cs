@@ -6,6 +6,8 @@ internal sealed class Plans
 {
     public const string Label = "Workshop planner", Marker = "linked:Planner", Parent = "Planner", Child = "Supplies";
     public const string BackgroundLabel = "Background workshop", BackgroundMarker = "detached:Organizer", Organizer = "Organizer";
+    private readonly string _directory;
+    private AgentRunner Inspection => _background?.Inspection ?? _runner;
     private readonly BackgroundWork? _background;
     private readonly SqliteAgentStore _store;
     private readonly Func<Guid, bool> _allowed;
@@ -18,16 +20,18 @@ internal sealed class Plans
         public SemaphoreSlim Gate { get; } = new(1);
         public List<Task> Streams { get; } = [];
         public (Guid Run, CancellationTokenSource Stop)? Message { get; set; }
+        public Guid Epoch = Guid.NewGuid();
+        public string? Frozen;
         public bool Blocked { get; set; }
         public bool Held { get; set; }
     }
 
-    // A session exists only for roots created by this process. On restart we
-    // can inspect the durable projection without attaching or replaying it.
+    // Archived and live actions share one gate, including worker enrollment.
     private readonly ConcurrentDictionary<Guid, Session> _sessions = new();
 
-    public Plans(SqliteAgentStore store, Func<Guid, bool> allowed, CancellationToken stopping, bool detached = false)
+    public Plans(SqliteAgentStore store, string directory, Func<Guid, bool> allowed, CancellationToken stopping, bool detached = false)
     {
+        _directory = directory;
         _store = store;
         _allowed = allowed;
         _stopping = stopping;
@@ -89,32 +93,84 @@ internal sealed class Plans
         }
     }
 
+    public async Task InspectStartup(Guid id)
+    {
+        if (await View(id, _stopping) is not { } saved)
+            return;
+        await Inspection.AttachTaskRootAsync(id, _stopping);
+        _sessions[id] = new() { Frozen = saved.Snapshot };
+    }
+
+    private async Task<IResult> Archive(Session session, Guid id, PlanView view, string snapshot,
+        string action, ReviewRequest? request, CancellationToken token)
+    {
+        var holds = await Inspection.InspectTaskEffectHoldsAsync(id, token);
+        var decision = session.Frozen == view.Snapshot && !session.Blocked ? view.Decision(holds) :
+            new Recovery("Workshop changed outside this session. Stop the host and inspect the journal.");
+        // Validate receipts and actor bindings on POST too.
+        var projection = view.Project(true, !holds.IsEmpty, snapshot, decision);
+        if (!_allowed(id))
+            return Results.NotFound();
+        if (request == null)
+            return Results.Ok(projection);
+        if (request.Snapshot != snapshot || request.TaskId != view.TaskId || action != decision.Action)
+            return Results.Conflict();
+        if (action == "interrupt")
+        {
+            var observed = await Inspection.InspectTaskRunAsync(id, view.Abandoned!.Thread.Id, token);
+            if (!view.Matches(observed) || !_allowed(id))
+                return Results.Conflict();
+            var operation = Recovery.Record(_directory, observed);
+            token.ThrowIfCancellationRequested();
+            if (!_allowed(id))
+                return Results.Conflict();
+            await Inspection.RecoverTaskRunAsync(observed, operation, _stopping);
+            // Each interruption changes the tree version, even for the other actor.
+            session.Frozen = (await View(id, _stopping))?.Snapshot ?? "unavailable";
+            return Results.NoContent();
+        }
+
+        token.ThrowIfCancellationRequested();
+        // Attachment can immediately wake the worker. Never return to the
+        // archive on a lost acknowledgement or an uncertain admission.
+        session.Frozen = null;
+        session.Epoch = Guid.NewGuid();
+        try
+        {
+            if (_background != null)
+                await _runner.AttachTaskRootAsync(id, _stopping);
+            else
+                await Dispatch(session, id);
+            return Results.Accepted();
+        }
+        catch
+        {
+            session.Blocked = true;
+            throw;
+        }
+    }
+
     public async Task<IResult> Handle(Guid id, string action, ReviewRequest? request, CancellationToken token)
     {
         if (!_allowed(id))
             return Results.NotFound();
         if (!_sessions.TryGetValue(id, out var session))
-        {
-            if (await View(id, token) is not { } saved)
-                return Results.NotFound();
-            if (request != null)
-                return Results.Conflict();
-            var held = _background != null && await _background.Held(id, true, token);
-            return _allowed(id) ? Results.Ok(saved.Project(true, held)) : Results.NotFound();
-        }
-
+            return Results.NotFound();
         await session.Gate.WaitAsync(token);
         try
         {
             if (await View(id, token) is not { } view)
                 return Results.NotFound();
             session.Blocked |= _background is { Running: false };
+            var snapshot = $"{session.Epoch:N}-{view.Snapshot}";
+            if (session.Frozen != null)
+                return await Archive(session, id, view, snapshot, action, request, token);
             if (_background != null && !session.Held)
-                session.Held = await _background.Held(id, false, token);
+                session.Held = !(await _runner.InspectTaskEffectHoldsAsync(id, token)).IsEmpty;
             session.Blocked |= session.Held;
             if (request == null)
-                return _allowed(id) ? Results.Ok(view.Project(session.Blocked, session.Held)) : Results.NotFound();
-            if (session.Blocked || view.Interrupted || request.Snapshot != view.Snapshot || !_allowed(id))
+                return _allowed(id) ? Results.Ok(view.Project(session.Blocked, session.Held, snapshot)) : Results.NotFound();
+            if (session.Blocked || view.Interrupted || request.Snapshot != snapshot || !_allowed(id))
                 return Results.Conflict();
             token.ThrowIfCancellationRequested();
             var text = request.Message?.Trim();

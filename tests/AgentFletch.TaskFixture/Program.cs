@@ -9,6 +9,36 @@ using Microsoft.Extensions.AI;
 // parked at a pipe barrier, including while holding an executing lease.
 var (directory, action) = (args[0], args[1]);
 var store = await SqliteAgentStore.OpenAsync(directory);
+if (action is "web-reserved" or "web-ready" or "web-review-effect" or "web-linked-effect")
+{
+    // The browser test kills this owner after publication or inside a real local effect.
+    var review = action is "web-reserved" or "web-review-effect";
+    var effect = action.EndsWith("-effect", StringComparison.Ordinal);
+    var source = review ? "Lead" : "Planner";
+    var target = review ? "Reviewer" : "Supplies";
+    var input = review ? "Book hall @Jo" : "Workshop for 12 people. Wait for Supplies.";
+    using var sourceModel = new ScriptedChatClient(effect ? Call("probe", new() { ["input"] = "value" }) :
+        Call(review ? "transfer_to_agent" : "delegate_task", new()
+        {
+            ["targetId"] = target,
+            ["brief"] = new { objective = "check", relevantContext = review ? input : "12", priorDecisions = "none", constraints = "local", expectedResult = "report" }
+        }));
+    var sender = new AgentDefinition(source, "", sourceModel, effect ? [new Probe(directory, "execute")] : [],
+        limits: new(maxModelCalls: 1, maxToolCalls: 1, maxQueuedInputs: 1, maxQueuedRuns: 1));
+    var receivers = new AgentRegistry([new(sender, [target]), new(new AgentDefinition(target, "", sourceModel))]);
+    var engine = review ? new AgentRunner(store, receivers, [new(source, target, 0, 0)], maxSwitchesPerEpisode: 2)
+        : AgentRunner.CreateLinked(store, receivers, [new(source, target)], new(1, 1, 1, 1));
+    var id = (await engine.CreateThreadAsync(source)).Id;
+    await File.WriteAllTextAsync(Path.Combine(directory, $"{id:D}.thread"), review ? "handoff:Lead" : "linked:Planner");
+    Console.WriteLine(id);
+    await foreach (var entry in engine.StreamAsync(sender, id, input))
+        if (entry is RunEnded)
+        {
+            Console.WriteLine("reserved");
+            await Console.In.ReadLineAsync();
+        }
+    return;
+}
 if (action == "web-hold")
 {
     // Seed the disposable web test store before the published host opens it.

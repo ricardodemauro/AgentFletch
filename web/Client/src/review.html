@@ -38,7 +38,15 @@
     </div>
   }
   @if (review(); as view) {
-    @if (linked()) {
+    @if (view.recovery; as recovery) {
+      @if (view.queued) { <section class="queue" [attr.aria-label]="'Queued for ' + view.owner"><p>{{view.queued}}</p></section> }
+      <div class="notice">
+        <span role="alert">{{recovery.detail}}</span>
+        @if (recovery.action; as action) {
+          <button class="primary" [disabled]="disabled" (click)="act(action)">{{action === 'interrupt' ? 'Mark interrupted' : action === 'resume' ? 'Resume handoff' : 'Reopen workshop'}}</button>
+        }
+      </div>
+    } @else if (linked()) {
       @if (view.queued) { <section class="queue" aria-label="Queued for Planner"><p>{{view.queued}}</p></section> }
       @if (view.phase === 'Blocked') {
         @if (view.background?.held) { <p role="alert">Unresolved effects. An operator must reconcile them before any recovery.</p> }

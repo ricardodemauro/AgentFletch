@@ -394,7 +394,7 @@ def verify_handoff(site, browser):
             response = page.request.get(site.origin + endpoint)
             assert response.ok
             view = response.json()
-            assert set(view) == {"steps", "phase", "owner", "snapshot", "queued", "canQueue"}
+            assert set(view) == {"recovery", "steps", "phase", "owner", "snapshot", "queued", "canQueue"}
             return view
 
         before = read(tab)
@@ -443,7 +443,9 @@ def verify_handoff(site, browser):
         phone.goto(link)
         pair(phone, site)
         state(phone, "Lead · Ready")
-        assert read(phone) == final
+        current = read(phone)
+        assert current["snapshot"] != final["snapshot"] and current == {**final, "snapshot": current["snapshot"]}
+        assert workshop_submit(phone, "review", "prompt", {"snapshot": final["snapshot"], "message": "stale"}) == 409
         with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
             assert db.execute("SELECT COUNT(*) FROM Runs").fetchone() == (7,)
             assert db.execute("SELECT COUNT(*) FROM ToolInvocations").fetchone() == (5,)
@@ -458,6 +460,20 @@ def verify_handoff(site, browser):
         pair(phone, site)
         state(phone, "Reviewer · Blocked")
         assert read(phone)["steps"][:-2] == final["steps"]
+        observed = read(phone)
+        if sys.platform == "linux":
+            import fcntl
+            with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
+                active, = db.execute("SELECT ActiveRunId FROM Threads WHERE Id=?", (thread.upper(),)).fetchone()
+            lease = site.data / ("agentfletch-" + active.lower().replace("-", "") + ".lease")
+            with lease.open("r+b") as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                assert workshop_submit(phone, "review", "interrupt", {"snapshot": observed["snapshot"]}) == 409
+                assert read(phone) == observed
+        button(phone, "Mark interrupted").click()
+        expect(phone.locator(".stage").last).to_contain_text("Interrupted")
+        assert read(phone)["steps"][-1]["status"] == "Interrupted"
+        assert workshop_submit(phone, "review", "interrupt", {"snapshot": observed["snapshot"]}) == 409
         expect(button(phone, "Review tasks")).to_have_count(0)
         (site.data / (thread + ".thread")).unlink()
         expect(phone.get_by_role("alert")).to_contain_text("unavailable", timeout=TIMEOUT)
@@ -470,7 +486,7 @@ def workshop_view(site, page, path):
     response = page.request.get(endpoint)
     assert response.ok
     value = response.json()
-    assert set(value) == {"background", "taskId", "delivered", "phase", "steps", "snapshot", "status", "queued", "owner",
+    assert set(value) == {"recovery", "background", "taskId", "delivered", "phase", "steps", "snapshot", "status", "queued", "owner",
                           "canNote", "canQueue", "canAbort", "canCancel", "canDrain", "available"}
     assert all(set(step) == {"owner", "status", "request", "result"} for step in value["steps"])
     assert all(private not in response.text() for private in
@@ -614,6 +630,39 @@ def verify_linked(site, browser):
         archived = view(tab)
         assert not any(value for key, value in archived.items() if key.startswith("can"))
         assert submit("abort", {"snapshot": archived["snapshot"]}) == 409
+        payload = {"snapshot": archived["snapshot"], "taskId": archived["taskId"]}
+        assert submit("interrupt", {**payload, "taskId": saved["taskId"]}) == 409
+        phone.goto(interrupted)
+        state(phone, "Planner · Blocked")
+        waiting = []
+        for page in (phone, tab):
+            page.route("**/interrupt", lambda route: waiting.append(route), times=1)
+            with page.expect_request("**/interrupt"):
+                button(page, "Mark interrupted").click()
+        assert len(waiting) == 2
+        with tab.expect_response("**/interrupt") as first, phone.expect_response("**/interrupt") as second:
+            for route in waiting:
+                route.continue_()
+        assert sorted([first.value.status, second.value.status]) == [204, 409]
+        remaining = view(tab)
+        assert remaining["recovery"]["detail"].startswith("Supplies")
+        assert remaining["queued"] == archived["queued"]
+        site.crash()
+    with site.running():
+        tab.goto(interrupted)
+        pair(tab, site)
+        state(tab, "Planner · Blocked")
+        assert submit("interrupt", {"snapshot": remaining["snapshot"], "taskId": remaining["taskId"]}) == 409
+        button(tab, "Mark interrupted").click()
+        button(tab, "Reopen workshop").click()
+        state(tab, "Planner · Paused")
+        expect(tab.get_by_role("region", name="Queued for Planner")).to_contain_text("Extra table")
+        button(tab, "Resume Planner").click()
+        state(tab, "Planner · Ready")
+        recovered = view(tab)
+        assert recovered["delivered"] and recovered["status"] == "Interrupted" and not recovered["queued"]
+        assert sum(s["request"] == "Queued note: Extra table" for s in recovered["steps"]) == 1
+        assert len(list(site.data.glob("*.recovery"))) == 2
         tab.goto(continued)
         state(tab, "Planner · Blocked")
         assert view(tab)["steps"] == saved["steps"]
@@ -746,6 +795,12 @@ def verify_background(site, browser):
         assert send("question", live["snapshot"], live["taskId"]) == 409
         expect(tab.get_by_text(report, exact=True)).to_have_count(0)
         button(tab, "＋ New chat").click()
+        deferred = launch("the result")
+        expect(wake).to_be_visible(timeout=TIMEOUT)
+        deferred_root = deferred.split("/")[-1].upper()
+        pending_result = receipts(deferred_root)
+        assert len(pending_result[2]) == 3
+        button(tab, "＋ New chat").click()
         interrupted = launch(None)
         active_root = interrupted.split("/")[-1].upper()
         before = receipts(active_root)
@@ -779,9 +834,108 @@ def verify_background(site, browser):
         state(tab, "Organizer · Blocked")
         assert view()["steps"] == final["steps"]
         assert receipts(root) == (task, child, records) and receipts(active_root) == before
+        button(tab, "Reopen workshop").click()
+        state(tab, "Organizer · Ready")
+        assert send("reopen", frozen["snapshot"], frozen["taskId"]) == 409
         (site.data / (root.lower() + ".thread")).unlink()
         expect(tab.get_by_role("alert")).to_contain_text("unavailable", timeout=TIMEOUT)
         expect(tab.get_by_text(report, exact=True)).to_have_count(0)
+        tab.goto(interrupted)
+        state(tab, "Organizer · Blocked")
+        button(tab, "Mark interrupted").click()
+        button(tab, "Reopen workshop").click()
+        state(tab, "Organizer · Ready")
+        assert view()["status"] == "Interrupted" and view()["delivered"]
+        after = receipts(active_root)
+        assert len(after[2]) == 2 and after[2][0] == before[2][0]
+        tab.goto(deferred)
+        state(tab, "Organizer · Blocked")
+        button(tab, "Reopen workshop").click()
+        expect(wake).to_be_visible()
+        assert receipts(deferred_root) == pending_result
+        wake.click()
+        expect(tab.locator(".stage").last).to_contain_text("Running")
+        claimed = receipts(deferred_root)
+        assert len(claimed[2]) == 4
+        site.crash()
+    with site.running():
+        tab.goto(interrupted)
+        pair(tab, site)
+        state(tab, "Organizer · Blocked")
+        button(tab, "Reopen workshop").click()
+        state(tab, "Organizer · Ready")
+        assert receipts(active_root) == after
+        tab.goto(deferred)
+        state(tab, "Organizer · Blocked")
+        expect(tab.get_by_role("alert")).to_contain_text("Result was claimed")
+        button(tab, "Mark interrupted").click()
+        expect(tab.get_by_role("alert")).to_contain_text("Result was consumed")
+        spent = view()
+        assert not spent["delivered"] and not spent["recovery"]["action"]
+        assert send("reopen", spent["snapshot"], spent["taskId"]) == 409
+        assert receipts(deferred_root) == claimed
+        tab.goto(site.origin + "/t/" + str(held_root))
+        expect(tab.get_by_role("alert")).to_contain_text("Unresolved effects")
+        assert send("reopen", view()["snapshot"], held["taskId"]) == 409
+        assert (site.data / "effects").read_bytes() == effects
+    context.close()
+
+
+
+def verify_reservations(site, browser):
+    import subprocess
+    import uuid
+    import selectors
+
+    site.data.mkdir(mode=0o700)
+    fixture = Path(__file__).resolve().parents[2] / "tests/AgentFletch.TaskFixture/bin/Debug/net10.0/AgentFletch.TaskFixture.dll"
+
+    def crash_at(action, barrier):
+        with subprocess.Popen(["dotnet", fixture, site.data, action], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, bufsize=0) as owner:
+            try:
+                with selectors.DefaultSelector() as ready:
+                    ready.register(owner.stdout, selectors.EVENT_READ)
+                    assert ready.select(20)
+                    root = uuid.UUID(owner.stdout.readline().decode().strip())
+                    assert ready.select(20) and owner.stdout.readline().decode().strip() == barrier
+            finally:
+                owner.kill()
+        return site.origin + "/t/" + str(root)
+
+    review = crash_at("web-reserved", "reserved")
+    plan = crash_at("web-ready", "reserved")
+    held = [(crash_at("web-review-effect", "executing"), "review"),
+            (crash_at("web-linked-effect", "executing"), "plan")]
+    effects = (site.data / "effects").read_bytes()
+    assert len(effects.splitlines()) == 2
+    context = browser.new_context(ignore_https_errors=True, viewport={"width": 390, "height": 844})
+    tab = context.new_page()
+    for attempt in range(2):
+        with site.running():
+            tab.goto(review)
+            pair(tab, site)
+            if not attempt:
+                state(tab, "Reviewer · Blocked")
+                button(tab, "Resume handoff").click()
+            state(tab, "Lead · Ready")
+            expect(tab.get_by_text("The task has an owner.", exact=True)).to_have_count(1)
+            tab.goto(plan)
+            state(tab, "Planner · Blocked")
+            if not attempt:
+                expect(tab.get_by_role("alert")).to_contain_text("Start")
+            button(tab, "Reopen workshop").click()
+            state(tab, "Planner · Ready")
+            expect(tab.get_by_text("Prepare 14 packs for 12 attendees, including 2 spares.", exact=True)).to_have_count(1)
+            for url, path in held:
+                tab.goto(url)
+                expect(tab.get_by_role("alert")).to_contain_text("Unresolved effects", timeout=TIMEOUT)
+                body = tab.request.get(url.replace("/t/", "/api/threads/") + "/" + path).json()
+                assert body["recovery"]["action"] is None and "probe" not in json.dumps(body)
+                for action in ("interrupt", "reopen", "resume"):
+                    assert workshop_submit(tab, path, action, {"snapshot": body["snapshot"]}) == 409
+            assert (site.data / "effects").read_bytes() == effects
+            site.crash()
     context.close()
 
 
@@ -794,6 +948,7 @@ if __name__ == "__main__":
         try:
             verify(Site(Path(sys.argv[1]), folder), client)
             verify_recovery(Site(Path(sys.argv[1]), Path(folder) / "crash"), client)
+            verify_reservations(Site(Path(sys.argv[1]), Path(folder) / "reserved"), client)
             verify_handoff(Site(Path(sys.argv[1]), Path(folder) / "review"), client)
             verify_linked(Site(Path(sys.argv[1]), Path(folder) / "linked"), client)
             verify_background(Site(Path(sys.argv[1]), Path(folder) / "background"), client)

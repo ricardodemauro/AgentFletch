@@ -2,12 +2,12 @@ using AgentFletch;
 using AgentFletch.Storage.Sqlite;
 using AgentFletch.Workers;
 
-// Only newly created roots are enrolled in the live worker. An archived root
+// Only new or explicitly reopened roots are enrolled in the live worker. An archived root
 // must never enter its scan, even just to inspect effect holds.
 internal sealed class BackgroundWork
 {
     private readonly DelegationWorker _worker;
-    private readonly AgentRunner _inspection;
+    public AgentRunner Inspection { get; }
     public AgentRunner Runner { get; }
 
     public BackgroundWork(SqliteAgentStore store, AgentRegistry registry)
@@ -15,20 +15,12 @@ internal sealed class BackgroundWork
         AgentRunner Create() => AgentRunner.CreateDelegating(store, registry, [],
             [new(Plans.Organizer, Plans.Child)], new(1, 1, 1, 1));
         Runner = Create();
-        _inspection = Create();
+        Inspection = Create();
         _worker = new(Runner, maxConcurrency: 2);
     }
 
     public bool Running => _worker.State == WorkerState.Running && !_worker.Completion.IsCompleted;
     public ValueTask Start(CancellationToken token) => _worker.StartAsync(token);
-
-    public async Task<bool> Held(Guid id, bool archive, CancellationToken token)
-    {
-        if (archive)
-            await _inspection.AttachTaskRootAsync(id, token);
-        var reader = archive ? _inspection : Runner;
-        return !(await reader.InspectTaskEffectHoldsAsync(id, token)).IsEmpty;
-    }
 
     public async Task Stop()
     {
