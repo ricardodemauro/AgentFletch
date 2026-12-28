@@ -70,7 +70,6 @@ def verify(site, browser):
           super.onmessage = e => {
             const frame = JSON.parse(e.data);
             if (window.dropFollowUp && frame.type === 'response' && frame.command === 'follow_up') {
-              window.dropped = true;
               return;
             }
             handler(e);
@@ -85,7 +84,8 @@ def verify(site, browser):
         desktop.get_by_label("Agent").select_option("Outline")
         start(desktop)
         link = desktop.url
-        mobile.goto(link)
+        with mobile.expect_websocket() as connection:
+            mobile.goto(link)
         state(mobile, "Working")
         enqueue(mobile, "Send a recap", "Follow up")
         enqueue(desktop, "Check seating", "Steer")
@@ -106,8 +106,10 @@ def verify(site, browser):
         state(mobile, "Working")
         mobile.evaluate("window.dropFollowUp = true")
         editor(mobile).fill("Keep this pending")
-        mobile.get_by_role("button", name="Follow up").click()
-        mobile.wait_for_function("window.dropped === true")
+        with connection.value.expect_event(
+            "framereceived", predicate=lambda frame: json.loads(frame).get("command") == "follow_up"
+        ):
+            mobile.get_by_role("button", name="Follow up").click()
         expect(queue(desktop)).to_have_count(1)
         mobile.evaluate("window.testSocket.close()")
         button(desktop, "Stop").click()
