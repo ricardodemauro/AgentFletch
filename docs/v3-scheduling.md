@@ -164,6 +164,10 @@ messages and keep existing Pi wire types.
   committed run state. Never automatically replay uncertain effects or a
   claimed delivery. One admission does not guarantee exactly-once external I/O.
 
+Check thread eligibility before claiming and recheck at admission. Keep busy
+slots unclaimed so repeated dispatch attempts cannot defeat coalescing.
+A restart never authorizes replay of an admitted run.
+
 Proposed flow is planned → due → waiting or claimed → admitted → running →
 completed, failed, cancelled, timed out or interrupted. Skipped, superseded and cancelled
 before admission have no RunId. Blocked work shows the reason and required
@@ -201,7 +205,8 @@ minutes for eligible work. Neither a restart nor a schedule edit resets it.
   leaves detached work alive. Leave unrelated tasks and notices untouched.
 - Record **Timeout requested · pending settlement** durably. Keep the lease
   while an operation ignores cancellation. Permit settlement and evidence
-  writes, but no new model calls or tool effects. Preserve safe partial
+  writes, but fence off new model and tool dispatches. Already dispatched
+  operations can still produce effects after cancellation. Preserve safe partial
   results and unresolved effect holds. Recovery must never retry an uncertain
   effect. Show **Timed out** only after the affected work has settled.
   If settlement cannot be proved, show blocked recovery and keep the hold.
@@ -274,7 +279,7 @@ admin endpoints. Keep existing Pi chat events and WebSocket semantics.
    Keep unsupported root kinds disabled until their own crash tests pass.
 5. **Deadline.** With a fake clock test the default and an override, queue
    delay, restart before and after expiry, and a tighter run limit. Gate a
-   model, tool and child at the deadline. Assert zero new effects, exact
+   model, tool and child at the deadline. Assert zero new dispatches, exact
    detached task cancellation and an unaffected sibling. Hold a tool past
    expiry and verify the lease and pending status until settlement. Reopen
    History and verify timestamps, partial results, holds and no duplicate calls.
