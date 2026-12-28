@@ -682,6 +682,9 @@ def verify_background(site, browser):
         expect(tab.get_by_text("Check-in opens at 9 am.", exact=True)).to_be_visible(timeout=TIMEOUT)
         assert view()["status"] == "WaitingForParent"
         message("Review the room booking")
+        expect(button(tab, "Stop Organizer")).to_be_enabled()
+        old_turn = view()
+        assert old_turn["canAbort"]
         button(tab, "Stop Organizer").click()
         state(tab, "Organizer · Paused")
         tab.reload()
@@ -694,6 +697,13 @@ def verify_background(site, browser):
         wake.click()
         expect(wake).to_have_count(0)
         assert send("question", observed["snapshot"], task) == 409
+        # The worker now owns the question turn. A late Stop for the old
+        # message must leave the answer and subsequent result intact.
+        expect(tab.locator(".stage").filter(has_text="Asked Organizer")).to_be_visible()
+        active = view()
+        assert active["steps"][-1]["status"] == "Running" and not active["canAbort"]
+        assert send("abort", old_turn["snapshot"], task) == 409
+        assert send("abort", active["snapshot"], task) == 409
         tab.reload()
         phone.goto(link)
         for page in [tab, phone]:
