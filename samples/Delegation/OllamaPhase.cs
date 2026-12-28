@@ -102,7 +102,7 @@ internal sealed class OllamaPhase(PhaseApproval route)
         Check(previous.Purchased >= posts * route.Reserve);
     }
 
-    internal static decimal Estimate(string model, int input, int cached, int output)
+    internal static decimal Estimate(string model, int input, long cached, int output)
     {
         var rates = Pricing(model);
         return ((input - cached) * rates.Input + cached * rates.Cached + output * rates.Output) / 1000000m;
