@@ -12,6 +12,7 @@ interface Message { role: 'user' | 'assistant'; stopReason?: string; content: {t
 type Mutation = 'prompt' | 'steer' | 'follow_up' | 'abort' | 'clear_queue' | 'drain' | 'recover';
 interface Checklist { version: number; items: {id: string; title: string; status: 'pending' | 'in_progress' | 'completed'}[] }
 interface Queue {
+  preview?: {ends: string; limit: number; remaining: number} | null;
   checklist?: Checklist | null;
   directoryUsage?: {receipts: number; reported: number; complete: boolean; input: number; output: number; cached: number | null} | null;
   steering: string[]; followUp: string[]; snapshot?: string;
@@ -111,6 +112,7 @@ class Chat {
   }
 
   session = signal<'loading' | 'locked' | 'open'>('loading');
+  preview() { return this.agents().length === 1 && this.agents()[0] === "Cloud checklist"; }
   agents = signal<string[]>([]);
   agent = signal('');
   models = signal<ModelOption[]>([]);
@@ -247,7 +249,7 @@ class Chat {
   route() {
     if (this.session() !== 'open') return;
     const id = location.pathname.split('/')[2];
-    const thread = this.threads().find(t => t.id === id);
+    const thread = !id && this.preview() ? this.threads()[0] : this.threads().find(t => t.id === id);
     this.select(thread, false);
     if (id && !thread) this.error.set('This conversation is unavailable. Start a new chat.');
   }
@@ -267,6 +269,7 @@ class Chat {
   async send() {
     if (this.remote() && !this.target()?.configured) return;
     const message = this.draft().trim();
+    if ((this.queue().preview?.remaining ?? 2) < 2) return;
     if ((!message && !this.panel()) || message.length > 4000 || this.pending() || this.uncertain() || this.state() !== 'Ready') return;
     this.error.set('');
     const gen = this.generation;
@@ -449,8 +452,8 @@ class Chat {
         this.queueRead++;
         // Pi queue events carry only pending inputs. Keep confirmed tool data
         // while invalidating the old queue snapshot and run status.
-        const {checklist, directoryUsage} = this.queue();
-        this.queue.set({steering: event.steering, followUp: event.followUp, checklist, directoryUsage});
+        const {checklist, directoryUsage, preview} = this.queue();
+        this.queue.set({steering: event.steering, followUp: event.followUp, checklist, directoryUsage, preview});
         if (this.state() === 'Paused' || this.verifying()) this.command('get_state');
       } else if ((attaching || this.catchingUp()) && event.type !== 'agent_settled') {
         // A late reader lacks the beginning of the stream. Wait for committed history.

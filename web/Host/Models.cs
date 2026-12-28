@@ -19,8 +19,19 @@ internal sealed class Models
     public List<ModelOption> Options { get; } = [];
     public Dictionary<string, Binding> Bindings { get; } = new();
 
-    public Models(SqliteAgentStore store, string directory, Func<HttpMessageHandler> transport)
+    public PrivatePreview? Preview { get; }
+    public Models(SqliteAgentStore store, string directory, Func<HttpMessageHandler> transport,
+        PrivatePreview? preview, CancellationToken deadline)
     {
+        Preview = preview;
+        var slots = new SemaphoreSlim(preview == null ? 2 : 1);
+        if (preview != null)
+        {
+            Agents = [CloudList];
+            Add("Ollama", "gpt-oss:120b", "GPT-OSS 120B", "ollama", "OLLAMA_API_KEY");
+            if (Bindings[ListBinding].Dispatcher == null) throw new InvalidOperationException("Preview model unavailable.");
+            return;
+        }
         foreach (var id in new[] { "Outline", "Echo" })
             Bindings.Add(id, new(id, id, null, new PiDispatcher(store,
                 new AgentDefinition(id, "", id == "Echo" ? new EchoClient() : new OutlineClient()),
@@ -31,7 +42,6 @@ internal sealed class Models
         Bindings.Add(checklist, new(checklist, checklist, null, new PiDispatcher(store, definition,
             new PiModel("local", "mock", checklist))));
 
-        var slots = new SemaphoreSlim(2);
         Add("Ollama", "kimi-k2.7-code", "Kimi K2.7 Code", "ollama", "OLLAMA_API_KEY");
         Add("Ollama", "gpt-oss:120b", "GPT-OSS 120B", "ollama", "OLLAMA_API_KEY");
         Add("OpenRouter", "openai/gpt-oss-120b", "GPT-OSS 120B", "openrouter/coreweave/fp4", "OPENROUTER_API_KEY");
@@ -57,11 +67,14 @@ internal sealed class Models
 
             void Bind(string agent, string instructions)
             {
+                if (preview != null && agent != CloudList) return;
                 var id = $"{agent}/{option.Id}";
                 var lookup = agent == DirectoryProfile.Agent;
                 var todo = agent == CloudList;
                 var enabled = !(lookup || todo) || Agents.Contains(agent);
-                bool Granted(Guid thread) => enabled && Conversations.CatalogAgent(directory, thread) == id;
+                bool Granted(Guid thread) => enabled &&
+                    (preview == null || thread == preview.Root && preview.Active && !deadline.IsCancellationRequested) &&
+                    Conversations.CatalogAgent(directory, thread) == id;
                 var limits = new RunLimits(maxModelCalls: lookup || todo ? 2 : 1, maxToolCalls: lookup || todo ? 1 : 0, timeout: TimeSpan.FromSeconds(90),
                     maxInputChars: 4000, maxContextBytes: 32768, maxResponseChars: 16384,
                     maxQueuedInputs: 4, maxQueuedRuns: 4);
@@ -82,7 +95,7 @@ internal sealed class Models
                                 state.Thread.ActiveRunId != run)) return;
                             if (Granted(thread))
                                 next(new ProviderClient(option, key!, slots, transport,
-                                    usage => usage.Save(directory, run, number), () => Granted(thread), number, state));
+                                    usage => usage.Save(directory, run, number), () => Granted(thread), number, state, preview, deadline));
                         }])),
                     new PiModel("openai-completions", provider, model));
                 Bindings.Add(id, new(id, agent, option with { Configured = dispatcher != null }, dispatcher));

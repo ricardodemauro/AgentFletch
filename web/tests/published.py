@@ -28,7 +28,7 @@ class Site:
         self.cookies = SimpleCookie()
 
     @contextmanager
-    def running(self, fixture=None, *, directory=False, checklist=False):
+    def running(self, fixture=None, *, directory=False, checklist=False, ready=None):
         self.cookies.clear()
         env = {k: v for k, v in os.environ.items() if k not in ('OLLAMA_API_KEY', 'OPENROUTER_API_KEY', 'AGENTFLETCH_DIRECTORY', 'AGENTFLETCH_CHECKLIST')}
         executable = self.output / 'AgentFletch.Web.dll'
@@ -48,7 +48,7 @@ class Site:
                 if process.poll() is not None:
                     raise RuntimeError('Published application exited')
                 try:
-                    self.request('/api/session')
+                    self.request('/api/session', **(ready or {}))
                     break
                 except ConnectionRefusedError:
                     time.sleep(.1)
@@ -71,11 +71,11 @@ class Site:
         return (self.data / 'pairing.txt').read_text().strip()
 
     def request(self, path, status=200, method='GET', body=None, *, cookies=True,
-                origin=True, xsrf=True, upgrade=False, host=None):
+                origin=True, xsrf=True, upgrade=False, host=None, extra=None):
         # Disposable local dev certificate only. Never follow redirects.
         client = http.client.HTTPSConnection('localhost', self.port, timeout=8,
                                              context=ssl._create_unverified_context())
-        headers = {'Content-Type': 'application/json'}
+        headers = {'Content-Type': 'application/json', **(extra or {})}
         if host:
             headers['Host'] = host
         if origin is not None:

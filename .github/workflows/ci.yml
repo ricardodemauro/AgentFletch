@@ -60,3 +60,4 @@ jobs:
       - run: dotnet dev-certs https
       - run: python3 web/tests/test_functional.py
       - run: python3 web/tests/published.py "$RUNNER_TEMP/web"
+      - run: python3 web/tests/preview.py "$RUNNER_TEMP/web" "$RUNNER_TEMP/fixture"

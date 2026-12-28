@@ -28,6 +28,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
 
     private IEnumerable<Guid> Catalog()
     {
+        if (models.Preview is { } preview) { yield return preview.Root; yield break; }
         foreach (var path in Directory.EnumerateFiles(directory, "*.thread"))
             if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "D", out var id))
                 yield return id;
@@ -37,12 +38,13 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
     {
         foreach (var id in Catalog())
         {
-            switch (CatalogAgent(directory, id))
-            {
-                case Plans.Marker: await Planner.InspectStartup(id); continue;
-                case Plans.BackgroundMarker: await Background.InspectStartup(id); continue;
-                case Reviews.Marker: await Coordinator.InspectStartup(id); continue;
-            }
+            if (models.Preview == null)
+                switch (CatalogAgent(directory, id))
+                {
+                    case Plans.Marker: await Planner.InspectStartup(id); continue;
+                    case Plans.BackgroundMarker: await Background.InspectStartup(id); continue;
+                    case Reviews.Marker: await Coordinator.InspectStartup(id); continue;
+                }
             if (await Authorized(id, CancellationToken.None) is { } state &&
                 state.Thread.ActiveRunId is Guid active && state.Runs.LastOrDefault() is { Status: RunStatus.Running } run &&
                 run.Id == active)
@@ -72,6 +74,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
 
     private async Task<ThreadSnapshot?> Authorized(Guid id, CancellationToken token)
     {
+        if (models.Preview is { } preview && id != preview.Root) return null;
         var agent = CatalogAgent(directory, id);
         if (agent == null || !models.Bindings.ContainsKey(agent))
             return null;
@@ -92,15 +95,18 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
 
     public async Task<Summary?> Find(Guid id, CancellationToken token)
     {
-        if (await Background.Read(id, token) is { } background)
-            return new(id, Plans.BackgroundLabel, Plans.BackgroundLabel, background.Messages.LastOrDefault()?.CreatedUtc ??
-                File.GetLastWriteTimeUtc(Marker(id)), background.Runs.LastOrDefault()?.Status.ToString(), "detached");
-        if (await Planner.Read(id, token) is { } plan)
-            return new(id, Plans.Label, Plans.Label, plan.Messages.LastOrDefault()?.CreatedUtc ??
-                File.GetLastWriteTimeUtc(Marker(id)), plan.Runs.LastOrDefault()?.Status.ToString(), "linked");
-        if (await Coordinator.Read(id, token) is { } review)
-            return new(id, Reviews.Label, Reviews.Label, review.Messages.LastOrDefault()?.CreatedUtc ??
-                File.GetLastWriteTimeUtc(Marker(id)), review.Runs.LastOrDefault()?.Status.ToString(), "handoff");
+        if (models.Preview == null)
+        {
+            if (await Background.Read(id, token) is { } background)
+                return new(id, Plans.BackgroundLabel, Plans.BackgroundLabel, background.Messages.LastOrDefault()?.CreatedUtc ??
+                    File.GetLastWriteTimeUtc(Marker(id)), background.Runs.LastOrDefault()?.Status.ToString(), "detached");
+            if (await Planner.Read(id, token) is { } plan)
+                return new(id, Plans.Label, Plans.Label, plan.Messages.LastOrDefault()?.CreatedUtc ??
+                    File.GetLastWriteTimeUtc(Marker(id)), plan.Runs.LastOrDefault()?.Status.ToString(), "linked");
+            if (await Coordinator.Read(id, token) is { } review)
+                return new(id, Reviews.Label, Reviews.Label, review.Messages.LastOrDefault()?.CreatedUtc ??
+                    File.GetLastWriteTimeUtc(Marker(id)), review.Runs.LastOrDefault()?.Status.ToString(), "handoff");
+        }
         if (await Authorized(id, token) is not { } state)
             return null;
         var binding = models.Bindings[state.Thread.AgentId];
@@ -166,6 +172,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         return Results.Ok(new
         {
             snapshot,
+            preview = models.Preview?.Status(),
             checklist = state.Thread.AgentId is ChecklistClient.Agent or Models.ListBinding ? TodoTool.Read(state) : null,
             directoryUsage = state.Thread.AgentId is DirectoryProfile.Binding or Models.ListBinding ? DirectoryUsage.Summary(directory, state) : null,
             runId = latest?.Id,

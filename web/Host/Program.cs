@@ -16,17 +16,20 @@ internal static class WebEntry
         var port = args.Length == 2 ? int.Parse(args[1]) : 7246;
         if (port is < 1024 or > 65535 || directory.StartsWith(AppContext.BaseDirectory, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Use a dedicated directory outside the application and a port above 1023.");
-        var host = $"localhost:{port}";
-        var origin = $"https://{host}";
+
         var root = Path.Combine(AppContext.BaseDirectory, "wwwroot");
         if (OperatingSystem.IsWindows())
             Directory.CreateDirectory(directory);
         else
             Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        if (new DirectoryInfo(directory).LinkTarget != null)
+        if (new DirectoryInfo(directory).LinkTarget != null ||
+            new FileInfo(Path.Combine(directory, "owner.lock")).LinkTarget != null)
             throw new ArgumentException("Use a private directory without links.");
         using var exclusive = new FileStream(Path.Combine(directory, "owner.lock"), FileMode.OpenOrCreate,
             FileAccess.ReadWrite, FileShare.None);
+        var preview = await PrivatePreview.Open(directory, exclusive);
+        var host = preview?.Origin["https://".Length..] ?? $"localhost:{port}";
+        var origin = $"https://{host}";
         var store = await SqliteAgentStore.OpenAsync(directory);
         var owner = new Owner(directory);
         owner.Reset();
@@ -43,8 +46,18 @@ internal static class WebEntry
         });
         var app = builder.Build();
         var stopping = app.Lifetime.ApplicationStopping;
-        var models = new Models(store, directory, transport);
+        using var deadline = new CancellationTokenSource();
+        using var shutdown = deadline.Token.Register(app.Lifetime.StopApplication);
+        if (preview != null)
+        {
+            var remaining = preview.Remaining;
+            if (remaining <= TimeSpan.Zero) throw new InvalidOperationException();
+            deadline.CancelAfter(remaining);
+        }
+        var models = new Models(store, directory, transport, preview, deadline.Token);
         var threads = new Conversations(store, models, directory, stopping);
+        if (preview != null && await threads.Find(preview.Root, stopping) is not { Binding: Models.ListBinding })
+            throw new InvalidDataException("Preview root unavailable.");
         await threads.InspectStartupAsync();
         app.UseWebSockets();
         app.Use(async (context, next) =>
@@ -57,7 +70,7 @@ internal static class WebEntry
             response.Headers["Referrer-Policy"] = "no-referrer";
             var socket = context.WebSockets.IsWebSocketRequest;
             var mutation = !HttpMethods.IsGet(request.Method) && !HttpMethods.IsHead(request.Method) && !HttpMethods.IsConnect(request.Method);
-            if (!request.IsHttps || request.Host.Value != host || request.QueryString.HasValue ||
+            if ((preview != null && !preview.Admits(request)) || !request.IsHttps || request.Host.Value != host || request.QueryString.HasValue ||
                 ((socket || mutation) && request.Headers.Origin.ToString() != origin) ||
                 (mutation && !owner.MutationAllowed(request)))
             {
@@ -83,11 +96,14 @@ internal static class WebEntry
         app.MapGet("/api/models", () => models.Options);
         app.MapGet("/api/threads/{id:guid}/history", threads.History);
         app.MapGet("/api/threads", threads.List);
-        app.MapPost("/api/threads", threads.Create);
+        if (preview == null) app.MapPost("/api/threads", threads.Create);
         app.MapGet("/api/threads/{id:guid}/queue", threads.Queue);
-        MapPanel("review", threads.Coordinator.Handle);
-        MapPanel("plan", threads.Planner.Handle);
-        MapPanel("background", threads.Background.Handle);
+        if (preview == null)
+        {
+            MapPanel("review", threads.Coordinator.Handle);
+            MapPanel("plan", threads.Planner.Handle);
+            MapPanel("background", threads.Background.Handle);
+        }
         void MapPanel(string path, Func<Guid, string, ReviewRequest?, CancellationToken, Task<IResult>> handle)
         {
             app.MapGet("/api/threads/{id:guid}/" + path, (Guid id, CancellationToken token) =>
@@ -138,7 +154,7 @@ internal static class WebEntry
         Console.WriteLine($"Open {origin} and use pairing.txt in the private directory.");
         try
         {
-            await threads.Background.StartWorker(stopping);
+            if (preview == null) await threads.Background.StartWorker(stopping);
             await app.RunAsync();
         }
         finally { await threads.Stop(); }

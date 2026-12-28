@@ -17,7 +17,7 @@
   @if (drawer()) { <button class="shade" aria-label="Close conversations" (click)="toggleDrawer(menu)" (keydown.escape)="toggleDrawer(menu)"></button> }
   <aside [class.show]="drawer()" (keydown.escape)="drawer() && toggleDrawer(menu)">
     <div class="brand"><svg><use href="#bird"/></svg>AgentFletch</div>
-    <button #newChat class="primary" (click)="select()"><span>＋</span> New chat</button>
+    <button #newChat class="primary" (click)="select(preview() ? threads()[0] : undefined)">{{preview() ? "Open preview" : "＋ New chat"}}</button>
     <h2>Conversations</h2>
     <nav>
       @for (thread of threads(); track thread.id) {
@@ -149,6 +149,11 @@
       @let recovery = state() === 'Recovery';
       @let count = queue().steering.length + queue().followUp.length;
       @let blocked = !!pending() || uncertain();
+      @if (queue().preview; as demo) {
+        <div class="routing">Private preview · {{demo.remaining}} of {{demo.limit}} requests left · ends {{demo.ends | date:'shortTime'}}
+          @if (demo.remaining < 2) { · Limit reached } @else { · Allow two requests per turn }
+        </div>
+      }
       @if (active()?.model?.configured === false) {
         <p class="notice">Saved history only. Restore the {{target()?.provider}} key{{agent() === 'Directory' ? ' and Directory grant' : agent() === 'Cloud checklist' ? ' and checklist grant' : ''}} on the host and restart to continue this chat.</p>
       } @else {
@@ -203,7 +208,7 @@
           <textarea rows="2" aria-label="Message" maxlength="4000" [placeholder]="'Message ' + agent() + '…'" [value]="draft()"
             (input)="draft.set($any($event.target).value)" (keydown)="key($event)" [readOnly]="pending() === 'prompt' || pending() === 'steer' || pending() === 'follow_up' || state() === 'Connecting' || (!active() && state() !== 'Ready')"></textarea>
           @if (!busy) {
-            <button aria-label="Send" [disabled]="blocked || (remote() && !target()?.configured) || !draft().trim() || state() !== 'Ready'" (click)="send()">
+            <button aria-label="Send" [disabled]="(queue().preview?.remaining ?? 2) < 2 || blocked || (remote() && !target()?.configured) || !draft().trim() || state() !== 'Ready'" (click)="send()">
               <svg class="icon" viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></svg>
             </button>
           }
