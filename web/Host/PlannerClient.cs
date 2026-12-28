@@ -3,13 +3,16 @@ using Microsoft.Extensions.AI;
 
 // The fixture handles only host-formatted assignments and notes. The child
 // receives the attendance count but needs the parent's private reserve policy.
-internal sealed class PlannerClient(bool child) : LocalControlClient
+internal sealed class PlannerClient(bool child, bool detached = false) : LocalControlClient
 {
     public const string Note = "Planner note: ", Follow = "Queued note: ";
-    public static string Assignment(int count, bool available) =>
-        $"Workshop for {count} people. " + (available ? "Stay available." : "Wait for Supplies.");
+    public static string Assignment(int count, bool available, bool detached) =>
+        $"Workshop for {count} people. " + (detached ? "Check supplies in the background." : available ? "Stay available." : "Wait for Supplies.");
     public static string Report(int count) => $"Prepare {count + 2} packs for {count} attendees, including 2 spares.";
-    public static string Ack(string note) => $"Saved a note for Planner ({note.Length} characters).";
+    public static string Ack(string note, bool detached) =>
+        detached && note.Equals("When does check-in open?", StringComparison.OrdinalIgnoreCase)
+            ? "Check-in opens at 9 am."
+            : $"Saved a note for {(detached ? Plans.Organizer : Plans.Parent)} ({note.Length} characters).";
 
     private static ChatResponse Reply(string text) => new(new ChatMessage(ChatRole.Assistant, text))
     { FinishReason = ChatFinishReason.Stop };
@@ -28,25 +31,27 @@ internal sealed class PlannerClient(bool child) : LocalControlClient
                 if (text.StartsWith(prefix, StringComparison.Ordinal))
                 {
                     await Task.Delay(3000, cancellationToken);
-                    return Reply(Ack(text[prefix.Length..]));
+                    return Reply(Ack(text[prefix.Length..], detached));
                 }
             if (text.StartsWith("Workshop for ", StringComparison.Ordinal))
             {
                 var count = int.Parse(text.Split(' ')[2]);
                 await Task.Delay(750, cancellationToken);
-                return Call("delegate_task", new()
+                var args = new Dictionary<string, object?>
                 {
                     ["targetId"] = Plans.Child,
-                    ["continue_parent"] = text.EndsWith("Stay available.", StringComparison.Ordinal),
                     ["brief"] = new
                     {
                         objective = "Calculate workshop pack quantity.",
                         relevantContext = count.ToString(),
                         priorDecisions = "One per attendee.",
-                        constraints = "Ask Planner how many spare packs to add.",
+                        constraints = "Ask the parent how many spare packs to add.",
                         expectedResult = "Pack count including spares."
                     }
-                });
+                };
+                if (!detached)
+                    args["continue_parent"] = text.EndsWith("Stay available.", StringComparison.Ordinal);
+                return Call(detached ? "detach_task" : "delegate_task", args);
             }
         }
 

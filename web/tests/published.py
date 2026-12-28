@@ -108,7 +108,7 @@ def verify(site):
         get('/api/session', 401, 'POST', code)
         owner = site.cookies['__Host-Fletch']
         assert owner['secure'] and owner['httponly'] and owner['samesite'].lower() == 'strict'
-        assert json.loads(get('/api/agents')) == ['Outline', 'Echo', 'Task review', 'Workshop planner']
+        assert json.loads(get('/api/agents')) == ['Outline', 'Echo', 'Task review', 'Workshop planner', 'Background workshop']
         for path in ['/api/unknown', '/ws/wrong', '/pairing.txt', '/agentfletch.db',
                      '/.env', '/src/main.ts', '/appsettings.json', '/main.js.map']:
             get(path, 404)
@@ -177,7 +177,16 @@ def verify(site):
         get(plan + '/wait', 403, 'POST', launch, xsrf=False)
         get(plan + '/wait', 403, 'POST', launch, origin=False)
         get(plan + '/wait', 400, 'POST', launch)
+        background = json.loads(get('/api/threads', 200, 'POST', {'agentId': 'Background workshop'}))
+        detached = '/api/threads/' + background['id'] + '/background'
+        get('/ws/' + background['id'], 404, upgrade=True)
+        get(plan.replace('/plan', '/background'), 404)
+        get(detached + '/detach', 403, 'POST', launch, xsrf=False)
+        get(detached + '/detach', 403, 'POST', launch, origin=False)
+        get(detached + '/detach', 409, 'POST', launch)
         get('/api/session', 204, 'DELETE')
+        get(detached, 401)
+        get(detached + '/cancel', 401, 'POST', launch)
         get(plan, 401)
         get(plan + '/wait', 401, 'POST', launch)
         get(endpoint, 401)

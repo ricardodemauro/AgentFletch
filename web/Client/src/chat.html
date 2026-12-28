@@ -43,14 +43,18 @@
     </header>
     @if (active() && active()?.kind !== 'chat') {
       @for (thread of [active()!]; track thread.id) {
-        <af-review [linked]="thread.kind === 'linked'" [id]="thread.id" [(draft)]="draft" [(uncertain)]="uncertain"
+        <af-review [linked]="thread.kind !== 'handoff'" [detached]="thread.kind === 'detached'" [id]="thread.id" [(draft)]="draft" [(uncertain)]="uncertain"
           (mark)="mark($event)" (denied)="unavailable(thread.id)" (locked)="lock()" />
       }
     } @else if (panel()) {
       <main>
         <div class="center welcome">
           <svg class="large"><use href="#bird"/></svg>
-          @if (agent() === 'Workshop planner') {
+          @if (agent() === 'Background workshop') {
+            <h1>Check supplies in the background</h1>
+            <p>Keep talking to Organizer while Supplies calculates your pack count. Choose when Organizer should respond.</p>
+            <button class="primary" [disabled]="state() !== 'Ready'" (click)="send()">New background check</button>
+          } @else if (agent() === 'Workshop planner') {
             <h1>Plan workshop supplies</h1>
             <p>Planner sends the headcount to Supplies and handles any questions here.</p>
             <button class="primary" [disabled]="state() !== 'Ready'" (click)="send()">Start workshop</button>

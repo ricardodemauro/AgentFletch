@@ -5,6 +5,8 @@ using AgentFletch.Storage.Sqlite;
 internal sealed class Plans
 {
     public const string Label = "Workshop planner", Marker = "linked:Planner", Parent = "Planner", Child = "Supplies";
+    public const string BackgroundLabel = "Background workshop", BackgroundMarker = "detached:Organizer", Organizer = "Organizer";
+    private readonly BackgroundWork? _background;
     private readonly SqliteAgentStore _store;
     private readonly Func<Guid, bool> _allowed;
     private readonly CancellationToken _stopping;
@@ -15,29 +17,37 @@ internal sealed class Plans
     {
         public SemaphoreSlim Gate { get; } = new(1);
         public List<Task> Streams { get; } = [];
+        public (Guid Run, CancellationTokenSource Stop)? Message { get; set; }
         public bool Blocked { get; set; }
+        public bool Held { get; set; }
     }
 
     // A session exists only for roots created by this process. On restart we
     // can inspect the durable projection without attaching or replaying it.
     private readonly ConcurrentDictionary<Guid, Session> _sessions = new();
 
-    public Plans(SqliteAgentStore store, Func<Guid, bool> allowed, CancellationToken stopping)
+    public Plans(SqliteAgentStore store, Func<Guid, bool> allowed, CancellationToken stopping, bool detached = false)
     {
         _store = store;
         _allowed = allowed;
         _stopping = stopping;
         var limits = new RunLimits(maxModelCalls: 1, maxToolCalls: 1, maxQueuedInputs: 1, maxQueuedRuns: 1);
-        var planner = new AgentDefinition(Parent, "Reserve two spare packs.", new PlannerClient(false), limits: limits);
-        var supplies = new AgentDefinition(Child, "Ask Planner for the reserve.", new PlannerClient(true), limits: limits);
+        var name = detached ? Organizer : Parent;
+        var planner = new AgentDefinition(name, "Reserve two spare packs. Check-in opens at 9 am.", new PlannerClient(false, detached), limits: limits);
+        var supplies = new AgentDefinition(Child, "Ask your parent for the reserve.", new PlannerClient(true), limits: limits);
         var registry = new AgentRegistry([new(planner, [Child]), new(supplies)]);
-        _parent = registry.Get(Parent).Definition;
-        _runner = AgentRunner.CreateLinked(store, registry, [new(Parent, Child)], new(1, 1, 1, 1));
+        _parent = registry.Get(name).Definition;
+        _background = detached ? new BackgroundWork(store, registry) : null;
+        _runner = _background?.Runner ?? AgentRunner.CreateLinked(store, registry, [new(Parent, Child)], new(1, 1, 1, 1));
     }
+
+    public ValueTask StartWorker(CancellationToken token) => _background!.Start(token);
 
     public async Task<AgentThread> Create(CancellationToken token)
     {
-        var thread = await _runner.CreateThreadAsync(Parent, token);
+        if (_background is { Running: false })
+            throw new InvalidOperationException("Worker unavailable.");
+        var thread = await _runner.CreateThreadAsync(_parent.Id, token);
         _sessions[thread.Id] = new();
         return thread;
     }
@@ -47,7 +57,7 @@ internal sealed class Plans
         if (!_allowed(id))
             return null;
         var root = await _store.ReadAsync(id, token);
-        return root.LinkedRootId == id && root.Handoffs == null && root.Thread.AgentId == Parent && _allowed(id)
+        return root.LinkedRootId == id && root.Handoffs == null && root.Thread.AgentId == _parent.Id && _allowed(id)
             ? root : null;
     }
 
@@ -68,14 +78,14 @@ internal sealed class Plans
             if (link != null)
             {
                 if (link.RootThreadId != id || link.ParentThreadId != id || link.ParentTaskId != null ||
-                    link.Mode != DelegationMode.Linked || link.ChildThreadId == id || link.TargetId != Child)
+                    link.Mode != (_background == null ? DelegationMode.Linked : DelegationMode.Detached) || link.ChildThreadId == id || link.TargetId != Child)
                     return null;
                 child = await _store.ReadAsync(link.ChildThreadId, token);
                 if (child.LinkedRootId != id || child.Thread.AgentId != Child || child.Handoffs != null)
                     return null;
             }
             if ((await _store.ReadTasksAsync(id, token)).Version == state.Version)
-                return _allowed(id) ? new(root, state, child) : null;
+                return _allowed(id) ? new(root, state, child, _background != null) : null;
         }
     }
 
@@ -84,44 +94,74 @@ internal sealed class Plans
         if (!_allowed(id))
             return Results.NotFound();
         if (!_sessions.TryGetValue(id, out var session))
-            return await View(id, token) is not { } saved ? Results.NotFound() :
-                request == null ? Results.Ok(saved.Project(true)) : Results.Conflict();
+        {
+            if (await View(id, token) is not { } saved)
+                return Results.NotFound();
+            if (request != null)
+                return Results.Conflict();
+            var held = _background != null && await _background.Held(id, true, token);
+            return _allowed(id) ? Results.Ok(saved.Project(true, held)) : Results.NotFound();
+        }
 
         await session.Gate.WaitAsync(token);
         try
         {
             if (await View(id, token) is not { } view)
                 return Results.NotFound();
+            session.Blocked |= _background is { Running: false };
+            if (_background != null && !session.Held)
+                session.Held = await _background.Held(id, false, token);
+            session.Blocked |= session.Held;
             if (request == null)
-                return Results.Ok(view.Project(session.Blocked));
+                return _allowed(id) ? Results.Ok(view.Project(session.Blocked, session.Held)) : Results.NotFound();
             if (session.Blocked || view.Interrupted || request.Snapshot != view.Snapshot || !_allowed(id))
                 return Results.Conflict();
             token.ThrowIfCancellationRequested();
             var text = request.Message?.Trim();
             switch (action)
             {
-                case "wait" or "continue" when view.Empty:
+                case "wait" or "continue" when view.Empty && _background == null:
+                case "detach" when view.Empty && _background != null:
                     if (!int.TryParse(text, out var count) || count is < 1 or > 999)
                         return Results.BadRequest();
+                    if (_background != null)
+                        await _runner.SetWakeAsync(id, new(request.WakeOnResult, request.WakeOnQuestion), token);
                     return await Start(session, id, _runner.StreamAsync(_parent, id,
-                        PlannerClient.Assignment(count, action == "continue"), _stopping, token));
+                        PlannerClient.Assignment(count, action == "continue", _background != null), _stopping, token));
+                case "question" or "result" when _background != null && request.TaskId == view.TaskId &&
+                    view.Notice is { } notice && action == view.WakeAction:
+                    return await _runner.RequestWakeAsync(id, notice.DeliveryId, token)
+                        ? Results.Accepted() : Results.Conflict();
                 case "note" when view.CanNote:
                 case "follow-up" when view.CanQueue:
                     if (string.IsNullOrEmpty(text) || text.Length > 500)
                         return Results.BadRequest();
                     if (action == "note")
-                        return await Start(session, id, _runner.StreamAsync(_parent, id, PlannerClient.Note + text, _stopping, token));
+                        return await Start(session, id, _runner.StreamAsync(_parent, id, PlannerClient.Note + text, _stopping, token),
+                            message: _background != null);
                     // Only a fresh note can accept a follow-up. No successor
                     // can start while this gate is held and the queue is empty.
                     await _runner.EnqueueAsync(_parent, id, QueuedInputKind.FollowUp,
                         PlannerClient.Follow + text, cancellationToken: token);
                     return Results.NoContent();
                 case "cancel" when view.CanCancel && request.TaskId == view.TaskId:
+                    if (_background != null)
+                        return await _runner.CancelDetachedAsync(id, view.TaskId!.Value, token)
+                            ? Results.Accepted() : Results.Conflict();
                     if (!await _runner.CancelLinkedAsync(id, view.TaskId!.Value, token))
                         return Results.Conflict();
                     await Dispatch(session, id);
                     return Results.Accepted();
                 case "abort" when view.CanAbort:
+                    if (_background != null)
+                    {
+                        // A worker wake can claim the parent outside our gate.
+                        // Only signal the exact human turn, never its successor.
+                        if (session.Message is not { } active || active.Run != view.Active || active.Stop.IsCancellationRequested)
+                            return Results.Conflict();
+                        active.Stop.Cancel();
+                        return Results.Accepted();
+                    }
                     return await _runner.AbortLinkedAsync(id, token) ? Results.Accepted() : Results.Conflict();
                 case "drain" when view.CanDrain:
                     return await Start(session, id, _runner.DrainAsync(_parent, id, _stopping, token), true);
@@ -136,9 +176,9 @@ internal sealed class Plans
         finally { session.Gate.Release(); }
     }
 
-    private async Task<IResult> Start(Session session, Guid id, IAsyncEnumerable<AgentEvent> events, bool drain = false)
+    private async Task<IResult> Start(Session session, Guid id, IAsyncEnumerable<AgentEvent> events, bool drain = false, bool message = false)
     {
-        if (await Admit(session, id, events))
+        if (await Admit(session, id, events, message))
             return Results.Accepted();
         if (!drain)
             return Results.Conflict();
@@ -147,25 +187,31 @@ internal sealed class Plans
         return Results.NoContent();
     }
 
-    private async Task<bool> Admit(Session session, Guid id, IAsyncEnumerable<AgentEvent> events)
+    private async Task<bool> Admit(Session session, Guid id, IAsyncEnumerable<AgentEvent> events, bool message = false)
     {
-        var stream = events.GetAsyncEnumerator();
+        var stop = message ? new CancellationTokenSource() : null;
+        var stream = events.GetAsyncEnumerator(stop?.Token ?? default);
         var admitted = false;
         try
         {
             if (!await stream.MoveNextAsync())
                 return false;
-            if (stream.Current is not RunStarted)
+            if (stream.Current is not RunStarted started)
                 throw new InvalidDataException();
+            if (stop != null)
+                session.Message = (started.RunId, stop);
             admitted = true;
             session.Streams.RemoveAll(t => t.IsCompleted);
-            session.Streams.Add(Consume(session, id, stream));
+            session.Streams.Add(Consume(session, id, stream, stop));
             return true;
         }
         finally
         {
             if (!admitted)
+            {
+                stop?.Dispose();
                 await stream.DisposeAsync();
+            }
         }
     }
 
@@ -173,7 +219,7 @@ internal sealed class Plans
     // Only the runner selects eligible heads. No browser-supplied delivery IDs.
     private async Task Dispatch(Session session, Guid id)
     {
-        if (session.Blocked || _stopping.IsCancellationRequested || !_allowed(id))
+        if (_background != null || session.Blocked || _stopping.IsCancellationRequested || !_allowed(id))
             return;
         var tree = await _runner.ReadLinkedAsync(id, _stopping);
         foreach (var item in tree.Eligible)
@@ -184,7 +230,7 @@ internal sealed class Plans
         }
     }
 
-    private async Task Consume(Session session, Guid id, IAsyncEnumerator<AgentEvent> stream)
+    private async Task Consume(Session session, Guid id, IAsyncEnumerator<AgentEvent> stream, CancellationTokenSource? stop)
     {
         var fault = false;
         try
@@ -219,6 +265,12 @@ internal sealed class Plans
         await session.Gate.WaitAsync();
         try
         {
+            if (stop != null)
+            {
+                if (session.Message?.Stop == stop)
+                    session.Message = null;
+                stop.Dispose();
+            }
             session.Blocked |= fault;
             await Dispatch(session, id);
         }
@@ -228,6 +280,8 @@ internal sealed class Plans
 
     public async Task Stop()
     {
+        if (_background != null)
+            await _background.Stop();
         foreach (var session in _sessions.Values)
         {
             await session.Gate.WaitAsync();

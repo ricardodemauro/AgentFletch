@@ -9,6 +9,33 @@ using Microsoft.Extensions.AI;
 // parked at a pipe barrier, including while holding an executing lease.
 var (directory, action) = (args[0], args[1]);
 var store = await SqliteAgentStore.OpenAsync(directory);
+if (action == "web-hold")
+{
+    // Seed the disposable web test store before the published host opens it.
+    // A real child effect has an unknown outcome. No test tool is in the host.
+    using var ownerModel = new ScriptedChatClient(Call("detach_task", new()
+    {
+        ["targetId"] = "Supplies",
+        ["brief"] = new { objective = "count", relevantContext = "12", priorDecisions = "none", constraints = "local", expectedResult = "count" }
+    }));
+    using var supplyModel = new ScriptedChatClient(Call("probe", new() { ["input"] = "value" }));
+    var organizer = new AgentDefinition("Organizer", "", ownerModel);
+    var supplies = new AgentDefinition("Supplies", "", supplyModel, [new Probe(directory, action)]);
+    var agents = new AgentRegistry([new(organizer, ["Supplies"]), new(supplies)]);
+    var host = AgentRunner.CreateDelegating(store, agents, [], [new("Organizer", "Supplies")], new(1, 1, 1, 1));
+    var workshop = (await host.CreateThreadAsync("Organizer")).Id;
+    var worker = new DelegationWorker(host, 1);
+    await worker.StartAsync();
+    await host.RunAsync(organizer, workshop, "Workshop for 12 people. Check supplies in the background.");
+    var stopped = await worker.Completion.WaitAsync(TimeSpan.FromSeconds(20));
+    if (stopped.UnresolvedRunIds.Length != 1 || (await host.InspectTaskEffectHoldsAsync(workshop)).Length != 1)
+        throw new InvalidOperationException("Expected a single unresolved effect.");
+    try { await worker.DisposeAsync(); }
+    catch (InvalidOperationException) when (worker.State == WorkerState.Disposed) { }
+    await File.WriteAllTextAsync(Path.Combine(directory, $"{workshop:D}.thread"), "detached:Organizer");
+    Console.WriteLine(workshop);
+    return;
+}
 if (action.StartsWith("loss-", StringComparison.Ordinal))
 {
     store = new SqliteAgentStore(store, new AgentFletch.TaskFixture.LostResponse
@@ -111,6 +138,8 @@ internal sealed class Probe(string directory, string action) : ITool<string, str
     public async ValueTask<string> ExecuteAsync(string input, ToolContext context, CancellationToken cancellationToken)
     {
         await File.AppendAllTextAsync(Path.Combine(directory, "effects"), context.RunId + "/" + context.CallId + Environment.NewLine, CancellationToken.None);
+        if (action == "web-hold")
+            throw new IOException("Unconfirmed local effect.");
         if (action == "execute")
         {
             Console.WriteLine("executing");
