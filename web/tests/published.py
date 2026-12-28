@@ -1,6 +1,7 @@
 """Exercise the isolated .NET publish folder on loopback. Only stdlib is required."""
 import base64
 from contextlib import contextmanager
+import hashlib
 import http.client
 from http.cookies import SimpleCookie
 import json
@@ -105,7 +106,34 @@ class Site:
             client.close()
 
 
+def verify_notices(output):
+    web = Path(__file__).resolve().parents[1]
+    notices = output / "notices"
+    sources = [web.parent / "LICENSE", web / "Client/dist/client/3rdpartylicenses.txt",
+               *(web / "Notices").glob("*.txt")]
+    for source in sources:
+        assert source.stat().st_size and (notices / source.name).read_bytes() == source.read_bytes(), source.name
+
+    # SQLitePCLRaw relies on the shipped Apache text even if the project license changes.
+    apache = (notices / "LICENSE").read_text(encoding="utf-8").encode()
+    assert hashlib.sha256(apache).hexdigest() == "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    angular = (notices / "3rdpartylicenses.txt").read_text(encoding="utf-8")
+    assert set(re.findall(r'^Package: (\S+)\nLicense: "([^"]+)"', angular, re.MULTILINE)) == {
+        ("@angular/common", "MIT"), ("@angular/core", "MIT"), ("@angular/platform-browser", "MIT"),
+        ("rxjs", "Apache-2.0"), ("tslib", "0BSD")}
+
+    # DependencyModel 10.0.16 ships this notice with CRLF. Compare the original bytes.
+    runtime = (notices / "THIRD-PARTY-NOTICES.TXT").read_bytes()
+    assert hashlib.sha256(runtime).hexdigest() == "30223b42688d7bd349b4dcf0008ee14b4f2364a6a7fc504ee2e4276f873c7e20"
+    deps = json.loads((output / "AgentFletch.Web.deps.json").read_bytes())
+    packages = {key for key, value in deps["libraries"].items() if value["type"] == "package"}
+    inventory = (notices / "README.txt").read_text(encoding="utf-8")
+    listed = set(re.findall(r"^\* (\S+)$", inventory, re.MULTILINE))
+    assert listed == packages, listed ^ packages
+
+
 def verify(site):
+    verify_notices(site.output)
     files = [str(p.relative_to(site.output / 'wwwroot')) for p in (site.output / 'wwwroot').rglob('*')]
     assert len(files) == 3 and all(re.fullmatch(r'index\.html|main-[\w-]+\.js|styles-[\w-]+\.css', p) for p in files)
     with site.running():
@@ -131,8 +159,8 @@ def verify(site):
                         {'agentId': 'Outline', 'endpoint': 'https://example.invalid'}]:
             get('/api/threads', 400, 'POST', invalid)
         assert json.loads(get('/api/threads')) == []
-        for path in ['/api/unknown', '/ws/wrong', '/pairing.txt', '/agentfletch.db',
-                     '/.env', '/src/main.ts', '/appsettings.json', '/main.js.map']:
+        for path in ['/api/unknown', '/ws/wrong', '/notices/README.txt', '/3rdpartylicenses.txt',
+                     '/pairing.txt', '/agentfletch.db', '/.env', '/src/main.ts', '/appsettings.json', '/main.js.map']:
             get(path, 404)
         get('/api/threads', 403, 'POST', {'agentId': 'Echo'}, xsrf=False)
         get('/api/threads', 403, 'POST', {'agentId': 'Echo'}, origin=None)

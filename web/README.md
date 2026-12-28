@@ -20,6 +20,10 @@ Open https://localhost:7246 on that machine. Trust the local development certifi
 
 Use a trusted workstation and browser profile without untrusted local HTTPS services. Cookies are scoped to localhost, **not isolated by port**. Do not expose via a tunnel, reverse proxy, public binding or shared environment. The host checks the exact Host and mutation Origin, requires a secure strict XSRF cookie plus Angular header, and independently checks session and Origin on WebSocket upgrade. Sign out closes sockets and rotates the pairing code. Restart invalidates sessions. Eight hours after pairing the socket expires and the next session check generates a new code. If browser cookies are lost, restart the process.
 
+### Offline distribution notices
+
+Keep the entire published `notices/` folder beside the host. It includes the [package inventory](Notices/README.txt), the project license, the Angular build's exact `3rdpartylicenses.txt` and the .NET license and notice files. These files stay outside the HTTP asset routes. The package test compares the inventory to the framework-dependent host's published dependency manifest. Review the inventory, source pins and notice files when upgrading the SDK, dependencies or frontend build. Reassess native assets for the target platform before redistribution. Self-contained and custom runtime builds require their own review.
+
 ## Cloud chat
 
 Make the desired key available to the **published host process only** through the server environment before launch. Keep keys out of build and test environments, command lines, files, browser storage and prompts. Restart after rotating keys. The host reads them once at startup. It makes no discovery or inference request when you open the app.

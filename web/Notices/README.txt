@@ -1,0 +1,58 @@
+AgentFletch framework-dependent web host
+========================================
+
+Keep this directory with the application. The files here apply to the
+components identified below. They do not replace upstream terms.
+The AgentFletch license is in LICENSE. The separately installed .NET and
+ASP.NET Core shared frameworks are outside this distribution.
+
+Browser
+-------
+3rdpartylicenses.txt is the Angular builder's report for the compiled
+client. Keep it with the browser assets if copying them separately.
+
+NuGet packages in the host dependency manifest
+----------------------------------------------
+The inventory includes packages that select dependencies without shipping
+a DLL of their own. Versions, license expressions and copyright lines come
+from the restored packages. Source links identify the license texts.
+
+MIT (EFCore-MIT.txt)
+© Microsoft Corporation. All rights reserved.
+https://github.com/dotnet/dotnet/blob/70751fcf866e05a69b085a8d9e233b5da81aef80/src/efcore/LICENSE.txt
+
+* Microsoft.Data.Sqlite.Core/10.0.16
+* Microsoft.EntityFrameworkCore/10.0.16
+* Microsoft.EntityFrameworkCore.Abstractions/10.0.16
+* Microsoft.EntityFrameworkCore.Relational/10.0.16
+* Microsoft.EntityFrameworkCore.Sqlite/10.0.16
+* Microsoft.EntityFrameworkCore.Sqlite.Core/10.0.16
+
+MIT (Extensions-MIT.txt and Extensions-Notices.txt)
+© Microsoft Corporation. All rights reserved.
+https://github.com/dotnet/extensions/tree/4ce23635cd1397ca82f7bc4e1acaa5eb4a79fb53
+Files LICENSE and THIRD-PARTY-NOTICES.TXT
+
+* Microsoft.Extensions.AI.Abstractions/10.11.1
+
+MIT (Runtime-MIT.txt and THIRD-PARTY-NOTICES.TXT)
+© Microsoft Corporation. All rights reserved.
+https://github.com/dotnet/dotnet/tree/70751fcf866e05a69b085a8d9e233b5da81aef80/src/runtime
+Files LICENSE.TXT and THIRD-PARTY-NOTICES.TXT. The latter is copied
+directly from the DependencyModel package. These runtime texts also
+cover the .NET 10.0.16 apphost template used by the SDK 10.0.405 build.
+
+* Microsoft.Extensions.DependencyModel/10.0.16
+
+Apache-2.0 (LICENSE)
+Copyright 2014-2024 SourceGear, LLC
+https://github.com/ericsink/SQLitePCL.raw
+
+* SQLitePCLRaw.bundle_e_sqlite3/2.1.14
+* SQLitePCLRaw.core/2.1.14
+* SQLitePCLRaw.lib.e_sqlite3/2.1.14
+* SQLitePCLRaw.provider.e_sqlite3/2.1.14
+
+The lib.e_sqlite3 package supplies the native SQLite builds under runtimes/.
+The Apache-2.0 entry records the package declaration. SQLite itself is
+described separately at https://sqlite.org/copyright.html.
