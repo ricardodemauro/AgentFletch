@@ -39,6 +39,7 @@
   }
   @if (review(); as view) {
     @if (linked()) {
+      @if (view.queued) { <section class="queue" aria-label="Queued for Planner"><p>{{view.queued}}</p></section> }
       @if (view.phase === 'Blocked') {
         <p class="outcome">Saved workshop · read-only after restart or interruption. Check the last saved steps before starting a new workshop. Nothing will replay.</p>
       } @else if (!view.steps.length) {
@@ -47,7 +48,6 @@
         <label class="option"><input type="checkbox" [checked]="keepOpen()" (change)="keepOpen.set($any($event.target).checked)"> Keep Planner available for notes while Supplies works</label>
         <button class="primary" [disabled]="disabled || !validCount()" (click)="act(keepOpen() ? 'continue' : 'wait')">Calculate packs</button>
       } @else {
-        @if (view.queued) { <section class="queue" aria-label="Queued for Planner"><p>{{view.queued}}</p></section> }
         @if (view.canNote || view.canQueue) {
           <div class="composer">
             <textarea rows="2" aria-label="Workshop note" placeholder="Leave a note for Planner…" maxlength="500"

@@ -202,12 +202,28 @@ def verify_recovery(site, browser):
     tab = context.new_page()
     tab.add_init_script("""
       window.WebSocket = class extends WebSocket {
+        // Delay just the outgoing state request until a real delta has
+        // arrived after history. Preserve the ordering of all server frames.
+        send(data) {
+          if (window.delayState && JSON.parse(data).type === 'get_state') {
+            this.held = data;
+            return;
+          }
+          super.send(data);
+        }
         set onmessage(handler) {
           window.testSocket = this;
           super.onmessage = event => {
             const frame = JSON.parse(event.data);
             if (window.dropPrompt && frame.type === 'response' && frame.command === 'prompt') return;
             handler(event);
+            if (frame.command === 'get_messages') this.historyRead = true;
+            if (this.held && this.historyRead && frame.type === 'message_update' &&
+                frame.assistantMessageEvent.type === 'text_delta') {
+              window.delayState = false;
+              super.send(this.held);
+              this.held = null;
+            }
           };
         }
       };
@@ -224,11 +240,13 @@ def verify_recovery(site, browser):
         assert live["status"] == "Running" and not live["needsRecovery"]
         assert recover_status(tab, live) == 409
         editor(tab).fill("Local draft")
-        tab.evaluate("window.testSocket.close()")
+        tab.evaluate("window.delayState = true; window.testSocket.close()")
         state(tab, "Disconnected")
         button(tab, "Reconnect").click()
         state(tab, "Working")
         expect(tab.get_by_text("Reconnected during a reply", exact=False)).to_be_visible()
+        assert tab.evaluate("window.delayState === false")
+        expect(tab.locator("article.stream")).to_have_count(0)
         state(tab, "Ready")
         expect(editor(tab)).to_have_value("Local draft")
         expect(replies).to_have_count(1)
@@ -572,12 +590,20 @@ def verify_linked(site, browser):
         assert submit("cancel", {"snapshot": active["snapshot"], "taskId": active["taskId"]}) == 409
         expect(tab.get_by_text(report, exact=True)).to_have_count(0)
         button(tab, "＋ New chat").click()
-        interrupted = launch()
+        interrupted = launch(True)
+        editor.fill("Check chairs")
+        button(tab, "Send note").click()
+        expect(button(tab, "Queue note")).to_be_visible()
+        editor.fill("Extra table")
+        button(tab, "Queue note").click()
+        expect(tab.get_by_role("region", name="Queued for Planner")).to_contain_text("Extra table")
         site.crash()
     with site.running():
         tab.goto(interrupted)
         pair(tab, site)
         state(tab, "Planner · Blocked")
+        expect(tab.get_by_role("region", name="Queued for Planner")).to_contain_text("Extra table")
+        expect(button(tab, "Resume Planner")).to_have_count(0)
         archived = view(tab)
         assert not any(value for key, value in archived.items() if key.startswith("can"))
         assert submit("abort", {"snapshot": archived["snapshot"]}) == 409

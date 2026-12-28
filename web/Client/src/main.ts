@@ -395,7 +395,7 @@ class Chat {
         this.queueRead++;
         this.queue.set({steering: event.steering, followUp: event.followUp});
         if (this.state() === 'Paused' || this.verifying()) this.command('get_state');
-      } else if (this.catchingUp() && event.type !== 'agent_settled') {
+      } else if ((attaching || this.catchingUp()) && event.type !== 'agent_settled') {
         // A late reader lacks the beginning of the stream. Wait for committed history.
         return;
       } else if (event.type === 'message_end') {
