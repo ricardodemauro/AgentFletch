@@ -81,6 +81,18 @@ def verify(site, browser):
         desktop.goto(site.origin)
         pair(desktop, site)
         state(desktop, "Ready")
+        # The longest agent option sets the intrinsic width even before selection.
+        desktop.set_viewport_size({"width": 320, "height": 568})
+        desktop.get_by_label("Agent").select_option("Background workshop")
+        expect(button(desktop, "New background check")).to_be_visible()
+        assert desktop.evaluate("document.documentElement.scrollWidth <= 320")
+        expect(desktop.get_by_role("status")).to_be_in_viewport(ratio=1)
+        menu = button(desktop, "Conversations")
+        menu.press("Enter")
+        expect(desktop.locator("aside .primary")).to_be_focused()
+        desktop.keyboard.press("Escape")
+        expect(menu).to_be_focused()
+        desktop.set_viewport_size({"width": 1380, "height": 900})
         desktop.get_by_label("Agent").select_option("Outline")
         start(desktop)
         link = desktop.url

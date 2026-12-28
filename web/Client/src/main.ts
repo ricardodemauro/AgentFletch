@@ -231,6 +231,12 @@ class Chat {
     }
   }
 
+  toggleDrawer(target: HTMLButtonElement) {
+    this.drawer.update(open => !open);
+    // Wait until the destination is visible and no longer inert.
+    afterNextRender(() => target.focus(), {injector: this.injector});
+  }
+
   @HostListener('window:resize')
   resize() {
     if (window.innerWidth > 760) this.drawer.set(false);

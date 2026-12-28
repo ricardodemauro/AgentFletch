@@ -14,10 +14,10 @@
     <p role="alert">{{error()}}</p>
   </section>
 } @else {
-  @if (drawer()) { <button class="shade" aria-label="Close conversations" (click)="drawer.set(false)"></button> }
-  <aside [class.show]="drawer()" (keydown.escape)="drawer.set(false)">
+  @if (drawer()) { <button class="shade" aria-label="Close conversations" (click)="toggleDrawer(menu)" (keydown.escape)="toggleDrawer(menu)"></button> }
+  <aside [class.show]="drawer()" (keydown.escape)="drawer() && toggleDrawer(menu)">
     <div class="brand"><svg><use href="#bird"/></svg>AgentFletch</div>
-    <button class="primary" (click)="select()"><span>＋</span> New chat</button>
+    <button #newChat class="primary" (click)="select()"><span>＋</span> New chat</button>
     <h2>Conversations</h2>
     <nav>
       @for (thread of threads(); track thread.id) {
@@ -31,7 +31,7 @@
   </aside>
   <section class="workspace" [attr.inert]="drawer() ? '' : null">
     <header>
-      <button class="mobile" aria-label="Conversations" (click)="drawer.set(true)">☰</button>
+      <button #menu class="mobile" aria-label="Conversations" [attr.aria-expanded]="drawer()" (click)="toggleDrawer(newChat)">☰</button>
       @if (active()) { <b>{{agent()}}</b> }
       @else {
         <select aria-label="Agent" [disabled]="state() !== 'Ready'" (change)="choose($any($event.target).value)">
