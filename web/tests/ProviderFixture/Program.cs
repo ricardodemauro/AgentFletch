@@ -24,6 +24,13 @@ try
 catch (InvalidDataException) { }
 
 // Only this test executable supplies a handler. The published app accepts no override.
+if (args is [_, _, "--private-pipe", var output, var input])
+{
+    var pipe = new PrivatePipe(output, input);
+    await WebEntry.Run(args[..2], () => new PrivatePipe.Handler(pipe));
+    return;
+}
+
 await WebEntry.Run(args, () => new Offline(Path.Combine(args[0], "dispatches")));
 
 internal sealed class Offline(string log) : HttpMessageHandler

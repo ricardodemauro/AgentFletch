@@ -58,4 +58,5 @@ jobs:
       - run: dotnet format web/tests/ProviderFixture --verify-no-changes --no-restore
       - run: dotnet format web/Host --verify-no-changes --no-restore
       - run: dotnet dev-certs https
+      - run: python3 web/tests/test_functional.py
       - run: python3 web/tests/published.py "$RUNNER_TEMP/web"

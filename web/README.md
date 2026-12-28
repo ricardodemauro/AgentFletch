@@ -160,3 +160,48 @@ A live browser exchange requires a separate bounded validation. Verify current p
 Choose **New chat → Checklist**. Type `Plan` on its own line followed by one title per line (Shift+Enter for a newline). Send `Start 1`, `Done 1`, or `Done 2` to change an item by position. A new Plan replaces the list. Clear removes all items. The collapsible panel is read-only and reflects the authorized queue snapshot. The local mock calls the [native write_todo tool](../samples/Todo/README.md) through AgentRunner, independently of scheduled or delegated work. No provider key is needed.
 
 The browser suite also checks a rejected title, exact versions, isolation between two Checklist chats, a forced host restart, repeated completion, reload, mobile layout, catalog revocation and filtered WebSocket records.
+
+### Isolated functional check for the two saved synthetic turns
+
+This Linux-only test requires the original private Directory and Cloud checklist fixtures.
+It is separate from the [strict rate audit](../docs/live-delegation.md#browser-accounting-stops).
+Its result cannot clear that audit. Provider billing precision remains unknown.
+The public regression suite needs no saved data, account or Playwright.
+
+```sh
+python3 web/tests/test_functional.py
+# With the published ProviderFixture, local Chromium setup and private fixtures
+python3 web/tests/reopen.py --offline "$fixture" "$manifest"
+```
+
+The private JSON manifest has directory and checklist objects with an absolute
+source path to each stopped, trusted synthetic host data directory. Only use
+the reviewed single-thread fixtures with no queued work. The harness copies
+the database, catalog and usage files into disposable private directories.
+It drives the actual WebEntry, Chromium, WebSocket, runner and SQLite path.
+The fixture sends serialized requests over inherited pipes, never headers.
+The controller supplies buffered SSE. This tests parsing and continuation,
+not remote transport timing or the app's TLS implementation.
+
+For a separately authorized run only, review the offline synthetic history and
+request hashes, match the host assembly and SPA to the reviewed build, and
+verify current official model rates, account exclusivity and route. Keep the
+manifest outside the checkout in a mode 0700 single-use directory. Add each
+case's lowercase thread UUID as thread, database SHA-256 as database and
+first request SHA-256 as request. Add top-level build (relative paths to
+SHA-256 for every published fixture file) and proxy (SHA-256 of the approved
+HTTPS proxy URL). Use trusted paths and files only. No credentials in this file.
+The controller alone takes OLLAMA_API_KEY. Explicit --live-once replaces
+--offline and consumes the plan before account checks. Never reset it after a stop.
+
+Only GPT-OSS 120B on Ollama, one recall and one completion with a single
+confirmed write_todo continuation. Maximum 8192 serialized bytes and 1536
+completion tokens each. Stop above 8192 reported input tokens. At $0.15/M
+input and $0.60/M output, even 131072 input plus 1536 output estimates
+$0.0205824. Reserve $0.025 before each POST, $0.075 total, not a remote
+billing cap. Require two stable account samples, exact model and total token
+deltas including cached tokens, unchanged other groups and reporting window,
+and matching positive spend and balance debit after each POST. The single
+request $0.00001 estimate anomaly stop remains. Delayed meters may settle
+within four read-only samples and 60 seconds. A slow run may exhaust the
+host deadline. Stop on uncertainty. No replay or fallback.
