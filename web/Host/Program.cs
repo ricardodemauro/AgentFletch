@@ -74,15 +74,20 @@ app.MapGet("/api/agents", () => Conversations.Agents);
 app.MapGet("/api/threads", threads.List);
 app.MapPost("/api/threads", threads.Create);
 app.MapGet("/api/threads/{id:guid}/queue", threads.Queue);
-app.MapGet("/api/threads/{id:guid}/review", (Guid id, CancellationToken token) =>
-    threads.Coordinator.Handle(id, "read", null, token));
-app.MapPost("/api/threads/{id:guid}/review/{action}", async (Guid id, string action, ReviewRequest request, HttpContext context) =>
+MapPanel("review", threads.Coordinator.Handle);
+MapPanel("plan", threads.Planner.Handle);
+void MapPanel(string path, Func<Guid, string, ReviewRequest?, CancellationToken, Task<IResult>> handle)
 {
-    if (!owner.Authorized(context, out var expiry))
-        return Results.Unauthorized();
-    using var admission = CancellationTokenSource.CreateLinkedTokenSource(stopping, context.RequestAborted, expiry);
-    return await threads.Coordinator.Handle(id, action, request, admission.Token);
-}).WithMetadata(new ReviewBody());
+    app.MapGet("/api/threads/{id:guid}/" + path, (Guid id, CancellationToken token) =>
+        handle(id, "read", null, token));
+    app.MapPost("/api/threads/{id:guid}/" + path + "/{action}", async (Guid id, string action, ReviewRequest request, HttpContext context) =>
+    {
+        if (!owner.Authorized(context, out var expiry))
+            return Results.Unauthorized();
+        using var admission = CancellationTokenSource.CreateLinkedTokenSource(stopping, context.RequestAborted, expiry);
+        return await handle(id, action, request, admission.Token);
+    }).WithMetadata(new ReviewBody());
+}
 void MapSnapshotAction(string action, Func<Guid, SnapshotRequest, CancellationToken, Task<IResult>> execute)
 {
     app.MapPost("/api/threads/{id:guid}/" + action, async (Guid id, SnapshotRequest request, HttpContext context) =>

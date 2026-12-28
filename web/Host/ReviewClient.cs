@@ -2,7 +2,7 @@ using System.Text.Json;
 using Microsoft.Extensions.AI;
 
 // Offline fixture. Both control calls go through the runner's registered schemas.
-internal sealed class ReviewClient(bool reviewer) : IChatClient
+internal sealed class ReviewClient(bool reviewer) : LocalControlClient
 {
     internal static string Report(string input)
     {
@@ -26,7 +26,7 @@ internal sealed class ReviewClient(bool reviewer) : IChatClient
         return brief.RootElement.GetProperty("relevantContext").GetString()!;
     }
 
-    public async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages,
+    public override async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages,
         ChatOptions? options = null, CancellationToken cancellationToken = default)
     {
         var text = messages.Last().Text;
@@ -55,6 +55,13 @@ internal sealed class ReviewClient(bool reviewer) : IChatClient
         return new(new ChatMessage(ChatRole.Assistant, [new FunctionCallContent(Guid.NewGuid().ToString("N"), tool, args)]))
         { FinishReason = ChatFinishReason.ToolCalls };
     }
+
+}
+
+internal abstract class LocalControlClient : IChatClient
+{
+    public abstract Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages,
+        ChatOptions? options = null, CancellationToken cancellationToken = default);
 
     public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
         ChatOptions? options = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)

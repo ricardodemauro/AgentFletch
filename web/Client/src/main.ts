@@ -5,7 +5,7 @@ import { HttpClient, HttpErrorResponse, provideHttpClient, withXsrfConfiguration
 import { bootstrapApplication } from '@angular/platform-browser';
 import { firstValueFrom } from 'rxjs';
 
-interface Thread { kind: "chat" | "handoff"; id: string; agentId: string; title: string; updated: string; status: string | null }
+interface Thread { kind: "chat" | "handoff" | "linked"; id: string; agentId: string; title: string; updated: string; status: string | null }
 interface Message { role: 'user' | 'assistant'; stopReason?: string; content: {type: string; text: string}[] }
 type Mutation = 'prompt' | 'steer' | 'follow_up' | 'abort' | 'clear_queue' | 'drain' | 'recover';
 interface Queue {
@@ -228,9 +228,11 @@ class Chat {
     else this.state.set('Ready');
   }
 
+  panel() { return this.agent() === 'Task review' || this.agent() === 'Workshop planner'; }
+
   async send() {
     const message = this.draft().trim();
-    if ((!message && this.agent() !== "Task review") || message.length > 4000 || this.pending() || this.uncertain() || this.state() !== 'Ready') return;
+    if ((!message && !this.panel()) || message.length > 4000 || this.pending() || this.uncertain() || this.state() !== 'Ready') return;
     this.error.set('');
     const gen = this.generation;
     if (!this.active()) {
@@ -332,7 +334,7 @@ class Chat {
     this.active.set(thread);
     this.uncertain.set(this.unresolved.has(this.marker()));
     try { if (sessionStorage.getItem(this.marker())) this.uncertain.set(true); } catch {}
-    if (thread.kind === 'handoff') {
+    if (thread.kind !== 'chat') {
       this.state.set('Ready');
       return;
     }

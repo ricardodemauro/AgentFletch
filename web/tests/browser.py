@@ -447,6 +447,151 @@ def verify_handoff(site, browser):
     context.close()
 
 
+def verify_linked(site, browser):
+    import sqlite3
+
+    context = browser.new_context(ignore_https_errors=True, viewport={"width": 1380, "height": 900})
+    tab, phone = context.new_page(), context.new_page()
+    phone.set_viewport_size({"width": 390, "height": 844})
+    report = "Prepare 18 packs for 16 attendees, including 2 spares."
+
+    def launch(available=False):
+        tab.get_by_label("Agent").select_option("Workshop planner")
+        button(tab, "Start workshop").click()
+        tab.get_by_label("Attendees").fill("16")
+        if available:
+            tab.get_by_role("checkbox").check()
+        button(tab, "Calculate packs").click()
+        expect(tab.locator(".supply")).to_contain_text("Running", timeout=TIMEOUT)
+        return tab.url
+
+    def view(page):
+        endpoint = site.origin + "/api/threads/" + page.url.split("/")[-1] + "/plan"
+        response = page.request.get(endpoint)
+        assert response.ok
+        value = response.json()
+        assert set(value) == {"taskId", "delivered", "phase", "steps", "snapshot", "status", "queued", "owner",
+                              "canNote", "canQueue", "canAbort", "canCancel", "canDrain", "available"}
+        assert all(set(step) == {"owner", "status", "request", "result"} for step in value["steps"])
+        assert all(private not in response.text() for private in
+                   ["delegate_task", "ask_parent", "answer_child", "relevantContext", "How many spare packs?"])
+        return value
+
+    def submit(action, payload):
+        return tab.evaluate("""async ([action, body]) => (await fetch('/api/threads/' +
+          location.pathname.split('/').pop() + '/plan/' + action, {
+          method: 'POST', headers: {'Content-Type':'application/json',
+            'X-XSRF-TOKEN': document.cookie.split('__Host-XSRF-TOKEN=')[1].split(';')[0]},
+          body: JSON.stringify(body)
+        })).status""", [action, payload])
+
+    def db():
+        return sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True)
+
+    with site.running():
+        tab.goto(site.origin)
+        pair(tab, site)
+        state(tab, "Ready")
+        link = launch()
+        initial = view(tab)
+        assert not initial["available"] and not initial["canNote"]
+        assert submit("note", {"snapshot": initial["snapshot"], "message": "Denied"}) == 409
+        phone.goto(link)
+        expect(phone.locator(".supply")).to_contain_text("Running")
+        tab.reload()
+        for page in [tab, phone]:
+            expect(page.get_by_text(report, exact=True)).to_be_visible(timeout=TIMEOUT)
+            expect(page.get_by_text(report, exact=True)).to_have_count(1)
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        final = view(tab)
+        assert final == view(phone) and final["taskId"] == initial["taskId"]
+        assert [step["status"] for step in final["steps"]] == [
+            "Assigned to Supplies", "Asked Planner about spare packs", "Answered Supplies", "Confirmed pack count"]
+        with db() as check:
+            root, task, child = check.execute("SELECT Root, Task, ChildThread FROM Tasks").fetchone()
+            assert root.lower() == link.split("/")[-1] and task.lower() == final["taskId"] and child != root
+            assert check.execute("""SELECT COUNT(*) FROM Questions q JOIN Answers a
+                ON q.Question=a.Question AND q.Task=a.Task JOIN Receipts p ON p.Delivery=a.QuestionDelivery
+                JOIN Receipts c ON c.Delivery=a.AnswerDelivery WHERE q.Task=? AND p.Destination=?
+                AND c.Destination=? AND p.Run=a.ParentRun""", (task, root, child)).fetchone() == (1,)
+            assert check.execute("SELECT COUNT(*), COUNT(DISTINCT Run) FROM Receipts").fetchone() == (4, 4)
+            assert check.execute("SELECT COUNT(*) FROM Runs").fetchone() == (5,)
+        # Even a forged catalog file must not turn a child into an owner root.
+        marker = site.data / (child.lower() + ".thread")
+        marker.write_text("linked:Planner")
+        for suffix in ["/plan", "/queue", "/review"]:
+            assert tab.request.get(site.origin + "/api/threads/" + child + suffix).status == 404
+        assert len(tab.request.get(site.origin + "/api/threads").json()) == 1
+        assert not tab.evaluate("""id => new Promise(resolve => {
+            const ws = new WebSocket('wss://' + location.host + '/ws/' + id);
+            ws.onopen = () => { ws.close(); resolve(true); };
+            ws.onerror = () => resolve(false);
+        })""", child)
+        marker.unlink()
+
+        button(tab, "＋ New chat").click()
+        # Keep the interacting tab foregrounded. Background throttling can
+        # shift a Stop click to a later, already claimed queue item.
+        tab.bring_to_front()
+        continued = launch(True)
+        editor = tab.get_by_label("Workshop note")
+        editor.fill("Projector by the door")
+        button(tab, "Send note").click()
+        expect(button(tab, "Queue note")).to_be_visible()
+        assert view(tab)["status"] == "Running"
+        editor.fill("Bring badges")
+        button(tab, "Queue note").click()
+        expect(tab.get_by_role("region", name="Queued for Planner")).to_contain_text("Bring badges")
+        button(tab, "Stop Planner").click()
+        state(tab, "Planner · Paused")
+        tab.reload()
+        state(tab, "Planner · Paused")
+        assert view(tab)["queued"] == "Queued note: Bring badges"
+        button(tab, "Resume Planner").click()
+        expect(tab.get_by_text(report, exact=True)).to_be_visible(timeout=TIMEOUT)
+        saved = view(tab)
+        assert saved["available"] and not saved["queued"]
+        assert [s["status"] for s in saved["steps"][1:3]] == ["Cancelled", "Completed"]
+        assert sum(s["result"] == report for s in saved["steps"]) == 1
+
+        button(tab, "＋ New chat").click()
+        launch()
+        active = view(tab)
+        assert submit("cancel", {"snapshot": active["snapshot"], "taskId": saved["taskId"]}) == 409
+        # Lose only the HTTP acknowledgement after the real cancellation.
+        def drop_ack(route):
+            assert route.fetch().status == 202
+            route.abort()
+
+        tab.route("**/plan/cancel", drop_ack, times=1)
+        button(tab, "Cancel Supplies").click()
+        expect(tab.get_by_role("alert")).to_contain_text("Delivery uncertain")
+        state(tab, "Planner · Ready")
+        assert view(tab)["status"] == "Cancelled"
+        button(tab, "I’ve checked").click()
+        assert submit("cancel", {"snapshot": active["snapshot"], "taskId": active["taskId"]}) == 409
+        expect(tab.get_by_text(report, exact=True)).to_have_count(0)
+        button(tab, "＋ New chat").click()
+        interrupted = launch()
+        site.crash()
+    with site.running():
+        tab.goto(interrupted)
+        pair(tab, site)
+        state(tab, "Planner · Blocked")
+        archived = view(tab)
+        assert not any(value for key, value in archived.items() if key.startswith("can"))
+        assert submit("abort", {"snapshot": archived["snapshot"]}) == 409
+        tab.goto(continued)
+        state(tab, "Planner · Blocked")
+        assert view(tab)["steps"] == saved["steps"]
+        with db() as check:
+            assert check.execute("SELECT COUNT(*) FROM Receipts WHERE Root=?", (root,)).fetchone() == (4,)
+        (site.data / (continued.split("/")[-1] + ".thread")).unlink()
+        expect(tab.get_by_role("alert")).to_contain_text("unavailable", timeout=TIMEOUT)
+        expect(tab.get_by_text(report, exact=True)).to_have_count(0)
+    context.close()
+
+
 if __name__ == "__main__":
     binary = os.environ.get("CHROMIUM") or shutil.which("chromium") or shutil.which("google-chrome")
     if not binary or not __debug__:
@@ -457,6 +602,7 @@ if __name__ == "__main__":
             verify(Site(Path(sys.argv[1]), folder), client)
             verify_recovery(Site(Path(sys.argv[1]), Path(folder) / "crash"), client)
             verify_handoff(Site(Path(sys.argv[1]), Path(folder) / "review"), client)
-            print("PASS Chromium", client.version, "desktop + mobile, Pi queue, restart, reconnect, crash recovery, sign-out and handoff")
+            verify_linked(Site(Path(sys.argv[1]), Path(folder) / "linked"), client)
+            print("PASS Chromium", client.version, "desktop + mobile, Pi queue, restart, reconnect, crash recovery, sign-out, handoff and linked clarification")
         finally:
             client.close()

@@ -39,20 +39,26 @@
         </select>
       }
       <span class="tag">Local mock</span>
-      @if (active()?.kind !== "handoff") { <span class="status" [class.ready]="state() === 'Ready'" role="status">{{state()}}</span> }
+      @if (!active() || active()?.kind === 'chat') { <span class="status" [class.ready]="state() === 'Ready'" role="status">{{state()}}</span> }
     </header>
-    @if (active()?.kind === 'handoff') {
+    @if (active() && active()?.kind !== 'chat') {
       @for (thread of [active()!]; track thread.id) {
-        <af-review [id]="thread.id" [(draft)]="draft" [(uncertain)]="uncertain"
+        <af-review [linked]="thread.kind === 'linked'" [id]="thread.id" [(draft)]="draft" [(uncertain)]="uncertain"
           (mark)="mark($event)" (denied)="unavailable(thread.id)" (locked)="lock()" />
       }
-    } @else if (agent() === 'Task review') {
+    } @else if (panel()) {
       <main>
         <div class="center welcome">
           <svg class="large"><use href="#bird"/></svg>
+          @if (agent() === 'Workshop planner') {
+            <h1>Plan workshop supplies</h1>
+            <p>Planner sends the headcount to Supplies and handles any questions here.</p>
+            <button class="primary" [disabled]="state() !== 'Ready'" (click)="send()">Start workshop</button>
+          } @else {
           <h1>Check who owns each task</h1>
           <p>Lead sends your list to Reviewer and brings the report back here.</p>
           <button class="primary" [disabled]="state() !== 'Ready'" (click)="send()">Start task review</button>
+          }
           @if (error()) { <p role="alert">{{error()}}</p> }
         </div>
       </main>

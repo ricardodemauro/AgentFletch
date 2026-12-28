@@ -11,9 +11,10 @@ internal record Summary(Guid Id, string AgentId, string Title, DateTimeOffset Up
 
 internal sealed class Conversations(SqliteAgentStore store, string directory, CancellationToken stopping)
 {
-    public static readonly string[] Agents = ["Outline", "Echo", Reviews.Label];
+    public static readonly string[] Agents = ["Outline", "Echo", Reviews.Label, Plans.Label];
+    public Plans Planner { get; } = new(store, id => CatalogAgent(directory, id) == Plans.Marker, stopping);
     public Reviews Coordinator { get; } = new(store, id => CatalogAgent(directory, id) == Reviews.Marker, stopping);
-    private readonly Dictionary<string, PiDispatcher> _dispatchers = Agents.Where(id => id != Reviews.Label).ToDictionary(id => id,
+    private readonly Dictionary<string, PiDispatcher> _dispatchers = Agents.Where(id => id != Reviews.Label && id != Plans.Label).ToDictionary(id => id,
         id => new PiDispatcher(store, new AgentDefinition(id, "", id == "Echo" ? new EchoClient() : new OutlineClient()),
             new PiModel("local", "mock", id)));
     private readonly ConcurrentDictionary<Guid, PiDispatcher> _attached = new();
@@ -73,6 +74,9 @@ internal sealed class Conversations(SqliteAgentStore store, string directory, Ca
 
     public async Task<Summary?> Find(Guid id, CancellationToken token)
     {
+        if (await Planner.Read(id, token) is { } plan)
+            return new(id, Plans.Label, Plans.Label, plan.Messages.LastOrDefault()?.CreatedUtc ??
+                File.GetLastWriteTimeUtc(Marker(id)), plan.Runs.LastOrDefault()?.Status.ToString(), "linked");
         if (await Coordinator.Read(id, token) is { } review)
             return new(id, Reviews.Label, Reviews.Label, review.Messages.LastOrDefault()?.CreatedUtc ??
                 File.GetLastWriteTimeUtc(Marker(id)), review.Runs.LastOrDefault()?.Status.ToString(), "handoff");
@@ -101,9 +105,10 @@ internal sealed class Conversations(SqliteAgentStore store, string directory, Ca
         if (!Agents.Contains(request.AgentId))
             return Results.BadRequest();
         var handoff = request.AgentId == Reviews.Label;
-        var thread = handoff ? await Coordinator.Create(token) : await store.CreateThreadAsync(request.AgentId, token);
+        var linked = request.AgentId == Plans.Label;
+        var thread = linked ? await Planner.Create(token) : handoff ? await Coordinator.Create(token) : await store.CreateThreadAsync(request.AgentId, token);
         var path = Marker(thread.Id);
-        await File.WriteAllTextAsync(path + ".tmp", handoff ? Reviews.Marker : request.AgentId, token);
+        await File.WriteAllTextAsync(path + ".tmp", linked ? Plans.Marker : handoff ? Reviews.Marker : request.AgentId, token);
         File.Move(path + ".tmp", path);
         return Results.Ok(await Find(thread.Id, token));
     }
@@ -166,5 +171,5 @@ internal sealed class Conversations(SqliteAgentStore store, string directory, Ca
         _attached.GetOrAdd(thread.Id, _dispatchers[thread.AgentId])
             .AttachAsync(thread.Id, allowNewSession: false, token);
 
-    public Task Stop() => Task.WhenAll(_attached.Select(entry => entry.Value.StopSessionAsync(entry.Key)).Append(Coordinator.Stop()));
+    public Task Stop() => Task.WhenAll(_attached.Select(entry => entry.Value.StopSessionAsync(entry.Key)).Append(Coordinator.Stop()).Append(Planner.Stop()));
 }

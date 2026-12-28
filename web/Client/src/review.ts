@@ -8,11 +8,23 @@ interface Review {
   phase: 'Working' | 'Paused' | 'Ready' | 'Blocked';
   steps: {owner: string; status: string; request: string | null; result: string | null}[];
   canQueue: boolean;
+  taskId?: string;
+  status?: string;
+  available?: boolean;
+  delivered?: boolean;
+  canNote?: boolean;
+  canAbort?: boolean;
+  canCancel?: boolean;
+  canDrain?: boolean;
   queued: string | null;
 }
 
 @Component({ selector: 'af-review', templateUrl: './review.html' })
 export class ReviewPanel {
+  linked = input(false);
+  keepOpen = signal(false);
+  validCount() { return /^[1-9][0-9]{0,2}$/.test(this.draft().trim()); }
+
   id = input.required<string>();
   draft = model.required<string>();
   uncertain = model.required<boolean>();
@@ -28,7 +40,7 @@ export class ReviewPanel {
   private timer?: number;
   private epoch = 0;
 
-  private path() { return '/api/threads/' + this.id() + '/review'; }
+  private path() { return '/api/threads/' + this.id() + (this.linked() ? '/plan' : '/review'); }
 
   ngOnInit() { void this.read(); }
 
@@ -64,7 +76,7 @@ export class ReviewPanel {
       this.offline.set(true);
     }
     this.timer = window.setTimeout(() => this.read(),
-      !this.offline() && this.review()?.phase === 'Working' ? 350 : 2500);
+      !this.offline() && (this.review()?.phase === 'Working' || (this.linked() && this.review()?.phase === 'Paused')) ? 350 : 2500);
   }
 
   checked() {
@@ -72,10 +84,10 @@ export class ReviewPanel {
     this.uncertain.set(false);
   }
 
-  async act(action: 'prompt' | 'follow-up' | 'clear' | 'drain') {
+  async act(action: 'prompt' | 'follow-up' | 'clear' | 'drain' | 'wait' | 'continue' | 'note' | 'abort' | 'cancel') {
     const view = this.review();
     if (!view || this.sending() || this.offline() || this.uncertain()) return;
-    const message = action === 'prompt' || action === 'follow-up' ? this.draft().trim() : undefined;
+    const message = ['prompt', 'follow-up', 'wait', 'continue', 'note'].includes(action) ? this.draft().trim() : undefined;
     if (message === '') return;
     clearTimeout(this.timer);
     const ticket = ++this.epoch;
@@ -84,7 +96,7 @@ export class ReviewPanel {
     this.notice.set('');
     try {
       await firstValueFrom(this.http.post(this.path() + '/' + action,
-        {snapshot: view.snapshot, message}, {timeout: 10000}));
+        {snapshot: view.snapshot, message, taskId: action === 'cancel' ? view.taskId : undefined}, {timeout: 10000}));
       if (ticket !== this.epoch) return;
       if (message) this.draft.set('');
       this.checked();
@@ -92,7 +104,7 @@ export class ReviewPanel {
       if (ticket !== this.epoch || this.deniedAccess(error)) return;
       if (error instanceof HttpErrorResponse && error.status === 409) {
         this.checked();
-        this.notice.set('The review changed. Check the updated timeline before continuing.');
+        this.notice.set('The thread changed. Check the updated timeline before continuing.');
       } else this.uncertain.set(true);
     }
     if (ticket !== this.epoch) return;

@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using AgentFletch;
 using AgentFletch.Storage.Sqlite;
 
-internal record ReviewRequest(string Snapshot, string? Message);
+internal record ReviewRequest(string Snapshot, string? Message, Guid? TaskId = null);
 internal record ReviewStep(string Owner, string Status, string? Request, string? Result);
 
 internal sealed class Reviews
