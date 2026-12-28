@@ -1,5 +1,5 @@
 import { ReviewPanel } from './review';
-import { Component, HostListener, inject, signal } from '@angular/core';
+import { afterNextRender, Component, HostListener, inject, Injector, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { HttpClient, HttpErrorResponse, provideHttpClient, withXsrfConfiguration } from '@angular/common/http';
 import { bootstrapApplication } from '@angular/platform-browser';
@@ -9,7 +9,9 @@ interface ModelOption {id: string; provider: string; model: string; label: strin
 interface Thread { model: ModelOption | null; kind: "chat" | "handoff" | "linked" | "detached"; id: string; agentId: string; title: string; updated: string; status: string | null }
 interface Message { role: 'user' | 'assistant'; stopReason?: string; content: {type: string; text: string}[] }
 type Mutation = 'prompt' | 'steer' | 'follow_up' | 'abort' | 'clear_queue' | 'drain' | 'recover';
+interface Checklist { version: number; items: {id: string; title: string; status: 'pending' | 'in_progress' | 'completed'}[] }
 interface Queue {
+  checklist?: Checklist | null;
   directoryUsage?: {receipts: number; reported: number; complete: boolean; input: number; output: number; cached: number | null} | null;
   steering: string[]; followUp: string[]; snapshot?: string;
   runId?: string | null; status?: string | null; needsRecovery?: boolean;
@@ -29,6 +31,7 @@ type Event =
 })
 class Chat {
   private http = inject(HttpClient);
+  private injector = inject(Injector);
   private socket?: WebSocket;
   private generation = 0;
   pending = signal<Mutation | null>(null);
@@ -74,6 +77,13 @@ class Chat {
     try {
       const queue = await firstValueFrom(this.http.get<Queue>('/api/threads/' + id + '/queue', {timeout: 10000}));
       if (ticket === this.queueRead) {
+        // The checklist can arrive after the transcript on reopen. Keep the
+        // latest reply in view once the panel has taken its share of the height.
+        if (queue.checklist?.version && queue.checklist.version !== this.queue().checklist?.version) {
+          afterNextRender(() => {
+            if (ticket === this.queueRead) this.scrollToLatest();
+          }, {injector: this.injector});
+        }
         this.queue.set(queue);
         if (queue.needsRecovery) {
           this.state.set('Recovery');
@@ -104,6 +114,7 @@ class Chat {
   agent = signal('');
   models = signal<ModelOption[]>([]);
   modelId = signal('');
+  completed(list: Checklist) { return list.items.filter(item => item.status === 'completed').length; }
   remote() { return ['Assistant', 'Editor', 'Directory'].includes(this.agent()); }
   choices() { return this.models().filter(m => this.agent() !== 'Directory' || m.id === 'v1/ollama/gpt-oss:120b'); }
   configured() { return this.choices().some(m => m.configured); }
@@ -429,7 +440,7 @@ class Chat {
         if (this.verifying()) void this.readQueue();
       } else if (event.type === 'queue_update') {
         this.queueRead++;
-        this.queue.set({steering: event.steering, followUp: event.followUp});
+        this.queue.set({steering: event.steering, followUp: event.followUp, checklist: this.queue().checklist});
         if (this.state() === 'Paused' || this.verifying()) this.command('get_state');
       } else if ((attaching || this.catchingUp()) && event.type !== 'agent_settled') {
         // A late reader lacks the beginning of the stream. Wait for committed history.
@@ -447,11 +458,13 @@ class Chat {
           if (gen === this.generation) this.error.set('Thread list out of date. Refresh to check.');
         });
       }
-      requestAnimationFrame(() => {
-        const log = document.querySelector('main');
-        if (log) log.scrollTop = log.scrollHeight;
-      });
+      requestAnimationFrame(() => this.scrollToLatest());
     };
+  }
+
+  private scrollToLatest() {
+    const log = document.querySelector('main');
+    if (log) log.scrollTop = log.scrollHeight;
   }
 
   key(event: KeyboardEvent) {

@@ -2,7 +2,7 @@ using System.Text.Json;
 
 // Web-only Pi subset. Never forward nested raw events, arguments, tool results,
 // partial assistant envelopes, provider accounting or error details.
-internal static class DirectoryProjection
+internal static class ChatProjection
 {
     public static byte[]? Project(ReadOnlyMemory<byte> record)
     {

@@ -10,7 +10,7 @@ internal record Binding(string Id, string Agent, ModelOption? Model, PiDispatche
 internal sealed class Models
 {
     public const string Assistant = "Assistant", Editor = "Editor";
-    private static readonly string[] Standard = ["Outline", "Echo", Reviews.Label, Plans.Label, Plans.BackgroundLabel, Assistant, Editor];
+    private static readonly string[] Standard = ["Outline", "Echo", Reviews.Label, Plans.Label, Plans.BackgroundLabel, Assistant, Editor, ChecklistClient.Agent];
     public string[] Agents { get; } = Environment.GetEnvironmentVariable("AGENTFLETCH_DIRECTORY") == "1"
         ? [.. Standard, DirectoryProfile.Agent] : Standard;
     public List<ModelOption> Options { get; } = [];
@@ -22,6 +22,11 @@ internal sealed class Models
             Bindings.Add(id, new(id, id, null, new PiDispatcher(store,
                 new AgentDefinition(id, "", id == "Echo" ? new EchoClient() : new OutlineClient()),
                 new PiModel("local", "mock", id))));
+
+        const string checklist = ChecklistClient.Agent;
+        var definition = ChecklistClient.Profile(store, id => Conversations.CatalogAgent(directory, id) == checklist);
+        Bindings.Add(checklist, new(checklist, checklist, null, new PiDispatcher(store, definition,
+            new PiModel("local", "mock", checklist))));
 
         var slots = new SemaphoreSlim(2);
         Add("Ollama", "kimi-k2.7-code", "Kimi K2.7 Code", "ollama", "OLLAMA_API_KEY");
