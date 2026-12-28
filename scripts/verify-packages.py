@@ -37,7 +37,7 @@ def audit(feed, source, commit, *, frozen=False):
     check(sorted(p.name for p in feed.iterdir()) ==
           sorted(f"{name}.{VERSION}.nupkg" for name in expected_packages), "Unexpected package set")
     manifests = {"README.md": "src/README.md", "LICENSE": "LICENSE"} if frozen else {
-        "README.md": "src/README.md", "LICENSE.txt": "LICENSE", "LICENSE-SCOPE.txt": "LICENSE-SCOPE.txt",
+        "README.md": "src/README.md", "LICENSE": "LICENSE", "LICENSE-SCOPE.txt": "LICENSE-SCOPE.txt",
         "LICENSES/Apache-2.0.txt": "LICENSES/Apache-2.0.txt"}
     if not frozen:
         # v1.1 template with only the project copyright line substituted.
@@ -60,7 +60,7 @@ def audit(feed, source, commit, *, frozen=False):
                 check(meta.find("{*}repository").get("commit") == commit, "Wrong candidate commit")
             license_node, = meta.findall("{*}license")
             check(license_node.get("type") == ("expression" if frozen else "file"), name)
-            for key, value in {"id": name, "version": VERSION, "license": "Apache-2.0" if frozen else "LICENSE.txt",
+            for key, value in {"id": name, "version": VERSION, "license": "Apache-2.0" if frozen else "LICENSE",
                                "readme": "README.md"}.items():
                 check(meta.findtext("{*}" + key) == value, (name, key))
             group, = meta.findall(".//{*}group")

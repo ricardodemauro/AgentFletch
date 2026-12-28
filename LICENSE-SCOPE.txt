@@ -2,7 +2,7 @@ AgentFletch licensing scope
 
 Upon adoption on main, MIT + No Capture 1.1 applies prospectively only to
 new original material that the project has authority to license on these
-terms. See LICENSE (LICENSE.txt in NuGet packages). This is source-available
+terms. See LICENSE. This is source-available
 and does not meet the OSI Open Source Definition. Section 1 requires notice
 preservation and flow-down for Covered Artifacts. Review Section 2 before
 redistribution, training or submitting covered material to an AI service.
