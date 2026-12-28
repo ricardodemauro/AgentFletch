@@ -19,6 +19,8 @@ CHECKLIST_PRIVATE = ("private-call", "toolCall", "toolResult", "tool_execution",
 def check_checklist_events(events, prompt):
     # Only mask the known user's exact text at the two public Pi message paths.
     # Extra fields beside it, assistant output and raw events stay in scope.
+    prompts = [prompt] if isinstance(prompt, str) else prompt
+    public = [[{"type": "text", "text": exact}] for exact in prompts]
     deltas = []
     for event in events:
         frame = json.loads(event)
@@ -31,7 +33,7 @@ def check_checklist_events(events, prompt):
             deltas.append(frame["assistantMessageEvent"]["delta"])
         for message in messages:
             assert message["role"] in ("user", "assistant")
-            if message["role"] == "user" and message["content"] == [{"type": "text", "text": prompt}]:
+            if message["role"] == "user" and message["content"] in public:
                 message["content"] = []
         projected = json.dumps(frame)
         assert not any(marker in projected for marker in CHECKLIST_PRIVATE)
