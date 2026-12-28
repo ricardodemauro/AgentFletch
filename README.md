@@ -4,7 +4,7 @@ A lightweight, C#-first framework for building AI agents. The [streaming runner 
 
 ## Try the local candidate
 
-Try [private browser chat](web/README.md) with the local mock agents and SQLite.
+Try [private browser chat](web/README.md) with SQLite, local demos or opt-in Ollama and OpenRouter text chat.
 
 Run `python3 scripts/terminal.py` for the [interactive terminal and restart walkthrough](samples/Terminal/README.md). Use `python3 scripts/terminal.py --test` for the automated stdio and WebSocket comparison.
 

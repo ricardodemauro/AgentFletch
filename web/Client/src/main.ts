@@ -5,10 +5,12 @@ import { HttpClient, HttpErrorResponse, provideHttpClient, withXsrfConfiguration
 import { bootstrapApplication } from '@angular/platform-browser';
 import { firstValueFrom } from 'rxjs';
 
-interface Thread { kind: "chat" | "handoff" | "linked" | "detached"; id: string; agentId: string; title: string; updated: string; status: string | null }
+interface ModelOption {id: string; provider: string; model: string; label: string; configured: boolean}
+interface Thread { model: ModelOption | null; kind: "chat" | "handoff" | "linked" | "detached"; id: string; agentId: string; title: string; updated: string; status: string | null }
 interface Message { role: 'user' | 'assistant'; stopReason?: string; content: {type: string; text: string}[] }
 type Mutation = 'prompt' | 'steer' | 'follow_up' | 'abort' | 'clear_queue' | 'drain' | 'recover';
 interface Queue {
+  directoryUsage?: {receipts: number; reported: number; complete: boolean; input: number; output: number; cached: number | null} | null;
   steering: string[]; followUp: string[]; snapshot?: string;
   runId?: string | null; status?: string | null; needsRecovery?: boolean;
 }
@@ -100,13 +102,24 @@ class Chat {
   session = signal<'loading' | 'locked' | 'open'>('loading');
   agents = signal<string[]>([]);
   agent = signal('');
+  models = signal<ModelOption[]>([]);
+  modelId = signal('');
+  remote() { return ['Assistant', 'Editor', 'Directory'].includes(this.agent()); }
+  choices() { return this.models().filter(m => this.agent() !== 'Directory' || m.id === 'v1/ollama/gpt-oss:120b'); }
+  configured() { return this.choices().some(m => m.configured); }
+  target() { return this.active()?.model ?? this.choices().find(m => m.id === this.modelId()); }
+  choose(agent: string) {
+    this.agent.set(agent);
+    this.modelId.set('');
+    this.error.set('');
+  }
   threads = signal<Thread[]>([]);
   active = signal<Thread | undefined>(undefined);
   messages = signal<Message[]>([]);
   partial = signal('');
   draft = signal('');
   drawer = signal(false);
-  state = signal<'Connecting' | 'Ready' | 'Working' | 'Disconnected' | 'Paused' | 'Recovery'>('Connecting');
+  state = signal<'Connecting' | 'Ready' | 'Working' | 'Disconnected' | 'Paused' | 'Recovery' | 'Read only'>('Connecting');
   error = signal('');
 
   private sessions = new BroadcastChannel('owner');
@@ -132,7 +145,7 @@ class Chat {
     this.threads.update(list => list.filter(t => t.id !== id));
     this.clear();
     this.draft.set('');
-    this.agent.set(this.agents()[0]);
+    this.choose(this.agents()[0]);
     this.state.set('Ready');
     history.replaceState(null, '', '/');
     this.error.set('Access to this conversation is unavailable. Start a new chat.');
@@ -172,6 +185,9 @@ class Chat {
       if (!info.authenticated) return this.lock();
       const agents = await firstValueFrom(this.http.get<string[]>('/api/agents'));
       if (gen !== this.generation) return;
+      const models = await firstValueFrom(this.http.get<ModelOption[]>('/api/models'));
+      if (gen !== this.generation) return;
+      this.models.set(models);
       this.agents.set(agents);
       this.session.set('open');
       await this.refresh(gen);
@@ -222,7 +238,7 @@ class Chat {
     this.remember();
     this.clear();
     this.draft.set(thread ? this.drafts.get(thread.id) ?? '' : '');
-    this.agent.set(thread?.agentId ?? this.agents()[0]);
+    this.choose(thread?.agentId ?? this.agents()[0]);
     if (navigate) history.pushState(null, '', thread ? '/t/' + thread.id : '/');
     if (thread) this.connect(thread);
     else this.state.set('Ready');
@@ -231,6 +247,7 @@ class Chat {
   panel() { return this.agent() === 'Task review' || this.agent() === 'Workshop planner' || this.agent() === 'Background workshop'; }
 
   async send() {
+    if (this.remote() && !this.target()?.configured) return;
     const message = this.draft().trim();
     if ((!message && !this.panel()) || message.length > 4000 || this.pending() || this.uncertain() || this.state() !== 'Ready') return;
     this.error.set('');
@@ -238,7 +255,7 @@ class Chat {
     if (!this.active()) {
       this.state.set('Connecting');
       try {
-        const thread = await firstValueFrom(this.http.post<Thread>('/api/threads', { agentId: this.agent() }));
+        const thread = await firstValueFrom(this.http.post<Thread>('/api/threads', { agentId: this.agent(), modelId: this.remote() ? this.target()?.id : undefined }));
         if (gen !== this.generation) return;
         history.pushState(null, '', '/t/' + thread.id);
         this.threads.update(list => [thread, ...list]);
@@ -247,7 +264,9 @@ class Chat {
         if (gen !== this.generation) return;
         if (e instanceof HttpErrorResponse && e.status === 401) return this.lock();
         this.state.set('Ready');
-        this.error.set('Could not confirm creation. Refresh before trying again.');
+        this.error.set(e instanceof HttpErrorResponse && [400,409].includes(e.status)
+          ? 'Selection unavailable. Refresh to check configured models.'
+          : 'Could not confirm creation. Refresh before trying again.');
       }
     } else this.act('prompt');
   }
@@ -329,6 +348,19 @@ class Chat {
     this.command('get_state');
   }
 
+  private async history(thread: Thread, gen: number) {
+    try {
+      const messages = await firstValueFrom(this.http.get<Message[]>('/api/threads/' + thread.id + '/history', {timeout: 10000}));
+      if (gen !== this.generation) return;
+      this.messages.set(messages);
+      this.state.set('Read only');
+    } catch (e) {
+      if (gen !== this.generation) return;
+      if (e instanceof HttpErrorResponse && e.status === 401) return this.lock();
+      this.unavailable(thread.id);
+    }
+  }
+
   private connect(thread: Thread, initial?: string) {
     this.verifying.set(true);
     this.active.set(thread);
@@ -339,6 +371,10 @@ class Chat {
       return;
     }
     this.state.set('Connecting');
+    if (thread.model && !thread.model.configured) {
+      void this.history(thread, this.generation);
+      return;
+    }
     const socket = this.socket = new WebSocket('wss://' + location.host + '/ws/' + thread.id);
     const gen = this.generation;
     let attaching = true;

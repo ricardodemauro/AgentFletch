@@ -1,6 +1,6 @@
 # Local chat
 
-One ASP.NET Core 10 process serves the Angular browser build, a same-origin API and the existing Pi protocol over WSS. This is a private, single-owner desktop development host. There is no paid inference, external tool or provider configuration. Echo returns the input. Outline streams a numbered version of the nonempty lines.
+One ASP.NET Core 10 process serves the Angular browser build, a same-origin API and the existing Pi protocol over WSS. This is a private, single-owner desktop development host. Local demos work without credentials. Assistant and Editor support opt-in cloud text chat. Echo returns the input. Outline streams a numbered version of the nonempty lines.
 
 ## Run the published app
 
@@ -19,6 +19,31 @@ dotnet AgentFletch.Web.dll "$HOME/.agentfletch-chat"
 Open https://localhost:7246 on that machine. Trust the local development certificate in the browser if your platform requires a separate trust step. Use a dedicated owner-only local data directory outside the application. On Windows configure the directory ACL yourself. Read the one-use code from pairing.txt in that directory and enter it in the app. Keep it private. No credentials go in URLs. An optional second argument sets the loopback port.
 
 Use a trusted workstation and browser profile without untrusted local HTTPS services. Cookies are scoped to localhost, **not isolated by port**. Do not expose via a tunnel, reverse proxy, public binding or shared environment. The host checks the exact Host and mutation Origin, requires a secure strict XSRF cookie plus Angular header, and independently checks session and Origin on WebSocket upgrade. Sign out closes sockets and rotates the pairing code. Restart invalidates sessions. Eight hours after pairing the socket expires and the next session check generates a new code. If browser cookies are lost, restart the process.
+
+## Cloud chat
+
+Make the desired key available to the **published host process only** through the server environment before launch. Keep keys out of build and test environments, command lines, files, browser storage and prompts. Restart after rotating keys. The host reads them once at startup. It makes no discovery or inference request when you open the app.
+
+| Provider | Server variable | Allowed models | HTTPS destination |
+|---|---|---|---|
+| Ollama | `OLLAMA_API_KEY` | `kimi-k2.7-code`, `gpt-oss:120b` | `ollama.com/v1/chat/completions` |
+| OpenRouter | `OPENROUTER_API_KEY` | `openai/gpt-oss-120b` on `coreweave/fp4` only | `openrouter.ai/api/v1/chat/completions` |
+
+1. Choose **New chat** and select **Assistant** for general questions or **Editor** for revision. Choose a model explicitly. A configured key indicates local configuration only. Check account access, pricing and provider settings before sending. No live entitlement or price is implied.
+2. Sending or resuming queued input transmits the instructions, message and recent history to the selected service and may incur charges. Store only appropriate material in the local SQLite directory. Stopping a reply cannot undo a request. Never assume a failed or incomplete stream was free.
+3. Reopen a saved chat to continue on its original model. To change targets, start a new conversation. Removing a key makes its saved chats read-only until the key is restored and the host restarted. Unrecognized or mismatched bindings are inaccessible.
+
+The authenticated model catalog at `GET /api/models` returns public IDs, labels and configuration flags. Send the exact option ID as `modelId` with `agentId` to `POST /api/threads`. Local demos omit the model. SQLite and the owner marker store the same versioned agent and route identity. Any future route or agent change needs a new identity. Each configured binding has its own Pi dispatcher. Unconfigured bindings have no dispatcher and expose only authorized text history via `GET /api/threads/{id}/history` plus ordinary read-only metadata.
+
+Assistant and Editor use a text-only IChatClient with the platform proxy and TLS policy. No redirect, automatic retry, fallback, tools or plugin execution. The runner selects up to 32 KiB of context. Each run permits one request up to 64 KiB, 1,536 requested completion tokens, 1 MiB of SSE input, 16,384 text characters and 90 seconds. At most two cloud calls can run at once. Explicit queued inputs can cause separate calls. These operational bounds do not impose a billing cap. Malformed, incomplete, mismatched or tool-bearing streams fail without persisting a partial assistant reply. A provider failure can still leave a saved user message.
+
+### Optional synthetic directory
+
+Set `AGENTFLETCH_DIRECTORY=1` on the host and restart to offer **Directory**. Choose **Ollama · GPT-OSS 120B** in a new conversation. Ask for the reference for synthetic entry 7. Only this versioned binding has the host grant. Removing it makes existing Directory chats read-only after restart. The browser cannot define or register tools.
+
+The only tool is an in-memory lookup with exactly one integer field, `id`, restricted to 7. No filesystem, shell, network or real directory access is granted. Ollama receives recent history including the synthetic result. Answers can quote it. The web socket projects only text, acknowledgements and state, omitting tool envelopes, private reasoning and raw execution events. The runner validates and journals one call and allows at most two model requests per run within the same 90 seconds. Missing or invalid proposal usage prevents dispatch and continuation. A cancellation cannot undo a committed lookup. A stopped or incomplete exchange is never replayed automatically.
+
+The owner queue snapshot includes a count of successful SQLite receipts and sums reported input, cached input (a subset), output tokens and request bytes across this thread. Private numeric observations live alongside the journal in per-call `.usage` files. Missing counts, interrupted runs and incomplete streams leave totals partial. Cached input is unknown when omitted. These observations cannot establish charges. Use an independent account check for paid acceptance.
 
 ## Boundaries and verification
 
@@ -43,7 +68,7 @@ For browser verification, send a long multiline Outline prompt. In two tabs add 
 
 Closing a tab does not cancel an admitted run. Reconnect to reload the committed transcript and the authorized queue snapshot, including the latest run ID and durable status. If a mutation acknowledgement is missing after 12 seconds, the browser requests a connection check. Inspect the saved messages and queued work before dismissing the warning. No action is automatically replayed.
 
-When the host itself stops abruptly, restart with the same private directory and pair again. Only ordinary threads from this host with text-only history and no tool invocations qualify. The host takes its process lock, checks catalog membership and records the exact active run, revision and pending inputs before listening. It checks the marker again when attaching, receiving commands and sending records. Revocation prevents subsequent admission but does not roll back work already accepted.
+When the host itself stops abruptly, restart with the same private directory and pair again. Ordinary chat requires text-only history except for verified Directory exchanges. The host takes its process lock, checks catalog membership and records the exact active run, revision and pending inputs before listening. It checks the marker again when attaching, receiving commands and sending records. Revocation prevents subsequent admission but does not roll back work already accepted.
 
 1. Review the saved messages and paused queue. **Mark interrupted** sends the observed snapshot to POST /api/threads/{id}/recover with session, origin and XSRF checks. SQLite must obtain the run lease and match the current run and revision. A 204 marks the run interrupted without generating a reply. A 409 means the snapshot changed or exclusive ownership was unavailable. Inspect the latest state and resolve any live owner first.
 2. Use **Resume queue** to execute pending inputs or **Clear queue** to discard them. If nothing is pending you may send a fresh prompt. The interrupted input itself is never replayed.
@@ -103,3 +128,17 @@ python3 web/tests/browser.py "$output"
 ```
 
 The six scenarios run on disposable loopback ports in isolated browser contexts with fresh SQLite directories. The first verifies Pi ordering, abort, queue pause across restart, explicit resume, clear and sign-out. The second closes the last reader during a live reply, drops a prompt acknowledgement, then kills its own disposable host during another reply. It checks two competing recovery submissions, queue preservation, explicit resume, exact history and marker revocation. On Linux it also holds the OS lease to prove recovery fails closed. The third kills an isolated owner at reservation and effect barriers, then checks unclaimed work and quarantine across two restarts. The fourth checks handoff, return, stale submissions, queue conflict, restart, exact SQLite receipts, interrupted recipient and revocation across desktop and mobile. The fifth exercises linked clarification and result correlation, parent availability, abort with a paused note, lost cancellation acknowledgement, denied child attachment and competing recovery across restarts with two active owners. The sixth checks automatic and manual wakes, an unrelated question, parent abort, exact-task cancellation, denied child access, receipt uniqueness and restart before and after a result claim. While the web host is stopped the existing TaskFixture executable creates a disposable workshop with an unresolved local effect. It is never shipped with the web app. Reopening must show the hold without changing the effect or replaying delivery. The real acknowledgement deadline is part of this test. No paid model or configured user store is used. The CI publish job independently runs the standard-library admission checks in published.py. The browser script uses existing development tools and is separate from CI and the application dependency graph.
+
+## Offline provider acceptance
+
+Use the same production publish folder, with provider variables absent from your shell. Publish the test executable separately. It injects a fake HTTP handler at the last outbound boundary. The normal executable has no test switch or endpoint override.
+
+```sh
+fixture="$(mktemp -d)"
+dotnet publish web/tests/ProviderFixture -c Release -o "$fixture" -warnaserror
+python3 web/tests/providers.py "$output" "$fixture"
+```
+
+Acceptance requires identical published host DLL and Angular assets, authorized desktop and mobile selection, correct agent instructions, request destination, credential isolation and model for every route, no fallback on error, competing prompt rejection, cancellation and reconnect without replay, restart with and without keys, and no synthetic credential or private reasoning in browser frames, API responses or saved state. The existing browser suite covers the local agents and delegation recovery. The provider browser test uses only synthetic keys and responses. Directory acceptance uses a fragmented proposal, a matched continuation, a process restart and a recall turn. It checks SQLite receipts, token summaries, invalid arguments, revocation, cancellation and wire redaction. Set FLETCH_SCREENSHOTS to a private output directory to capture synthetic desktop and mobile views.
+
+A live browser exchange requires a separate bounded validation. Verify current price, entitlement and settled account meters first. Use disposable data, one tab, no queue and the two prompts above (lookup, then recall after reload). Allow at most four requests and a $0.15 operational reservation. Stop on an unexpected result or missing accounting without retries. Compare usage against paced read-only account checks before attributing any debit. Never give real keys to the offline test executable.

@@ -27,10 +27,18 @@ class Site:
         self.cookies = SimpleCookie()
 
     @contextmanager
-    def running(self):
+    def running(self, fixture=None, *, directory=False):
         self.cookies.clear()
-        process = subprocess.Popen(['dotnet', 'AgentFletch.Web.dll', self.data, str(self.port)],
-                                   cwd=self.output, stdout=subprocess.DEVNULL)
+        env = {k: v for k, v in os.environ.items() if k not in ('OLLAMA_API_KEY', 'OPENROUTER_API_KEY', 'AGENTFLETCH_DIRECTORY')}
+        executable = self.output / 'AgentFletch.Web.dll'
+        if directory:
+            assert fixture
+            env['AGENTFLETCH_DIRECTORY'] = '1'
+        if fixture:
+            executable = fixture / 'ProviderFixture.dll'
+            env.update(OLLAMA_API_KEY='fixture-ollama-secret', OPENROUTER_API_KEY='fixture-router-secret')
+        process = subprocess.Popen(['dotnet', executable, self.data, str(self.port)],
+                                   cwd=self.output, stdout=subprocess.DEVNULL, env=env)
         try:
             for _ in range(150):
                 if process.poll() is not None:
@@ -101,6 +109,7 @@ def verify(site):
         get = site.request
         get('/', 403, host='untrusted.invalid')
         get('/api/agents', 401)
+        get('/api/models', 401)
         code = {'code': site.code()}
         get('/api/session', 403, 'POST', code, xsrf=False)
         get('/api/session', 403, 'POST', code, origin=False)
@@ -108,7 +117,17 @@ def verify(site):
         get('/api/session', 401, 'POST', code)
         owner = site.cookies['__Host-Fletch']
         assert owner['secure'] and owner['httponly'] and owner['samesite'].lower() == 'strict'
-        assert json.loads(get('/api/agents')) == ['Outline', 'Echo', 'Task review', 'Workshop planner', 'Background workshop']
+        assert json.loads(get('/api/agents')) == ['Outline', 'Echo', 'Task review', 'Workshop planner', 'Background workshop', 'Assistant', 'Editor']
+        options = json.loads(get('/api/models'))
+        assert len(options) == 3 and not any(option['configured'] for option in options)
+        for option in options:
+            assert set(option) == {'id', 'provider', 'model', 'label', 'configured'}
+            get('/api/threads', 409, 'POST', {'agentId': 'Assistant', 'modelId': option['id']})
+        for invalid in [{'agentId': 'Assistant'}, {'agentId': 'Editor', 'modelId': 'unknown'},
+                        {'agentId': 'Echo', 'modelId': options[0]['id']},
+                        {'agentId': 'Outline', 'endpoint': 'https://example.invalid'}]:
+            get('/api/threads', 400, 'POST', invalid)
+        assert json.loads(get('/api/threads')) == []
         for path in ['/api/unknown', '/ws/wrong', '/pairing.txt', '/agentfletch.db',
                      '/.env', '/src/main.ts', '/appsettings.json', '/main.js.map']:
             get(path, 404)

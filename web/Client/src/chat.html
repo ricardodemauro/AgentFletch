@@ -34,11 +34,13 @@
       <button class="mobile" aria-label="Conversations" (click)="drawer.set(true)">☰</button>
       @if (active()) { <b>{{agent()}}</b> }
       @else {
-        <select aria-label="Agent" [disabled]="state() !== 'Ready'" (change)="agent.set($any($event.target).value)">
+        <select aria-label="Agent" [disabled]="state() !== 'Ready'" (change)="choose($any($event.target).value)">
           @for (name of agents(); track name) { <option [selected]="agent() === name">{{name}}</option> }
         </select>
       }
-      <span class="tag">Local mock</span>
+      @if (remote()) {
+        <span class="tag remote">{{target()?.provider || 'Cloud'}}{{target() ? ' · ' + target()?.label : ''}}</span>
+      } @else { <span class="tag">Local mock</span> }
       @if (!active() || active()?.kind === 'chat') { <span class="status" [class.ready]="state() === 'Ready'" role="status">{{state()}}</span> }
     </header>
     @if (active() && active()?.kind !== 'chat') {
@@ -71,8 +73,23 @@
       @if (!messages().length && state() === 'Ready') {
         <div class="center welcome">
           <svg class="large"><use href="#bird"/></svg>
+          @if (remote()) {
+            <h1>{{agent() === 'Directory' ? 'Look up synthetic entry 7' : agent() === 'Editor' ? 'Polish a draft' : 'What can I help with?'}}</h1>
+            @if (!active()) {
+              <label class="model">Model for this conversation
+                <select aria-label="Model" [disabled]="!configured() || state() !== 'Ready'" (change)="modelId.set($any($event.target).value)">
+                  <option value="" [selected]="!modelId()" disabled>{{configured() ? 'Choose a provider and model' : 'No cloud model configured'}}</option>
+                  @for (item of choices(); track item.id) {
+                    <option [value]="item.id" [disabled]="!item.configured" [selected]="modelId() === item.id">{{item.provider}} · {{item.label}}{{item.configured ? '' : ' (key missing)'}}</option>
+                  }
+                </select>
+              </label>
+              <p>{{configured() ? 'This selection stays with the conversation. Start a new chat to change models.' : 'Configure Ollama or OpenRouter on the host and restart it, or choose a local agent.'}}</p>
+            }
+          } @else {
           <h1>{{agent() === 'Outline' ? 'Turn notes into a list' : 'Check a message'}}</h1>
           <p>{{agent() === 'Outline' ? 'Write one idea per line. Outline numbers each one.' : 'Echo repeats your message back to you.'}}</p>
+          }
         </div>
       }
       <div class="column" role="log" aria-label="Messages">
@@ -81,6 +98,17 @@
             @if (message.role === 'assistant') { <b><svg><use href="#bird"/></svg>{{agent()}}</b> }
             @for (block of message.content; track $index) { @if (block.type === 'text') {<div>{{block.text}}</div>} }
           </article>
+        }
+        @if (queue().directoryUsage; as usage) {
+          @if (usage.receipts || usage.reported || !usage.complete) {
+            <div class="receipt">
+              <strong>Directory · {{usage.receipts}} confirmed {{usage.receipts === 1 ? 'lookup' : 'lookups'}}</strong>
+              @if (usage.reported) {
+                <span>{{usage.input}} input @if (usage.cached !== null) { ({{usage.cached}} cached) } · {{usage.output}} output tokens</span>
+              }
+              @if (!usage.complete) { <span>Usage incomplete</span> }
+            </div>
+          }
         }
         @if (partial()) { <article class="stream"><b><svg><use href="#bird"/></svg>{{agent()}}</b><div>{{partial()}}</div></article> }
         @else if (catchingUp() && state() === 'Working') { <p>Reconnected during a reply. Waiting for the saved conversation…</p> }
@@ -93,6 +121,12 @@
       @let recovery = state() === 'Recovery';
       @let count = queue().steering.length + queue().followUp.length;
       @let blocked = !!pending() || uncertain();
+      @if (active()?.model?.configured === false) {
+        <p class="notice">Saved history only. Restore the {{target()?.provider}} key{{agent() === 'Directory' ? ' and Directory grant' : ''}} on the host and restart to continue this chat.</p>
+      } @else {
+      @if (remote() && target()) {
+        <div class="routing">Messages{{agent() === 'Directory' ? ', synthetic lookup results' : ''}} and recent history go to {{target()?.provider}}{{target()?.provider === 'OpenRouter' ? ' via CoreWeave' : ''}}. Charges may apply.</div>
+      }
       @if (uncertain()) {
         <div class="notice" role="alert">
           Delivery uncertain. Compare your draft with saved messages and the queue. Remove any text already delivered before sending again.
@@ -134,14 +168,14 @@
       @if (error()) { <p role="alert">{{error()}}</p> }
       @if (state() === 'Disconnected') { <button class="primary" (click)="reconnect()">Reconnect</button> }
       @if (state() === 'Ready' && ['Failed','Cancelled'].includes(queue().status || '')) {
-        <p role="alert">Last run ended without a complete reply.</p>
+        <p role="alert">Last run ended without a complete reply.{{remote() && queue().status === 'Failed' ? ' Check model access, limits and the connection. No fallback was used.' : ''}}</p>
       }
       @if (!recovery) {
         <div class="composer">
           <textarea rows="2" aria-label="Message" maxlength="4000" [placeholder]="'Message ' + agent() + '…'" [value]="draft()"
             (input)="draft.set($any($event.target).value)" (keydown)="key($event)" [readOnly]="pending() === 'prompt' || pending() === 'steer' || pending() === 'follow_up' || state() === 'Connecting' || (!active() && state() !== 'Ready')"></textarea>
           @if (!busy) {
-            <button aria-label="Send" [disabled]="blocked || !draft().trim() || state() !== 'Ready'" (click)="send()">
+            <button aria-label="Send" [disabled]="blocked || (remote() && !target()?.configured) || !draft().trim() || state() !== 'Ready'" (click)="send()">
               <svg class="icon" viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></svg>
             </button>
           }
@@ -156,6 +190,7 @@
         <small>Resume pending work or clear it to send a new message.</small>
       } @else if (!recovery) {
       <small>Stored on this device <span>·</span> Shift + Enter for a new line</small>
+      }
       }
     </div>
     }
