@@ -4,13 +4,17 @@ using System.Text.Json;
 // partial assistant envelopes, provider accounting or error details.
 internal static class ChatProjection
 {
-    public static byte[]? Project(ReadOnlyMemory<byte> record)
+    public static byte[]? Project(ReadOnlyMemory<byte> record) => Project(record, false);
+    public static byte[]? Workspace(ReadOnlyMemory<byte> record) => Project(record, true);
+
+    private static byte[]? Project(ReadOnlyMemory<byte> record, bool workspace)
     {
         using var document = JsonDocument.Parse(record);
         var root = document.RootElement;
         var type = root.GetProperty("type").GetString();
         object? output = type switch
         {
+            "tool_execution_end" when workspace => new { type }, // refresh authorized receipts only
             "agent_start" or "agent_settled" => new { type },
             "queue_update" => new { type, steering = root.GetProperty("steering"), followUp = root.GetProperty("followUp") },
             "message_update" when root.GetProperty("assistantMessageEvent") is var update &&

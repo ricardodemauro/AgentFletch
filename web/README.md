@@ -53,6 +53,24 @@ Try this sequence in one conversation.
 
 The grant permits only `write_todo` in this conversation. It does not send the draft or make the booking. The model is instructed to change the list only when asked, but there is no per-edit confirmation. Check the saved list after a change. Messages, recent history, checklist items and tool results go to Ollama and requests may incur charges. Each turn allows up to two model requests and one tool call within 90 seconds, with the same request and completion bounds as Assistant. Remove the grant and restart for read-only history. The separate Cloud checklist grant cannot authorize these conversations.
 
+### Inspect a small project with Personal assistant (local Linux)
+
+Keep ordinary Personal chats file-free. To offer one **separate** workspace conversation profile, prepare a static copy of only the documents you want to share. Use a private local Linux directory with no hidden path components. The native tools reject hidden ancestors, including the default `~/.agentfletch-chat` example. This example starts a separate data directory from the published app folder, with the Ollama key already supplied privately.
+
+```sh
+umask 077
+data="$(mktemp -d "$HOME/AgentFletchData-XXXXXXXX")"
+mkdir -p "$data/workspaces/handbook"
+printf 'Setup\nCheck the staging build\n' > "$data/workspaces/handbook/README.md"
+AGENTFLETCH_PERSONAL=1 AGENTFLETCH_WORKSPACE=handbook dotnet AgentFletch.Web.dll "$data"
+```
+
+Use a fresh directory (0700) for this example. The alias is 1–24 ASCII letters, digits, underscores or hyphens and must pass the [native filesystem policy](../docs/filesystem-tools.md). No paths from the browser. Use trusted, isolated local storage without links, nested mounts, bind mounts, other writers or concurrent changes. Never include credentials or private files. Filename filters cannot detect sensitive content. **Ollama receives file data.** Results persist in SQLite and may appear in replies and subsequent history. Review all content before enabling this grant.
+
+Choose **New chat → Workspace · handbook**. Ask “Find the README and summarize setup.” Or send **[plan] Find the README and add its setup steps to my checklist.** Only an initial `[plan] ` prefix with a request authorizes one checklist replacement in that run, which can remove items. Steering cannot add this permission. Check the saved list even if a reply fails. Revoke by removing `AGENTFLETCH_WORKSPACE` and restarting. Conversations for that alias become inaccessible until restored. Never reuse an alias for a different project.
+
+The host grants only `glob`, `grep` and `read_file` on root `project`, plus the guarded thread checklist. Recent calls show the last four journaled tool receipts, including file access denials. File limits are 64 KiB per file, 4 KiB per result, 512 KiB scanned, depth 5, 200 entries and 20 matches. Each run permits up to four sequential tool calls and five model requests within 90 seconds. No file changes, shell or browsing.
+
 ### Optional Cloud checklist
 
 Set `AGENTFLETCH_CHECKLIST=1` and configure `OLLAMA_API_KEY` on the host. Restart and choose **New chat → Cloud checklist → Ollama · GPT-OSS 120B**. Ask to add an item, then ask to mark it done. The local Checklist demo stays local. Removing the grant and restarting leaves cloud chat history read-only.

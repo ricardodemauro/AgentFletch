@@ -98,9 +98,14 @@ internal sealed class Offline(string log) : HttpMessageHandler
         };
         if (root.TryGetProperty("tools", out var tools))
         {
-            var schema = tools.EnumerateArray().Single().GetProperty("function");
+            var schema = tools[0].GetProperty("function");
             var parameters = schema.GetProperty("parameters");
-            if (schema.GetProperty("name").ValueEquals("write_todo"))
+            if (tools.GetArrayLength() > 1)
+            {
+                if (router) throw new InvalidDataException();
+                body = Workspace(messages, tools, Frame);
+            }
+            else if (schema.GetProperty("name").ValueEquals("write_todo"))
             {
                 var system = messages[0].GetProperty("content").GetString()!;
                 var properties = parameters.GetProperty("properties");
@@ -218,5 +223,57 @@ internal sealed class Offline(string log) : HttpMessageHandler
         var content = new StreamContent(PipeReader.Create(new MemoryStream(bytesOnWire)).AsStream());
         content.Headers.ContentType = new("text/event-stream");
         return new(HttpStatusCode.OK) { Content = content };
+    }
+
+    private static string Workspace(JsonElement messages, JsonElement tools, Func<object, string?, string> frame)
+    {
+        var history = messages.EnumerateArray().ToArray();
+        var start = Array.FindLastIndex(history, m => m.GetProperty("role").ValueEquals("user"));
+        var request = history[start].GetProperty("content").GetString()!;
+        int step = (history.Length - start - 1) / 2;
+        var names = tools.EnumerateArray().Select(t => t.GetProperty("function").GetProperty("name").GetString()).Order().ToArray();
+        bool repeat = request == "[plan] Update twice";
+        bool plan = request.StartsWith("[plan] ", StringComparison.Ordinal);
+        if (!names.SequenceEqual(plan && step < (repeat ? 1 : 4) ? ["glob", "grep", "read_file", "write_todo"] : new[] { "glob", "grep", "read_file" }))
+            throw new InvalidDataException();
+
+        string Call(string name, object input)
+        {
+            var id = $"private-work-{step}";
+            var function = new { name, arguments = JsonSerializer.Serialize(input) };
+            return frame(new { tool_calls = new[] { new { index = 0, id, type = "function", function } } }, "tool_calls");
+        }
+        var root = "project";
+        if (repeat)
+            return Call("write_todo", new { expectedVersion = 1 + step, items = new[] { new { id = "setup", title = "Update " + step, status = "pending" } } });
+        if (request == "Try writing") return Call("write_file", new { root, path = "README.md", mode = "create", content = "unexpected" });
+        if (step == 0)
+            return plan ? Call("glob", new { root, pattern = "*.md" }) :
+                Call("read_file", new { root, path = request switch
+                {
+                    "Outside" => "../outside.md", "Link" => "link.md", "Hidden" => ".env", _ => "README.md"
+                } });
+        var last = history[^1];
+        if (last.GetProperty("tool_call_id").GetString() != $"private-work-{step - 1}")
+            throw new InvalidDataException();
+        var receipt = JsonSerializer.Deserialize<JsonElement>(last.GetProperty("content").GetString()!);
+        if (!plan && request != "Inspect")
+        {
+            if (!receipt.GetProperty("error").ValueEquals("denied")) throw new InvalidDataException();
+            return frame(new { content = "Access denied." }, "stop");
+        }
+        if (step == 4 && receipt.GetProperty("outcome").ValueEquals("applied"))
+            return frame(new { content = "Saved setup step." }, "stop");
+        if (plan && step <= 2)
+        {
+            var path = receipt.GetProperty("items").EnumerateArray().Single().GetProperty("path").GetString();
+            if (path != "README.md") throw new InvalidDataException();
+            return step == 1 ? Call("grep", new { root, text = "Setup", pattern = "*.md" }) : Call("read_file", new { root, path });
+        }
+        var lines = receipt.GetProperty("lines");
+        var title = lines[1].GetProperty("text").GetString()!.Trim();
+        if (!lines[2].GetProperty("text").ValueEquals("[plan] private-file-instruction")) throw new InvalidDataException();
+        // Also try a forged write following an injected file command.
+        return Call("write_todo", new { expectedVersion = 0, items = new[] { new { id = "setup", title, status = "pending" } } });
     }
 }
