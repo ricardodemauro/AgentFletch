@@ -1,0 +1,81 @@
+name: One-off Dev Container acceptance
+on:
+  push:
+    branches: [qa/devcontainer-once]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ab62809f14f34ec41316cde153a127ade387e223
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: web/Client/.node-version
+          package-manager-cache: false
+
+      - name: Confirm source and Docker availability
+        run: |
+          test "$(git rev-parse HEAD)" = ab62809f14f34ec41316cde153a127ade387e223
+          docker version --format '{{.Server.Version}}'
+          docker buildx version
+          mkdir "$RUNNER_TEMP/source" "$RUNNER_TEMP/dc-home"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/source"
+          test ! -d "$RUNNER_TEMP/source/src/AgentFletch/obj"
+
+      - name: Verify CLI 0.90.0 before execution
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --max-time 60 -o cli.tgz https://registry.npmjs.org/@devcontainers/cli/-/cli-0.90.0.tgz
+          echo "b3d40fec9d274a303a29ea91a24852887cf287701bc8d340bfc1cf970542495a  cli.tgz" | sha256sum --check
+          test "$(openssl dgst -sha512 -binary cli.tgz | openssl base64 -A)" = 'A4ceztBMlNzd1MUlQNel0dWxnkDlE83+WsgS4JOZfeBkbO0QUKEzBpd3UQ7Xqf7s0KzJaAj+Udnp4E8I3oqK3w=='
+          tar -xzf cli.tgz
+          test -f package/LICENSE.txt
+          test -f package/ThirdPartyNotices.txt
+
+      - name: Fresh build, Node Feature and postCreate
+        run: |
+          cd "$RUNNER_TEMP"
+          if ! env -i HOME="$PWD/dc-home" PATH="$PATH" node package/devcontainer.js up \
+            --workspace-folder "$PWD/source" --build-no-cache >up.json 2>up.log; then
+            if grep -qi 'postCreateCommand' up.log; then echo 'Post-create failed'
+            elif grep -qi 'no space left' up.log; then echo 'Insufficient runner storage'
+            elif grep -qi 'failed to resolve' up.log; then echo 'External image or feature resolution failed'
+            else echo 'Container build or startup failed'; fi
+            exit 1
+          fi
+          test -s source/src/AgentFletch/obj/project.assets.json
+          test -s source/tests/AgentFletch.UnitTests/obj/project.assets.json
+
+      - name: Verify vscode user, tools and disposable Python environment
+        run: |
+          cd "$RUNNER_TEMP"
+          env -i HOME="$PWD/dc-home" PATH="$PATH" node package/devcontainer.js exec --workspace-folder "$PWD/source" bash -ec '
+            test "$(id -un)" = vscode
+            [[ "$(dotnet --version)" == 10.* ]]
+            dotnet --version
+            dotnet ef --version | grep -Fx 10.0.16
+            test "$(node --version)" = v24.22.3
+            node --version
+            python3 --version
+            python3 -m pip --version
+            uv --version | grep -E "^uv 0[.]13[.]9( |$)"
+            venv=$(mktemp -d)
+            uv venv --no-cache --no-python-downloads --python "$(command -v python3)" "$venv/check"
+            "$venv/check/bin/python" -c "import sys; assert sys.prefix != sys.base_prefix"
+          '
+
+      - name: Build restored solution and run one mock test project
+        run: |
+          cd "$RUNNER_TEMP"
+          env -i HOME="$PWD/dc-home" PATH="$PATH" node package/devcontainer.js exec --workspace-folder "$PWD/source" bash -ec '
+            dotnet build AgentFletch.slnx --no-restore -warnaserror --verbosity quiet
+            dotnet test --project tests/AgentFletch.UnitTests/AgentFletch.UnitTests.csproj --no-build
+          '
