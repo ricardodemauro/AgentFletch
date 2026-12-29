@@ -90,7 +90,7 @@
         <div class="center welcome">
           <svg class="large"><use href="#bird"/></svg>
           @if (remote()) {
-            <h1>{{personal() ? 'What can I help you with?' : cloudList() ? 'What should go on your checklist?' : agent() === 'Directory' ? 'Look up synthetic entry 7' : agent() === 'Editor' ? 'Polish a draft' : 'What can I help with?'}}</h1>
+            <h1>{{testPlan() ? 'What should we verify?' : personal() ? 'What can I help you with?' : cloudList() ? 'What should go on your checklist?' : agent() === 'Directory' ? 'Look up synthetic entry 7' : agent() === 'Editor' ? 'Polish a draft' : 'What can I help with?'}}</h1>
             @if (!active()) {
               <label class="model">Model for this conversation
                 <select aria-label="Model" [disabled]="!configured() || state() !== 'Ready'" (change)="modelId.set($any($event.target).value)">
@@ -100,7 +100,9 @@
                   }
                 </select>
               </label>
-              @if (workspace() && configured()) {
+              @if (testPlan() && configured()) {
+                <p>Test plan turns documented requirements into checks with expected results. Try “<code>[plan]</code> Read the README and add acceptance checks to my checklist.”</p>
+              } @else if (workspace() && configured()) {
                 <p>Try “Read the README and summarize setup.” To replace this chat’s checklist once, start with <code>[plan]</code> and a space.</p>
               } @else if (personal() && configured()) {
                 <p>Ask a question or draft a message. To track next steps, ask me to add them to this chat’s checklist.</p>

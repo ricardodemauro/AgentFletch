@@ -2,12 +2,26 @@ using AgentFletch;
 using AgentFletch.Tools.FileSystem;
 using AgentFletch.Tools.Todo;
 
-internal sealed record WorkspaceProfile(string Agent, IReadOnlyList<ITool> Readers)
+internal sealed record WorkspaceProfile(string Agent, string? TestPlan, IReadOnlyList<ITool> Readers)
 {
-    public string Binding => Agent + "/" + DirectoryProfile.Route;
+    public bool HasAgent(string agent) => agent == Agent || agent == TestPlan;
+    public bool HasBinding(string id) => id == Agent + "/" + DirectoryProfile.Route ||
+        TestPlan != null && id == TestPlan + "/" + DirectoryProfile.Route;
+
+    // Only packaged instructions for this versioned binding. No workspace discovery.
+    public static AgentDefinition WithTestPlan(AgentDefinition definition)
+    {
+        var registration = new AgentRegistration(definition, allowedSkills: ["test-plan-v1"],
+            skillRoot: Path.Combine(AppContext.BaseDirectory, "Skills"));
+        return new AgentRegistry([registration]).Get(definition.Id).Definition;
+    }
+
     public static WorkspaceProfile? Load(string directory)
     {
         var alias = Environment.GetEnvironmentVariable("AGENTFLETCH_WORKSPACE");
+        var plan = Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_PLAN");
+        if (plan != null && plan != alias)
+            throw new InvalidOperationException("Test plan requires the selected Personal workspace alias.");
         if (alias == null) return null;
         if (Environment.GetEnvironmentVariable("AGENTFLETCH_PERSONAL") != "1" ||
             alias.Length is < 1 or > 24 || alias.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')))
@@ -19,7 +33,7 @@ internal sealed record WorkspaceProfile(string Agent, IReadOnlyList<ITool> Reade
         var workspace = new AgentWorkspace(Path.Combine(directory, "workspaces", alias));
         var readers = FileSystemTools.Create(workspace, [new("project", workspace.Root!)],
             new(FileBytes: 65536, ResultBytes: 4096, Depth: 5, Entries: 200, ScanBytes: 524288, Results: 20));
-        return new("Workspace · " + alias, readers);
+        return new("Workspace · " + alias, plan == null ? null : "Workspace · Test plan v1 · " + alias, readers);
     }
 
     public static bool Reader(string? name) => name is "glob" or "grep" or "read_file";
