@@ -1,6 +1,6 @@
 # Persistent single-owner host · local design and acceptance
 
-Keep one Linux .NET 10 process serving Angular, HTTP and the existing Pi WebSocket on IPv4 loopback. Keep one private SQLite directory, thread catalog and worker. No new transport, demo lease, default cloud thread or new protocol. The first slice supports existing local agents, checklist and delegation workflows. Cloud histories remain readable but provider dispatch is disabled even with ambient credentials.
+Keep one Linux .NET 10 process serving Angular, HTTP and the existing Pi WebSocket on IPv4 loopback. Keep one private SQLite directory, thread catalog and worker. No new transport, demo lease, default cloud thread or new protocol. The first slice supports existing local agents, checklist and delegation workflows. Only fresh hosted stores are supported here. Startup rejects ambient model keys or cloud tool flags. No import of local or preview conversations.
 
 ## Boundary
 
@@ -15,3 +15,27 @@ Publish the normal Angular and .NET artifact. Require negative tests for wrong m
 ## Before enabling real inference
 
 Require explicit server-side route grants and separately approved native tools. Keep provider secrets in service-only secret injection. Retain existing run limits (one ordinary call or at most two calls with one granted tool), no fallback and no implicit retries. Add finite durable dispatch allowance shared across threads and restarts, counting continuations and uncertain sends before dispatch. Verify against a mock transport before authorizing a live trial. Confirm actual gateway owner rejection, active socket revocation, trusted backend TLS, storage recovery and service supervision separately before deployment.
+
+## Operator rehearsal
+
+Use one Linux VM, one dedicated unprivileged service account and a trusted parent on a managed persistent block disk with a local filesystem (for example ext4). Require native exclusive file locks and Unix permissions. Avoid temporary VM disks, SMB/NFS shares, shared replicas and autoscaling. Preserve mode 0700 on the state directory and 0600 on the database. Stop the service before copying all files together, including SQLite sidecars. Restore to separate private scratch storage with ingress closed and providers disabled. Verify ownership, receipts and no extra effects before considering a cutover. Never run two active copies.
+
+Build as in [web setup](README.md). From the repository root set web to the absolute published host directory. With the existing Linux browser tooling and a localhost development certificate, run
+
+```sh
+python3 web/tests/published.py "$web"
+python3 web/tests/owner_browser.py "$web"
+```
+
+The second command launches the packaged app, Chromium and a disposable HTTPS/WSS loopback simulator. It checks wrong modes, headers and pairing, local mock conversations, task handoff, exclusive locking, a restart and a cold restore. It uses temporary trust for the simulated edge. It does not verify a real upstream identity, certificate provisioning, physical disk or access revocation. Never expose the simulator.
+
+For a later separately authorized rehearsal behind a verified gateway, set AGENTFLETCH_HOST_ORIGIN to the exact canonical HTTPS origin, lower-case DNS name with no explicit port, path or trailing slash. Inject the same random 32 bytes encoded as 64 hex characters into AGENTFLETCH_HOST_PROOF and the gateway's private admission header. Use service secret injection only. Leave provider keys and optional cloud tool switches unset. Kestrel needs a trusted localhost certificate available to the service account. Keep the directory outside both the application and static roots.
+
+```sh
+umask 077
+mkdir -m 700 "$state" && dotnet "$web/AgentFletch.Web.dll" --init-host "$state"
+# Only after successful initialization. Restart only this command.
+dotnet "$web/AgentFletch.Web.dll" --hosted "$state" 7246
+```
+
+Use absolute paths. Initialization does not start a listener. Never put it in automatic startup. Pair using pairing.txt sent privately to the authenticated owner after every restart. Keep the gateway off until anonymous and wrong-owner access, WSS revocation and inability to reach the backend directly have been checked. With both gateway variables unset the ordinary local command remains unchanged for local directories.

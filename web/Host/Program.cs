@@ -10,24 +10,36 @@ internal static class WebEntry
 {
     internal static async Task Run(string[] args, Func<HttpMessageHandler> transport)
     {
+        var initialize = args is ["--init-host", _];
+        var hosted = initialize || args is ["--hosted", _, _];
+        var gateway = OwnerGateway.Configure(hosted);
+        if (hosted) args = args[1..];
         if (args.Length is < 1 or > 2 || !Path.IsPathFullyQualified(args[0]))
             throw new ArgumentException("Supply an absolute private data directory and optional port.");
         var directory = Path.GetFullPath(args[0]);
         var port = args.Length == 2 ? int.Parse(args[1]) : 7246;
         if (port is < 1024 or > 65535 || directory.StartsWith(AppContext.BaseDirectory, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Use a dedicated directory outside the application and a port above 1023.");
-        var host = $"localhost:{port}";
+        var host = gateway?.Host ?? $"localhost:{port}";
         var origin = $"https://{host}";
         var root = Path.Combine(AppContext.BaseDirectory, "wwwroot");
+        if (hosted && !Directory.Exists(directory))
+            throw new InvalidDataException("Missing owner directory.");
         if (OperatingSystem.IsWindows())
             Directory.CreateDirectory(directory);
         else
             Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         if (new DirectoryInfo(directory).LinkTarget != null)
             throw new ArgumentException("Use a private directory without links.");
-        using var exclusive = new FileStream(Path.Combine(directory, "owner.lock"), FileMode.OpenOrCreate,
+        OwnerGateway.CheckDirectory(directory, hosted, initialize);
+        var mode = initialize ? FileMode.CreateNew : hosted ? FileMode.Open : FileMode.OpenOrCreate;
+        using var exclusive = new FileStream(Path.Combine(directory, "owner.lock"), mode,
             FileAccess.ReadWrite, FileShare.None);
+        if (!hosted && exclusive.Length != 0)
+            throw new InvalidDataException("Reserved owner storage.");
+        gateway?.Bind(directory, exclusive, initialize);
         var store = await SqliteAgentStore.OpenAsync(directory);
+        if (initialize) return;
         var owner = new Owner(directory);
         owner.Reset();
 
@@ -57,7 +69,7 @@ internal static class WebEntry
             response.Headers["Referrer-Policy"] = "no-referrer";
             var socket = context.WebSockets.IsWebSocketRequest;
             var mutation = !HttpMethods.IsGet(request.Method) && !HttpMethods.IsHead(request.Method) && !HttpMethods.IsConnect(request.Method);
-            if (!request.IsHttps || request.Host.Value != host || request.QueryString.HasValue ||
+            if (gateway?.Admits(request) == false || !request.IsHttps || request.Host.Value != host || request.QueryString.HasValue ||
                 ((socket || mutation) && request.Headers.Origin.ToString() != origin) ||
                 (mutation && !owner.MutationAllowed(request)))
             {
