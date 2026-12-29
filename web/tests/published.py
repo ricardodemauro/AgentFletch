@@ -28,10 +28,13 @@ class Site:
         self.cookies = SimpleCookie()
 
     @contextmanager
-    def running(self, fixture=None, *, directory=False, checklist=False, hosted=False, personal=False):
+    def running(self, fixture=None, *, directory=False, checklist=False, hosted=False, personal=False, workspace=None):
         self.cookies.clear()
-        env = {k: v for k, v in os.environ.items() if k not in ('OLLAMA_API_KEY', 'OPENROUTER_API_KEY', 'AGENTFLETCH_DIRECTORY', 'AGENTFLETCH_CHECKLIST', 'AGENTFLETCH_PERSONAL')}
+        env = {k: v for k, v in os.environ.items() if k not in ('OLLAMA_API_KEY', 'OPENROUTER_API_KEY', 'AGENTFLETCH_DIRECTORY', 'AGENTFLETCH_CHECKLIST', 'AGENTFLETCH_PERSONAL', 'AGENTFLETCH_WORKSPACE')}
         executable = self.output / 'AgentFletch.Web.dll'
+        if workspace:
+            assert fixture
+            env['AGENTFLETCH_WORKSPACE'] = workspace
         if personal:
             env['AGENTFLETCH_PERSONAL'] = '1'
         if checklist:

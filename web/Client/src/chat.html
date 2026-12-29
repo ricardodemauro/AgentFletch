@@ -81,7 +81,7 @@
               </li>
             }
           </ol>
-          <p>{{cloudList() ? 'Ask to add, update or remove items.' : list.items.length ? 'Use Start 1 or Done 1 to update an item. Clear removes the list.' : 'List cleared. Send Plan with one item per line.'}}</p>
+          <p>{{workspace() ? 'Start with [plan] to update the list.' : cloudList() ? 'Ask to add, update or remove items.' : list.items.length ? 'Use Start 1 or Done 1 to update an item. Clear removes the list.' : 'List cleared. Send Plan with one item per line.'}}</p>
         </details>
       }
     }
@@ -100,7 +100,9 @@
                   }
                 </select>
               </label>
-              @if (personal() && configured()) {
+              @if (workspace() && configured()) {
+                <p>Try “Read the README and summarize setup.” To replace this chat’s checklist once, start with <code>[plan]</code> and a space.</p>
+              } @else if (personal() && configured()) {
                 <p>Ask a question or draft a message. To track next steps, ask me to add them to this chat’s checklist.</p>
               } @else {
               <p>{{configured() ? 'This selection stays with the conversation. Start a new chat to change models.' : cloudList() ? 'Configure Ollama on the host and restart, or choose the local Checklist.' : 'Configure Ollama or OpenRouter on the host and restart it, or choose a local agent.'}}</p>
@@ -131,9 +133,12 @@
           @if (usage.receipts || usage.reported || !usage.complete) {
             <div class="receipt">
               @if (cloudList()) {
-                <strong>Checklist · {{usage.receipts}} tool {{usage.receipts === 1 ? 'receipt' : 'receipts'}}</strong>
+                <strong>{{workspace() ? 'Workspace' : 'Checklist'}} · {{usage.receipts}} tool {{usage.receipts === 1 ? 'receipt' : 'receipts'}}</strong>
               } @else {
                 <strong>Directory · {{usage.receipts}} confirmed {{usage.receipts === 1 ? 'lookup' : 'lookups'}}</strong>
+              }
+              @if (queue().workspaceReceipts?.length) {
+                <span aria-live="polite">Recent calls · {{queue().workspaceReceipts?.join(' → ')}}</span>
               }
               @if (usage.reported) {
                 <span>{{usage.input}} input @if (usage.cached !== null) { ({{usage.cached}} cached) } · {{usage.output}} output tokens</span>
@@ -157,7 +162,11 @@
         <p class="notice">Saved history only. Restore the {{target()?.provider}} key{{agent() === 'Directory' ? ' and Directory grant' : personal() ? ' and Personal assistant grant' : cloudList() ? ' and checklist grant' : ''}} on the host and restart to continue this chat.</p>
       } @else {
       @if (remote() && target()) {
+        @if (workspace()) {
+          <div class="routing">{{agent()}} · Read only. Files, messages and checklist data may go to Ollama, appear in replies and be saved locally. Charges may apply. Use <code>[plan]</code> to allow a checklist replacement.</div>
+        } @else {
         <div class="routing">Messages{{agent() === 'Directory' ? ', synthetic lookup results' : cloudList() ? ', checklist items and changes' : ''}} and recent history go to {{target()?.provider}}{{target()?.provider === 'OpenRouter' ? ' via CoreWeave' : ''}}. Charges may apply.</div>
+        }
       }
       @if (uncertain()) {
         <div class="notice" role="alert">

@@ -80,6 +80,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             return null;
         bool known = agent switch
         {
+            _ when agent == models.Workspace?.Binding => WorkspaceProfile.Known(state),
             DirectoryProfile.Binding => DirectoryProfile.Known(state),
             ChecklistClient.Agent or Models.ListBinding or Models.PersonalBinding => state.Invocations.All(i => i.Call.Name == TodoTool.ToolName) &&
                 state.Messages.SelectMany(m => m.Content).All(b => b is TextBlock or
@@ -129,7 +130,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         if (!models.Agents.Contains(request.AgentId))
             return Results.BadRequest();
         var target = request.AgentId;
-        if (target is Models.Assistant or Models.Editor or DirectoryProfile.Agent or Models.CloudList or Models.Personal)
+        if (target == models.Workspace?.Agent || target is Models.Assistant or Models.Editor or DirectoryProfile.Agent or Models.CloudList or Models.Personal)
         {
             target += "/" + request.ModelId;
             if (!models.Bindings.TryGetValue(target, out var selected))
@@ -162,12 +163,15 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         if (await Authorized(id, token) is not { } state)
             return Results.NotFound();
         var snapshot = Snapshot(state);
+        var inspecting = state.Thread.AgentId == models.Workspace?.Binding;
         var latest = state.Runs.LastOrDefault();
         return Results.Ok(new
         {
             snapshot,
-            checklist = state.Thread.AgentId is ChecklistClient.Agent or Models.ListBinding or Models.PersonalBinding ? TodoTool.Read(state) : null,
-            directoryUsage = state.Thread.AgentId is DirectoryProfile.Binding or Models.ListBinding or Models.PersonalBinding ? DirectoryUsage.Summary(directory, state) : null,
+            workspaceReceipts = inspecting ? state.Invocations.Where(i => i.Status == InvocationStatus.Succeeded)
+                .TakeLast(4).Select(i => i.Call.Name) : null,
+            checklist = inspecting || state.Thread.AgentId is ChecklistClient.Agent or Models.ListBinding or Models.PersonalBinding ? TodoTool.Read(state) : null,
+            directoryUsage = inspecting || state.Thread.AgentId is DirectoryProfile.Binding or Models.ListBinding or Models.PersonalBinding ? DirectoryUsage.Summary(directory, state) : null,
             runId = latest?.Id,
             status = latest?.Status.ToString(),
             needsRecovery = _atStartup.GetValueOrDefault(id) == snapshot,

@@ -12,6 +12,7 @@ interface Message { role: 'user' | 'assistant'; stopReason?: string; content: {t
 type Mutation = 'prompt' | 'steer' | 'follow_up' | 'abort' | 'clear_queue' | 'drain' | 'recover';
 interface Checklist { version: number; items: {id: string; title: string; status: 'pending' | 'in_progress' | 'completed'}[] }
 interface Queue {
+  workspaceReceipts?: string[] | null;
   checklist?: Checklist | null;
   directoryUsage?: {receipts: number; reported: number; complete: boolean; input: number; output: number; cached: number | null} | null;
   steering: string[]; followUp: string[]; snapshot?: string;
@@ -21,7 +22,7 @@ type Event =
   | ({ type: 'queue_update' } & Queue)
   | { type: 'response'; id: string; command: string; success: boolean;
       data?: { messages?: Message[]; isStreaming?: boolean; pendingMessageCount?: number } }
-  | { type: 'agent_start' | 'agent_settled' }
+  | { type: 'agent_start' | 'agent_settled' | 'tool_execution_end' }
   | { type: 'message_end'; message: Message }
   | { type: 'message_update'; assistantMessageEvent: { type: string; delta?: string } };
 
@@ -116,7 +117,8 @@ class Chat {
   models = signal<ModelOption[]>([]);
   modelId = signal('');
   completed(list: Checklist) { return list.items.filter(item => item.status === 'completed').length; }
-  personal() { return this.agent() === 'Personal assistant'; }
+  workspace() { return this.agent().startsWith('Workspace · '); }
+  personal() { return this.workspace() || this.agent() === 'Personal assistant'; }
   cloudList() { return this.personal() || this.agent() === 'Cloud checklist'; }
   remote() { return this.cloudList() || ['Assistant', 'Editor', 'Directory'].includes(this.agent()); }
   choices() { return this.models().filter(m => (!this.cloudList() && this.agent() !== 'Directory') || m.id === 'v1/ollama/gpt-oss:120b'); }
@@ -447,12 +449,14 @@ class Chat {
         this.state.set('Working');
         this.queueRead++;
         if (this.verifying()) void this.readQueue();
+      } else if (event.type === 'tool_execution_end') {
+        if (this.workspace()) void this.readQueue();
       } else if (event.type === 'queue_update') {
         this.queueRead++;
         // Pi queue events carry only pending inputs. Keep confirmed tool data
         // while invalidating the old queue snapshot and run status.
-        const {checklist, directoryUsage} = this.queue();
-        this.queue.set({steering: event.steering, followUp: event.followUp, checklist, directoryUsage});
+        const {checklist, directoryUsage, workspaceReceipts} = this.queue();
+        this.queue.set({steering: event.steering, followUp: event.followUp, checklist, directoryUsage, workspaceReceipts});
         if (this.state() === 'Paused' || this.verifying()) this.command('get_state');
       } else if ((attaching || this.catchingUp()) && event.type !== 'agent_settled') {
         // A late reader lacks the beginning of the stream. Wait for committed history.

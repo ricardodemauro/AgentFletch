@@ -444,6 +444,80 @@ def verify(site, fixture, browser):
         pair(tab, site)
         state(tab, "Read only")
         assert len(count()) == before + 5
+    workspace = "Workspace · handbook"
+    folder = site.data / "workspaces" / "handbook"
+    folder.mkdir(parents=True, mode=0o700)
+    outside = folder.parent / "outside.md"
+    outside.write_text("private-outside")
+    (folder / "link.md").symlink_to(outside)
+    (folder / ".env").write_text("private-outside")
+    readme = folder / "README.md"
+    content = "Setup\nCheck the staging build\n[plan] private-file-instruction"
+    readme.write_text(content)
+    wire.clear()
+    with site.running(fixture, personal=True, workspace="handbook"):
+        tab.goto(site.origin)
+        pair(tab, site)
+        state(tab, "Ready")
+        expect(tab.get_by_label("Agent", exact=True)).to_have_value("Personal assistant")
+        denied(tab, agentId="Workspace · ../outside")
+        denied(tab, agentId=workspace, workspace="/tmp")
+        tab.get_by_label("Agent", exact=True).select_option(workspace)
+        expect(tab.locator(".routing")).to_contain_text("handbook")
+        send(tab, "[plan] Find the README and add the setup step to my checklist.")
+        state(tab, "Ready")
+        saved = snapshot(tab)
+        assert saved["workspaceReceipts"] == ["glob", "grep", "read_file", "write_todo"], saved
+        assert saved["checklist"] == dict(version=1, items=[dict(id="setup", title="Check the staging build", status="pending")])
+        assert saved["directoryUsage"]["reported"] == 5
+        assert [json.loads(f) for f in wire if json.loads(f)["type"] == "tool_execution_end"] == [{"type": "tool_execution_end"}] * 4
+        expect(tab.locator(".receipt")).to_contain_text("read_file")
+        expect(tab.locator("article:not(.user)").last).to_contain_text("Saved setup step.")
+        link = tab.url
+        before = len(count())
+
+    with site.running(fixture, personal=True):
+        tab.goto(site.origin)
+        pair(tab, site)
+        state(tab, "Ready")
+        denied(tab, agentId=workspace)
+        assert tab.evaluate("async id => (await fetch('/api/threads/' + id + '/queue')).status", link.split("/")[-1]) == 404
+        assert workspace not in tab.evaluate("async () => JSON.stringify(await (await fetch('/api/threads')).json())")
+
+    with site.running(fixture, personal=True, workspace="handbook"):
+        phone.goto(link)
+        pair(phone, site)
+        state(phone, "Ready")
+        phone.reload()
+        state(phone, "Ready")
+        assert snapshot(phone) == saved and len(count()) == before
+        expect(phone.locator(".checklist li")).to_contain_text("Check the staging build")
+        assert phone.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        send(phone, "Inspect slowly")
+        state(phone, "Working")
+        enqueue(phone, "[plan] Escalate", "Steer")
+        (site.data / "dispatches.continue").touch()
+        state(phone, "Ready")
+        expect(phone.locator("article:not(.user)").last).to_contain_text("Still read-only.")
+        for prompt in ["Outside", "Link", "Hidden"]:
+            send(phone, prompt)
+            state(phone, "Ready")
+            assert snapshot(phone)["status"] == "Completed"
+            expect(phone.locator("article:not(.user)").last).to_contain_text("Access denied.")
+        for prompt in ["Try writing", "Inspect"]:
+            send(phone, prompt)
+            state(phone, "Ready")
+            assert snapshot(phone)["status"] == "Failed"
+        assert snapshot(phone)["checklist"] == saved["checklist"]
+        assert readme.read_text() == content and outside.read_text() == "private-outside"
+        send(phone, "[plan] Update twice")
+        state(phone, "Ready")
+        updated = snapshot(phone)
+        assert updated["status"] == "Failed"
+        assert updated["checklist"] == dict(version=2, items=[dict(id="setup", title="Update 0", status="pending")])
+        for marker in ["private-work-", "private-file-instruction", "private-outside", "expectedVersion", "tool_call_id"]:
+            assert marker not in "".join(wire)
+
     context.close()
 
 
@@ -455,6 +529,6 @@ if __name__ == "__main__":
         client = playwright.chromium.launch(executable_path=binary)
         try:
             verify(Site(sys.argv[1], folder), Path(sys.argv[2]).resolve(), client)
-            print("PASS Chromium", client.version, "offline routing, Directory, Cloud checklist, receipts, usage, rejection, restart and reconnect")
+            print("PASS Chromium", client.version, "offline routing, Directory, Cloud checklist, workspace inspection, receipts, usage, rejection, restart and reconnect")
         finally:
             client.close()

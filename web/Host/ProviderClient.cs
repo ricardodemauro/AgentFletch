@@ -6,9 +6,9 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 
-// Text by default. Only host-granted profiles admit one fixed tool. No client-supplied URL, headers, routing parameters or tools.
+// Text by default. Only host-granted profiles admit fixed tools. No client-supplied URL, headers, routing parameters or tools.
 internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSlim slots,
-    Func<HttpMessageHandler> transport, Action<DirectoryUsage>? observe = null, Func<bool>? granted = null, int number = 0, AgentFletch.ThreadSnapshot? checklist = null) : IChatClient
+    Func<HttpMessageHandler> transport, Action<DirectoryUsage>? observe = null, Func<bool>? granted = null, int number = 0, AgentFletch.ThreadSnapshot? checklist = null, bool inspecting = false) : IChatClient
 {
     private const int MaxBytes = 1024 * 1024;
     private bool Router => target.Provider switch
@@ -84,13 +84,13 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
     public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
         ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        if (observe == null ? options != null : target.Id != DirectoryProfile.Route || number is < 1 or > 2)
+        if (observe == null ? options != null : target.Id != DirectoryProfile.Route || number < 1 || number > (inspecting ? 5 : 2))
             throw new InvalidOperationException();
         await slots.WaitAsync(cancellationToken);
         try
         {
             using var client = new HttpMessageInvoker(transport());
-            var turn = observe == null ? null : new ToolTurn(checklist);
+            var turn = observe == null ? null : new ToolTurn(checklist, inspecting);
             using var request = Request(messages, options, turn);
             if (observe != null && granted?.Invoke() != true) throw new InvalidOperationException();
             DirectoryUsage? usage = null;
@@ -155,7 +155,7 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
                     throw new InvalidDataException();
                 if (delta.TryGetProperty("tool_calls", out var calls))
                 {
-                    if (turn == null || number != 1 || contentSeen) throw new InvalidDataException();
+                    if (turn == null || number > (inspecting ? 4 : 1) || contentSeen) throw new InvalidDataException();
                     turn.Append(calls, key);
                 }
                 if (choice.TryGetProperty("finish_reason", out var reason) && reason.ValueKind != JsonValueKind.Null)
