@@ -25,7 +25,7 @@ calls=''
 for stage in sdk tools solution complete; do
   : > ../calls
   status=0
-  actual=$(CI=true FAIL_AT="$stage" PATH="$sandbox:$PATH" bash bootstrap.sh 2>&1) || status=$?
+  actual=$(env -u CI -u AGENTFLETCH_PRIVATE_DIAGNOSTICS FAIL_AT="$stage" PATH="$sandbox:$PATH" bash bootstrap.sh 2>&1) || status=$?
   if [[ $stage == complete ]]; then
     [[ $status == 0 && $actual == "$expected"$'\nAF_BOOTSTRAP complete' ]]
   else

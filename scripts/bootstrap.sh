@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Keep raw tool and feed diagnostics on a private interactive terminal only.
+# A captured post-create can have a pseudo-terminal. Require explicit local opt-in.
 bootstrap_stage() {
   local stage=$1 status
   shift
   printf 'AF_BOOTSTRAP %s start\n' "$stage" >&2
-  if [[ -t 2 ]] && [[ -z ${CI:-} ]]; then
+  if [[ ${AGENTFLETCH_PRIVATE_DIAGNOSTICS:-} == 1 && -t 2 && -z ${CI:-} ]]; then
     "$@" >&2 && return 0
   else
     "$@" >/dev/null 2>&1 && return 0
