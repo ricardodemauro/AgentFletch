@@ -114,6 +114,15 @@ class Workspace(unittest.TestCase):
                 proposal(b'data: '+json.dumps(frame).encode(),4,set(FILES),False)
             self.assertEqual(str(caught.exception),'')
 
+    def test_analyst_requires_both_reads_and_refuses_checklist(self):
+        from workspace_check import FILES, offline, proposal
+        done = offline(4, analyst=True)
+        self.assertIsNone(proposal(done,4,set(FILES),False,analyst=True))
+        with self.assertRaises(ValueError):
+            proposal(done,4,{'README.md'},False,analyst=True)
+        with self.assertRaises(ValueError):
+            proposal(offline(4),4,set(FILES),False,analyst=True)
+
     def test_workspace_admission_limits_and_history(self):
         from workspace_check import WorkspaceMeter, admit, offline, proposal, extend, reserve, FILES
         from functional_meter import RESERVE
