@@ -411,7 +411,11 @@ def verify(site, fixture, browser):
         state(phone, "Ready")
         assert snapshot(phone)["status"] == "Failed" and snapshot(phone)["checklist"] == saved["checklist"]
         with sqlite3.connect(site.data / "agentfletch.db") as database:
-            assert database.execute("SELECT count(*) FROM ToolInvocations WHERE Name='write_todo' AND Status=3").fetchone() == (2,)
+            receipts = database.execute("""SELECT lower(r.ThreadId), count(*)
+                FROM ToolInvocations t JOIN Runs r ON r.Id=t.RunId
+                WHERE t.Name='write_todo' AND t.Status=3 GROUP BY r.ThreadId""")
+            assert link != plan
+            assert dict(receipts) == {url.split("/")[-1].lower(): 2 for url in (link, plan)}
         assert (site.data / "dispatches.negative").read_text() == "directory_lookup"
         assert count()[before:] == ["Ollama"] * 5
         # Reproduce the old whole-stream false positive on real browser frames.
