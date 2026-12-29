@@ -145,7 +145,11 @@ internal sealed class Reviews
                 phase = 0;
             }
             else if (run.Status != RunStatus.Running)
+            {
+                if (Edge != null && initial && run.Status == RunStatus.Completed && !ReviewEdge.Consent(run))
+                    status = "No transfer";
                 phase = 0;
+            }
             steps.Add(new(Display(owner), status, initial ? request : null, result));
         }
         if (previous != state.Handoffs.Pending?.RunId ||
@@ -277,12 +281,18 @@ internal sealed class Reviews
         finally { session.Gate.Release(); }
     }
 
-    private static async Task Consume(Session session, IAsyncEnumerator<AgentEvent> stream)
+    private async Task Consume(Session session, IAsyncEnumerator<AgentEvent> stream)
     {
         try
         {
             await using (stream)
-                while (await stream.MoveNextAsync()) { }
+                while (await stream.MoveNextAsync())
+                {
+                    // Follow reserved ownership changes only. Advancing past a
+                    // plain reply could claim a queued replacement without Drain.
+                    if (Edge != null && stream.Current is RunEnded { Result.Handoff: null })
+                        break;
+                }
         }
         catch (Exception) { session.Faulted = true; }
     }

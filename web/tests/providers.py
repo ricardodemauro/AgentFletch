@@ -973,18 +973,21 @@ def verify(site, fixture, browser):
         blocked = projection(tab, "/review")
         assert not blocked["canSave"] and not blocked["checklist"]["items"]
 
-        pass_review("Queue before transfer")
-        expect(button(tab, "Queue for QA Lead")).to_be_visible(timeout=TIMEOUT)
-        active = projection(tab, "/review")
-        assert workshop_submit(tab, "review", "follow-up", dict(snapshot=active["snapshot"], message="[plan] No")) == 409
-        tab.get_by_label("Review request").fill("Review staging")
-        button(tab, "Queue for QA Lead").click()
-        expect(tab.get_by_label("Queued for QA Lead")).to_contain_text("Review staging", timeout=TIMEOUT)
-        (site.data / "dispatches.transfer").touch()
-        state(tab, "QA Lead · Paused")
-        button(tab, "Run queued review").click()
-        expect(tab.locator(".report")).to_contain_text("staging dashboard", timeout=TIMEOUT)
-        assert [s["owner"] for s in projection(tab, "/review")["steps"]] == ["QA Lead", "QA Lead", "Analyst", "QA Lead"]
+        for reply, gate in [("transfer", "transfer"), ("direct reply", "direct")]:
+            previous = len(count())
+            pass_review("Queue before " + reply)
+            expect(button(tab, "Queue for QA Lead")).to_be_visible(timeout=TIMEOUT)
+            active = projection(tab, "/review")
+            assert workshop_submit(tab, "review", "follow-up", dict(snapshot=active["snapshot"], message="[plan] No")) == 409
+            tab.get_by_label("Review request").fill("Review staging")
+            button(tab, "Queue for QA Lead").click()
+            expect(tab.get_by_label("Queued for QA Lead")).to_contain_text("Review staging", timeout=TIMEOUT)
+            (site.data / ("dispatches." + gate)).touch()
+            state(tab, "QA Lead · Paused")
+            assert len(count()) == previous + 1
+            button(tab, "Run queued review").click()
+            expect(tab.locator(".report")).to_contain_text("staging dashboard", timeout=TIMEOUT)
+            assert [s["owner"] for s in projection(tab, "/review")["steps"]] == ["QA Lead", "QA Lead", "Analyst", "QA Lead"]
         before = len(count())
 
     catalog.write_text(json.dumps(profiles | dict(linked=edge, detached=edge)))

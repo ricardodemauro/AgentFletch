@@ -116,7 +116,11 @@ internal sealed class Offline(string log) : HttpMessageHandler
             }
             if (prompt == "Queue before transfer")
                 while (!File.Exists(log + ".transfer")) await Task.Delay(50, token);
-            body = Review(messages, offered, Frame);
+            if (prompt == "Queue before direct reply")
+                while (!File.Exists(log + ".direct")) await Task.Delay(50, token);
+            body = prompt == "Queue before direct reply"
+                ? Frame(new { content = "No handoff requested." }, "stop")
+                : Review(messages, offered, Frame);
         }
         else if (root.TryGetProperty("tools", out var tools))
         {
