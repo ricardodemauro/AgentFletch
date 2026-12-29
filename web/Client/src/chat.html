@@ -115,7 +115,12 @@
         @for (message of messages(); track $index) {
           <article [class.user]="message.role === 'user'">
             @if (message.role === 'assistant') { <b><svg><use href="#bird"/></svg>{{agent()}}</b> }
-            @for (block of message.content; track $index) { @if (block.type === 'text') {<div>{{block.text}}</div>} }
+            @for (block of message.content; track $index) {
+              @if (block.type === 'text') {
+                @if (message.role === 'assistant') { <af-markdown [source]="block.text" /> }
+                @else { <div>{{block.text}}</div> }
+              }
+            }
           </article>
         }
         @if (queue().directoryUsage; as usage) {
@@ -133,7 +138,7 @@
             </div>
           }
         }
-        @if (partial()) { <article class="stream"><b><svg><use href="#bird"/></svg>{{agent()}}</b><div>{{partial()}}</div></article> }
+        @if (partial()) { <article class="stream"><b><svg><use href="#bird"/></svg>{{agent()}}</b><af-markdown [source]="partial()" [streaming]="true" /></article> }
         @else if (catchingUp() && state() === 'Working') { <p>Reconnected during a reply. Waiting for the saved conversation…</p> }
         @else if (state() === 'Working') { <p>Preparing reply…</p> }
       </div>

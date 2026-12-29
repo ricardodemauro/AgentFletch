@@ -49,6 +49,139 @@ def enqueue(tab, text, action):
     expect(queue(tab).filter(has_text=text)).to_be_visible()
 
 
+def verify_markdown(site, browser):
+    context = browser.new_context(ignore_https_errors=True, has_touch=True, viewport={"width": 1280, "height": 900})
+    tab = context.new_page()
+    errors = []
+    external = []
+    # Fragment only the received Echo delta. Preserve its exact text and hold
+    # following frames until the test has observed each incomplete boundary.
+    tab.add_init_script("""
+      window.WebSocket = class extends WebSocket {
+        set onmessage(handler) {
+          window.chatSocket = this;
+          const held = [];
+          window.advance = () => held.shift()();
+          super.onmessage = event => {
+            const frame = JSON.parse(event.data);
+            if (held.length) return held.push(() => handler(event));
+            const part = frame.assistantMessageEvent;
+            if (part?.type !== 'text_delta' || !part.delta.startsWith('## Trip plan')) return handler(event);
+            const text = part.delta;
+            const cuts = [0, text.indexOf(':---') + 2, text.indexOf('[Docs]') + 12, text.length];
+            for (let i = 1; i < cuts.length; ++i) {
+              held.push(() => {
+                part.delta = text.slice(cuts[i - 1], cuts[i]);
+                handler(new MessageEvent('message', {data: JSON.stringify(frame)}));
+              });
+            }
+            held.push(() => { while (held.length) window.advance(); });
+            window.advance();
+          };
+        }
+      };
+    """)
+    tab.on("pageerror", lambda error: errors.append(error.name))
+    tab.route("**/*", lambda r: r.continue_() if r.request.url.startswith(site.origin + "/")
+              else (external.append(r.request.resource_type), r.abort()))
+    with site.running():
+        tab.goto(site.origin)
+        pair(tab, site)
+        state(tab, "Ready")
+        # Actual fragmented Outline stream. The label is inert until message_end.
+        editor(tab).fill("[Docs](https://example.org) **Ready** <img src=x onerror=alert(1)> " + "word " * 700)
+        editor(tab).press("Enter")
+        stream = tab.locator("article.stream")
+        expect(stream.locator("strong")).to_have_text("Ready")
+        expect(stream.locator("a,img")).to_have_count(0)
+        state(tab, "Ready")
+        expect(tab.locator("article ol a")).to_have_text("Docs")
+        tab.locator("aside .primary").click()
+        tab.get_by_label("Agent").select_option("Echo")
+        source = r"""## Trip plan
+
+> *Note* and ~~old~~ `code`
+
+- Pack
+  - Socks
+
+| Departure station and platform | Destination station and platform | Transfer duration | Fare |
+| :--- | :---: | ---: | ---: |
+| North \| Gate | South | 15 minutes | **$20** |
+
+[Docs](https://example.org/guide) ![diagram](https://example.org/pixel)
+[js](JaVaScRiPt:alert(1)) [data](data:text/html,test) [relative](/path)
+[auth](https://name:pass@example.org) [slash](https://example.org\@evil.invalid)
+[http](http://example.org) [entity](javascript&#58;alert) [network](//example.org)
+
+<script>window.injected=true</script>
+
+<svg onload="window.injected=true"></svg>
+
+[malformed](https://example.org/%GG) [encoded](%6aavascript:alert)
+
+<img src="https://example.org/image" onerror="window.injected=true">
+
+```text
+""" + "column " * 60  # Intentionally unclosed.
+        editor(tab).fill(source)
+        editor(tab).press("Enter")
+        expect(stream).to_contain_text("Departure station")
+        expect(stream.locator("table")).to_have_count(0)
+        tab.evaluate("window.advance()")
+        expect(stream.locator("table")).to_have_count(1)
+        tab.evaluate("window.advance()")
+        expect(stream.locator("pre")).to_be_visible()
+        expect(stream.locator("a,script,img,svg[onload]")).to_have_count(0)
+        tab.evaluate("window.advance()")
+        reply = tab.locator("article:not(.stream) af-markdown")
+        expect(reply.get_by_role("heading", level=2)).to_have_text("Trip plan")
+        state(tab, "Ready")
+        expect(tab.locator("article.user")).to_have_text(source)
+        expect(tab.locator("article.user table,article.user a")).to_have_count(0)
+        expect(reply.locator("blockquote em")).to_have_text("Note")
+        expect(reply.locator("blockquote code")).to_have_text("code")
+        expect(reply.locator("ul ul li")).to_have_text("Socks")
+        expect(reply.locator("th[scope=col]")).to_have_count(4)
+        expect(reply.locator("td").first).to_have_text("North | Gate")
+        expect(reply.locator("td").last).to_have_css("text-align", "right")
+        expect(reply.locator("a")).to_have_count(1)
+        expect(reply.locator("a")).to_have_attribute("href", "https://example.org/guide")
+        expect(reply.locator("a")).to_have_attribute("rel", "noopener noreferrer")
+        expect(reply).to_contain_text("diagram")
+        expect(reply).to_contain_text("<script>")
+        before = reply.inner_text()
+        tab.evaluate("window.chatSocket.close()")
+        state(tab, "Disconnected")
+        button(tab, "Reconnect").click()
+        state(tab, "Ready")
+        expect(reply).to_have_count(1)
+        assert reply.inner_text() == before
+        tab.reload()
+        state(tab, "Ready")
+        expect(reply.locator("table")).to_have_count(1)
+        assert reply.inner_text() == before
+        expect(reply.locator("script,img,iframe,svg,object,[onerror]")).to_have_count(0)
+        assert not tab.evaluate("!!window.injected")
+        for width in (1280, 390, 320):
+            tab.set_viewport_size({"width": width, "height": 844})
+            assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth && document.querySelector('main').scrollWidth <= document.querySelector('main').clientWidth")
+            for name in ("Scrollable table", "Code block"):
+                region = reply.get_by_role("region", name=name)
+                region.focus()
+                expect(region).to_be_focused()
+                if width < 400:
+                    assert region.evaluate("el => { el.scrollLeft = 60; return el.scrollLeft > 0; }")
+            expect(editor(tab)).to_be_in_viewport()
+        overflow = "**unparsed** " + "|" * 3800
+        editor(tab).fill(overflow)
+        editor(tab).press("Enter")
+        expect(reply.last.locator(".literal")).to_have_text(overflow)
+        state(tab, "Ready")
+        assert not errors and not external
+    context.close()
+
+
 def verify(site, browser):
     # New browser storage, disposable loopback certificate and mock-only host.
     context = browser.new_context(ignore_https_errors=True, viewport={"width": 1380, "height": 900})
@@ -262,7 +395,7 @@ def verify_recovery(site, browser):
         state(tab, "Ready")
         expect(editor(tab)).to_have_value("Local draft")
         expect(replies).to_have_count(1)
-        expect(replies).to_contain_text("4. Set up the room for Friday")
+        expect(replies.locator("ol > li")).to_have_text(NOTES.splitlines())
         completed = snapshot(tab)
         assert completed["runId"] == live["runId"] and completed["status"] == "Completed"
 
@@ -360,7 +493,7 @@ def verify_recovery(site, browser):
         state(tab, "Ready")
         expect(users).to_have_text([NOTES, "One copy", NOTES, "Process only after resume"])
         expect(replies).to_have_count(3)
-        expect(replies.last).to_contain_text("1. Process only after resume")
+        expect(replies.last.locator("ol > li")).to_have_text(["Process only after resume"])
         final = snapshot(tab)
         assert final["status"] == "Completed" and final["runId"] != orphan["runId"]
         assert not final["followUp"]
@@ -1044,6 +1177,7 @@ if __name__ == "__main__":
     with TemporaryDirectory() as folder, sync_playwright() as playwright:
         client = playwright.chromium.launch(executable_path=binary)
         try:
+            verify_markdown(Site(Path(sys.argv[1]), Path(folder) / "markdown"), client)
             verify(Site(Path(sys.argv[1]), folder), client)
             verify_checklist(Site(Path(sys.argv[1]), Path(folder) / "checklist"), client)
             verify_recovery(Site(Path(sys.argv[1]), Path(folder) / "crash"), client)
