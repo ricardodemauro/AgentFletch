@@ -450,3 +450,12 @@ The fixture alone uses a 450-second run deadline to accommodate accounting
 between calls. Local app runs retain 90 seconds. Each admission checks remaining
 time and requires the prior exchange to have settled. Stop on any discrepancy.
 The original two-exchange private pipe and three-request plan remain separate.
+
+For the read-only named Analyst variant use `--analyst-offline "$build"`.
+It configures only Project brief v1 for Analyst in the disposable catalog.
+The pinned request exposes glob, grep and read_file. Both documents must
+be read in full and the checklist must stay empty at version zero. Check
+the rendered answer against both files and line numbers manually. A separately
+approved `--analyst-live-once "$build" "$manifest"` uses the same controls
+and a fresh manifest with `ANALYST_FIRST` as its request digest. The original
+checklist plan cannot authorize this variant or vice versa.

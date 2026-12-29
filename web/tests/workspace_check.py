@@ -18,6 +18,8 @@ from functional_meter import COMPLETION, Meter, RESERVE, exchange, parse
 from reopen import usage
 
 FIRST = 'dc6991521b71340d5ec04038a8e4820de4b625a1b18e99d434cf8bd2ac3dbdef'
+ANALYST_FIRST = '62217744b52fae9b14a2b1e96ad7eb3c3d709512e292d9a9de5f1ea2c2f0103a'
+ANALYST = 'Workspace · Analyst · Project brief v1 · handbook/v1/ollama/' + MODEL
 FILES = {
     'README.md': '# Reconnect\nAfter a lost acknowledgement, inspect the history and pending messages before dismissing the warning. Never resend automatically.\n',
     'restart-notes.md': '# Restart\nRestart with the same directory. Reconnect, pair again and verify the same transcript. Restart invalidates sessions.\n',
@@ -46,11 +48,11 @@ def comparable(payload):
     return json.dumps(obj, sort_keys=True)
 
 
-def admit(body, number, expected, remaining):
+def admit(body, number, expected, remaining, analyst=False):
     require(1 <= number <= 5 and 0 < len(body) <= 8192 and remaining >= (6-number)*80)
     obj = parse(body)
     require(obj['model'] == MODEL and obj['stream'] is True and obj['max_completion_tokens'] == 1536)
-    require(digest(body) == FIRST if number == 1 else expected is not None and comparable(obj) == comparable(expected))
+    require(digest(body) == (ANALYST_FIRST if analyst else FIRST) if number == 1 else expected is not None and comparable(obj) == comparable(expected))
     return obj
 
 
@@ -62,12 +64,12 @@ class ChecklistStatus(ValueError):
     """This fixture additionally expects an entirely unstarted plan."""
 
 
-def proposal(raw, number, reads, written):
+def proposal(raw, number, reads, written, analyst=False):
     chunks = [parse(s[5:]) for s in raw.decode().splitlines() if s.startswith('data:') and s[5:].strip() != '[DONE]']
     calls = [call for chunk in chunks for choice in chunk['choices'] for call in choice['delta'].get('tool_calls', [])]
     finishes = [c['finish_reason'] for chunk in chunks for c in chunk['choices'] if c.get('finish_reason')]
     if not calls:
-        require(written and finishes == ['stop'])
+        require((reads == FILES.keys() if analyst else written) and finishes == ['stop'])
         return None
     require(not written and number < 5 and finishes == ['tool_calls'])
     require(all(c['index'] == 0 for c in calls) and all('id' not in c and 'name' not in c['function'] for c in calls[1:]))
@@ -75,7 +77,7 @@ def proposal(raw, number, reads, written):
     require(re.fullmatch('[a-zA-Z0-9_-]{1,128}', cid))
     args = parse(''.join(c['function'].get('arguments', '') for c in calls))
     if name == 'write_todo':
-        require(reads == FILES.keys() and set(args) == {'expectedVersion','items'} and args['expectedVersion'] == 0)
+        require(not analyst and reads == FILES.keys() and set(args) == {'expectedVersion','items'} and args['expectedVersion'] == 0)
         items = args['items']
         require(isinstance(items,list))
         if len(items) != 3:
@@ -95,11 +97,11 @@ def proposal(raw, number, reads, written):
     return cid, name, args
 
 
-def receipt(data, calls, active):
+def receipt(data, calls, active, analyst=False):
     with closing(sqlite3.connect((data/'agentfletch.db').as_uri()+'?mode=ro', uri=True)) as db:
         (thread, agent, current), = db.execute('SELECT Id,AgentId,ActiveRunId FROM Threads')
         (run, owner, status), = db.execute('SELECT Id,ThreadId,Status FROM Runs')
-        require(owner == thread and agent == AGENT and current == (run if active else None) and status == (1 if active else 2))
+        require(owner == thread and agent == (ANALYST if analyst else AGENT) and current == (run if active else None) and status == (1 if active else 2))
         require(not db.execute('SELECT 1 FROM QueuedInputs').fetchone())
         rows = db.execute('SELECT RunId,CallId,Name,Arguments,Status,Result FROM ToolInvocations ORDER BY Position').fetchall()
         require(len(rows) == len(calls))
@@ -133,12 +135,14 @@ def extend(obj, call, text, reads):
     return obj
 
 
-def offline(number):
+def offline(number, analyst=False):
     steps = [('glob',dict(root='project',pattern='*.md')),
              *[('read_file',dict(root='project',path=p)) for p in FILES],
              ('write_todo',dict(expectedVersion=0,items=[
                  dict(id=str(i),title=t,status='pending') for i,t in enumerate([
                      'Check history & don’t resend (README.md)', 'Check pending input (README.md)', 'Pair again (restart-notes.md)'])]))]
+    if analyst:
+        steps.pop()  # Finish after both reads without proposing a write.
     delta = dict(content='Offline fixture. No live reconnect tested.')
     if number <= len(steps):
         name,args = steps[number-1]
@@ -173,15 +177,15 @@ def reserve(root, number, body):
         os.close(fd)
 
 
-def drive(data, rx, tx, server, browser, root, meter, checked):
+def drive(data, rx, tx, server, browser, root, meter, checked, analyst=False):
     calls, reads, expected, written = [], set(), None, False
     deadline = checked + 440
     for number in range(1,6):
         size, = struct.unpack('!I',receive(rx,4))
         require(0 < size <= 8192)
         body = receive(rx,size)
-        obj = admit(body,number,expected,deadline-time.monotonic())
-        thread,run,_ = receipt(data,calls,True)
+        obj = admit(body,number,expected,deadline-time.monotonic(),analyst)
+        thread,run,_ = receipt(data,calls,True,analyst)
         require(server.poll() is None and browser.poll() is None)
         print('request',number,'bytes',size,flush=True)
         if meter:
@@ -192,12 +196,12 @@ def drive(data, rx, tx, server, browser, root, meter, checked):
             require(server.poll() is None and browser.poll() is None and time.gmtime().tm_min < 55)
             raw = exchange(meter.proxy,COMPLETION,body)
         else:
-            raw = offline(number)
+            raw = offline(number,analyst)
         counts = usage(raw,size,os.environ['OLLAMA_API_KEY'] if meter else None)
         if meter:
             meter.settle((counts['Input'],counts['Cached'],counts['Output']))
             checked = time.monotonic()
-        call = proposal(raw,number,reads,written)
+        call = proposal(raw,number,reads,written,analyst)
         require(server.poll() is None and browser.poll() is None and time.monotonic() < deadline)
         packet = memoryview(struct.pack('!I',len(raw))+raw)
         while packet:
@@ -207,7 +211,7 @@ def drive(data, rx, tx, server, browser, root, meter, checked):
             written = call[1]=='write_todo'
             # Wait for the next request header before reading the committed result.
             require(select.select([rx],[],[],12)[0])
-            tid,rid,text = receipt(data,calls,True)
+            tid,rid,text = receipt(data,calls,True,analyst)
             require((tid,rid)==(thread,run))
             expected = extend(obj,call,text,reads)
             print('verified',call[1],digest(call[0].encode())[:12],flush=True)
@@ -215,7 +219,7 @@ def drive(data, rx, tx, server, browser, root, meter, checked):
             require(browser.wait(timeout=20)==0)
         require(parse((data/f'{run}-{number}.usage').read_bytes())==counts)
         if not call:
-            require(receipt(data,calls,False)[:2]==(thread,run))
+            require(receipt(data,calls,False,analyst)[:2]==(thread,run))
             return thread, calls
     raise ValueError()
 
@@ -231,9 +235,13 @@ def start(server,port):
             time.sleep(.1)
 
 
-def exercise(data, build, root, meter):
+def exercise(data, build, root, meter, analyst=False):
     env = {k:os.environ[k] for k in ('PATH','HOME','DOTNET_ROOT') if k in os.environ}
     settings = dict(AGENTFLETCH_PERSONAL='1',AGENTFLETCH_WORKSPACE='handbook')
+    if analyst:
+        env['TEST_ANALYST'] = '1'
+        (data/'agents.json').write_text(json.dumps(dict(version=2,workspace='handbook',
+            agents=[dict(name='Analyst',skills=['project-brief-v1'])])))
     with socket.socket() as sock:
         sock.bind(('127.0.0.1',0))
         port = sock.getsockname()[1]
@@ -249,7 +257,7 @@ def exercise(data, build, root, meter):
                 print('stable account preflight',flush=True)
             checked = time.monotonic()
             with process(ui,env,data) as browser:
-                thread,calls = drive(data,rx,tx,server,browser,root,meter,checked)
+                thread,calls = drive(data,rx,tx,server,browser,root,meter,checked,analyst)
     finally:
         os.close(rx)
         os.close(tx)
@@ -257,9 +265,10 @@ def exercise(data, build, root, meter):
         start(server,port)
         with process(ui+[thread],env,data) as browser:
             require(browser.wait(timeout=40)==0)
-        require(receipt(data,calls,False)[0]==thread)
+        require(receipt(data,calls,False,analyst)[0]==thread)
         tid,state,answer = parse((data/'ui.json').read_bytes())
-        require(tid==thread and state['checklist']==dict(version=1,items=calls[-1][2]['items']))
+        expected = dict(version=0,items=[]) if analyst else dict(version=1,items=calls[-1][2]['items'])
+        require(tid==thread and state['checklist']==expected)
         require(state['workspaceReceipts']==[call[1] for call in calls])
         require(state['directoryUsage']['complete'] and state['directoryUsage']['reported']==len(calls)+1)
         print('verified browser, receipts and read-only restart',flush=True)
@@ -278,6 +287,9 @@ def fingerprint(build):
 
 
 def main(mode, directory, manifest=None):
+    analyst = mode in ('--analyst-offline','--analyst-live-once')
+    if analyst:
+        mode = mode.replace('--analyst-', '--')
     require(__debug__ and mode in ('--offline','--live-once'))
     build = Path(directory).resolve()
     hashes = fingerprint(build)
@@ -285,7 +297,7 @@ def main(mode, directory, manifest=None):
     if mode=='--live-once':
         plan = parse(Path(manifest).read_bytes())
         root = Path(manifest).resolve().parent
-        require(root.stat().st_mode & 0o077 == 0 and plan['build']==hashes and plan['request']==FIRST)
+        require(root.stat().st_mode & 0o077 == 0 and plan['build']==hashes and plan['request']==(ANALYST_FIRST if analyst else FIRST))
         require(plan['files']=={k:digest(v.encode()) for k,v in FILES.items()})
         meter = WorkspaceMeter(plan['proxy'])
         with (root/'consumed').open('x') as f:
@@ -302,13 +314,13 @@ def main(mode, directory, manifest=None):
         signal.signal(signal.SIGALRM, expired)
         signal.alarm(570)
     try:
-        disposable(build,root,meter)
+        disposable(build,root,meter,analyst)
     finally:
         if meter:
             signal.alarm(0)
 
 
-def disposable(build,root,meter):
+def disposable(build,root,meter, analyst=False):
     with tempfile.TemporaryDirectory() as tmp:
         data = Path(tmp)
         folder = data/'workspaces/handbook'
@@ -318,7 +330,7 @@ def disposable(build,root,meter):
             (folder/name).chmod(0o400)
         folder.chmod(0o500)
         try:
-            exercise(data,build,root,meter)
+            exercise(data,build,root,meter,analyst)
         finally:
             if (data/'browser-stop').exists():
                 print('Browser stopped at', (data/'browser-stop').read_text())
