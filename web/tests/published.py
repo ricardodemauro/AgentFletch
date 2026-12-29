@@ -121,7 +121,8 @@ def verify_notices(output):
     angular = (notices / "3rdpartylicenses.txt").read_text(encoding="utf-8")
     assert set(re.findall(r'^Package: (\S+)\nLicense: "([^"]+)"', angular, re.MULTILINE)) == {
         ("@angular/common", "MIT"), ("@angular/core", "MIT"), ("@angular/platform-browser", "MIT"),
-        ("rxjs", "Apache-2.0"), ("tslib", "0BSD")}
+        ("marked", "MIT"), ("rxjs", "Apache-2.0"), ("tslib", "0BSD")}
+    assert (web / "Client/node_modules/marked/LICENSE").read_text(encoding="utf-8").strip() in angular
 
     # DependencyModel 10.0.16 ships this notice with CRLF. Compare the original bytes.
     runtime = (notices / "THIRD-PARTY-NOTICES.TXT").read_bytes()

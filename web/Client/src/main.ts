@@ -1,3 +1,4 @@
+import { Markdown } from './markdown';
 import { ReviewPanel } from './review';
 import { afterNextRender, Component, HostListener, inject, Injector, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
@@ -26,7 +27,7 @@ type Event =
 
 @Component({
   selector: 'af-chat',
-  imports: [DatePipe, ReviewPanel],
+  imports: [DatePipe, ReviewPanel, Markdown],
   templateUrl: './chat.html'
 })
 class Chat {
@@ -169,7 +170,7 @@ class Chat {
     this.socket?.close();
     this.socket = undefined;
     this.messages.set([]);
-    this.partial.set('');
+    this.resetPartial();
     this.error.set('');
     this.pending.set(null);
     this.uncertain.set(false);
@@ -403,7 +404,7 @@ class Chat {
       this.pending.set(null);
       this.queueRead++;
       this.state.set('Disconnected');
-      this.partial.set('');
+      this.resetPartial();
       if (!this.error()) this.error.set('Connection lost. Check saved messages before sending again.');
       try { await this.refresh(gen); }
       catch (e) { if (gen === this.generation && e instanceof HttpErrorResponse && e.status === 401) this.lock(); }
@@ -429,7 +430,7 @@ class Chat {
           socket.close();
         } else if (event.command === 'get_messages') {
           this.messages.set(event.data!.messages!);
-          this.partial.set('');
+          this.resetPartial();
         } else if (event.command === 'get_state') {
           if (!event.data!.isStreaming) this.catchingUp.set(false);
           else if (attaching) this.catchingUp.set(true);
@@ -455,11 +456,18 @@ class Chat {
         // A late reader lacks the beginning of the stream. Wait for committed history.
         return;
       } else if (event.type === 'message_end') {
-        this.partial.set('');
+        this.resetPartial();
         if (event.message.role === 'user' || event.message.stopReason === 'stop')
           this.messages.update(list => [...list, event.message]);
       } else if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta') {
-        this.partial.update(text => text + event.assistantMessageEvent.delta);
+        this.pendingText += event.assistantMessageEvent.delta;
+        this.flushTimer ??= window.setTimeout(() => {
+          this.flushTimer = undefined;
+          this.partial.update(text => text + this.pendingText);
+          this.pendingText = '';
+          requestAnimationFrame(() => this.scrollToLatest());
+        }, 75);
+        return;
       } else if (event.type === 'agent_settled') {
         this.catchingUp.set(false);
         this.sync();
@@ -469,6 +477,16 @@ class Chat {
       }
       requestAnimationFrame(() => this.scrollToLatest());
     };
+  }
+
+  private pendingText = '';
+  private flushTimer?: number;
+
+  private resetPartial() {
+    clearTimeout(this.flushTimer);
+    this.flushTimer = undefined;
+    this.pendingText = '';
+    this.partial.set('');
   }
 
   private scrollToLatest() {

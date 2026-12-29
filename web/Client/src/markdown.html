@@ -1,0 +1,64 @@
+<ng-template #render let-items>
+  @for (t of items; track $index) {
+    <ng-template #children><ng-container *ngTemplateOutlet="render; context: {$implicit: t.tokens}" /></ng-template>
+    @switch (t.type) {
+      @case ('space') {}
+      @case ('def') {}
+      @case ('paragraph') { <p><ng-container *ngTemplateOutlet="children" /></p> }
+      @case ('heading') { <div role="heading" [attr.aria-level]="t.depth"><ng-container *ngTemplateOutlet="children" /></div> }
+      @case ('blockquote') { <blockquote><ng-container *ngTemplateOutlet="children" /></blockquote> }
+      @case ('strong') { <strong><ng-container *ngTemplateOutlet="children" /></strong> }
+      @case ('em') { <em><ng-container *ngTemplateOutlet="children" /></em> }
+      @case ('del') { <del><ng-container *ngTemplateOutlet="children" /></del> }
+      @case ('br') { <br> }
+      @case ('hr') { <hr> }
+      @case ('code') { <pre tabindex="0" role="region" aria-label="Code block"><code>{{t.text}}</code></pre> }
+      @case ('codespan') { <code>{{t.text}}</code> }
+      @case ('text') {
+        @if (t.tokens) { <ng-container *ngTemplateOutlet="children" /> } @else { {{t.text}} }
+      }
+      @case ('escape') { {{t.text}} }
+      @case ('image') { {{t.text}} }
+      @case ('link') {
+        @if (!streaming() && t.href) {
+          <a [href]="t.href" target="_blank" rel="noopener noreferrer"><ng-container *ngTemplateOutlet="children" /></a>
+        } @else { <ng-container *ngTemplateOutlet="children" /> }
+      }
+      @case ('list') {
+        @if (t.ordered) {
+          <ol [attr.start]="t.start"><ng-container *ngTemplateOutlet="render; context: {$implicit: t.items}" /></ol>
+        } @else {
+          <ul><ng-container *ngTemplateOutlet="render; context: {$implicit: t.items}" /></ul>
+        }
+      }
+      @case ('list_item') { <li><ng-container *ngTemplateOutlet="children" /></li> }
+      @case ('checkbox') { {{t.checked ? '[x] ' : '[ ] '}} }
+      @case ('table') {
+        <section tabindex="0" role="region" aria-label="Scrollable table">
+          <table>
+            <thead><tr>
+              @for (cell of t.header; track $index) {
+                <th scope="col" [attr.data-align]="cell.align"><ng-container *ngTemplateOutlet="render; context: {$implicit: cell.tokens}" /></th>
+              }
+            </tr></thead>
+            <tbody>
+              @for (row of t.rows; track $index) {
+                <tr>
+                  @for (cell of row; track $index) {
+                    <td [attr.data-align]="cell.align"><ng-container *ngTemplateOutlet="render; context: {$implicit: cell.tokens}" /></td>
+                  }
+                </tr>
+              }
+            </tbody>
+          </table>
+        </section>
+      }
+      @default { {{t.raw}} }
+    }
+  }
+</ng-template>
+@if (tokens(); as nodes) {
+  <ng-container *ngTemplateOutlet="render; context: {$implicit: nodes}" />
+} @else {
+  <span class="literal">{{source()}}</span>
+}

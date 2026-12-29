@@ -43,11 +43,11 @@ header b,select { font-weight:620; font-size:16px }
 main { flex:1; overflow:auto; display:flex; flex-direction:column; padding:8px 0 20px }
 .column { width:min(90%,720px); margin-inline:auto }
 article { margin:32px 0; font-size:16px; overflow-wrap:anywhere }
-article div { white-space:pre-wrap; line-height:1.75 }
+article > div, af-markdown .literal { white-space:pre-wrap; line-height:1.75 }
 article b { font-size:14px; margin:0 0 6px -4px; gap:5px }
 article svg { width:26px; height:26px }
 .user { width:fit-content; max-width:86%; margin-left:auto; padding:12px 18px; border-radius:19px 19px 4px 19px; background:#e7f3ef }
-.stream div:after { content:'●'; color:#197762; font-size:12px }
+.stream af-markdown:after { content:'●'; color:#197762; font-size:12px }
 .composer { border:1px solid #cad6d1; box-shadow:0 3px 16px #10372a0c; border-radius:20px; padding:14px; display:flex; gap:12px; align-items:flex-end }
 .composer:focus-within { border-color:#3e8d7a }
 textarea { flex:1; resize:none; padding:4px; min-width:0; font-size:16px; field-sizing:content; min-height:56px; max-height:22dvh }
@@ -134,3 +134,22 @@ header .status { flex-shrink:0 }
 .checklist [data-status=in_progress] strong { color:#87530a }
 .checklist [data-status=completed] span { text-decoration:line-through; color:#536661 }
 .checklist p { margin:6px 14px 10px; font-size:13px }
+
+af-markdown { display:block; line-height:1.65 }
+af-markdown :is(p,ol,ul,blockquote,pre,section) { margin:.65em 0 }
+af-markdown :is(ol,ul) { padding-inline-start:1.6em }
+af-markdown :is(strong,th,[role=heading]) { font-weight:550 }
+af-markdown [role=heading] { margin:1em 0 .35em; line-height:1.35; font-size:1.06em }
+af-markdown [aria-level="1"] { font-size:1.32em }
+af-markdown [aria-level="2"] { font-size:1.18em }
+af-markdown blockquote { padding-inline-start:.9em; border-inline-start:3px solid #b8d8ce; color:#405750 }
+af-markdown a { color:#086653; text-underline-offset:.18em }
+af-markdown code { font: .9em/1.6 ui-monospace,monospace; background:#f1f5f4; border-radius:4px; padding:.1em .25em }
+af-markdown :is(section,pre) { overflow-x:auto; border:1px solid #dae5e1; border-radius:10px }
+af-markdown pre { background:#f1f5f4; padding:.8em }
+af-markdown pre code { padding:0 }
+af-markdown table { min-width:100%; width:max-content; border-collapse:collapse; text-align:left; font-size:.94em }
+af-markdown th { background:#edf5f2; text-align:inherit }
+af-markdown :is(th,td) { padding:.45em .8em; border-bottom:1px solid #dae5e1; max-width:24em }
+af-markdown [data-align=center] { text-align:center }
+af-markdown [data-align=right] { text-align:right }
