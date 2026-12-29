@@ -15,7 +15,7 @@ internal sealed class Models
     public const string CloudList = "Cloud checklist", ListBinding = CloudList + "/" + DirectoryProfile.Route;
     private static readonly string[] Standard = ["Outline", "Echo", Reviews.Label, Plans.Label, Plans.BackgroundLabel, Assistant, Editor, ChecklistClient.Agent];
     public WorkspaceProfile? Workspace { get; }
-    public AgentRegistry? ReviewRegistry { get; private set; }
+    public Dictionary<ReviewEdge, AgentRegistry> ReviewsByRoute { get; } = new();
     public string[] Agents { get; private set; } = [
         .. Environment.GetEnvironmentVariable("AGENTFLETCH_PERSONAL") == "1" ? new[] { Personal } : Array.Empty<string>(),
         .. Standard,
@@ -68,11 +68,12 @@ internal sealed class Models
                         "Only an initial [plan] command permits one requested checklist replacement after inspection. " +
                         "Otherwise summarize and suggest [plan] for changes. Never claim file changes. " + checklistRules;
                     foreach (var agent in Workspace.Choices.Keys) Bind(agent, inspection);
-                    if (Workspace.Edge is { } edge && client != null)
+                    foreach (var edge in Workspace.Edges)
                     {
-                        ReviewRegistry = edge.Registry(store, directory, Workspace.Readers, client,
+                        if (client == null) break;
+                        ReviewsByRoute.Add(edge, edge.Registry(store, directory, Workspace.Readers, client,
                             (usage, granted, number, state, stage) => new ProviderClient(option, key!, slots,
-                                transport, usage, granted, number, state, true, stage));
+                                transport, usage, granted, number, state, true, stage)));
                         Agents = [.. Agents, edge.Label];
                     }
                 }

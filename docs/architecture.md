@@ -171,16 +171,16 @@ See [milestones](milestones.md) for delivery order and release gates.
 
 ### Named local project reviews
 
-A configured linked review uses the [authenticated task panel](../web/README.md#ask-another-named-agent-to-review-the-project).
+A configured linked or background review uses the [authenticated task panel](../web/README.md#ask-another-named-agent-to-review-the-project).
 It has a distinct root and a single execution owner in the existing Plans
 coordinator. Angular polls the filtered parent projection and submits actions
-against the observed snapshot. Ordinary Pi sessions continue to reject linked
+against the observed snapshot. Ordinary Pi sessions continue to reject delegation
 roots. No child receives a catalog entry or a browser connection.
 
 The versioned root identity binds the exact workspace, actor names, fixed
 Test plan → Project brief roles and Ollama GPT-OSS 120B route. A change to
 these role or model semantics requires a new identity version. The registry
-and linked route grant one child, zero shared history exchanges and one
+and explicit route grant one child, zero shared history exchanges and one
 clarification. Role-specific middleware rechecks the private root and durable
 task lineage. The child can only inspect files and ask its parent. Control
 arguments, child history and tool results stay out of panel projections.
@@ -189,3 +189,12 @@ Parent reports are untrusted model text and can quote source material.
 Delivery and checklist consent are separate. Only a fresh owner command
 after successful result delivery can authorize one parent checklist update.
 A claimed interrupted run or uncertain effect cannot be replayed on reopen.
+
+A separate `detached` permission selects a distinct root identity and
+the existing host-managed DelegationWorker. Only newly created or explicitly
+reopened roots enter its live runner. An inspection runner checks archived
+roots without admitting work. The worker owns delivery, including automatic
+or requested wakes. An ordinary parent message offers no tools and its stop
+signal belongs only to that admitted run. Cancellation is bound to the
+observed snapshot and exact task ID. No browser action addresses a child
+thread directly.

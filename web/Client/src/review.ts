@@ -17,6 +17,7 @@ interface Review {
   available?: boolean;
   delivered?: boolean;
   canNote?: boolean;
+  canSave?: boolean;
   canAbort?: boolean;
   canCancel?: boolean;
   canDrain?: boolean;

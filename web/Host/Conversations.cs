@@ -17,9 +17,23 @@ internal record Summary(Guid Id, string AgentId, string Title, DateTimeOffset Up
 
 internal sealed class Conversations(SqliteAgentStore store, Models models, string directory, CancellationToken stopping)
 {
-    public Plans? Named { get; } = models.ReviewRegistry is { } registry && models.Workspace?.Edge is { } edge
-        ? new(store, directory, id => CatalogAgent(directory, id) == edge.Marker, stopping, edge: edge, namedRegistry: registry)
-        : null;
+    private readonly Dictionary<ReviewEdge, Plans> _named = models.ReviewsByRoute.ToDictionary(
+        pair => pair.Key, pair => new Plans(store, directory, id => CatalogAgent(directory, id) == pair.Key.Marker,
+            stopping, edge: pair.Key, namedRegistry: pair.Value));
+
+    public Plans Panel(Guid id, bool detached)
+    {
+        var marker = CatalogAgent(directory, id);
+        return _named.FirstOrDefault(pair => pair.Key.Detached == detached && pair.Key.Marker == marker).Value
+            ?? (detached ? Background : Planner);
+    }
+
+    public async Task StartWorkers(CancellationToken token)
+    {
+        await Background.StartWorker(token);
+        foreach (var (edge, panel) in _named)
+            if (edge.Detached) await panel.StartWorker(token);
+    }
 
     public Plans Background { get; } = new(store, directory, id => CatalogAgent(directory, id) == Plans.BackgroundMarker, stopping, detached: true);
     public Plans Planner { get; } = new(store, directory, id => CatalogAgent(directory, id) == Plans.Marker, stopping);
@@ -42,9 +56,9 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         foreach (var id in Catalog())
         {
             var marker = CatalogAgent(directory, id);
-            if (Named != null && marker == models.Workspace!.Edge!.Marker)
+            if (_named.FirstOrDefault(pair => pair.Key.Marker == marker).Value is { } named)
             {
-                await Named.InspectStartup(id);
+                await named.InspectStartup(id);
                 continue;
             }
             models.IncludeHistory(marker);
@@ -104,12 +118,13 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
 
     public async Task<Summary?> Find(Guid id, CancellationToken token)
     {
-        if (Named != null && await Named.Read(id, token) is { } named)
+        foreach (var (edge, panel) in _named)
         {
-            var label = models.Workspace!.Edge!.Label;
+            if (await panel.Read(id, token) is not { } named) continue;
+            var label = edge.Label;
             return new(id, label, named.Runs.FirstOrDefault()?.Input.Split('\n')[0] ?? label,
                 named.Messages.LastOrDefault()?.CreatedUtc ?? File.GetLastWriteTimeUtc(Marker(id)),
-                named.Runs.LastOrDefault()?.Status.ToString(), "linked");
+                named.Runs.LastOrDefault()?.Status.ToString(), edge.Detached ? "detached" : "linked");
         }
         if (await Background.Read(id, token) is { } background)
             return new(id, Plans.BackgroundLabel, Plans.BackgroundLabel, background.Messages.LastOrDefault()?.CreatedUtc ??
@@ -160,8 +175,8 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             return Results.BadRequest();
         var (thread, binding) = request.AgentId switch
         {
-            _ when Named != null && target == models.Workspace!.Edge!.Label =>
-                (await Named.Create(token), models.Workspace.Edge.Marker),
+            _ when _named.Keys.SingleOrDefault(edge => edge.Label == target) is { } route =>
+                (await _named[route].Create(token), route.Marker),
             Plans.BackgroundLabel => (await Background.Create(token), Plans.BackgroundMarker),
             Plans.Label => (await Planner.Create(token), Plans.Marker),
             Reviews.Label => (await Coordinator.Create(token), Reviews.Marker),
@@ -252,5 +267,5 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         _attached.GetOrAdd(thread.Id, models.Bindings[thread.Binding].Dispatcher!)
             .AttachAsync(thread.Id, allowNewSession: false, token);
 
-    public Task Stop() => Task.WhenAll(_attached.Select(entry => entry.Value.StopSessionAsync(entry.Key)).Append(Coordinator.Stop()).Append(Planner.Stop()).Append(Background.Stop()).Append(Named?.Stop() ?? Task.CompletedTask));
+    public Task Stop() => Task.WhenAll(_attached.Select(entry => entry.Value.StopSessionAsync(entry.Key)).Append(Coordinator.Stop()).Append(Planner.Stop()).Append(Background.Stop()).Concat(_named.Values.Select(panel => panel.Stop())));
 }

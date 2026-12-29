@@ -196,6 +196,32 @@ edge, credentials or workspace hides linked reviews until restored. Changing
 either agent's grants requires removing the incompatible edge. Existing ordinary
 chats are independent and never acquire delegation.
 
+### Run the same review in the background
+
+In version 2 of `agents.json`, keep both agent entries above. Replace the
+`linked` property with the following property, or include both to allow
+both modes independently. Restart the local app after configuration changes.
+
+```json
+"detached": { "parent": "QA Lead", "child": "Analyst", "workspace": "handbook" }
+```
+
+Choose **Background · QA Lead → Analyst · handbook** and start a project
+review. Set automatic wakes for questions and the result before assigning
+work. With a wake disabled, use **Wake QA Lead** when prompted. QA Lead
+answers Analyst. You can send QA Lead another question while Analyst reads
+the export. These messages use the same provider and offer no tools.
+Only a new `[plan] ` message after successful delivery can save checks once.
+
+**Stop QA Lead** interrupts your active parent turn and pauses the parent.
+Use **Resume QA Lead** to continue processing. Only **Cancel Analyst**
+targets the background task. Leaving the page or signing out does not stop
+admitted work. The local host must be running. After host restart, **Resume
+review** explicitly reattaches a safe review under its saved wake settings.
+Uncertain or interrupted work stays blocked. Removing the detached permission
+and restarting hides these reviews and prevents dispatch, even if linked
+reviews remain enabled.
+
 ### Optional Cloud checklist
 
 Set `AGENTFLETCH_CHECKLIST=1` and configure `OLLAMA_API_KEY` on the host. Restart and choose **New chat → Cloud checklist → Ollama · GPT-OSS 120B**. Ask to add an item, then ask to mark it done. The local Checklist demo stays local. Removing the grant and restarting leaves cloud chat history read-only.

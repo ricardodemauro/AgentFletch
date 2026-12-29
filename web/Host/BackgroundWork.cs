@@ -10,10 +10,10 @@ internal sealed class BackgroundWork
     public AgentRunner Inspection { get; }
     public AgentRunner Runner { get; }
 
-    public BackgroundWork(SqliteAgentStore store, AgentRegistry registry)
+    public BackgroundWork(SqliteAgentStore store, AgentRegistry registry, string parent = Plans.Organizer, string child = Plans.Child)
     {
         AgentRunner Create() => AgentRunner.CreateDelegating(store, registry, [],
-            [new(Plans.Organizer, Plans.Child)], new(1, 1, 1, 1));
+            [new(parent, child)], new(1, 1, 1, 1));
         Runner = Create();
         Inspection = Create();
         _worker = new(Runner, maxConcurrency: 2);
@@ -30,7 +30,7 @@ internal sealed class BackgroundWork
         catch (InvalidOperationException)
         {
             Environment.ExitCode = 1;
-            Console.Error.WriteLine("Background worker requires reconciliation. Inspect saved workshops before restarting.");
+            Console.Error.WriteLine("Background worker requires reconciliation. Inspect saved background tasks before restarting.");
         }
     }
 }

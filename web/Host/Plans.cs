@@ -41,7 +41,8 @@ internal sealed class Plans
         {
             _edge = edge;
             _parent = namedRegistry!.Get(edge.Marker).Definition;
-            _runner = AgentRunner.CreateLinked(store, namedRegistry, [new(edge.Marker, edge.Child)], new(1, 1, 1, 1));
+            if (edge.Detached) _background = new BackgroundWork(store, namedRegistry, edge.Marker, edge.Child);
+            _runner = _background?.Runner ?? AgentRunner.CreateLinked(store, namedRegistry, [new(edge.Marker, edge.Child)], new(1, 1, 1, 1));
             return;
         }
         var limits = new RunLimits(maxModelCalls: 1, maxToolCalls: 1, maxQueuedInputs: 1, maxQueuedRuns: 1);
@@ -107,7 +108,7 @@ internal sealed class Plans
         if (await View(id, _stopping) is not { } saved)
             return;
         await Inspection.AttachTaskRootAsync(id, _stopping);
-        _sessions[id] = new() { Frozen = _edge == null || saved.RequiresReview ? saved.Snapshot : null };
+        _sessions[id] = new() { Frozen = _background != null || _edge == null || saved.RequiresReview ? saved.Snapshot : null };
     }
 
     private async Task<IResult> Archive(Session session, Guid id, PlanView view, string snapshot,
@@ -189,13 +190,24 @@ internal sealed class Plans
             var text = request.Message?.Trim();
             if (_edge != null)
             {
-                if (action == "wait" && view.Empty && request.TaskId == null && text is { Length: > 0 and <= 500 } &&
-                    !text.StartsWith("[plan]", StringComparison.Ordinal))
+                if (action == (_edge.Detached ? "detach" : "wait") && view.Empty && request.TaskId == null &&
+                    text is { Length: > 0 and <= 500 } && !text.StartsWith("[plan]", StringComparison.Ordinal))
+                {
+                    if (_background != null)
+                        await _runner.SetWakeAsync(id, new(request.WakeOnResult, request.WakeOnQuestion), token);
                     return await Start(session, id, _runner.StreamAsync(_parent, id, text, _stopping, token));
-                if (action == "note" && request.TaskId == null && view.CanSave && text is { Length: > 7 and <= 500 } &&
-                    text.StartsWith("[plan] ", StringComparison.Ordinal))
-                    return await Start(session, id, _runner.StreamAsync(_parent, id, text, _stopping, token));
-                if (action != "cancel") return Results.Conflict();
+                }
+                if (action == "note" && request.TaskId == null && text is { Length: > 0 and <= 500 })
+                {
+                    if (text.StartsWith("[plan]", StringComparison.Ordinal)
+                        ? !view.CanSave || !text.StartsWith("[plan] ", StringComparison.Ordinal)
+                        : !_edge.Detached || !view.CanNote)
+                        return Results.Conflict();
+                    return await Start(session, id, _runner.StreamAsync(_parent, id, text, _stopping, token),
+                        message: _edge.Detached);
+                }
+                if (action != "cancel" && (!_edge.Detached || action is not ("abort" or "drain" or "question" or "result")))
+                    return Results.Conflict();
             }
             switch (action)
             {

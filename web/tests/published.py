@@ -175,6 +175,10 @@ def reject_catalogs(site):
     for changes in [dict(child="Unknown"), dict(workspace="wrong"), dict(child="QA Lead"), dict(path="/tmp")]:
         catalog.write_text(json.dumps(dict(version=2, workspace="docs", agents=[parent, child], linked=link | changes)))
         rejected()
+    for changes in [dict(workspace="wrong"), dict(child="Unknown"), dict(detached=False)]:
+        catalog.write_text(json.dumps(dict(version=2, workspace="docs", agents=[parent, child],
+                                           linked=link, detached=link | changes)))
+        rejected()
     catalog.write_text('{"version":1,' + json.dumps(valid)[1:])
     rejected()
     catalog.unlink()

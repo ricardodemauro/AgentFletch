@@ -98,7 +98,8 @@ internal sealed class Offline(string log) : HttpMessageHandler
                 Frame(new { content = agent + (prompt == "Recall" ? " remembered" : " ready") }, "stop")
         };
         var instructions = messages[0].GetProperty("content").GetString()!;
-        if (instructions.StartsWith("Lead a linked requirements review", StringComparison.Ordinal) ||
+        if (instructions.StartsWith("Lead a background requirements review", StringComparison.Ordinal) ||
+            instructions.StartsWith("Lead a linked requirements review", StringComparison.Ordinal) ||
             instructions.StartsWith("Inspect the read-only project for your parent", StringComparison.Ordinal))
         {
             if (router) throw new InvalidDataException();
@@ -285,8 +286,8 @@ internal sealed class Offline(string log) : HttpMessageHandler
         }
         if (!system.Contains("## Skill: test-plan-v1") || system.Contains("## Skill: project-brief-v1"))
             throw new InvalidDataException();
-        if (names.SequenceEqual(["delegate_task"]))
-            return Call("delegate_task", new
+        if (names.SequenceEqual(["delegate_task"]) || names.SequenceEqual(["detach_task"]))
+            return Call(names.Single()!, new
             {
                 targetId = prompt == "Wrong target" ? "Other" : "Analyst",
                 brief = new
@@ -313,6 +314,7 @@ internal sealed class Offline(string log) : HttpMessageHandler
         if (names.Length != 0) throw new InvalidDataException();
         if (last.GetProperty("role").ValueEquals("tool") && prompt.Contains("applied"))
             return frame(new { content = "Saved." }, "stop");
+        if (prompt == "What is 7 plus 5?") return frame(new { content = "The answer is twelve." }, "stop");
         if (prompt.Contains("Dashboard opens") && prompt.Contains("Check the staging build"))
             return frame(new { content = "README.md requires the staging dashboard to open." }, "stop");
         return frame(new { content = "No findings." }, "stop");
