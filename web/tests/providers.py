@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import sys
+import time
 from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
@@ -784,6 +785,47 @@ def verify(site, fixture, browser):
         phone.goto(interrupted)
         expect(phone.get_by_role("alert")).to_contain_text("No work will replay", timeout=TIMEOUT)
         assert not projection(phone)["canNote"] and len(count()) == before
+
+        # Withhold the root grant after the authorized child read, before
+        # completion. A pending result must never dispatch under a missing grant.
+        pending = assignment(tab, "Stage pending result")
+        pending_id = pending.split("/")[-1]
+        deadline = time.monotonic() + TIMEOUT / 1000
+        while not (site.data / "dispatches.returning").exists():
+            assert time.monotonic() < deadline
+            time.sleep(.05)
+        grant = site.data / (pending_id + ".thread")
+        held = grant.with_suffix(".held")
+        grant.rename(held)
+        (site.data / "dispatches.release").touch()
+        with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
+            while db.execute("SELECT count(*) FROM Deliveries WHERE Root=?", (pending_id.upper(),)).fetchone() != (4,):
+                assert time.monotonic() < deadline
+                time.sleep(.05)
+        before = len(count())
+
+    held.rename(grant)
+    with site.running(fixture, personal=True, workspace="handbook"):
+        tab.goto(pending)
+        pair(tab, site)
+        expect(button(tab, "Resume review")).to_be_visible(timeout=TIMEOUT)
+        old = projection(tab)
+        assert old["recovery"]["action"] == "reopen" and not old["delivered"] and len(count()) == before
+        codes = tab.evaluate("""async ({taskId, snapshot}) => Promise.all([1,2].map(async () =>
+          (await fetch('/api/threads/' + location.pathname.split('/').pop() + '/plan/reopen', {method:'POST',
+            headers:{'Content-Type':'application/json','X-XSRF-TOKEN':document.cookie.split('__Host-XSRF-TOKEN=')[1].split(';')[0]},
+            body:JSON.stringify({snapshot,taskId})})).status))""", old)
+        assert sorted(codes) == [202, 409]
+        expect(tab.locator(".report")).to_contain_text("staging dashboard", timeout=TIMEOUT)
+        assert len(count()) == before + 1
+
+    with site.running(fixture, personal=True, workspace="handbook"):
+        tab.goto(pending)
+        pair(tab, site)
+        expect(tab.locator(".report")).to_contain_text("staging dashboard", timeout=TIMEOUT)
+        assert len(count()) == before + 1
+        with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
+            assert db.execute("SELECT count(*) FROM Receipts WHERE Root=?", (pending_id.upper(),)).fetchone() == (4,)
 
     context.close()
 

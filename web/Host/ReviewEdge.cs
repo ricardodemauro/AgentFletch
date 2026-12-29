@@ -7,8 +7,8 @@ using AgentFletch.Tools.Todo;
 // Never reuse this marker for a different set of capabilities.
 internal sealed record ReviewEdge(string Parent, string Child, string Workspace)
 {
-    public string Marker => $"qa1:{Workspace}:{Parent}:{Child}";
-    public string Label => $"Linked · {Parent} → {Child} · {Workspace}";
+    internal string Marker => $"qa1:{Workspace}:{Parent}:{Child}";
+    internal string Label => $"Linked · {Parent} → {Child} · {Workspace}";
 
     public AgentRegistry Registry(SqliteAgentStore store, string directory, IReadOnlyList<ITool> readers,
         ProviderClient client, Func<Action<DirectoryUsage>, Func<bool>, int, ThreadSnapshot, ReviewStage, ProviderClient> bind)

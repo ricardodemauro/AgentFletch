@@ -105,6 +105,12 @@ internal sealed class Offline(string log) : HttpMessageHandler
             root.TryGetProperty("tools", out var offered);
             if (instructions.StartsWith("Inspect", StringComparison.Ordinal) && messages.ToString().Contains("Hold review"))
                 await Task.Delay(Timeout.Infinite, token);
+            if (instructions.StartsWith("Inspect", StringComparison.Ordinal) &&
+                messages.ToString().Contains("Stage pending result") && messages.EnumerateArray().Last().GetProperty("role").ValueEquals("tool"))
+            {
+                File.WriteAllText(log + ".returning", "");
+                while (!File.Exists(log + ".release")) await Task.Delay(50, token);
+            }
             body = Review(messages, offered, Frame);
         }
         else if (root.TryGetProperty("tools", out var tools))
