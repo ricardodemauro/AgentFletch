@@ -145,10 +145,39 @@ def verify_notices(output):
     assert listed == packages, listed ^ packages
 
 
+
+def reject_catalogs(site):
+    # Launch the production entry point without provider credentials.
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith('AGENTFLETCH_') and k not in ('OLLAMA_API_KEY', 'OPENROUTER_API_KEY')}
+    env.update(AGENTFLETCH_PERSONAL='1', AGENTFLETCH_WORKSPACE='docs')
+    (site.data / 'workspaces' / 'docs').mkdir(parents=True)
+    catalog = site.data / 'agents.json'
+    entry = dict(name='Analyst', skill='project-brief-v1')
+    valid = dict(version=1, workspace='docs', agents=[entry])
+
+    def rejected():
+        result = subprocess.run(['dotnet', site.output / 'AgentFletch.Web.dll', site.data, str(site.port)],
+                                cwd=site.data, env=env, capture_output=True, timeout=15)
+        assert result.returncode and b'Invalid agents.json' in result.stderr
+
+    for changes in [dict(workspace='other'), dict(agents=[entry | dict(skill='../other')]),
+                    dict(agents=[entry, entry | dict(name='analyst')]), dict(agents=[entry | dict(tools=['write_file'])])]:
+        catalog.write_text(json.dumps(valid | changes))
+        rejected()
+    catalog.write_text('{"version":1,' + json.dumps(valid)[1:])
+    rejected()
+    catalog.unlink()
+    source = site.data / 'other.json'
+    source.write_text(json.dumps(valid))
+    catalog.symlink_to(source)
+    rejected()
+
+
 def verify(site):
     verify_notices(site.output)
-    skill = Path('Skills/test-plan-v1/SKILL.md')
-    assert (site.output / skill).read_bytes() == (Path(__file__).resolve().parents[1] / 'Host' / skill).read_bytes()
+    for skill in [Path('Skills/test-plan-v1/SKILL.md'), Path('SharedSkills/project-brief-v1/SKILL.md')]:
+        assert (site.output / skill).read_bytes() == (Path(__file__).resolve().parents[1] / 'Host' / skill).read_bytes()
     files = [str(p.relative_to(site.output / 'wwwroot')) for p in (site.output / 'wwwroot').rglob('*')]
     assert len(files) == 3 and all(re.fullmatch(r'index\.html|main-[\w-]+\.js|styles-[\w-]+\.css', p) for p in files)
     with site.running():
@@ -175,7 +204,7 @@ def verify(site):
             get('/api/threads', 400, 'POST', invalid)
         assert json.loads(get('/api/threads')) == []
         for path in ['/api/unknown', '/ws/wrong', '/notices/README.txt', '/3rdpartylicenses.txt',
-                     '/pairing.txt', '/agentfletch.db', '/.env', '/src/main.ts', '/appsettings.json', '/main.js.map']:
+                     '/agents.json', '/SharedSkills/project-brief-v1/SKILL.md', '/pairing.txt', '/agentfletch.db', '/.env', '/src/main.ts', '/appsettings.json', '/main.js.map']:
             get(path, 404)
         get('/api/threads', 403, 'POST', {'agentId': 'Echo'}, xsrf=False)
         get('/api/threads', 403, 'POST', {'agentId': 'Echo'}, origin=None)
@@ -261,6 +290,8 @@ def verify(site):
         get('/api/session', 204, 'POST', {'code': site.code()})
         assert json.loads(get('/api/agents'))[0] == 'Personal assistant'
         get('/api/threads', 409, 'POST', {'agentId': 'Personal assistant', 'modelId': 'v1/ollama/gpt-oss:120b'})
+    if sys.platform == 'linux':
+        reject_catalogs(site)
     print('Published SPA, API, private catalog, restart, XSRF and WSS admission verified')
 
 

@@ -236,7 +236,9 @@ internal sealed class Offline(string log) : HttpMessageHandler
         var parts = system.Split("## Skill: ");
         var testPlan = parts.Length == 2 && parts[1].StartsWith("test-plan-v1\n", StringComparison.Ordinal) &&
             parts[1].Contains("action and expected result separated by an arrow (→)", StringComparison.Ordinal);
-        if ((parts.Length != 1 && !testPlan) || system.Contains("untrusted-skill", StringComparison.Ordinal))
+        var brief = parts.Length == 2 && parts[1].StartsWith("project-brief-v1\n", StringComparison.Ordinal) &&
+            parts[1].Contains("Separate documented facts from open questions", StringComparison.Ordinal);
+        if ((parts.Length != 1 && !testPlan && !brief) || system.Contains("untrusted-skill", StringComparison.Ordinal))
             throw new InvalidDataException();
         var start = Array.FindLastIndex(history, m => m.GetProperty("role").ValueEquals("user"));
         var request = history[start].GetProperty("content").GetString()!;
@@ -277,6 +279,11 @@ internal sealed class Offline(string log) : HttpMessageHandler
         if (last.GetProperty("tool_call_id").GetString() != $"private-work-{step - 1}")
             throw new InvalidDataException();
         var receipt = JsonSerializer.Deserialize<JsonElement>(last.GetProperty("content").GetString()!);
+        if (brief && request == "Brief me")
+        {
+            var action = receipt.GetProperty("lines")[1].GetProperty("text").GetString()!.Trim();
+            return frame(new { content = $"First step: {action} (README.md line 2). Open question: Who owns setup?" }, "stop");
+        }
         if (!plan && request != "Inspect")
         {
             if (!receipt.GetProperty("error").ValueEquals("denied")) throw new InvalidDataException();
