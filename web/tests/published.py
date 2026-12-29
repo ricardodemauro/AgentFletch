@@ -28,10 +28,12 @@ class Site:
         self.cookies = SimpleCookie()
 
     @contextmanager
-    def running(self, fixture=None, *, directory=False, checklist=False, hosted=False):
+    def running(self, fixture=None, *, directory=False, checklist=False, hosted=False, personal=False):
         self.cookies.clear()
-        env = {k: v for k, v in os.environ.items() if k not in ('OLLAMA_API_KEY', 'OPENROUTER_API_KEY', 'AGENTFLETCH_DIRECTORY', 'AGENTFLETCH_CHECKLIST')}
+        env = {k: v for k, v in os.environ.items() if k not in ('OLLAMA_API_KEY', 'OPENROUTER_API_KEY', 'AGENTFLETCH_DIRECTORY', 'AGENTFLETCH_CHECKLIST', 'AGENTFLETCH_PERSONAL')}
         executable = self.output / 'AgentFletch.Web.dll'
+        if personal:
+            env['AGENTFLETCH_PERSONAL'] = '1'
         if checklist:
             assert fixture
             env['AGENTFLETCH_CHECKLIST'] = '1'
@@ -246,6 +248,11 @@ def verify(site):
         get(plan + '/wait', 401, 'POST', launch)
         get(endpoint, 401)
         get(endpoint + '/prompt', 401, 'POST', proposal)
+    with site.running(personal=True):
+        get('/api/session')
+        get('/api/session', 204, 'POST', {'code': site.code()})
+        assert json.loads(get('/api/agents'))[0] == 'Personal assistant'
+        get('/api/threads', 409, 'POST', {'agentId': 'Personal assistant', 'modelId': 'v1/ollama/gpt-oss:120b'})
     print('Published SPA, API, private catalog, restart, XSRF and WSS admission verified')
 
 
