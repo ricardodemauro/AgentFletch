@@ -113,7 +113,8 @@ internal sealed class Offline(string log) : HttpMessageHandler
                 var system = messages[0].GetProperty("content").GetString()!;
                 var properties = parameters.GetProperty("properties");
                 var personal = system.StartsWith("Help with questions, drafts and plans.", StringComparison.Ordinal);
-                if (router || (!personal && !system.StartsWith("Maintain a working checklist", StringComparison.Ordinal)) ||
+                if (router || system.Contains("## Skill:", StringComparison.Ordinal) ||
+                    (!personal && !system.StartsWith("Maintain a working checklist", StringComparison.Ordinal)) ||
                     !properties.GetProperty("expectedVersion").GetProperty("type").ValueEquals("integer") ||
                     !properties.GetProperty("items").GetProperty("type").ValueEquals("array") ||
                     !root.GetProperty("stream_options").GetProperty("include_usage").GetBoolean())
