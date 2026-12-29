@@ -267,7 +267,8 @@ class Chat {
     else this.state.set('Ready');
   }
 
-  panel() { return this.agent() === 'Task review' || this.agent() === 'Workshop planner' || this.agent() === 'Background workshop'; }
+  linkedReview() { return this.agent().startsWith('Linked · '); }
+  panel() { return this.linkedReview() || this.agent() === 'Task review' || this.agent() === 'Workshop planner' || this.agent() === 'Background workshop'; }
 
   async send() {
     if (this.remote() && !this.target()?.configured) return;

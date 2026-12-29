@@ -3,7 +3,11 @@ using AgentFletch;
 using AgentFletch.Storage.Sqlite;
 
 internal record ReviewRequest(string Snapshot, string? Message, Guid? TaskId = null,
-    bool WakeOnQuestion = true, bool WakeOnResult = true);
+    bool WakeOnQuestion = true, bool WakeOnResult = true)
+{
+    [System.Text.Json.Serialization.JsonExtensionData]
+    public Dictionary<string, System.Text.Json.JsonElement>? Extra { get; init; }
+}
 internal record ReviewStep(string Owner, string Status, string? Request, string? Result);
 
 internal sealed class Reviews

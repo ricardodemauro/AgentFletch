@@ -156,6 +156,46 @@ until that exact grant returns. Removing workspace access hides the conversation
 entirely. To switch projects, update both the workspace setting and the catalog.
 A new name, skill version or workspace requires a new chat.
 
+### Ask another named agent to review the project
+
+On the local Linux host, use the same private data directory and operator
+settings for Personal, the read-only workspace and Ollama above. To enable
+one linked route, put both named agents and an explicit `linked` permission
+in version 2 of `agents.json`, then restart and pair.
+
+```json
+{
+  "version": 2,
+  "workspace": "handbook",
+  "agents": [
+    { "name": "QA Lead", "skills": ["test-plan-v1"] },
+    { "name": "Analyst", "skills": ["project-brief-v1"] }
+  ],
+  "linked": { "parent": "QA Lead", "child": "Analyst", "workspace": "handbook" }
+}
+```
+
+Names can vary. The exact skill sets and shared workspace must match.
+Choose **New chat → Linked · QA Lead → Analyst · handbook → New project review**.
+Ask “Review the README for staging requirements and cite the acceptance criteria.”
+This calls Ollama GPT-OSS 120B. The model can receive the request, brief,
+file excerpts, findings and parent checklist. Charges may apply.
+
+The panel tracks one assignment. Analyst can find, search and read files in
+the approved export and ask QA Lead one question. QA Lead handles the answer
+and reports findings. The panel shows clarification status without the private
+exchange. Neither agent can edit files. Check the sources before relying on
+the report. On successful delivery, optionally send **[plan] Save acceptance
+checks** as a new request. Only QA Lead can write the list once. Inspect the
+saved list even if the final response fails.
+
+**Cancel** targets the displayed task. Reload to inspect an uncertain outcome.
+An unclaimed delivery may be resumed explicitly after restart. Interrupted
+runs and effect holds stay read-only for operator inspection. Removing the
+edge, credentials or workspace hides linked reviews until restored. Changing
+either agent's grants requires removing the incompatible edge. Existing ordinary
+chats are independent and never acquire delegation.
+
 ### Optional Cloud checklist
 
 Set `AGENTFLETCH_CHECKLIST=1` and configure `OLLAMA_API_KEY` on the host. Restart and choose **New chat → Cloud checklist → Ollama · GPT-OSS 120B**. Ask to add an item, then ask to mark it done. The local Checklist demo stays local. Removing the grant and restarting leaves cloud chat history read-only.
