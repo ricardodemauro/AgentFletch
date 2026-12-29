@@ -320,6 +320,62 @@ def verify(site, fixture, browser):
             assert sentinel not in json.dumps(wire) and sentinel not in phone.content(), sentinel
         denied(phone, agentId="Cloud checklist")
 
+    # Ordinary drafting and explicit follow-up actions share one durable conversation.
+    wire.clear()
+    personal = "Personal assistant"
+    draft = "Draft a request for a projector for Friday’s workshop."
+    request = "Add booking it to my checklist."
+    done = "The projector is booked. Mark it done."
+    before = len(count())
+    with site.running(fixture, personal=True):
+        tab.goto(site.origin)
+        pair(tab, site)
+        state(tab, "Ready")
+        expect(tab.get_by_label("Agent", exact=True)).to_have_value(personal)
+        expect(tab.get_by_label("Model", exact=True)).to_have_value("v1/ollama/gpt-oss:120b")
+        expect(tab.locator(".routing")).to_contain_text("checklist items and changes")
+        denied(tab, agentId=personal, modelId="v1/ollama/kimi-k2.7-code")
+        denied(tab, agentId=personal, tools=["read_file"])
+        denied(tab, agentId="Cloud checklist")
+        send(tab, draft)
+        state(tab, "Ready")
+        expect(tab.locator("article:not(.user)").last).to_contain_text("reserve a projector")
+        saved = snapshot(tab)
+        assert saved["checklist"]["version"] == saved["directoryUsage"]["receipts"] == 0
+        assert len(count()) == before + 1
+        link = tab.url
+        send(tab, request)
+        state(tab, "Ready")
+        item = dict(id="kit", title="Book the projector", status="pending")
+        assert snapshot(tab)["checklist"] == dict(version=1, items=[item])
+        assert tab.url == link and len(count()) == before + 3
+
+    with site.running(fixture, personal=True):
+        phone.goto(link)
+        pair(phone, site)
+        state(phone, "Ready")
+        expect(phone.locator(".checklist li")).to_contain_text("Book the projector")
+        send(phone, done)
+        state(phone, "Ready")
+        expect(phone.locator("article:not(.user)").last).to_contain_text("Booking marked done.")
+        phone.reload()
+        state(phone, "Ready")
+        saved = snapshot(phone)
+        assert saved["checklist"] == dict(version=2, items=[item | dict(status="completed")])
+        assert saved["directoryUsage"]["receipts"] == 2 and saved["directoryUsage"]["reported"] == 5
+        assert phone.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert count()[before:] == ["Ollama"] * 5
+        check_checklist_events(wire, [draft, request, done])
+        clean()
+
+    with site.running(fixture, checklist=True):
+        tab.goto(link)
+        pair(tab, site)
+        state(tab, "Read only")
+        denied(tab, agentId=personal)
+        expect(tab.get_by_text("Booking marked done.", exact=True)).to_be_visible()
+        assert len(count()) == before + 5
+
     wire.clear()
     with site.running(fixture, checklist=True):
         tab.goto(site.origin)
@@ -355,7 +411,11 @@ def verify(site, fixture, browser):
         state(phone, "Ready")
         assert snapshot(phone)["status"] == "Failed" and snapshot(phone)["checklist"] == saved["checklist"]
         with sqlite3.connect(site.data / "agentfletch.db") as database:
-            assert database.execute("SELECT count(*) FROM ToolInvocations WHERE Name='write_todo' AND Status=3").fetchone() == (2,)
+            receipts = database.execute("""SELECT lower(r.ThreadId), count(*)
+                FROM ToolInvocations t JOIN Runs r ON r.Id=t.RunId
+                WHERE t.Name='write_todo' AND t.Status=3 GROUP BY r.ThreadId""")
+            assert link != plan
+            assert dict(receipts) == {url.split("/")[-1].lower(): 2 for url in (link, plan)}
         assert (site.data / "dispatches.negative").read_text() == "directory_lookup"
         assert count()[before:] == ["Ollama"] * 5
         # Reproduce the old whole-stream false positive on real browser frames.

@@ -41,6 +41,18 @@ The authenticated model catalog at `GET /api/models` returns public IDs, labels 
 
 Assistant and Editor use a text-only IChatClient with the platform proxy and TLS policy. No redirect, automatic retry, fallback, tools or plugin execution. The runner selects up to 32 KiB of context. Each run permits one request up to 64 KiB, 1,536 requested completion tokens, 1 MiB of SSE input, 16,384 text characters and 90 seconds. At most two cloud calls can run at once. Explicit queued inputs can cause separate calls. These operational bounds do not impose a billing cap. Malformed, incomplete, mismatched or tool-bearing streams fail without persisting a partial assistant reply. A provider failure can still leave a saved user message.
 
+### Personal assistant for local chat
+
+Set `AGENTFLETCH_PERSONAL=1` on the local web process and supply `OLLAMA_API_KEY` privately. Restart and open **New chat**. Personal assistant defaults to Ollama GPT-OSS 120B. Selecting it does not send a request. With the key missing, choose a local agent or configure Ollama. There is no automatic fallback.
+
+Try this sequence in one conversation.
+
+1. “Draft a request for a projector for Friday’s workshop.”
+2. “Add booking it to my checklist.”
+3. Reopen the conversation and say “The projector is booked. Mark it done.”
+
+The grant permits only `write_todo` in this conversation. It does not send the draft or make the booking. The model is instructed to change the list only when asked, but there is no per-edit confirmation. Check the saved list after a change. Messages, recent history, checklist items and tool results go to Ollama and requests may incur charges. Each turn allows up to two model requests and one tool call within 90 seconds, with the same request and completion bounds as Assistant. Remove the grant and restart for read-only history. The separate Cloud checklist grant cannot authorize these conversations.
+
 ### Optional Cloud checklist
 
 Set `AGENTFLETCH_CHECKLIST=1` and configure `OLLAMA_API_KEY` on the host. Restart and choose **New chat → Cloud checklist → Ollama · GPT-OSS 120B**. Ask to add an item, then ask to mark it done. The local Checklist demo stays local. Removing the grant and restarting leaves cloud chat history read-only.
