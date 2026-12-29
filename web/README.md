@@ -237,3 +237,39 @@ and matching positive spend and balance debit after each POST. The single
 request $0.00001 estimate anomaly stop remains. Delayed meters may settle
 within four read-only samples and 60 seconds. A slow run may exhaust the
 host deadline. Stop on uncertainty. No replay or fallback.
+
+### One synthetic workspace acceptance run
+
+Use the same published host and fixture from one build in sibling `Host` and
+`ProviderFixture` folders. Linux, local development certificate, Chromium
+and the existing Playwright setup are required. No API keys for offline checks.
+
+```sh
+python3 web/tests/test_functional.py
+python3 web/tests/workspace_check.py --offline "$build"
+```
+
+The test prepares a fresh private folder with just two read-only documents
+adapted from the reconnect guidance above. Chromium selects Workspace · handbook
+and sends one fixed request. The offline script exercises all five exchanges.
+After process replacement the app shows the saved reply in read-only mode.
+The authorized queue API verifies the saved checklist, which is only displayed
+in the interactive chat. The provider SSE is buffered before the actual web
+adapter streams over WSS. This cannot establish remote streaming latency.
+
+For one separately approved live run only, verify the exact reviewed build,
+current rates and exclusive account access first. Use `--live-once "$build" "$manifest"`
+instead of offline mode. In a fresh private 0700 directory the single-use JSON
+manifest pins `build` (workspace_check.fingerprint over both publish folders),
+`proxy` (previously approved HTTPS proxy URL SHA-256), `request` (FIRST after
+offline verification) and `files` (filename to UTF-8 SHA-256 for FILES).
+Only the controller receives OLLAMA_API_KEY. Never reuse a consumed plan.
+Review the resulting three items and citations as untrusted data before
+acceptance. No real user or project material belongs in this test.
+
+The dedicated workspace pipe admits up to five GPT-OSS 120B exchanges with
+the same per-request limits and accounting checks above. Reserve $0.125 total.
+The fixture alone uses a 450-second run deadline to accommodate accounting
+between calls. Local app runs retain 90 seconds. Each admission checks remaining
+time and requires the prior exchange to have settled. Stop on any discrepancy.
+The original two-exchange private pipe and three-request plan remain separate.

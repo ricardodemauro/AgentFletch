@@ -1,4 +1,5 @@
 """No browser, secrets, or provider calls."""
+import json
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -95,6 +96,39 @@ class Accounting(unittest.TestCase):
                 usage(mock('proposal').replace(key,b'missing'),100)
         with self.assertRaises(ValueError):
             continuation(b'{"messages":[{},{}]}',{'messages':[]},('sample',UPDATE,'receipt'))
+
+
+
+class Workspace(unittest.TestCase):
+    def test_workspace_admission_limits_and_history(self):
+        from workspace_check import WorkspaceMeter, admit, offline, proposal, extend, reserve, FILES
+        from functional_meter import RESERVE
+        self.assertEqual((Meter.limit,WorkspaceMeter.limit),(D('.075'),D('.125')))
+        self.assertEqual(WorkspaceMeter.limit,5*RESERVE)
+        expected = {'model':'gpt-oss:120b','stream':True,'max_completion_tokens':1536,'messages':[]}
+        body = json.dumps(expected).encode()
+        self.assertEqual(admit(body,5,expected,80),expected)
+        for data,index,budget in [(body,1,450),(body,6,450),(body,5,79),(body+b' '*8192,2,450),
+                                  (body.replace(b'120b',b'20b'),2,450),
+                                  (json.dumps(expected|{'plugins':[]}).encode(),2,450)]:
+            with self.assertRaises(ValueError):
+                admit(data,index,expected,budget)
+        with TemporaryDirectory() as folder:
+            reserve(Path(folder),1,body)
+            with self.assertRaises(FileExistsError):
+                reserve(Path(folder),1,body)
+        for raw in [offline(1).replace(b'glob',b'edit_file'),offline(2).replace(b'README.md',b'../outside'),
+                    offline(4),offline(5),offline(1).replace(b'tool_calls"',b'wrong"')]:
+            with self.assertRaises(ValueError):
+                proposal(raw,1,set(),False)
+        read = proposal(offline(2),2,set(),False)
+        with self.assertRaises(ValueError):
+            extend(expected,read,'{"error":"denied"}',set())
+        self.assertEqual(proposal(offline(4),4,set(FILES),False)[1],'write_todo')
+        with self.assertRaises(ValueError):
+            proposal(offline(4),4,set(FILES),True)
+        with self.assertRaises(ValueError):
+            usage(offline(1).replace(b'[DONE]',b''),100)
 
 
 if __name__=='__main__':

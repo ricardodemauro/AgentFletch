@@ -125,6 +125,7 @@ def reconcile(before, samples, receipts):
 
 
 class Meter:
+    limit = LIMIT
     def __init__(self, proxy=None):
         self.proxy = proxy
         self.next_read = 0
@@ -143,7 +144,7 @@ class Meter:
     def ready(self):
         require(time.gmtime().tm_min < 50)
         first = self.read()
-        require(first == self.read() and first[3] >= LIMIT)
+        require(first == self.read() and first[3] >= self.limit)
         require(self.before is None or first == self.before)
         self.before = first
 
@@ -158,5 +159,5 @@ class Meter:
         self.spent += debit
         print('tokens input/cached/output',*receipt,'usage=debit',debit,'estimate',predicted,flush=True)
         # Retain the existing single-request anomaly stop. No aggregate rate audit verdict.
-        require(self.spent <= LIMIT)
+        require(self.spent <= self.limit)
         self.before = after

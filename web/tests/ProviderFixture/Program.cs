@@ -24,10 +24,11 @@ try
 catch (InvalidDataException) { }
 
 // Only this test executable supplies a handler. The published app accepts no override.
-if (args is [_, _, "--private-pipe", var output, var input])
+if (args is [_, _, "--private-pipe" or "--workspace-pipe", var output, var input])
 {
-    var pipe = new PrivatePipe(output, input);
-    await WebEntry.Run(args[..2], () => new PrivatePipe.Handler(pipe));
+    var workspace = args[2] == "--workspace-pipe";
+    var pipe = new PrivatePipe(output, input, workspace);
+    await WebEntry.Run(args[..2], () => new PrivatePipe.Handler(pipe), workspace ? TimeSpan.FromSeconds(450) : null);
     return;
 }
 
