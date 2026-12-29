@@ -198,3 +198,19 @@ or requested wakes. An ordinary parent message offers no tools and its stop
 signal belongs only to that admitted run. Cancellation is bound to the
 observed snapshot and exact task ID. No browser action addresses a child
 thread directly.
+
+### Named same-thread reviews
+
+The independent `handoff` permission selects the existing Reviews coordinator
+and the runner's two-switch handoff policy. The versioned root marker binds
+the workspace, exact pair and fixed roles. One conversation changes owner
+twice. Each switch consumes a new run on that thread. No worker or task
+record participates. Only the bounded brief crosses to the recipient, with
+zero shared exchanges. The provider adapter matches receipts in the active
+frame, since the same call ID can occur in different runs.
+
+The panel checks both committed transitions against their final control
+receipts, even when the recipient first invokes file tools. It shows the
+original request, transition status and returning lead's final report.
+Only a fresh owner command after that report can authorize a checklist
+write. The existing queue conflict and unclaimed continuation rules apply.

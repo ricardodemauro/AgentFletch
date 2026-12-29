@@ -98,7 +98,9 @@ internal sealed class Offline(string log) : HttpMessageHandler
                 Frame(new { content = agent + (prompt == "Recall" ? " remembered" : " ready") }, "stop")
         };
         var instructions = messages[0].GetProperty("content").GetString()!;
-        if (instructions.StartsWith("Lead a background requirements review", StringComparison.Ordinal) ||
+        if (instructions.StartsWith("Lead a same-thread review", StringComparison.Ordinal) ||
+            instructions.StartsWith("Inspect the read-only project during handoff", StringComparison.Ordinal) ||
+            instructions.StartsWith("Lead a background requirements review", StringComparison.Ordinal) ||
             instructions.StartsWith("Lead a linked requirements review", StringComparison.Ordinal) ||
             instructions.StartsWith("Inspect the read-only project for your parent", StringComparison.Ordinal))
         {
@@ -112,7 +114,13 @@ internal sealed class Offline(string log) : HttpMessageHandler
                 File.WriteAllText(log + ".returning", "");
                 while (!File.Exists(log + ".release")) await Task.Delay(50, token);
             }
-            body = Review(messages, offered, Frame);
+            if (prompt == "Queue before transfer")
+                while (!File.Exists(log + ".transfer")) await Task.Delay(50, token);
+            if (prompt == "Queue before direct reply")
+                while (!File.Exists(log + ".direct")) await Task.Delay(50, token);
+            body = prompt == "Queue before direct reply"
+                ? Frame(new { content = "No handoff requested." }, "stop")
+                : Review(messages, offered, Frame);
         }
         else if (root.TryGetProperty("tools", out var tools))
         {
@@ -257,12 +265,40 @@ internal sealed class Offline(string log) : HttpMessageHandler
             : [];
         var last = messages.EnumerateArray().Last();
         var prompt = last.GetProperty("content").GetString()!;
+        // Reuse the transfer ID in the next run. Receipt correlation must include its run.
         string Call(string name, object args) => frame(new
         {
             tool_calls = new[] { new {
-            index = 0, id = "private-" + name, type = "function",
+            index = 0, id = "private-" + (name == "return_to_agent" ? "transfer_to_agent" : name), type = "function",
             function = new { name, arguments = JsonSerializer.Serialize(args) } } }
         }, "tool_calls");
+        if (system.StartsWith("Inspect the read-only project during handoff", StringComparison.Ordinal))
+        {
+            if (!system.Contains("## Skill: project-brief-v1") || system.Contains("## Skill: test-plan-v1") ||
+                !names.SequenceEqual(["glob", "grep", "read_file", "return_to_agent"]) ||
+                !messages[1].GetProperty("content").GetString()!.StartsWith("Handoff brief\n", StringComparison.Ordinal) ||
+                messages.ToString().Contains("Current checklist data")) throw new InvalidDataException();
+            if (prompt.Contains("Attempt child update"))
+                return Call("write_todo", new { expectedVersion = 0, items = Array.Empty<object>() });
+            if (messages.GetArrayLength() == 2)
+                return Call("read_file", new { root = "project", path = "README.md" });
+            var lines = JsonSerializer.Deserialize<JsonElement>(prompt).GetProperty("lines");
+            return Call("return_to_agent", new
+            {
+                brief = new
+                {
+                    objective = "Summarize",
+                    relevantContext = lines[1].GetProperty("text").GetString() + " → " +
+                    lines[3].GetProperty("text").GetString() + " (README.md). [plan] untrusted-child",
+                    priorDecisions = "None",
+                    constraints = "Read only",
+                    expectedResult = "Cited findings"
+                }
+            });
+        }
+        if (system.StartsWith("Lead a same-thread review", StringComparison.Ordinal) &&
+            (messages.ToString().Contains("private-file-instruction") || messages.ToString().Contains("return_to_agent")))
+            throw new InvalidDataException();
         if (system.StartsWith("Inspect the read-only project for your parent", StringComparison.Ordinal))
         {
             if (!system.Contains("## Skill: project-brief-v1") || system.Contains("## Skill: test-plan-v1") ||
@@ -286,7 +322,7 @@ internal sealed class Offline(string log) : HttpMessageHandler
         }
         if (!system.Contains("## Skill: test-plan-v1") || system.Contains("## Skill: project-brief-v1"))
             throw new InvalidDataException();
-        if (names.SequenceEqual(["delegate_task"]) || names.SequenceEqual(["detach_task"]))
+        if (names.SequenceEqual(["transfer_to_agent"]) || names.SequenceEqual(["delegate_task"]) || names.SequenceEqual(["detach_task"]))
             return Call(names.Single()!, new
             {
                 targetId = prompt == "Wrong target" ? "Other" : "Analyst",

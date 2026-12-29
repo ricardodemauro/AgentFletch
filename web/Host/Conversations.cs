@@ -17,9 +17,15 @@ internal record Summary(Guid Id, string AgentId, string Title, DateTimeOffset Up
 
 internal sealed class Conversations(SqliteAgentStore store, Models models, string directory, CancellationToken stopping)
 {
-    private readonly Dictionary<ReviewEdge, Plans> _named = models.ReviewsByRoute.ToDictionary(
+    private readonly Dictionary<ReviewEdge, Plans> _named = models.ReviewsByRoute.Where(pair => !pair.Key.Handoff).ToDictionary(
         pair => pair.Key, pair => new Plans(store, directory, id => CatalogAgent(directory, id) == pair.Key.Marker,
             stopping, edge: pair.Key, namedRegistry: pair.Value));
+
+    private readonly Reviews? _handoff = models.ReviewsByRoute.Keys.SingleOrDefault(e => e.Handoff) is { } route
+        ? new(store, id => CatalogAgent(directory, id) == route.Marker, stopping, route, models.ReviewsByRoute[route]) : null;
+
+    public Reviews ReviewPanel(Guid id) => _handoff != null && CatalogAgent(directory, id) == _handoff.Edge!.Marker
+        ? _handoff : Coordinator;
 
     public Plans Panel(Guid id, bool detached)
     {
@@ -59,6 +65,11 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             if (_named.FirstOrDefault(pair => pair.Key.Marker == marker).Value is { } named)
             {
                 await named.InspectStartup(id);
+                continue;
+            }
+            if (_handoff != null && marker == _handoff.Edge!.Marker)
+            {
+                await _handoff.InspectStartup(id);
                 continue;
             }
             models.IncludeHistory(marker);
@@ -132,9 +143,14 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         if (await Planner.Read(id, token) is { } plan)
             return new(id, Plans.Label, Plans.Label, plan.Messages.LastOrDefault()?.CreatedUtc ??
                 File.GetLastWriteTimeUtc(Marker(id)), plan.Runs.LastOrDefault()?.Status.ToString(), "linked");
-        if (await Coordinator.Read(id, token) is { } review)
-            return new(id, Reviews.Label, Reviews.Label, review.Messages.LastOrDefault()?.CreatedUtc ??
-                File.GetLastWriteTimeUtc(Marker(id)), review.Runs.LastOrDefault()?.Status.ToString(), "handoff");
+        var reviews = ReviewPanel(id);
+        if (await reviews.Read(id, token) is { } review)
+        {
+            var label = reviews.Edge?.Label ?? Reviews.Label;
+            return new(id, label, reviews == Coordinator ? label : review.Runs.FirstOrDefault()?.Input.Split('\n')[0] ?? label,
+                review.Messages.LastOrDefault()?.CreatedUtc ?? File.GetLastWriteTimeUtc(Marker(id)),
+                review.Runs.LastOrDefault()?.Status.ToString(), "handoff");
+        }
         if (await Authorized(id, token) is not { } state)
             return null;
         var binding = models.Bindings[state.Thread.AgentId];
@@ -175,6 +191,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             return Results.BadRequest();
         var (thread, binding) = request.AgentId switch
         {
+            _ when _handoff != null && _handoff.Edge!.Label == target => (await _handoff.Create(token), _handoff.Edge.Marker),
             _ when _named.Keys.SingleOrDefault(edge => edge.Label == target) is { } route =>
                 (await _named[route].Create(token), route.Marker),
             Plans.BackgroundLabel => (await Background.Create(token), Plans.BackgroundMarker),
@@ -267,5 +284,5 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         _attached.GetOrAdd(thread.Id, models.Bindings[thread.Binding].Dispatcher!)
             .AttachAsync(thread.Id, allowNewSession: false, token);
 
-    public Task Stop() => Task.WhenAll(_attached.Select(entry => entry.Value.StopSessionAsync(entry.Key)).Append(Coordinator.Stop()).Append(Planner.Stop()).Append(Background.Stop()).Concat(_named.Values.Select(panel => panel.Stop())));
+    public Task Stop() => Task.WhenAll(_attached.Select(entry => entry.Value.StopSessionAsync(entry.Key)).Append(Coordinator.Stop()).Append(_handoff?.Stop() ?? Task.CompletedTask).Append(Planner.Stop()).Append(Background.Stop()).Concat(_named.Values.Select(panel => panel.Stop())));
 }

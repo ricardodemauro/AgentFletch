@@ -503,7 +503,7 @@ def verify_recovery(site, browser):
         marker.unlink()
         editor(tab).fill("Must never run")
         editor(tab).press("Enter")
-        expect(tab.get_by_role("alert")).to_contain_text("unavailable")
+        expect(tab.get_by_role("alert").filter(has_text="unavailable")).to_be_visible()
         expect(users).to_have_count(0)
         expect(replies).to_have_count(0)
         assert recover_status(peer, orphan) == 404

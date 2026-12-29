@@ -5,7 +5,7 @@ using AgentFletch;
 
 // A startup snapshot under the operator's private data directory. Only names
 // and packaged recipe IDs are configurable. A name alone is never a binding.
-internal sealed record WorkspaceAgents(int Version, string Workspace, WorkspaceAgents.Entry[] Agents, JsonElement Linked = default, JsonElement Detached = default)
+internal sealed record WorkspaceAgents(int Version, string Workspace, WorkspaceAgents.Entry[] Agents, JsonElement Linked = default, JsonElement Detached = default, JsonElement Handoff = default)
 {
     internal sealed record Entry(string Name, JsonElement Skill = default, JsonElement Skills = default);
     private const string Plan = "test-plan-v1", Brief = "project-brief-v1";
@@ -59,11 +59,12 @@ internal sealed record WorkspaceAgents(int Version, string Workspace, WorkspaceA
             choices.Add(agent, skills);
         }
         var routes = edges;
-        AddEdge(catalog.Linked, false);
-        AddEdge(catalog.Detached, true);
+        AddEdge(catalog.Linked, ReviewMode.Linked);
+        AddEdge(catalog.Detached, ReviewMode.Detached);
+        AddEdge(catalog.Handoff, ReviewMode.Handoff);
         return choices;
 
-        void AddEdge(JsonElement element, bool detached)
+        void AddEdge(JsonElement element, ReviewMode mode)
         {
             if (element.ValueKind == JsonValueKind.Undefined) return;
             ReviewEdge? edge;
@@ -74,7 +75,7 @@ internal sealed record WorkspaceAgents(int Version, string Workspace, WorkspaceA
                 choices.GetValueOrDefault($"Workspace · {edge.Parent} · {PlanLabel} · {alias}") is not [Plan] ||
                 choices.GetValueOrDefault($"Workspace · {edge.Child} · {BriefLabel} · {alias}") is not [Brief])
                 throw Invalid();
-            routes.Add(edge with { Detached = detached });
+            routes.Add(edge with { Mode = mode });
         }
 
         static string[] Grants(int version, Entry entry)

@@ -179,6 +179,9 @@ def reject_catalogs(site):
         catalog.write_text(json.dumps(dict(version=2, workspace="docs", agents=[parent, child],
                                            linked=link, detached=link | changes)))
         rejected()
+    catalog.write_text(json.dumps(dict(version=2, workspace="docs", agents=[parent, child],
+                                       handoff=link | dict(historyExchanges=1))))
+    rejected()
     catalog.write_text('{"version":1,' + json.dumps(valid)[1:])
     rejected()
     catalog.unlink()
