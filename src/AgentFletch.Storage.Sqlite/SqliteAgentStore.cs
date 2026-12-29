@@ -33,22 +33,32 @@ public sealed partial class SqliteAgentStore : IHandoffStore
     }
 
     /// <summary>Open or migrate agentfletch.db in a private application-controlled local directory.</summary>
-    public static async Task<SqliteAgentStore> OpenAsync(string directory, CancellationToken cancellationToken = default)
+    public static Task<SqliteAgentStore> OpenAsync(string directory, CancellationToken cancellationToken = default)
+        => OpenCoreAsync(directory, false, cancellationToken);
+
+    /// <summary>Require an initialized local store before applying any pending migrations.</summary>
+    public static Task<SqliteAgentStore> OpenExistingAsync(string directory, CancellationToken cancellationToken = default)
+        => OpenCoreAsync(directory, true, cancellationToken);
+
+    private static async Task<SqliteAgentStore> OpenCoreAsync(string directory, bool existing, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
         cancellationToken.ThrowIfCancellationRequested();
         directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
         const UnixFileMode fileMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        if (OperatingSystem.IsWindows())
-            Directory.CreateDirectory(directory);
-        else
-            Directory.CreateDirectory(directory, fileMode | UnixFileMode.UserExecute);
+        if (!existing)
+        {
+            if (OperatingSystem.IsWindows())
+                Directory.CreateDirectory(directory);
+            else
+                Directory.CreateDirectory(directory, fileMode | UnixFileMode.UserExecute);
+        }
         CheckPrivate(directory, fileMode | UnixFileMode.UserExecute);
 
         var file = Path.Combine(directory, "agentfletch.db");
         if (new FileInfo(file).LinkTarget != null)
             throw new UnauthorizedAccessException("Database links are not supported.");
-        if (!File.Exists(file))
+        if (!existing && !File.Exists(file))
         {
             var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
             if (!OperatingSystem.IsWindows())
@@ -59,7 +69,7 @@ public sealed partial class SqliteAgentStore : IHandoffStore
         CheckPrivate(file, fileMode);
         var store = new SqliteAgentStore(directory, file);
         using var db = new ConversationDb(store._options);
-        await MigrateAsync(db, cancellationToken);
+        await MigrateAsync(db, existing, cancellationToken);
         return store;
     }
 
