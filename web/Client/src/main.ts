@@ -118,7 +118,7 @@ class Chat {
   modelId = signal('');
   completed(list: Checklist) { return list.items.filter(item => item.status === 'completed').length; }
   workspace() { return this.agent().startsWith('Workspace · '); }
-  skill() { return this.workspace() ? this.agent().split(' · ').at(-2) : undefined; }
+  hasSkill(name: string) { return this.workspace() && this.agent().split(' · ').at(-2)?.split(' + ').includes(name); }
   personal() { return this.workspace() || this.agent() === 'Personal assistant'; }
   cloudList() { return this.personal() || this.agent() === 'Cloud checklist'; }
   remote() { return this.cloudList() || ['Assistant', 'Editor', 'Directory'].includes(this.agent()); }

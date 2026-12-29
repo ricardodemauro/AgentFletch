@@ -2,7 +2,7 @@ using AgentFletch;
 using AgentFletch.Tools.FileSystem;
 using AgentFletch.Tools.Todo;
 
-internal sealed record WorkspaceProfile(string Alias, IReadOnlyDictionary<string, string?> Choices, IReadOnlyList<ITool> Readers)
+internal sealed record WorkspaceProfile(string Alias, IReadOnlyDictionary<string, string[]> Choices, IReadOnlyList<ITool> Readers)
 {
     public bool HasAgent(string agent) => Choices.ContainsKey(agent);
 
