@@ -8,7 +8,7 @@ await WebEntry.Run(args, ProviderClient.Transport);
 
 internal static class WebEntry
 {
-    internal static async Task Run(string[] args, Func<HttpMessageHandler> transport)
+    internal static async Task Run(string[] args, Func<HttpMessageHandler> transport, TimeSpan? workspaceFixtureTimeout = null)
     {
         var initialize = args is ["--init-host", _];
         var hosted = initialize || args is ["--hosted", _, _];
@@ -57,7 +57,7 @@ internal static class WebEntry
         });
         var app = builder.Build();
         var stopping = app.Lifetime.ApplicationStopping;
-        var models = new Models(store, directory, transport);
+        var models = new Models(store, directory, transport, workspaceFixtureTimeout);
         var threads = new Conversations(store, models, directory, stopping);
         await threads.InspectStartupAsync();
         app.UseWebSockets();

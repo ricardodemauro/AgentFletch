@@ -2,17 +2,18 @@ using System.IO.Pipes;
 using System.Net;
 
 // Test controller owns two inherited anonymous pipes. No listener, URL override or real key.
-internal sealed class PrivatePipe(string output, string input)
+internal sealed class PrivatePipe(string output, string input, bool workspace)
 {
     private readonly AnonymousPipeClientStream send = new(PipeDirection.Out, output);
     private readonly AnonymousPipeClientStream receive = new(PipeDirection.In, input);
+    private readonly int maximum = workspace ? 5 : 2;
     private int count;
 
     internal sealed class Handler(PrivatePipe pipe) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            if (Interlocked.Increment(ref pipe.count) > 2 ||
+            if (Interlocked.Increment(ref pipe.count) > pipe.maximum ||
                 request.RequestUri?.OriginalString != "https://ollama.com/v1/chat/completions" ||
                 request.Method != HttpMethod.Post || request.Headers.Authorization?.Parameter != "fixture-ollama-secret" ||
                 request.Content?.Headers.ContentLength is not (> 0 and <= 8192))

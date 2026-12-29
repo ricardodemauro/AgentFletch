@@ -23,7 +23,7 @@ internal sealed class Models
     public List<ModelOption> Options { get; } = [];
     public Dictionary<string, Binding> Bindings { get; } = new();
 
-    public Models(SqliteAgentStore store, string directory, Func<HttpMessageHandler> transport)
+    public Models(SqliteAgentStore store, string directory, Func<HttpMessageHandler> transport, TimeSpan? workspaceFixtureTimeout)
     {
         Workspace = WorkspaceProfile.Load(directory);
         if (Workspace != null) Agents = [.. Agents, Workspace.Agent];
@@ -77,7 +77,7 @@ internal sealed class Models
                 var todo = inspecting || agent is CloudList or Personal;
                 var enabled = !(lookup || todo) || Agents.Contains(agent);
                 bool Granted(Guid thread) => enabled && Conversations.CatalogAgent(directory, thread) == id;
-                var limits = new RunLimits(maxModelCalls: inspecting ? 5 : lookup || todo ? 2 : 1, maxToolCalls: inspecting ? 4 : lookup || todo ? 1 : 0, timeout: TimeSpan.FromSeconds(90),
+                var limits = new RunLimits(maxModelCalls: inspecting ? 5 : lookup || todo ? 2 : 1, maxToolCalls: inspecting ? 4 : lookup || todo ? 1 : 0, timeout: inspecting && workspaceFixtureTimeout.HasValue ? workspaceFixtureTimeout : TimeSpan.FromSeconds(90),
                     maxInputChars: 4000, maxContextBytes: 32768, maxResponseChars: 16384,
                     maxQueuedInputs: 4, maxQueuedRuns: 4);
                 var dispatcher = !enabled || client == null ? null : new PiDispatcher(store,
