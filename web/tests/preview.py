@@ -1,5 +1,6 @@
 """Private preview gates. Only the offline provider fixture may dispatch."""
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -22,11 +23,19 @@ class Preview(Site):
         self.origin = ORIGIN
         self.proof = secrets.token_hex(32)
 
+    def initialize(self):
+        env = dict(os.environ, AGENTFLETCH_PREVIEW_ORIGIN=ORIGIN,
+                   AGENTFLETCH_PREVIEW_PROOF=self.proof, AGENTFLETCH_PREVIEW_LIMIT='5')
+        env.pop('OLLAMA_API_KEY', None)
+        env.pop('OPENROUTER_API_KEY', None)
+        subprocess.run(['dotnet', self.output / 'AgentFletch.Web.dll', self.data, '--init-preview'],
+                       env=env, cwd=self.data, timeout=15, check=True)
+
     @contextmanager
     def run(self, fixture):
         with patch.dict(os.environ, AGENTFLETCH_PREVIEW_ORIGIN=ORIGIN,
-                        AGENTFLETCH_PREVIEW_PROOF=self.proof, AGENTFLETCH_PREVIEW_LIMIT='4'):
-            with self.running(fixture, ready={"status": 403}):
+                        AGENTFLETCH_PREVIEW_PROOF=self.proof, AGENTFLETCH_PREVIEW_LIMIT='5'):
+            with self.running(fixture.resolve(), ready={"status": 403}):
                 yield
 
     def get(self, path, status=200, **options):
@@ -35,15 +44,23 @@ class Preview(Site):
 
 def verify(site, fixture):
     # Check startup failures on the actual host with a synthetic key. No prompt.
-    def reject(reason=b'Invalid private preview configuration', **changes):
+    def reject(reason=b'Invalid private preview configuration', *, init=False, **changes):
         env = dict(os.environ, AGENTFLETCH_PREVIEW_ORIGIN=ORIGIN, AGENTFLETCH_PREVIEW_PROOF=site.proof,
-                   AGENTFLETCH_PREVIEW_LIMIT='4', OLLAMA_API_KEY='fixture-ollama-secret')
+                   AGENTFLETCH_PREVIEW_LIMIT='5', OLLAMA_API_KEY='fixture-ollama-secret')
         env.update(changes)
-        result = subprocess.run(['dotnet', site.output / 'AgentFletch.Web.dll', site.data, str(site.port)],
+        result = subprocess.run(['dotnet', site.output / 'AgentFletch.Web.dll', site.data, '--init-preview' if init else str(site.port)],
                                 cwd=site.data, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=12)
         assert result.returncode and reason in result.stderr
         assert site.proof.encode() not in result.stderr and b'fixture-ollama-secret' not in result.stderr
 
+    reject(b'owner.lock')  # Empty replacement storage cannot mint a lease.
+    assert not list(site.data.iterdir())
+    if os.name == 'posix':
+        site.data.chmod(0o750)
+        reject(b'owner-only', init=True)
+        site.data.chmod(0o700)
+    site.initialize()
+    reject(b'owner.lock', init=True)
     reject(AGENTFLETCH_PREVIEW_ORIGIN='https://*.test')
     reject(AGENTFLETCH_PREVIEW_ORIGIN='http://preview.test')
     reject(AGENTFLETCH_PREVIEW_PROOF='bad')
@@ -70,6 +87,7 @@ def verify(site, fixture):
         site.get(endpoint, 403, upgrade=True, origin=False)
         site.get(endpoint, 403, upgrade=True, origin=None)
         site.request(endpoint, 403, host=HOST, upgrade=True)
+        site.request(endpoint, 403, host='other.test', upgrade=True, extra={HEADER: site.proof, 'X-Forwarded-Host': HOST})
         site.get(endpoint, 101, upgrade=True)
         site.get('/api/session', 204, method='DELETE')
         site.get(endpoint, 401, upgrade=True)
@@ -80,9 +98,14 @@ def verify(site, fixture):
     lease.write_bytes(original[:-1])
     reject(b'JsonException')
     # Advance this isolated lease to the expiry boundary, preserving all slots.
-    record = json.loads(original[:-4])
-    record['Ends'] = '2020-01-01T00:00:00+00:00'
-    lease.write_bytes(json.dumps(record, separators=(',', ':')).encode() + original[-4:])
+    record = json.loads(original[:-5])
+    end = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(seconds=10)
+    record['Ends'] = end.isoformat()
+    lease.write_bytes(json.dumps(record, separators=(',', ':')).encode() + original[-5:])
+    with site.run(fixture):
+        site.get('/api/threads', 401)
+        assert site.process.wait(timeout=20) == 0
+        assert datetime.now(timezone.utc) >= end
     reject(b'Invalid or expired preview')
     assert not (site.data / 'dispatches').exists()
 

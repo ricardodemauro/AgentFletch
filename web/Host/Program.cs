@@ -8,26 +8,38 @@ await WebEntry.Run(args, ProviderClient.Transport);
 
 internal static class WebEntry
 {
-    internal static async Task Run(string[] args, Func<HttpMessageHandler> transport)
+    internal static async Task Run(string[] args, Func<HttpMessageHandler> transport, bool offlineFixture = false)
     {
         if (args.Length is < 1 or > 2 || !Path.IsPathFullyQualified(args[0]))
             throw new ArgumentException("Supply an absolute private data directory and optional port.");
         var directory = Path.GetFullPath(args[0]);
-        var port = args.Length == 2 ? int.Parse(args[1]) : 7246;
+        var initialize = args is [_, "--init-preview"];
+        var restricted = PrivatePreview.Requested;
+        if (initialize && !restricted) throw new InvalidOperationException("Missing private preview configuration.");
+        var port = args.Length == 2 && !initialize ? int.Parse(args[1]) : 7246;
         if (port is < 1024 or > 65535 || directory.StartsWith(AppContext.BaseDirectory, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Use a dedicated directory outside the application and a port above 1023.");
 
         var root = Path.Combine(AppContext.BaseDirectory, "wwwroot");
+        if (restricted && !initialize && !Directory.Exists(directory))
+            throw new InvalidDataException("Preview was not initialized.");
+        const UnixFileMode ownerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
         if (OperatingSystem.IsWindows())
             Directory.CreateDirectory(directory);
         else
-            Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        {
+            Directory.CreateDirectory(directory, ownerOnly);
+            if (restricted && (File.GetUnixFileMode(directory) & ~ownerOnly) != 0)
+                throw new InvalidDataException("Preview requires an owner-only directory.");
+        }
         if (new DirectoryInfo(directory).LinkTarget != null ||
             new FileInfo(Path.Combine(directory, "owner.lock")).LinkTarget != null)
             throw new ArgumentException("Use a private directory without links.");
-        using var exclusive = new FileStream(Path.Combine(directory, "owner.lock"), FileMode.OpenOrCreate,
+        var mode = initialize ? FileMode.CreateNew : restricted ? FileMode.Open : FileMode.OpenOrCreate;
+        using var exclusive = new FileStream(Path.Combine(directory, "owner.lock"), mode,
             FileAccess.ReadWrite, FileShare.None);
-        var preview = await PrivatePreview.Open(directory, exclusive);
+        var preview = await PrivatePreview.Open(directory, exclusive, initialize, offlineFixture);
+        if (initialize) return;
         var host = preview?.Origin["https://".Length..] ?? $"localhost:{port}";
         var origin = $"https://{host}";
         var store = await SqliteAgentStore.OpenAsync(directory);

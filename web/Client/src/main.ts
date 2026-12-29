@@ -12,7 +12,7 @@ interface Message { role: 'user' | 'assistant'; stopReason?: string; content: {t
 type Mutation = 'prompt' | 'steer' | 'follow_up' | 'abort' | 'clear_queue' | 'drain' | 'recover';
 interface Checklist { version: number; items: {id: string; title: string; status: 'pending' | 'in_progress' | 'completed'}[] }
 interface Queue {
-  preview?: {ends: string; limit: number; remaining: number} | null;
+  preview?: {offline: boolean; ends: string; limit: number; remaining: number} | null;
   checklist?: Checklist | null;
   directoryUsage?: {receipts: number; reported: number; complete: boolean; input: number; output: number; cached: number | null} | null;
   steering: string[]; followUp: string[]; snapshot?: string;
@@ -266,10 +266,12 @@ class Chat {
 
   panel() { return this.agent() === 'Task review' || this.agent() === 'Workshop planner' || this.agent() === 'Background workshop'; }
 
+  canStartTurn() { return !this.preview() || (this.queue().preview?.remaining ?? 0) >= 2; }
+
   async send() {
     if (this.remote() && !this.target()?.configured) return;
     const message = this.draft().trim();
-    if ((this.queue().preview?.remaining ?? 2) < 2) return;
+    if (!this.canStartTurn()) return;
     if ((!message && !this.panel()) || message.length > 4000 || this.pending() || this.uncertain() || this.state() !== 'Ready') return;
     this.error.set('');
     const gen = this.generation;

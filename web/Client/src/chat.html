@@ -38,7 +38,11 @@
           @for (name of agents(); track name) { <option [selected]="agent() === name">{{name}}</option> }
         </select>
       }
-      @if (remote()) {
+      @if (preview() && !queue().preview) {
+        <span class="tag">Private preview</span>
+      } @else if (queue().preview?.offline) {
+        <span class="tag">Offline mock</span>
+      } @else if (remote()) {
         <span class="tag remote">{{target()?.provider || 'Cloud'}}{{target() ? ' · ' + target()?.label : ''}}</span>
       } @else { <span class="tag">Local mock</span> }
       @if (!active() || active()?.kind === 'chat') { <span class="status" [class.ready]="state() === 'Ready'" role="status">{{state()}}</span> }
@@ -151,13 +155,15 @@
       @let blocked = !!pending() || uncertain();
       @if (queue().preview; as demo) {
         <div class="routing">Private preview · {{demo.remaining}} of {{demo.limit}} requests left · ends {{demo.ends | date:'shortTime'}}
-          @if (demo.remaining < 2) { · Limit reached } @else { · Allow two requests per turn }
+          @if (demo.remaining === 0) { · Limit reached }
+          @else if (demo.remaining === 1) { · A new turn needs two requests }
+          @else { · Up to two requests per turn }
         </div>
       }
       @if (active()?.model?.configured === false) {
         <p class="notice">Saved history only. Restore the {{target()?.provider}} key{{agent() === 'Directory' ? ' and Directory grant' : agent() === 'Cloud checklist' ? ' and checklist grant' : ''}} on the host and restart to continue this chat.</p>
       } @else {
-      @if (remote() && target()) {
+      @if (remote() && target() && (!preview() || queue().preview?.offline === false)) {
         <div class="routing">Messages{{agent() === 'Directory' ? ', synthetic lookup results' : agent() === 'Cloud checklist' ? ', checklist items and changes' : ''}} and recent history go to {{target()?.provider}}{{target()?.provider === 'OpenRouter' ? ' via CoreWeave' : ''}}. Charges may apply.</div>
       }
       @if (uncertain()) {
@@ -208,7 +214,7 @@
           <textarea rows="2" aria-label="Message" maxlength="4000" [placeholder]="'Message ' + agent() + '…'" [value]="draft()"
             (input)="draft.set($any($event.target).value)" (keydown)="key($event)" [readOnly]="pending() === 'prompt' || pending() === 'steer' || pending() === 'follow_up' || state() === 'Connecting' || (!active() && state() !== 'Ready')"></textarea>
           @if (!busy) {
-            <button aria-label="Send" [disabled]="(queue().preview?.remaining ?? 2) < 2 || blocked || (remote() && !target()?.configured) || !draft().trim() || state() !== 'Ready'" (click)="send()">
+            <button aria-label="Send" [disabled]="!canStartTurn() || blocked || (remote() && !target()?.configured) || !draft().trim() || state() !== 'Ready'" (click)="send()">
               <svg class="icon" viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></svg>
             </button>
           }
@@ -222,7 +228,7 @@
       } @else if (paused) {
         <small>Resume pending work or clear it to send a new message.</small>
       } @else if (!recovery) {
-      <small>Stored on this device <span>·</span> Shift + Enter for a new line</small>
+      <small>{{preview() ? 'Stored on the preview host' : 'Stored on this device'}} <span>·</span> Shift + Enter for a new line</small>
       }
       }
     </div>

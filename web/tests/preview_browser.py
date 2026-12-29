@@ -7,6 +7,7 @@ import shutil
 import ssl
 import subprocess
 import sys
+import time
 from tempfile import TemporaryDirectory
 from threading import Thread
 
@@ -84,22 +85,29 @@ def gateway(site, home):
 
 
 def check(site, fixture, browser):
+    context = browser.new_context(viewport={'width': 390, 'height': 844}, has_touch=True)
+    context.add_init_script('window.WebSocket=class extends WebSocket{constructor(...a){super(...a);window.ws=this}}')
+
     def open_tab():
-        page = browser.new_page(viewport={'width': 390, 'height': 844}, has_touch=True)
-        page.add_init_script('window.WebSocket=class extends WebSocket{constructor(...a){super(...a);window.ws=this}}')
+        page = context.new_page()
         page.goto(ORIGIN)
         pair(page, site)
         state(page, 'Ready')
         assert page.evaluate('ws.url').startswith('wss://' + HOST + '/ws/')
         return page
 
+    site.initialize()
     with site.run(fixture):
         tab = open_tab()
-        expect(tab.get_by_text('4 of 4 requests left', exact=False)).to_be_visible()
-        editor(tab).fill('Plan packing.')
+        expect(tab.get_by_text('Stored on the preview host', exact=False)).to_be_visible()
+        expect(tab.locator('header .tag')).to_have_text('Offline mock')
+        expect(tab.get_by_text('Charges may apply.', exact=False)).to_have_count(0)
+        expect(tab.get_by_text('5 of 5 requests left', exact=False)).to_be_visible()
+        editor(tab).fill('Packing table.')
         button(tab, 'Send').tap()
-        expect(tab.get_by_text('Packing planned.', exact=True)).to_be_visible()
-        expect(tab.get_by_text('2 of 4 requests left', exact=False)).to_be_visible()
+        expect(tab.locator('af-markdown th')).to_have_text(['Item', 'Qty'])
+        expect(tab.locator('af-markdown td')).to_have_text(['Kit', '1'])
+        expect(tab.get_by_text('3 of 5 requests left', exact=False)).to_be_visible()
         link = tab.evaluate('ws.url')
         tab.evaluate('ws.close()')
         state(tab, 'Disconnected')
@@ -110,18 +118,54 @@ def check(site, fixture, browser):
     with site.run(fixture):
         tab = open_tab()
         assert tab.evaluate('ws.url') == link
-        expect(tab.get_by_text('2 of 4 requests left', exact=False)).to_be_visible()
+        expect(tab.get_by_text('3 of 5 requests left', exact=False)).to_be_visible()
+        expect(tab.locator('af-markdown td')).to_have_text(['Kit', '1'])
+        peer = context.new_page()
+        peer.goto(ORIGIN)
+        state(peer, 'Ready')
+        # Simulate a slow reader without changing any frames. Its composer
+        # still offers Send until it learns that another tab started a run.
+        editor(peer).fill('Competing turn')
+        peer.evaluate('''() => {
+          const deliver = ws.onmessage;
+          const held = [];
+          ws.onmessage = e => held.push(e);
+          window.release = () => {
+            ws.onmessage = deliver;
+            for (const e of held) deliver.call(ws, e);
+          };
+        }''')
+        hold = site.data / 'dispatches.hold'
+        hold.touch()
         editor(tab).fill('Finish packing.')
         button(tab, 'Send').tap()
+        until = time.monotonic() + 10
+        while not (site.data / 'dispatches.waiting').exists():
+            assert time.monotonic() < until
+            time.sleep(.025)
+        button(peer, 'Send').tap()
+        peer.evaluate('window.release()')
+        expect(peer.get_by_text('Request declined.', exact=False)).to_be_visible()
+        expect(editor(peer)).to_have_value('Competing turn')
+        state(peer, 'Working')
+        hold.unlink()
         expect(tab.get_by_text('Packing complete.', exact=True)).to_be_visible()
         expect(tab.locator('.checklist summary')).to_contain_text('1 of 1 done')
-        expect(tab.get_by_text('Limit reached', exact=False)).to_be_visible()
+        for page in (tab, peer):
+            expect(page.get_by_text('1 of 5 requests left', exact=False)).to_be_visible()
+            expect(page.get_by_text('A new turn needs two requests', exact=False)).to_be_visible()
+            expect(page.locator('article.user')).to_have_count(2)
+            editor(page).fill('Extra')
+            expect(button(page, 'Send')).to_be_disabled()
         assert tab.evaluate('document.documentElement.scrollWidth <= innerWidth')
         # Bypass client controls using a real Pi command. The host must refuse spend.
         tab.evaluate("""ws.send(JSON.stringify({type:'prompt', id:'extra', message:'Over budget'}))""")
         expect(tab.get_by_text('Last run ended', exact=False)).to_be_visible()
         assert (site.data / 'dispatches').read_text().splitlines() == ['Ollama'] * 4
-        tab.close()
+        button(tab, 'Conversations').tap()
+        button(tab, 'Sign out').tap()
+        expect(peer.get_by_label('Pairing code')).to_be_visible()
+    context.close()
 
 
 if __name__ == '__main__':

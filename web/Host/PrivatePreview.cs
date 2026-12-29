@@ -13,20 +13,25 @@ internal sealed class PrivatePreview
     private readonly byte[] _proof;
     private readonly object _gate = new();
     private int _used;
+    private readonly bool _offlineFixture;
+    public static bool Requested => Environment.GetEnvironmentVariable("AGENTFLETCH_PREVIEW_ORIGIN") != null ||
+        Environment.GetEnvironmentVariable("AGENTFLETCH_PREVIEW_PROOF") != null ||
+        Environment.GetEnvironmentVariable("AGENTFLETCH_PREVIEW_LIMIT") != null;
     public string Origin => _lease.Origin;
     public Guid Root => _lease.Root;
     public TimeSpan Remaining => _lease.Ends - DateTimeOffset.UtcNow;
     public bool Active => Remaining > TimeSpan.Zero;
 
-    private PrivatePreview(FileStream file, Lease lease, string proof, int used)
+    private PrivatePreview(FileStream file, Lease lease, string proof, int used, bool offlineFixture)
     {
         _file = file;
         _lease = lease;
         _proof = Encoding.ASCII.GetBytes(proof);
         _used = used;
+        _offlineFixture = offlineFixture;
     }
 
-    public static async Task<PrivatePreview?> Open(string directory, FileStream file)
+    public static async Task<PrivatePreview?> Open(string directory, FileStream file, bool initialize, bool offlineFixture)
     {
         var origin = Environment.GetEnvironmentVariable("AGENTFLETCH_PREVIEW_ORIGIN");
         var proof = Environment.GetEnvironmentVariable("AGENTFLETCH_PREVIEW_PROOF");
@@ -43,7 +48,7 @@ internal sealed class PrivatePreview
 
         Lease lease;
         var slots = new byte[count];
-        if (file.Length == 0)
+        if (initialize)
         {
             if (Directory.EnumerateFileSystemEntries(directory).Any(p => Path.GetFileName(p) != "owner.lock"))
                 throw new InvalidDataException("Preview requires a dedicated empty directory.");
@@ -70,7 +75,7 @@ internal sealed class PrivatePreview
                 Conversations.CatalogAgent(directory, lease.Root) != Models.ListBinding)
                 throw new InvalidDataException("Invalid or expired preview.");
         }
-        return new(file, lease, proof, slots.Count(s => s == 1));
+        return new(file, lease, proof, slots.Count(s => s == 1), offlineFixture);
     }
 
     public bool Admits(HttpRequest request)
@@ -87,7 +92,7 @@ internal sealed class PrivatePreview
 
     public object Status()
     {
-        lock (_gate) return new { _lease.Ends, _lease.Limit, remaining = _lease.Limit - _used };
+        lock (_gate) return new { offline = _offlineFixture, _lease.Ends, _lease.Limit, remaining = _lease.Limit - _used };
     }
 
     public void Reserve(int call)

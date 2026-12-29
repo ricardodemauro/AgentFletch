@@ -31,7 +31,7 @@ if (args is [_, _, "--private-pipe", var output, var input])
     return;
 }
 
-await WebEntry.Run(args, () => new Offline(Path.Combine(args[0], "dispatches")));
+await WebEntry.Run(args, () => new Offline(Path.Combine(args[0], "dispatches")), offlineFixture: true);
 
 internal sealed class Offline(string log) : HttpMessageHandler
 {
@@ -67,6 +67,11 @@ internal sealed class Offline(string log) : HttpMessageHandler
 
         var editor = messages[0].GetProperty("content").GetString()!.StartsWith("Edit ", StringComparison.Ordinal);
         var agent = editor ? "Editor" : "Assistant";
+        if (prompt == "Finish packing." && File.Exists(log + ".hold"))
+        {
+            File.WriteAllText(log + ".waiting", "");
+            while (File.Exists(log + ".hold")) await Task.Delay(25, token);
+        }
         if (prompt == "Hold") await Task.Delay(Timeout.Infinite, token);
         if (prompt == "Denied")
             return new(HttpStatusCode.Unauthorized) { Content = new StringContent(key) };
@@ -133,7 +138,11 @@ internal sealed class Offline(string log) : HttpMessageHandler
                         !call.GetProperty("function").GetProperty("name").ValueEquals("write_todo") ||
                         !last.GetProperty("content").ValueEquals(JsonSerializer.Serialize(expected)))
                         throw new InvalidDataException();
-                    body = Frame(new { content = update ? "Packing complete." : "Packing planned." }, "stop");
+                    var table = messages.EnumerateArray().Last(m => m.GetProperty("role").ValueEquals("user"))
+                        .GetProperty("content").ValueEquals("Packing table.");
+                    body = table ? Frame(new { content = "| Item | Qty |\n| :--" }) +
+                        Frame(new { content = "- | ---: |\n| Kit | 1 |" }, "stop") :
+                        Frame(new { content = update ? "Packing complete." : "Packing planned." }, "stop");
                 }
                 else
                 {
