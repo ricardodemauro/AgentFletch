@@ -493,6 +493,12 @@ def verify(site, fixture, browser):
         assert snapshot(phone) == saved and len(count()) == before
         expect(phone.locator(".checklist li")).to_contain_text("Check the staging build")
         assert phone.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        send(phone, "Inspect slowly")
+        state(phone, "Working")
+        enqueue(phone, "[plan] Escalate", "Steer")
+        (site.data / "dispatches.continue").touch()
+        state(phone, "Ready")
+        expect(phone.locator("article:not(.user)").last).to_contain_text("Still read-only.")
         for prompt in ["Outside", "Link", "Hidden"]:
             send(phone, prompt)
             state(phone, "Ready")

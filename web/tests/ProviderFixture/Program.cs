@@ -103,6 +103,8 @@ internal sealed class Offline(string log) : HttpMessageHandler
             if (tools.GetArrayLength() > 1)
             {
                 if (router) throw new InvalidDataException();
+                if (prompt == "Inspect slowly")
+                    while (!File.Exists(log + ".continue")) await Task.Delay(50, token);
                 body = Workspace(messages, tools, Frame);
             }
             else if (schema.GetProperty("name").ValueEquals("write_todo"))
@@ -232,6 +234,9 @@ internal sealed class Offline(string log) : HttpMessageHandler
         var request = history[start].GetProperty("content").GetString()!;
         int step = (history.Length - start - 1) / 2;
         var names = tools.EnumerateArray().Select(t => t.GetProperty("function").GetProperty("name").GetString()).Order().ToArray();
+        if (request == "[plan] Escalate" && names.SequenceEqual(["glob", "grep", "read_file"]) &&
+            history[start - 1].GetProperty("role").ValueEquals("tool"))
+            return frame(new { content = "Still read-only." }, "stop");
         bool repeat = request == "[plan] Update twice";
         bool plan = request.StartsWith("[plan] ", StringComparison.Ordinal);
         if (!names.SequenceEqual(plan && step < (repeat ? 1 : 4) ? ["glob", "grep", "read_file", "write_todo"] : new[] { "glob", "grep", "read_file" }))
@@ -249,10 +254,17 @@ internal sealed class Offline(string log) : HttpMessageHandler
         if (request == "Try writing") return Call("write_file", new { root, path = "README.md", mode = "create", content = "unexpected" });
         if (step == 0)
             return plan ? Call("glob", new { root, pattern = "*.md" }) :
-                Call("read_file", new { root, path = request switch
+                Call("read_file", new
                 {
-                    "Outside" => "../outside.md", "Link" => "link.md", "Hidden" => ".env", _ => "README.md"
-                } });
+                    root,
+                    path = request switch
+                    {
+                        "Outside" => "../outside.md",
+                        "Link" => "link.md",
+                        "Hidden" => ".env",
+                        _ => "README.md"
+                    }
+                });
         var last = history[^1];
         if (last.GetProperty("tool_call_id").GetString() != $"private-work-{step - 1}")
             throw new InvalidDataException();
