@@ -6,6 +6,8 @@ interface Review {
   snapshot: string;
   recovery?: {detail: string; action: 'interrupt' | 'reopen' | 'resume' | null};
   owner: string;
+  reviewer?: string;
+  checklist?: {items: {title: string; status: string}[]};
   phase: 'Working' | 'Paused' | 'Ready' | 'Blocked';
   steps: {owner: string; status: string; request: string | null; result: string | null}[];
   canQueue: boolean;

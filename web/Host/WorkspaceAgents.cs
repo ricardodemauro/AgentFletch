@@ -5,7 +5,7 @@ using AgentFletch;
 
 // A startup snapshot under the operator's private data directory. Only names
 // and packaged recipe IDs are configurable. A name alone is never a binding.
-internal sealed record WorkspaceAgents(int Version, string Workspace, WorkspaceAgents.Entry[] Agents)
+internal sealed record WorkspaceAgents(int Version, string Workspace, WorkspaceAgents.Entry[] Agents, JsonElement Linked = default)
 {
     internal sealed record Entry(string Name, JsonElement Skill = default, JsonElement Skills = default);
     private const string Plan = "test-plan-v1", Brief = "project-brief-v1";
@@ -26,8 +26,9 @@ internal sealed record WorkspaceAgents(int Version, string Workspace, WorkspaceA
         char.IsAsciiLetterOrDigit(name[0]) && name[^1] != ' ' && !name.Contains("  ", StringComparison.Ordinal) &&
         name.All(c => char.IsAsciiLetterOrDigit(c) || c is ' ' or '-' or '_');
 
-    public static Dictionary<string, string[]> Load(string directory, string alias, bool legacyPlan)
+    public static Dictionary<string, string[]> Load(string directory, string alias, bool legacyPlan, out ReviewEdge? edge)
     {
+        edge = null;
         var choices = new Dictionary<string, string[]> { ["Workspace · " + alias] = [] };
         if (legacyPlan) choices.Add("Workspace · Test plan v1 · " + alias, [Plan]);
         var file = new FileInfo(Path.Combine(directory, "agents.json"));
@@ -57,6 +58,16 @@ internal sealed record WorkspaceAgents(int Version, string Workspace, WorkspaceA
             if (Encoding.UTF8.GetByteCount(agent + "/" + DirectoryProfile.Route) > 128) throw Invalid();
             choices.Add(agent, skills);
         }
+        if (catalog.Linked.ValueKind != JsonValueKind.Undefined)
+        {
+            try { edge = catalog.Linked.Deserialize<ReviewEdge>(Strict); }
+            catch (JsonException) { throw Invalid(); }
+            if (catalog.Version != 2 || edge == null || edge.Workspace != alias ||
+                !ValidName(edge.Parent) || !ValidName(edge.Child) ||
+                choices.GetValueOrDefault($"Workspace · {edge.Parent} · {PlanLabel} · {alias}") is not [Plan] ||
+                choices.GetValueOrDefault($"Workspace · {edge.Child} · {BriefLabel} · {alias}") is not [Brief])
+                throw Invalid();
+        }
         return choices;
 
         static string[] Grants(int version, Entry entry)
@@ -82,7 +93,7 @@ internal sealed record WorkspaceAgents(int Version, string Workspace, WorkspaceA
         agent.Split(Separator) is ["Workspace", var name, PlanLabel or BriefLabel or Combined, var workspace] &&
         workspace == alias && ValidName(name);
 
-    public static AgentDefinition Resolve(AgentDefinition definition, string[] skills)
+    internal static (string? Local, string? Shared) Roots(string[] skills)
     {
         var local = skills.Contains(Plan) ? Path.Combine(AppContext.BaseDirectory, "Skills") : null;
         var shared = skills.Contains(Brief) ? Path.Combine(AppContext.BaseDirectory, "SharedSkills") : null;
@@ -92,6 +103,12 @@ internal sealed record WorkspaceAgents(int Version, string Workspace, WorkspaceA
             (Directory.EnumerateFileSystemEntries(local, Brief).Any() ||
              Directory.EnumerateFileSystemEntries(shared, Plan).Any()))
             throw new InvalidDataException("Conflicting packaged skill scopes.");
+        return (local, shared);
+    }
+
+    public static AgentDefinition Resolve(AgentDefinition definition, string[] skills)
+    {
+        var (local, shared) = Roots(skills);
         var registration = new AgentRegistration(definition, allowedSkills: skills, skillRoot: local);
         return new AgentRegistry([registration], globalSkillRoot: shared).Get(definition.Id).Definition;
     }

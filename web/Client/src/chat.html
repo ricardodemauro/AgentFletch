@@ -40,6 +40,7 @@
       }
       @if (remote()) {
         <span class="tag remote">{{target()?.provider || 'Cloud'}}{{target() ? ' · ' + target()?.label : ''}}</span>
+      } @else if (linkedReview()) { <span class="tag remote">Ollama · GPT-OSS 120B</span>
       } @else { <span class="tag">Local mock</span> }
       @if (!active() || active()?.kind === 'chat') { <span class="status" [class.ready]="state() === 'Ready'" role="status">{{state()}}</span> }
     </header>
@@ -52,7 +53,12 @@
       <main>
         <div class="center welcome">
           <svg class="large"><use href="#bird"/></svg>
-          @if (agent() === 'Background workshop') {
+          @if (linkedReview()) {
+            <h1>Review a project with two agents</h1>
+            <p>{{agent()}} · Test plan and Project brief</p>
+            <p>The reviewer can search and read project files. Messages, file excerpts and results go to Ollama. Charges may apply. Saving checks requires a separate request.</p>
+            <button class="primary" [disabled]="state() !== 'Ready'" (click)="send()">New project review</button>
+          } @else if (agent() === 'Background workshop') {
             <h1>Check supplies in the background</h1>
             <p>Keep talking to Organizer while Supplies calculates your pack count. Choose when Organizer should respond.</p>
             <button class="primary" [disabled]="state() !== 'Ready'" (click)="send()">New background check</button>

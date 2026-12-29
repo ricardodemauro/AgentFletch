@@ -8,7 +8,7 @@ using Microsoft.Extensions.AI;
 
 // Text by default. Only host-granted profiles admit fixed tools. No client-supplied URL, headers, routing parameters or tools.
 internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSlim slots,
-    Func<HttpMessageHandler> transport, Action<DirectoryUsage>? observe = null, Func<bool>? granted = null, int number = 0, AgentFletch.ThreadSnapshot? checklist = null, bool inspecting = false) : IChatClient
+    Func<HttpMessageHandler> transport, Action<DirectoryUsage>? observe = null, Func<bool>? granted = null, int number = 0, AgentFletch.ThreadSnapshot? checklist = null, bool inspecting = false, ReviewStage? stage = null) : IChatClient
 {
     private const int MaxBytes = 1024 * 1024;
     private bool Router => target.Provider switch
@@ -90,7 +90,7 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
         try
         {
             using var client = new HttpMessageInvoker(transport());
-            var turn = observe == null ? null : new ToolTurn(checklist, inspecting);
+            var turn = observe == null ? null : new ToolTurn(checklist, inspecting, stage);
             using var request = Request(messages, options, turn);
             if (observe != null && granted?.Invoke() != true) throw new InvalidOperationException();
             DirectoryUsage? usage = null;

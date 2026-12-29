@@ -660,6 +660,131 @@ def verify(site, fixture, browser):
         site.request(target + '/history', 404)
         assert qa not in json.loads(site.request('/api/agents'))
 
+    linked = "Linked · QA Lead → Analyst · handbook"
+    edge = dict(parent="QA Lead", child="Analyst", workspace="handbook")
+    profiles = dict(version=2, workspace="handbook", agents=[
+        dict(name="QA Lead", skills=["test-plan-v1"]), dict(name="Analyst", skills=["project-brief-v1"])])
+    catalog.write_text(json.dumps(profiles | dict(linked=edge)))
+
+    def assignment(page, prompt):
+        page.goto(site.origin)
+        state(page, "Ready")
+        page.get_by_label("Agent", exact=True).select_option(linked)
+        button(page, "New project review").click()
+        page.get_by_label("Review request").fill(prompt)
+        with page.expect_response(lambda r: r.url.endswith("/plan/wait")) as admitted:
+            button(page, "Assign review").click()
+        assert admitted.value.status == 202
+        return page.url
+
+    def projection(page):
+        response = page.request.get(site.origin + "/api/threads/" + page.url.split("/")[-1] + "/plan")
+        assert response.ok
+        assert not any(secret in response.text() for secret in (
+            "private-brief", "private-file-instruction", "untrusted-child", "ask_parent", "answer_child",
+            "expectedVersion", "tool_call_id", "Which environment?", "## Skill:"))
+        return response.json()
+
+    def verify_tree(version):
+        with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
+            task, child = db.execute("SELECT Task, ChildThread FROM Tasks WHERE Root=? AND ParentThread=Root",
+                                     (parent,)).fetchone()
+            assert task.lower() == result["taskId"] and child != parent
+            assert db.execute("""SELECT count(*), count(DISTINCT r.Run) FROM Deliveries d
+                JOIN Receipts r ON d.Delivery=r.Delivery AND d.Root=r.Root AND d.Destination=r.Destination
+                JOIN Runs u ON u.Id=r.Run AND u.ThreadId=r.Destination
+                WHERE d.Task=? AND d.Root=?""", (task, parent)).fetchone() == (4, 4)
+            assert db.execute("""SELECT count(*) FROM Questions q JOIN Answers a ON q.Question=a.Question AND q.Task=a.Task
+                JOIN Receipts p ON p.Delivery=a.QuestionDelivery JOIN Receipts c ON c.Delivery=a.AnswerDelivery
+                WHERE q.Task=? AND p.Destination=? AND c.Destination=? AND p.Run=a.ParentRun""",
+                              (task, parent, child)).fetchone() == (1,)
+            for actor, expected in [(parent, ["delegate_task", "answer_child"] + ["write_todo"] * version),
+                                    (child, ["ask_parent", "read_file"])]:
+                assert db.execute("""SELECT t.Name,t.Status FROM ToolInvocations t JOIN Runs r ON r.Id=t.RunId
+                    WHERE r.ThreadId=? ORDER BY r.Position,t.Position""", (actor,)).fetchall() == [(n, 3) for n in expected]
+            return child.lower()
+
+    with site.running(fixture, personal=True, workspace="handbook"):
+        tab.goto(site.origin)
+        pair(tab, site)
+        state(tab, "Ready")
+        denied(tab, agentId=linked.replace("Analyst", "Other"))
+        url = assignment(tab, "Review staging requirements in README.md")
+        parent = url.split("/")[-1].upper()
+        tab.reload()
+        expect(tab.locator(".report")).to_contain_text("staging dashboard", timeout=TIMEOUT)
+        result = projection(tab)
+        assert result["delivered"] and result["canNote"] and not result["checklist"]["items"]
+        assert [s["status"] for s in result["steps"]] == [
+            "Assigned to Analyst", "Asked QA Lead for clarification", "Answered Analyst", "Received findings"]
+        child = verify_tree(0)
+        marker = site.data / (child + ".thread")
+        assert not marker.exists()
+        marker.write_bytes((site.data / (parent.lower() + ".thread")).read_bytes())
+        assert tab.request.get(site.origin + "/api/threads/" + child + "/plan").status == 404
+        marker.unlink()
+        before = len(count())
+
+    with site.running(fixture, personal=True, workspace="handbook"):
+        phone.goto(url)
+        pair(phone, site)
+        expect(phone.locator(".report")).to_contain_text("staging dashboard", timeout=TIMEOUT)
+        assert len(count()) == before
+        assert phone.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        observed = projection(phone)
+        assert observed["snapshot"] != result["snapshot"]
+        endpoint = site.origin + "/api/threads/" + parent + "/plan/note"
+
+        def save(snapshot, text):
+            return phone.evaluate("""async ([url,snapshot,message]) => (await fetch(url, {method:'POST',
+                headers:{'Content-Type':'application/json','X-XSRF-TOKEN':document.cookie.split('__Host-XSRF-TOKEN=')[1].split(';')[0]},
+                body:JSON.stringify({snapshot,message})})).status""", [endpoint, snapshot, text])
+
+        assert save(result["snapshot"], "[plan] Stale") == save(observed["snapshot"], "Save checks") == 409
+        phone.get_by_label("Review request").fill("[plan] Save checks")
+        button(phone, "Save checks").click()
+        expect(phone.get_by_role("list", name="Review checklist")).to_contain_text("Dashboard opens", timeout=TIMEOUT)
+        assert save(observed["snapshot"], "[plan] Duplicate") == 409
+        verify_tree(1)
+        assert len(count()) == before + 2 and readme.read_text() == content
+        assignment(tab, "Wrong target")
+        expect(tab.locator(".outcome, [role=alert]").last).to_contain_text("Review stopped", timeout=TIMEOUT)
+        assert not projection(tab)["taskId"]
+        assignment(tab, "Hold review")
+        button(tab, "Cancel Analyst").click(timeout=TIMEOUT)
+        expect(tab.locator(".supply")).to_contain_text("Cancelled", timeout=TIMEOUT)
+        expect(tab.locator(".supply")).to_contain_text("Delivered", timeout=TIMEOUT)
+        assert not projection(tab)["canNote"]
+        assignment(tab, "Attempt child update")
+        expect(tab.locator(".supply")).to_contain_text("Failed", timeout=TIMEOUT)
+        expect(tab.locator(".supply")).to_contain_text("Delivered", timeout=TIMEOUT)
+        assert not projection(tab)["canNote"] and not projection(tab)["checklist"]["version"]
+        interrupted = assignment(tab, "Hold review")
+        expect(tab.locator(".supply")).to_contain_text("Running", timeout=TIMEOUT)
+        site.crash()
+        before = len(count())
+
+    catalog.write_text(json.dumps(profiles))
+    with site.running(fixture, personal=True, workspace="handbook"):
+        tab.goto(site.origin)
+        pair(tab, site)
+        state(tab, "Ready")
+        denied(tab, agentId=linked)
+        assert tab.request.get(site.origin + "/api/threads/" + parent + "/plan").status == 404
+        assert parent.lower() not in tab.request.get(site.origin + "/api/threads").text()
+        assert len(count()) == before
+
+    catalog.write_text(json.dumps(profiles | dict(linked=edge)))
+    with site.running(fixture, personal=True, workspace="handbook"):
+        tab.goto(url)
+        pair(tab, site)
+        expect(tab.get_by_role("list", name="Review checklist")).to_contain_text("Dashboard opens", timeout=TIMEOUT)
+        assert not projection(tab)["canNote"] and len(count()) == before
+        verify_tree(1)
+        phone.goto(interrupted)
+        expect(phone.get_by_role("alert")).to_contain_text("No work will replay", timeout=TIMEOUT)
+        assert not projection(phone)["canNote"] and len(count()) == before
+
     context.close()
 
 
@@ -671,6 +796,6 @@ if __name__ == "__main__":
         client = playwright.chromium.launch(executable_path=binary)
         try:
             verify(Site(sys.argv[1], folder), Path(sys.argv[2]).resolve(), client)
-            print("PASS Chromium", client.version, "offline routing, Directory, Cloud checklist, workspace inspection, named skill profiles, receipts, usage, rejection, restart and reconnect")
+            print("PASS Chromium", client.version, "offline routing, Directory, Cloud checklist, workspace inspection, named skill profiles, linked review, receipts, usage, rejection, restart and reconnect")
         finally:
             client.close()

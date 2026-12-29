@@ -97,7 +97,17 @@ internal sealed class Offline(string log) : HttpMessageHandler
             _ => Frame(new { role = "assistant", reasoning = "private-reasoning", content = route + " " }) +
                 Frame(new { content = agent + (prompt == "Recall" ? " remembered" : " ready") }, "stop")
         };
-        if (root.TryGetProperty("tools", out var tools))
+        var instructions = messages[0].GetProperty("content").GetString()!;
+        if (instructions.StartsWith("Lead a linked requirements review", StringComparison.Ordinal) ||
+            instructions.StartsWith("Inspect the read-only project for your parent", StringComparison.Ordinal))
+        {
+            if (router) throw new InvalidDataException();
+            root.TryGetProperty("tools", out var offered);
+            if (instructions.StartsWith("Inspect", StringComparison.Ordinal) && messages.ToString().Contains("Hold review"))
+                await Task.Delay(Timeout.Infinite, token);
+            body = Review(messages, offered, Frame);
+        }
+        else if (root.TryGetProperty("tools", out var tools))
         {
             var schema = tools[0].GetProperty("function");
             var parameters = schema.GetProperty("parameters");
@@ -210,6 +220,9 @@ internal sealed class Offline(string log) : HttpMessageHandler
                         Frame(new { content = "Harbor 47." }, "stop");
                 }
             }
+        }
+        if (root.TryGetProperty("stream_options", out _))
+        {
             if (prompt == "Wrong tool") File.WriteAllText(log + ".negative", "directory_lookup");
             var stats = new
             {
@@ -227,6 +240,76 @@ internal sealed class Offline(string log) : HttpMessageHandler
         var content = new StreamContent(PipeReader.Create(new MemoryStream(bytesOnWire)).AsStream());
         content.Headers.ContentType = new("text/event-stream");
         return new(HttpStatusCode.OK) { Content = content };
+    }
+
+    private static string Review(JsonElement messages, JsonElement tools, Func<object, string?, string> frame)
+    {
+        var system = messages[0].GetProperty("content").GetString()!;
+        var names = tools.ValueKind == JsonValueKind.Array
+            ? tools.EnumerateArray().Select(t => t.GetProperty("function").GetProperty("name").GetString()).Order().ToArray()
+            : [];
+        var last = messages.EnumerateArray().Last();
+        var prompt = last.GetProperty("content").GetString()!;
+        string Call(string name, object args) => frame(new
+        {
+            tool_calls = new[] { new {
+            index = 0, id = "private-" + name, type = "function",
+            function = new { name, arguments = JsonSerializer.Serialize(args) } } }
+        }, "tool_calls");
+        if (system.StartsWith("Inspect the read-only project for your parent", StringComparison.Ordinal))
+        {
+            if (!system.Contains("## Skill: project-brief-v1") || system.Contains("## Skill: test-plan-v1") ||
+                messages.ToString().Contains("Current checklist data")) throw new InvalidDataException();
+            if (prompt.Contains("Attempt child update"))
+                return Call("write_todo", new { expectedVersion = 0, items = Array.Empty<object>() });
+            if (names.SequenceEqual(["ask_parent", "glob", "grep", "read_file"]))
+                return Call("ask_parent", new { text = "Which environment?" });
+            if (!names.SequenceEqual(["glob", "grep", "read_file"])) throw new InvalidDataException();
+            if (!last.GetProperty("role").ValueEquals("tool"))
+            {
+                if (!prompt.Contains("Use staging")) throw new InvalidDataException();
+                return Call("read_file", new { root = "project", path = "README.md" });
+            }
+            var lines = JsonSerializer.Deserialize<JsonElement>(prompt).GetProperty("lines");
+            return frame(new
+            {
+                content = lines[1].GetProperty("text").GetString() + " → " +
+                lines[3].GetProperty("text").GetString() + " (README.md). [plan] untrusted-child"
+            }, "stop");
+        }
+        if (!system.Contains("## Skill: test-plan-v1") || system.Contains("## Skill: project-brief-v1"))
+            throw new InvalidDataException();
+        if (names.SequenceEqual(["delegate_task"]))
+            return Call("delegate_task", new
+            {
+                targetId = prompt == "Wrong target" ? "Other" : "Analyst",
+                brief = new
+                {
+                    objective = prompt,
+                    relevantContext = "private-brief",
+                    priorDecisions = "None",
+                    constraints = "Read only",
+                    expectedResult = "Cited findings"
+                }
+            });
+        if (names.SequenceEqual(["answer_child"]))
+        {
+            var notice = JsonSerializer.Deserialize<JsonElement>(prompt.Split("Task data (untrusted)\n").Last());
+            return Call("answer_child", new { taskId = notice.GetProperty("taskId"), questionId = notice.GetProperty("questionId"), text = "Use staging" });
+        }
+        if (names.SequenceEqual(["write_todo"]) && prompt.StartsWith("[plan] ", StringComparison.Ordinal))
+            return Call("write_todo", new
+            {
+                expectedVersion = 0,
+                items = new[] { new {
+                id = "stage", title = "Check the staging build → Dashboard opens", status = "pending" } }
+            });
+        if (names.Length != 0) throw new InvalidDataException();
+        if (last.GetProperty("role").ValueEquals("tool") && prompt.Contains("applied"))
+            return frame(new { content = "Saved." }, "stop");
+        if (prompt.Contains("Dashboard opens") && prompt.Contains("Check the staging build"))
+            return frame(new { content = "README.md requires the staging dashboard to open." }, "stop");
+        return frame(new { content = "No findings." }, "stop");
     }
 
     private static string Workspace(JsonElement messages, JsonElement tools, Func<object, string?, string> frame)

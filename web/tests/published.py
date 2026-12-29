@@ -169,6 +169,12 @@ def reject_catalogs(site):
                   dict(skills=[entry["skill"]], skill=None), dict(skill=entry["skill"])]:
         catalog.write_text(json.dumps(dict(version=2, workspace="docs", agents=[dict(name="Analyst", **grant)])))
         rejected()
+    parent = dict(name="QA Lead", skills=["test-plan-v1"])
+    child = dict(name="Analyst", skills=["project-brief-v1"])
+    link = dict(parent="QA Lead", child="Analyst", workspace="docs")
+    for changes in [dict(child="Unknown"), dict(workspace="wrong"), dict(child="QA Lead"), dict(path="/tmp")]:
+        catalog.write_text(json.dumps(dict(version=2, workspace="docs", agents=[parent, child], linked=link | changes)))
+        rejected()
     catalog.write_text('{"version":1,' + json.dumps(valid)[1:])
     rejected()
     catalog.unlink()

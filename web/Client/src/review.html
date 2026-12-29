@@ -1,15 +1,15 @@
 <main #timeline>
   <section class="column audit">
     <div class="actions">
-      <b>{{detached() ? 'Background check' : linked() ? 'Workshop packs' : 'Ownership review'}}</b>
+      <b>{{review()?.reviewer ? 'Project review' : detached() ? 'Background check' : linked() ? 'Workshop packs' : 'Ownership review'}}</b>
       <span role="status" class="status" [class.ready]="review()?.phase === 'Ready' && !offline()">{{offline() ? 'Reconnecting…' : review() ? review()!.owner + ' · ' + (detached() && review()!.canNote && review()!.phase === 'Working' ? 'Available' : review()!.phase) : 'Opening…'}}</span>
     </div>
     @if (review(); as view) {
       @if (linked() && view.taskId) {
         <div class="supply">
-          <b>Supplies</b>
+          <b>{{view.reviewer || 'Supplies'}}</b>
           <span>{{view.status === 'WaitingForParent' ? 'Waiting for ' + view.owner : view.status}}</span>
-          <span>{{view.delivered ? 'Delivered to ' + view.owner : detached() ? 'Background task' : view.available ? 'Planner can continue' : 'Planner waits'}}</span>
+          <span>{{view.delivered ? 'Delivered to ' + view.owner : detached() ? 'Background task' : view.available ? 'Planner can continue' : view.owner + ' waits'}}</span>
         </div>
       }
       @for (step of view.steps; track $index) {
@@ -17,13 +17,22 @@
         <div class="stage"><b>{{step.owner}}</b>{{step.status}}</div>
         @if (step.result) { <p class="report">{{step.result}}</p> }
       } @empty {
-        @if (linked()) {
+        @if (view.reviewer) {
+          <h1>What should {{view.reviewer}} inspect?</h1>
+          <p>{{view.owner}} will handle clarification and report the findings. Files are read-only. Charges may apply.</p>
+        } @else if (linked()) {
           <h1>How many people are coming?</h1>
           <p>Supplies calculates one pack per attendee and checks the spare pack policy with {{view.owner}}.</p>
         } @else {
         <h1>Does every task have an owner?</h1>
         <p>Lead hands your list to Reviewer, who checks for an {{'@'}}owner on each nonempty line. Lead returns the counts here.</p>
         }
+      }
+      @if (view.checklist?.items?.length) {
+        <h2>{{view.owner}} checklist</h2>
+        <ol aria-label="Review checklist">@for (item of view.checklist!.items; track $index) {
+          <li>{{item.title}} · {{item.status}}</li>
+        }</ol>
       }
     }
   </section>
@@ -43,9 +52,22 @@
       <div class="notice">
         <span role="alert">{{recovery.detail}}</span>
         @if (recovery.action; as action) {
-          <button class="primary" [disabled]="disabled" (click)="act(action)">{{action === 'interrupt' ? 'Mark interrupted' : action === 'resume' ? 'Resume handoff' : 'Reopen workshop'}}</button>
+          <button class="primary" [disabled]="disabled" (click)="act(action)">{{action === 'interrupt' ? 'Mark interrupted' : action === 'resume' ? 'Resume handoff' : view.reviewer ? 'Resume review' : 'Reopen workshop'}}</button>
         }
       </div>
+    } @else if (view.reviewer) {
+      @if (view.phase === 'Blocked') {
+        <p role="alert">Review stopped. Check saved steps before starting a new review. Nothing will replay.</p>
+      } @else if (view.canCancel) {
+        <button [disabled]="disabled" (click)="act('cancel')">Cancel {{view.reviewer}}</button>
+      } @else if (view.phase === 'Ready' && (!view.steps.length || view.canNote)) {
+        @if (view.canNote) { <p>Start with <code>[plan]</code> to save checks once in {{view.owner}}’s list.</p> }
+        <div class="composer"><textarea aria-label="Review request" rows="2" maxlength="500" [readOnly]="sending()"
+          [placeholder]="view.canNote ? '[plan] Save acceptance checks' : 'Review the README for testable requirements'"
+          [value]="draft()" (input)="draft.set($any($event.target).value)"></textarea></div>
+        <button class="primary" [disabled]="disabled || !draft().trim() || (view.canNote ? !draft().trim().startsWith('[plan] ') : draft().trim().startsWith('[plan]'))"
+          (click)="act(view.canNote ? 'note' : 'wait')">{{view.canNote ? 'Save checks' : 'Assign review'}}</button>
+      }
     } @else if (linked()) {
       @if (view.queued) { <section class="queue" aria-label="Queued for Planner"><p>{{view.queued}}</p></section> }
       @if (view.phase === 'Blocked') {

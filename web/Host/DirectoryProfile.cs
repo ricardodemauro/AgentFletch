@@ -41,12 +41,12 @@ internal sealed class DirectoryProfile : ITool<DirectoryProfile.Entry, string>
 
 // Map the actual native declaration and paired journal entries to OpenAI chat.
 // Only AgentRunner may dispatch, checkpoint or request a continuation.
-internal sealed class ToolTurn(ThreadSnapshot? checklist, bool inspecting)
+internal sealed class ToolTurn(ThreadSnapshot? checklist, bool inspecting, ReviewStage? stage = null)
 {
     private string? name;
-    private bool Allowed(string? tool) => checklist == null ? tool == DirectoryProfile.Lookup :
+    private bool Allowed(string? tool) => stage != null ? stage.Known(tool) : checklist == null ? tool == DirectoryProfile.Lookup :
         tool == TodoTool.ToolName || inspecting && WorkspaceProfile.Reader(tool);
-    private bool Offered(string? tool) => Allowed(tool) && (!inspecting || tool != TodoTool.ToolName ||
+    private bool Offered(string? tool) => stage != null ? stage.Offers(tool) : Allowed(tool) && (!inspecting || tool != TodoTool.ToolName ||
         checklist?.Thread.ActiveRunId is Guid run && WorkspaceProfile.CanPlan(checklist, run));
     private string? call;
     private string arguments = "";
@@ -55,11 +55,12 @@ internal sealed class ToolTurn(ThreadSnapshot? checklist, bool inspecting)
     public void Configure(Dictionary<string, object> payload, IEnumerable<ChatMessage> messages, ChatOptions? options)
     {
         var tools = options?.Tools?.Cast<AIFunctionDeclaration>().ToArray();
-        if (tools == null || tools.Length != (inspecting ? 4 : 1) || tools.Any(t => !Allowed(t.Name)) ||
+        if (tools == null || (stage == null && tools.Length != (inspecting ? 4 : 1)) || tools.Any(t => !Allowed(t.Name)) ||
             tools.DistinctBy(t => t.Name).Count() != tools.Length)
             throw new InvalidDataException();
         payload["stream_options"] = new { include_usage = true };
-        payload["tools"] = tools.Where(t => Offered(t.Name)).Select(tool => new
+        var offered = tools.Where(t => Offered(t.Name)).ToArray();
+        if (offered.Length != 0) payload["tools"] = offered.Select(tool => new
         {
             type = "function",
             function = new { name = tool.Name, description = tool.Description, parameters = tool.JsonSchema }
@@ -68,7 +69,7 @@ internal sealed class ToolTurn(ThreadSnapshot? checklist, bool inspecting)
         string? pending = null;
         string? pendingName = null;
         JsonElement args = default;
-        var current = checklist == null ? null : TodoTool.Read(checklist);
+        var current = checklist == null || stage?.Child == true ? null : TodoTool.Read(checklist);
         // Plain chat history selects a contiguous suffix of runs. Tool call IDs
         // are unique only within a run, so match receipts by position too.
         var window = messages.ToArray();
@@ -169,10 +170,16 @@ internal sealed class ToolTurn(ThreadSnapshot? checklist, bool inspecting)
                 input.Items.Any(i => i.Title.Contains(key, StringComparison.Ordinal) || i.Id.Contains(key, StringComparison.Ordinal)))
                 throw new InvalidDataException();
         }
-        if (inspecting && doc.RootElement.EnumerateObject().Any(p =>
-            p.Name.Contains(key, StringComparison.Ordinal) ||
-            p.Value.ValueKind == JsonValueKind.String && p.Value.GetString()!.Contains(key, StringComparison.Ordinal)))
+        if (inspecting && Reflects(doc.RootElement, key))
             throw new InvalidDataException();
         return new(call!, name!, doc.RootElement.Deserialize<Dictionary<string, object?>>());
     }
+
+    private static bool Reflects(JsonElement value, string key) => value.ValueKind switch
+    {
+        JsonValueKind.Object => value.EnumerateObject().Any(p => p.Name.Contains(key, StringComparison.Ordinal) || Reflects(p.Value, key)),
+        JsonValueKind.Array => value.EnumerateArray().Any(v => Reflects(v, key)),
+        JsonValueKind.String => value.GetString()!.Contains(key, StringComparison.Ordinal),
+        _ => false
+    };
 }

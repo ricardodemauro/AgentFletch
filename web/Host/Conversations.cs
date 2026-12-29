@@ -17,6 +17,10 @@ internal record Summary(Guid Id, string AgentId, string Title, DateTimeOffset Up
 
 internal sealed class Conversations(SqliteAgentStore store, Models models, string directory, CancellationToken stopping)
 {
+    public Plans? Named { get; } = models.ReviewRegistry is { } registry && models.Workspace?.Edge is { } edge
+        ? new(store, directory, id => CatalogAgent(directory, id) == edge.Marker, stopping, edge: edge, namedRegistry: registry)
+        : null;
+
     public Plans Background { get; } = new(store, directory, id => CatalogAgent(directory, id) == Plans.BackgroundMarker, stopping, detached: true);
     public Plans Planner { get; } = new(store, directory, id => CatalogAgent(directory, id) == Plans.Marker, stopping);
     public Reviews Coordinator { get; } = new(store, id => CatalogAgent(directory, id) == Reviews.Marker, stopping);
@@ -38,6 +42,11 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         foreach (var id in Catalog())
         {
             var marker = CatalogAgent(directory, id);
+            if (Named != null && marker == models.Workspace!.Edge!.Marker)
+            {
+                await Named.InspectStartup(id);
+                continue;
+            }
             models.IncludeHistory(marker);
             switch (marker)
             {
@@ -95,6 +104,13 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
 
     public async Task<Summary?> Find(Guid id, CancellationToken token)
     {
+        if (Named != null && await Named.Read(id, token) is { } named)
+        {
+            var label = models.Workspace!.Edge!.Label;
+            return new(id, label, named.Runs.FirstOrDefault()?.Input.Split('\n')[0] ?? label,
+                named.Messages.LastOrDefault()?.CreatedUtc ?? File.GetLastWriteTimeUtc(Marker(id)),
+                named.Runs.LastOrDefault()?.Status.ToString(), "linked");
+        }
         if (await Background.Read(id, token) is { } background)
             return new(id, Plans.BackgroundLabel, Plans.BackgroundLabel, background.Messages.LastOrDefault()?.CreatedUtc ??
                 File.GetLastWriteTimeUtc(Marker(id)), background.Runs.LastOrDefault()?.Status.ToString(), "detached");
@@ -144,6 +160,8 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             return Results.BadRequest();
         var (thread, binding) = request.AgentId switch
         {
+            _ when Named != null && target == models.Workspace!.Edge!.Label =>
+                (await Named.Create(token), models.Workspace.Edge.Marker),
             Plans.BackgroundLabel => (await Background.Create(token), Plans.BackgroundMarker),
             Plans.Label => (await Planner.Create(token), Plans.Marker),
             Reviews.Label => (await Coordinator.Create(token), Reviews.Marker),
@@ -234,5 +252,5 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         _attached.GetOrAdd(thread.Id, models.Bindings[thread.Binding].Dispatcher!)
             .AttachAsync(thread.Id, allowNewSession: false, token);
 
-    public Task Stop() => Task.WhenAll(_attached.Select(entry => entry.Value.StopSessionAsync(entry.Key)).Append(Coordinator.Stop()).Append(Planner.Stop()).Append(Background.Stop()));
+    public Task Stop() => Task.WhenAll(_attached.Select(entry => entry.Value.StopSessionAsync(entry.Key)).Append(Coordinator.Stop()).Append(Planner.Stop()).Append(Background.Stop()).Append(Named?.Stop() ?? Task.CompletedTask));
 }

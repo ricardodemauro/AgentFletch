@@ -2,7 +2,7 @@ using AgentFletch;
 using AgentFletch.Tools.FileSystem;
 using AgentFletch.Tools.Todo;
 
-internal sealed record WorkspaceProfile(string Alias, IReadOnlyDictionary<string, string[]> Choices, IReadOnlyList<ITool> Readers)
+internal sealed record WorkspaceProfile(string Alias, IReadOnlyDictionary<string, string[]> Choices, IReadOnlyList<ITool> Readers, ReviewEdge? Edge)
 {
     public bool HasAgent(string agent) => Choices.ContainsKey(agent);
 
@@ -32,7 +32,7 @@ internal sealed record WorkspaceProfile(string Alias, IReadOnlyDictionary<string
         var workspace = new AgentWorkspace(Path.Combine(directory, "workspaces", alias));
         var readers = FileSystemTools.Create(workspace, [new("project", workspace.Root!)],
             new(FileBytes: 65536, ResultBytes: 4096, Depth: 5, Entries: 200, ScanBytes: 524288, Results: 20));
-        return new(alias, WorkspaceAgents.Load(directory, alias, plan != null), readers);
+        return new(alias, WorkspaceAgents.Load(directory, alias, plan != null, out var edge), readers, edge);
     }
 
     public static bool Reader(string? name) => name is "glob" or "grep" or "read_file";
