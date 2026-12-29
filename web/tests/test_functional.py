@@ -100,6 +100,20 @@ class Accounting(unittest.TestCase):
 
 
 class Workspace(unittest.TestCase):
+    def test_distinct_checklist_stops_do_not_echo_items(self):
+        from workspace_check import ChecklistCount, ChecklistStatus, FILES, offline, proposal
+        frame = json.loads(offline(4).splitlines()[0][5:])
+        fn = frame['choices'][0]['delta']['tool_calls'][0]['function']
+        original = fn['arguments']
+        for count, status, category in [(2,'pending',ChecklistCount),(3,'in_progress',ChecklistStatus)]:
+            args = json.loads(original)
+            args['items'] = args['items'][:count]
+            args['items'][0]['status'] = status
+            fn['arguments'] = json.dumps(args)
+            with self.assertRaises(category) as caught:
+                proposal(b'data: '+json.dumps(frame).encode(),4,set(FILES),False)
+            self.assertEqual(str(caught.exception),'')
+
     def test_workspace_admission_limits_and_history(self):
         from workspace_check import WorkspaceMeter, admit, offline, proposal, extend, reserve, FILES
         from functional_meter import RESERVE
