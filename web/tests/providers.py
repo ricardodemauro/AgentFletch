@@ -42,7 +42,7 @@ def check_checklist_events(events, prompt):
 
 
 def verify(site, fixture, browser):
-    for name in ['AgentFletch.Web.dll', 'Skills/test-plan-v1/SKILL.md', *[p.relative_to(site.output) for p in (site.output / 'wwwroot').iterdir()]]:
+    for name in ['AgentFletch.Web.dll', 'Skills/test-plan-v1/SKILL.md', 'SharedSkills/project-brief-v1/SKILL.md', *[p.relative_to(site.output) for p in (site.output / 'wwwroot').iterdir()]]:
         assert (site.output / name).read_bytes() == (fixture / name).read_bytes()
     assert not (site.output / 'ProviderFixture.dll').exists()
     context = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 820})
@@ -550,6 +550,77 @@ def verify(site, fixture, browser):
         for marker in ["private-work-", "private-file-instruction", "private-outside", "expectedVersion", "tool_call_id"]:
             assert marker not in "".join(wire)
 
+    catalog = site.data / "agents.json"
+    qa = "Workspace · QA Lead · Test plan v1 · handbook"
+    analyst = "Workspace · Analyst · Project brief v1 · handbook"
+    review = dict(name="QA Lead", skill="test-plan-v1")
+    brief = dict(name="Analyst", skill="project-brief-v1")
+    config = dict(version=1, workspace="handbook", agents=[review, brief])
+    catalog.write_text(json.dumps(config))
+    with site.running(fixture, personal=True, workspace="handbook"):
+        tab.goto(site.origin)
+        pair(tab, site)
+        state(tab, "Ready")
+        denied(tab, agentId=qa.replace("QA Lead", "Analyst"))
+        denied(tab, agentId=qa, skillRoot="../other")
+        tab.get_by_label("Agent", exact=True).select_option(qa)
+        expect(tab.locator(".routing")).to_contain_text("GPT-OSS 120B")
+        expect(tab.locator(".welcome")).to_contain_text("expected results")
+        send(tab, "[plan] Turn the README into acceptance checks.")
+        state(tab, "Ready")
+        qa_url = tab.url
+        assert snapshot(tab)["checklist"] == skilled["checklist"]
+        expect(tab.locator("article:not(.user)").last).to_contain_text("README.md lines 2 and 4")
+        phone.goto(site.origin)
+        state(phone, "Ready")
+        phone.get_by_label("Agent", exact=True).select_option(analyst)
+        expect(phone.locator(".routing")).to_contain_text(analyst)
+        expect(phone.locator(".welcome")).to_contain_text("open questions")
+        send(phone, "Brief me")
+        state(phone, "Ready")
+        brief_url = phone.url
+        assert brief_url != qa_url
+        expect(phone.locator("article:not(.user)").last).to_contain_text("Check the staging build (README.md line 2)")
+        assert snapshot(phone)["workspaceReceipts"] == ["read_file"] and not snapshot(phone)["checklist"]["items"]
+        assert phone.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert readme.read_text() == content and "## Skill:" not in "".join(wire)
+        before = len(count())
+
+    # Reassigning a name cannot retarget an older thread. Remove Analyst too.
+    catalog.write_text(json.dumps(config | dict(agents=[dict(brief, name="QA Lead")])))
+    with site.running(fixture, personal=True, workspace="handbook"):
+        tab.goto(qa_url)
+        pair(tab, site)
+        state(tab, "Read only")
+        expect(tab.locator("article:not(.user)").last).to_contain_text("README.md lines 2 and 4")
+        assert snapshot(tab)["checklist"] == skilled["checklist"]
+        denied(tab, agentId=qa)
+        denied(tab, agentId=analyst)
+        phone.goto(brief_url)
+        state(phone, "Read only")
+        expect(phone.locator("article:not(.user)").last).to_contain_text("Open question")
+        assert not snapshot(phone)["checklist"]["items"]
+        assert len(count()) == before
+        root = qa_url.split("/")[-1]
+        tab.evaluate("""async () => { await fetch('/api/session', {method:'DELETE',
+            headers:{'X-XSRF-TOKEN':document.cookie.split('__Host-XSRF-TOKEN=')[1].split(';')[0]}}); }""")
+        site.request('/api/session', 204, 'POST', {'code': site.code()})
+        site.request('/ws/' + root, 404, upgrade=True)
+        target = '/api/threads/' + root
+        observed = json.loads(site.request(target + '/queue'))['snapshot']
+        for action in ('drain', 'recover'):
+            site.request(target + '/' + action, 409, 'POST', {'snapshot': observed})
+        marker = site.data / (root + '.thread')
+        original = marker.read_bytes()
+        marker.write_bytes((site.data / (brief_url.split('/')[-1] + '.thread')).read_bytes())
+        site.request(target + '/history', 404)
+        marker.write_bytes(original)
+
+    with site.running(fixture, personal=True):
+        site.request('/api/session', 204, 'POST', {'code': site.code()})
+        site.request(target + '/history', 404)
+        assert qa not in json.loads(site.request('/api/agents'))
+
     context.close()
 
 
@@ -561,6 +632,6 @@ if __name__ == "__main__":
         client = playwright.chromium.launch(executable_path=binary)
         try:
             verify(Site(sys.argv[1], folder), Path(sys.argv[2]).resolve(), client)
-            print("PASS Chromium", client.version, "offline routing, Directory, Cloud checklist, workspace inspection, Test plan skill, receipts, usage, rejection, restart and reconnect")
+            print("PASS Chromium", client.version, "offline routing, Directory, Cloud checklist, workspace inspection, named skill profiles, receipts, usage, rejection, restart and reconnect")
         finally:
             client.close()

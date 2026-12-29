@@ -2,18 +2,17 @@ using AgentFletch;
 using AgentFletch.Tools.FileSystem;
 using AgentFletch.Tools.Todo;
 
-internal sealed record WorkspaceProfile(string Agent, string? TestPlan, IReadOnlyList<ITool> Readers)
+internal sealed record WorkspaceProfile(string Alias, IReadOnlyDictionary<string, string?> Choices, IReadOnlyList<ITool> Readers)
 {
-    public bool HasAgent(string agent) => agent == Agent || agent == TestPlan;
-    public bool HasBinding(string id) => id == Agent + "/" + DirectoryProfile.Route ||
-        TestPlan != null && id == TestPlan + "/" + DirectoryProfile.Route;
+    public bool HasAgent(string agent) => Choices.ContainsKey(agent);
 
-    // Only packaged instructions for this versioned binding. No workspace discovery.
-    public static AgentDefinition WithTestPlan(AgentDefinition definition)
+    // Retired named grants can show owner history for this workspace only.
+    public bool HasBinding(string id)
     {
-        var registration = new AgentRegistration(definition, allowedSkills: ["test-plan-v1"],
-            skillRoot: Path.Combine(AppContext.BaseDirectory, "Skills"));
-        return new AgentRegistry([registration]).Get(definition.Id).Definition;
+        const string suffix = "/" + DirectoryProfile.Route;
+        if (!id.EndsWith(suffix, StringComparison.Ordinal)) return false;
+        var agent = id[..^suffix.Length];
+        return HasAgent(agent) || WorkspaceAgents.Named(agent, Alias);
     }
 
     public static WorkspaceProfile? Load(string directory)
@@ -33,7 +32,7 @@ internal sealed record WorkspaceProfile(string Agent, string? TestPlan, IReadOnl
         var workspace = new AgentWorkspace(Path.Combine(directory, "workspaces", alias));
         var readers = FileSystemTools.Create(workspace, [new("project", workspace.Root!)],
             new(FileBytes: 65536, ResultBytes: 4096, Depth: 5, Entries: 200, ScanBytes: 524288, Results: 20));
-        return new("Workspace · " + alias, plan == null ? null : "Workspace · Test plan v1 · " + alias, readers);
+        return new(alias, WorkspaceAgents.Load(directory, alias, plan != null), readers);
     }
 
     public static bool Reader(string? name) => name is "glob" or "grep" or "read_file";

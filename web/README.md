@@ -97,6 +97,44 @@ version. Ordinary Personal and Workspace chats retain their own instructions.
 Unset `AGENTFLETCH_TEST_PLAN` and restart to hide the profile and its conversations
 until the same grant is restored.
 
+### Give named agents different skills
+
+For the same local workspace, put an optional UTF-8 `agents.json` directly in
+the private data directory, outside the project and published app. Keep this
+operator file private and stable during startup. Use the existing Personal and
+workspace settings above. The legacy Test plan switch is independent.
+
+```json
+{
+  "version": 1,
+  "workspace": "handbook",
+  "agents": [
+    { "name": "QA Lead", "skill": "test-plan-v1" },
+    { "name": "Analyst", "skill": "project-brief-v1" }
+  ]
+}
+```
+
+Restart, pair and open **New chat → Agent**. Choose **Workspace · Analyst ·
+Project brief v1 · handbook** and ask “Brief me on the README. What’s unclear?”
+In a separate **QA Lead** chat ask “**[plan]** Turn the README into acceptance
+checks.” Both use Ollama GPT-OSS 120B and the same read-only project tools.
+The checklist belongs to each conversation. Personal assistant has no file access.
+
+Each entry allows one packaged instruction set, either the scoped Test plan
+above or the [shared Project brief](Host/SharedSkills/project-brief-v1/SKILL.md).
+Shared skills also require explicit selection by the operator. No paths, tool
+overrides or secrets are accepted. Use up to eight distinct names ignoring case,
+1–24 ASCII letters, digits, underscores, hyphens or single internal spaces,
+starting with a letter or digit. With workspace access enabled, malformed,
+linked, oversized (over 4096 bytes) or mismatched catalogs prevent startup.
+
+Edit or remove the file and restart to change grants. Removing a named entry,
+renaming it or changing its skill leaves its original conversations read-only
+until that exact grant returns. Removing workspace access hides the conversations
+entirely. To switch projects, update both the workspace setting and the catalog.
+A new name, skill version or workspace requires a new chat.
+
 ### Optional Cloud checklist
 
 Set `AGENTFLETCH_CHECKLIST=1` and configure `OLLAMA_API_KEY` on the host. Restart and choose **New chat → Cloud checklist → Ollama · GPT-OSS 120B**. Ask to add an item, then ask to mark it done. The local Checklist demo stays local. Removing the grant and restarting leaves cloud chat history read-only.

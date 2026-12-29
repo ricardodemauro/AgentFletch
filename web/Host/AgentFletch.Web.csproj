@@ -13,7 +13,7 @@
     <Compile Include="../../samples/AgentFletch.WebSockets/SocketTransport.cs" Link="SocketTransport.cs" />
     <None Include="$(Browser)/index.html;$(Browser)/main-*.js;$(Browser)/styles-*.css"
              Link="wwwroot/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
-    <None Update="Skills/test-plan-v1/SKILL.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Skills/test-plan-v1/SKILL.md;SharedSkills/project-brief-v1/SKILL.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- Offline distribution files only. Do not add these to the HTTP asset routes. -->
     <None Include="../../LICENSE;../../LICENSE-SCOPE.txt;../../LICENSES/Apache-2.0.txt;../Client/dist/client/3rdpartylicenses.txt;
                    ../Notices/README.txt;../Notices/EFCore-MIT.txt;../Notices/Runtime-MIT.txt;

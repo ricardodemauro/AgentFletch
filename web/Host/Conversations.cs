@@ -37,7 +37,9 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
     {
         foreach (var id in Catalog())
         {
-            switch (CatalogAgent(directory, id))
+            var marker = CatalogAgent(directory, id);
+            models.IncludeHistory(marker);
+            switch (marker)
             {
                 case Plans.Marker: await Planner.InspectStartup(id); continue;
                 case Plans.BackgroundMarker: await Background.InspectStartup(id); continue;
