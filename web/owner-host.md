@@ -1,6 +1,6 @@
 # Persistent single-owner host · local design and acceptance
 
-Keep one Linux .NET 10 process serving Angular, HTTP and the existing Pi WebSocket on IPv4 loopback. Keep one private SQLite directory, thread catalog and worker. No new transport, demo lease, default cloud thread or new protocol. The first slice supports existing local agents, checklist and delegation workflows. Only fresh hosted stores are supported here. Startup rejects ambient model keys or cloud tool flags. No import of local or preview conversations.
+Keep one Linux .NET 10 process serving Angular, HTTP and the existing Pi WebSocket on IPv4 loopback. Keep one private SQLite directory, thread catalog and worker. No new transport, demo lease, default cloud thread or new protocol. The first slice supports existing local agents, checklist and delegation workflows. Start offline. Hosted startup rejects ambient model keys or cloud tool flags without an explicit grant. No import of local or preview conversations.
 
 ## Boundary
 
@@ -12,9 +12,18 @@ An independently administered same-machine gateway authenticates one owner on ev
 
 Publish the normal Angular and .NET artifact. Require negative tests for wrong mode, forwarded claims, wrong proof, Host and Origin, missing pairing and XSRF. Through a disposable TLS gateway exercise a real paired browser with two conversations, streaming, checklist receipts, restart, fresh pairing and sign-out. Preserve local defaults and existing worker, queue and delegation paths. No real external identity or provider exercised.
 
-## Before enabling real inference
+## Optional Ollama grant
 
-Require explicit server-side route grants and separately approved native tools. Keep provider secrets in service-only secret injection. Retain existing run limits (one ordinary call or at most two calls with one granted tool), no fallback and no implicit retries. Add finite durable dispatch allowance shared across threads and restarts, counting continuations and uncertain sends before dispatch. Verify against a mock transport before authorizing a live trial. Confirm actual gateway owner rejection, active socket revocation, trusted backend TLS, storage recovery and service supervision separately before deployment.
+Require explicit server-side route grants and separately approved native tools. Keep provider secrets in service-only secret injection. Retain existing run limits (one ordinary call or at most two calls with one granted tool), no fallback and no implicit retries. After offline initialization, supply these only to the service running --hosted.
+
+* Set AGENTFLETCH_HOST_MODEL to v1/ollama/gpt-oss:120b and AGENTFLETCH_HOST_LIMIT to a cumulative request ceiling from 1 through 10000. Inject OLLAMA_API_KEY privately. Leave OPENROUTER_API_KEY and AGENTFLETCH_DIRECTORY unset.
+* New chats default to Assistant with this one model. Assistant and Editor have no tools. To add Cloud checklist with write_todo, also set AGENTFLETCH_CHECKLIST=1. The local Checklist stays independent. Remove all four provider settings and restart to disable cloud access without resetting the counter.
+* One host-wide slot is durably marked in the exclusive owner.lock before each send, including continuation. Uncertain sends consume slots even if no charge results. A checklist run temporarily holds space for its second request and releases unused capacity at settlement. The UI shows a snapshot, which may be stale across tabs. The host enforces admission. Increasing the ceiling by one grants at most one more dispatch. This is neither a dollar limit nor a billing record.
+* Never roll back or replace the lock. Protect the entire directory against rollback. Restoring an older backup also restores an older count. Keep a restored copy offline until the operator reconciles usage and decides a new safe ceiling. The first provider grant upgrades the file format. Old hosts will reject the upgraded state.
+
+Run the browser test with the separate absolute published ProviderFixture directory as the second argument for the offline provider simulation. Only this fixture uses synthetic credentials and simulated responses. Never give tests a live key.
+
+Verify against a mock transport before authorizing a live trial. Confirm actual gateway owner rejection, active socket revocation, trusted backend TLS, storage recovery and service supervision separately before deployment.
 
 ## Operator rehearsal
 

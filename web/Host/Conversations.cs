@@ -166,6 +166,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         return Results.Ok(new
         {
             snapshot,
+            hostRemaining = models.Allowance?.Remaining,
             checklist = state.Thread.AgentId is ChecklistClient.Agent or Models.ListBinding ? TodoTool.Read(state) : null,
             directoryUsage = state.Thread.AgentId is DirectoryProfile.Binding or Models.ListBinding ? DirectoryUsage.Summary(directory, state) : null,
             runId = latest?.Id,

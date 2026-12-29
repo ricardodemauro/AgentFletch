@@ -153,7 +153,12 @@
         <p class="notice">Saved history only. Restore the {{target()?.provider}} key{{agent() === 'Directory' ? ' and Directory grant' : agent() === 'Cloud checklist' ? ' and checklist grant' : ''}} on the host and restart to continue this chat.</p>
       } @else {
       @if (remote() && target()) {
-        <div class="routing">Messages{{agent() === 'Directory' ? ', synthetic lookup results' : agent() === 'Cloud checklist' ? ', checklist items and changes' : ''}} and recent history go to {{target()?.provider}}{{target()?.provider === 'OpenRouter' ? ' via CoreWeave' : ''}}. Charges may apply.</div>
+        <div class="routing">Messages{{agent() === 'Directory' ? ', synthetic lookup results' : agent() === 'Cloud checklist' ? ', checklist items and changes' : ''}} and recent history go to {{target()?.provider}}{{target()?.provider === 'OpenRouter' ? ' via CoreWeave' : ''}}. Charges may apply.
+          @if (hostRemaining() !== undefined) {
+            <span>Host snapshot · {{hostRemaining()}} requests available. {{agent() === 'Cloud checklist' ? 'Checklist needs two available.' : ''}}
+              {{overBudget() ? 'Limit reached. Refresh to check availability.' : ''}}</span>
+          }
+        </div>
       }
       @if (uncertain()) {
         <div class="notice" role="alert">
@@ -203,7 +208,7 @@
           <textarea rows="2" aria-label="Message" maxlength="4000" [placeholder]="'Message ' + agent() + '…'" [value]="draft()"
             (input)="draft.set($any($event.target).value)" (keydown)="key($event)" [readOnly]="pending() === 'prompt' || pending() === 'steer' || pending() === 'follow_up' || state() === 'Connecting' || (!active() && state() !== 'Ready')"></textarea>
           @if (!busy) {
-            <button aria-label="Send" [disabled]="blocked || (remote() && !target()?.configured) || !draft().trim() || state() !== 'Ready'" (click)="send()">
+            <button aria-label="Send" [disabled]="blocked || overBudget() || (remote() && !target()?.configured) || !draft().trim() || state() !== 'Ready'" (click)="send()">
               <svg class="icon" viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></svg>
             </button>
           }

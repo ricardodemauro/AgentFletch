@@ -25,11 +25,6 @@ internal sealed class OwnerGateway
             proof is not { Length: 64 } || !proof.All(char.IsAsciiHexDigit))
             throw new InvalidOperationException("Invalid owner gateway configuration.");
 
-        // Offline admission slice. Never inherit provider access from the local profile.
-        foreach (var name in new[] { "OLLAMA_API_KEY", "OPENROUTER_API_KEY",
-                                     "AGENTFLETCH_DIRECTORY", "AGENTFLETCH_CHECKLIST" })
-            if (Environment.GetEnvironmentVariable(name) != null)
-                throw new InvalidOperationException("Hosted provider configuration is disabled.");
         return new OwnerGateway(uri.IdnHost, proof);
     }
 
@@ -56,7 +51,7 @@ internal sealed class OwnerGateway
             exclusive.Flush(true);
             File.WriteAllText(marker, Host);
         }
-        else if (exclusive.Length != 1 || exclusive.ReadByte() != 1 || File.ReadAllText(marker) != Host)
+        else if (File.ReadAllText(marker) != Host)
             throw new InvalidDataException("Hosted storage binding mismatch.");
     }
 

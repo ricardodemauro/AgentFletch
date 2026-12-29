@@ -13,6 +13,7 @@ internal static class WebEntry
         var initialize = args is ["--init-host", _];
         var hosted = initialize || args is ["--hosted", _, _];
         var gateway = OwnerGateway.Configure(hosted);
+        var grant = HostAllowance.Configuration(hosted, initialize);
         if (hosted) args = args[1..];
         if (args.Length is < 1 or > 2 || !Path.IsPathFullyQualified(args[0]))
             throw new ArgumentException("Supply an absolute private data directory and optional port.");
@@ -38,6 +39,7 @@ internal static class WebEntry
         if (!hosted && exclusive.Length != 0)
             throw new InvalidDataException("Reserved owner storage.");
         gateway?.Bind(directory, exclusive, initialize);
+        var allowance = hosted && !initialize ? HostAllowance.Open(exclusive, grant) : null;
         var store = hosted && !initialize
             ? await SqliteAgentStore.OpenExistingAsync(directory)
             : await SqliteAgentStore.OpenAsync(directory);
@@ -57,7 +59,7 @@ internal static class WebEntry
         });
         var app = builder.Build();
         var stopping = app.Lifetime.ApplicationStopping;
-        var models = new Models(store, directory, transport);
+        var models = new Models(store, directory, transport, allowance);
         var threads = new Conversations(store, models, directory, stopping);
         await threads.InspectStartupAsync();
         app.UseWebSockets();
@@ -94,7 +96,7 @@ internal static class WebEntry
         app.MapPost("/api/session", owner.Pair);
         app.MapDelete("/api/session", owner.Logout);
         app.MapGet("/api/agents", () => models.Agents);
-        app.MapGet("/api/models", () => models.Options);
+        app.MapGet("/api/models", () => models.Catalog());
         app.MapGet("/api/threads/{id:guid}/history", threads.History);
         app.MapGet("/api/threads", threads.List);
         app.MapPost("/api/threads", threads.Create);

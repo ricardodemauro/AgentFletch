@@ -19,8 +19,21 @@ internal sealed class Models
     public List<ModelOption> Options { get; } = [];
     public Dictionary<string, Binding> Bindings { get; } = new();
 
-    public Models(SqliteAgentStore store, string directory, Func<HttpMessageHandler> transport)
+    public HostAllowance? Allowance { get; }
+    public object Catalog() => Allowance == null ? Options : Options.Select(m => new
     {
+        m.Id,
+        m.Provider,
+        m.Model,
+        m.Label,
+        m.Configured,
+        hostRemaining = Allowance.Remaining
+    });
+
+    public Models(SqliteAgentStore store, string directory, Func<HttpMessageHandler> transport, HostAllowance? allowance = null)
+    {
+        Allowance = allowance;
+        if (allowance != null) Agents = [Assistant, .. Agents.Where(a => a != Assistant)];
         foreach (var id in new[] { "Outline", "Echo" })
             Bindings.Add(id, new(id, id, null, new PiDispatcher(store,
                 new AgentDefinition(id, "", id == "Echo" ? new EchoClient() : new OutlineClient()),
@@ -38,11 +51,13 @@ internal sealed class Models
 
         void Add(string provider, string model, string label, string route, string variable)
         {
+            if (allowance != null && $"v1/{route}/{model}" != DirectoryProfile.Route) return;
             var key = Environment.GetEnvironmentVariable(variable);
             var configured = key is { Length: > 0 and <= 4096 } && key.All(c => c is >= '!' and <= '~');
             var option = new ModelOption($"v1/{route}/{model}", provider, model, label, configured);
             Options.Add(option);
-            var client = configured ? new ProviderClient(option, key!, slots, transport) : null;
+            var client = configured ? new ProviderClient(option, key!, slots, transport,
+                reserve: allowance == null ? null : () => throw new InvalidOperationException()) : null;
             Bind(Assistant, "Answer the user's questions clearly and accurately. State important uncertainties.");
             Bind(Editor, "Edit the user's writing for clarity. Preserve facts and voice. Return the revision first.");
 
@@ -71,7 +86,8 @@ internal sealed class Models
                         allowTool: (context, call) => Granted(context.ThreadId) &&
                             (todo ? call.Name == TodoTool.ToolName : lookup &&
                                 call.Name == DirectoryProfile.Lookup && DirectoryProfile.Valid(call.Arguments)),
-                        middleware: !lookup && !todo ? null : new AgentMiddleware(model: [async (context, next, token) =>
+                        middleware: !lookup && !todo && allowance == null ? null : new AgentMiddleware(
+                            run: todo && allowance != null ? [allowance.Track] : null, model: [async (context, next, token) =>
                         {
                             var run = context.Run.RunId;
                             var number = context.CallNumber;
@@ -82,7 +98,9 @@ internal sealed class Models
                                 state.Thread.ActiveRunId != run)) return;
                             if (Granted(thread))
                                 next(new ProviderClient(option, key!, slots, transport,
-                                    usage => usage.Save(directory, run, number), () => Granted(thread), number, state));
+                                    lookup || todo ? usage => usage.Save(directory, run, number) : null,
+                                    () => Granted(thread), number, state,
+                                    allowance == null ? null : () => allowance.Reserve(context, todo)));
                         }])),
                     new PiModel("openai-completions", provider, model));
                 Bindings.Add(id, new(id, agent, option with { Configured = dispatcher != null }, dispatcher));

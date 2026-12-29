@@ -6,12 +6,13 @@ import { HttpClient, HttpErrorResponse, provideHttpClient, withXsrfConfiguration
 import { bootstrapApplication } from '@angular/platform-browser';
 import { firstValueFrom } from 'rxjs';
 
-interface ModelOption {id: string; provider: string; model: string; label: string; configured: boolean}
+interface ModelOption {hostRemaining?: number; id: string; provider: string; model: string; label: string; configured: boolean}
 interface Thread { model: ModelOption | null; kind: "chat" | "handoff" | "linked" | "detached"; id: string; agentId: string; title: string; updated: string; status: string | null }
 interface Message { role: 'user' | 'assistant'; stopReason?: string; content: {type: string; text: string}[] }
 type Mutation = 'prompt' | 'steer' | 'follow_up' | 'abort' | 'clear_queue' | 'drain' | 'recover';
 interface Checklist { version: number; items: {id: string; title: string; status: 'pending' | 'in_progress' | 'completed'}[] }
 interface Queue {
+  hostRemaining?: number | null;
   checklist?: Checklist | null;
   directoryUsage?: {receipts: number; reported: number; complete: boolean; input: number; output: number; cached: number | null} | null;
   steering: string[]; followUp: string[]; snapshot?: string;
@@ -86,6 +87,7 @@ class Chat {
           }, {injector: this.injector});
         }
         this.queue.set(queue);
+        if (queue.hostRemaining != null) this.hostRemaining.set(queue.hostRemaining);
         if (queue.needsRecovery) {
           this.state.set('Recovery');
           this.catchingUp.set(false);
@@ -114,6 +116,11 @@ class Chat {
   agents = signal<string[]>([]);
   agent = signal('');
   models = signal<ModelOption[]>([]);
+  hostRemaining = signal<number | undefined>(undefined);
+  overBudget() {
+    const left = this.hostRemaining();
+    return this.remote() && left !== undefined && left < (this.agent() === 'Cloud checklist' ? 2 : 1);
+  }
   modelId = signal('');
   completed(list: Checklist) { return list.items.filter(item => item.status === 'completed').length; }
   remote() { return ['Assistant', 'Editor', 'Directory', 'Cloud checklist'].includes(this.agent()); }
@@ -122,7 +129,7 @@ class Chat {
   target() { return this.active()?.model ?? this.choices().find(m => m.id === this.modelId()); }
   choose(agent: string) {
     this.agent.set(agent);
-    this.modelId.set('');
+    this.modelId.set(this.remote() && this.hostRemaining() !== undefined ? this.models()[0].id : '');
     this.error.set('');
   }
   threads = signal<Thread[]>([]);
@@ -200,6 +207,7 @@ class Chat {
       const models = await firstValueFrom(this.http.get<ModelOption[]>('/api/models'));
       if (gen !== this.generation) return;
       this.models.set(models);
+      this.hostRemaining.set(models[0]?.hostRemaining);
       this.agents.set(agents);
       this.session.set('open');
       await this.refresh(gen);
@@ -265,7 +273,7 @@ class Chat {
   panel() { return this.agent() === 'Task review' || this.agent() === 'Workshop planner' || this.agent() === 'Background workshop'; }
 
   async send() {
-    if (this.remote() && !this.target()?.configured) return;
+    if (this.overBudget() || (this.remote() && !this.target()?.configured)) return;
     const message = this.draft().trim();
     if ((!message && !this.panel()) || message.length > 4000 || this.pending() || this.uncertain() || this.state() !== 'Ready') return;
     this.error.set('');

@@ -9,6 +9,7 @@ import sqlite3
 import ssl
 import subprocess
 import sys
+import time
 from tempfile import TemporaryDirectory
 from threading import Thread
 from unittest.mock import patch
@@ -119,6 +120,15 @@ def check(site, browser):
     launch(run, dict(config, OLLAMA_API_KEY='fake'), b'Hosted provider configuration')
     launch(run, dict(config, AGENTFLETCH_HOST_ORIGIN='https://another.test'), b'binding mismatch')
 
+    for invalid in [
+        dict(AGENTFLETCH_HOST_MODEL='unknown', AGENTFLETCH_HOST_LIMIT='4', OLLAMA_API_KEY='fake'),
+        dict(AGENTFLETCH_HOST_MODEL='v1/ollama/gpt-oss:120b', AGENTFLETCH_HOST_LIMIT='4'),
+        dict(AGENTFLETCH_HOST_MODEL='v1/ollama/gpt-oss:120b', AGENTFLETCH_HOST_LIMIT='0', OLLAMA_API_KEY='fake'),
+        dict(AGENTFLETCH_CHECKLIST='1'),
+        dict(AGENTFLETCH_HOST_MODEL='v1/ollama/gpt-oss:120b', AGENTFLETCH_HOST_LIMIT='4',
+             OLLAMA_API_KEY='fake', OPENROUTER_API_KEY='fake')
+    ]:
+        launch(run, {**config, **invalid}, b'Hosted provider configuration')
     assert site.data.stat().st_mode & 0o777 == 0o700
     assert (site.data / 'agentfletch.db').stat().st_mode & 0o777 == 0o600
 
@@ -221,6 +231,111 @@ def check(site, browser):
     context.close()
 
 
+def provider(site, browser, fixture):
+    # Only the offline fixture receives synthetic credentials. No live transport.
+    route = 'v1/ollama/gpt-oss:120b'
+    settings = dict(AGENTFLETCH_HOST_ORIGIN=ORIGIN, AGENTFLETCH_HOST_PROOF=site.proof,
+                    AGENTFLETCH_HOST_MODEL=route, AGENTFLETCH_HOST_LIMIT='6')
+    log = site.data / 'dispatches'
+    hold = site.data / 'dispatches.hold'
+    context = browser.new_context(viewport={'width': 1100, 'height': 760})
+    tab, peer = context.new_page(), context.new_page()
+
+    def send(page, prompt):
+        editor(page).fill(prompt)
+        button(page, 'Send').click()
+        expect(page.locator('article.user').last).to_have_text(prompt, timeout=15000)
+
+    def used(n):
+        assert log.read_text().splitlines() == ['Ollama'] * n
+        assert (site.data / 'owner.lock').read_bytes() == bytes([2]) + bytes([1])*n + bytes(10000-n)
+
+    with patch.dict(os.environ, settings), site.running(fixture, hosted=True):
+        tab.goto(ORIGIN)
+        pair(tab, site)
+        state(tab, 'Ready')
+        expect(tab.get_by_label('Agent', exact=True)).to_have_value('Assistant')
+        expect(tab.get_by_label('Model', exact=True)).to_have_value(route)
+        assert tab.get_by_label('Model', exact=True).locator('option:enabled').count() == 1
+        assert 'Cloud checklist' not in tab.get_by_label('Agent', exact=True).inner_text()
+        send(tab, 'Plan')
+        expect(tab.locator('article:not(.user)').last).to_contain_text('Ollama Assistant ready')
+        state(tab, 'Ready')
+        first = tab.url
+        button(tab, '＋ New chat').click()
+        send(tab, 'Missing')
+        state(tab, 'Ready')
+        assert snapshot(tab)['status'] == 'Failed'
+        used(2)
+
+    with patch.dict(os.environ, settings), site.running(fixture, hosted=True, checklist=True):
+        tab.goto(ORIGIN)
+        pair(tab, site)
+        state(tab, 'Ready')
+        peer.goto(ORIGIN)
+        state(peer, 'Ready')
+        agent = tab.get_by_label('Agent', exact=True)
+        agent.select_option('Cloud checklist')
+        send(tab, 'Answer only')
+        state(tab, 'Ready')
+        assert snapshot(tab)['hostRemaining'] == 3
+        button(tab, '＋ New chat').click()
+        agent.select_option('Cloud checklist')
+        send(tab, 'Hold')
+        until = time.monotonic() + 10
+        while len(log.read_text().splitlines()) < 4:
+            assert time.monotonic() < until
+            time.sleep(.025)
+        button(tab, 'Stop').click()
+        state(tab, 'Ready')
+        assert snapshot(tab)['hostRemaining'] == 2
+        button(tab, '＋ New chat').click()
+        agent.select_option('Cloud checklist')
+        hold.touch()
+        send(tab, 'Plan packing.')
+        until = time.monotonic() + 10
+        while not (site.data / 'dispatches.waiting').exists():
+            assert time.monotonic() < until
+            time.sleep(.025)
+        # This tab still sees capacity. The host must protect the pending tool continuation.
+        send(peer, 'Competing')
+        state(peer, 'Ready')
+        assert snapshot(peer)['status'] == 'Failed'
+        used(5)
+        hold.unlink()
+        state(tab, 'Ready')
+        expect(tab.locator('article:not(.user)').last).to_contain_text('Packing planned.')
+        saved = snapshot(tab)
+        assert saved['checklist']['version'] == 1 and saved['directoryUsage']['receipts'] == 1
+        assert saved['hostRemaining'] == 0
+        plan = tab.url
+        used(6)
+
+    # Re-enter offline mode, then increase the lifetime ceiling by one.
+    offline = {key: value for key, value in settings.items() if key.endswith(('ORIGIN', 'PROOF'))}
+    with patch.dict(os.environ, offline), site.running(hosted=True):
+        tab.goto(plan)
+        pair(tab, site)
+        state(tab, 'Read only')
+        used(6)
+    settings['AGENTFLETCH_HOST_LIMIT'] = '7'
+    with patch.dict(os.environ, settings), site.running(fixture, hosted=True, checklist=True):
+        tab.set_viewport_size({'width': 390, 'height': 844})
+        tab.goto(plan)
+        pair(tab, site)
+        state(tab, 'Ready')
+        assert snapshot(tab)['checklist'] == saved['checklist']
+        expect(tab.get_by_text('Limit reached.', exact=False)).to_be_visible()
+        tab.goto(first)
+        state(tab, 'Ready')
+        send(tab, 'Recall')
+        expect(tab.locator('article:not(.user)').last).to_contain_text('Ollama Assistant remembered')
+        state(tab, 'Ready')
+        used(7)
+        assert tab.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    context.close()
+
+
 if __name__ == '__main__':
     with TemporaryDirectory() as data, TemporaryDirectory() as temp:
         private = Path(data) / 'state'
@@ -232,6 +347,14 @@ if __name__ == '__main__':
             browser = pw.chromium.launch(executable_path=shutil.which('chromium'),
                 env={'HOME': temp, 'PATH': os.environ['PATH']},
                 args=[f'--host-resolver-rules=MAP {HOST} 127.0.0.1:{port}'])
-            check(site, browser)
+            if len(sys.argv) == 2:
+                check(site, browser)
+            else:
+                subprocess.run(['dotnet', site.output / 'AgentFletch.Web.dll', '--init-host', site.data],
+                               env=dict(os.environ, AGENTFLETCH_HOST_ORIGIN=ORIGIN, AGENTFLETCH_HOST_PROOF=site.proof),
+                               cwd=site.data, check=True, timeout=15)
+                fixture = Path(sys.argv[2]).resolve()
+                subprocess.run(['dotnet', fixture / 'ProviderFixture.dll', '--check-allowance'], check=True, timeout=15)
+                provider(site, browser, fixture)
             browser.close()
-    print('PASS persistent owner host, TLS/WSS, separation, restart and pairing')
+    print('PASS hosted provider allowance and tasks' if len(sys.argv) == 3 else 'PASS persistent owner host, TLS/WSS, separation, restart and pairing')

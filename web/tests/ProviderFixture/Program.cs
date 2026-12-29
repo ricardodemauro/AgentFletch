@@ -23,6 +23,44 @@ try
 }
 catch (InvalidDataException) { }
 
+if (args is ["--check-allowance"])
+{
+    var root = Directory.CreateTempSubdirectory();
+    try
+    {
+        var path = Path.Combine(root.FullName, "ledger");
+        var hole = new byte[10001];
+        hole[0] = 2;
+        hole[2] = 1;
+        foreach (var invalid in new byte[][] { [2], [1, 0], hole })
+        {
+            File.WriteAllBytes(path, invalid);
+            using var file = File.OpenRead(path);
+            try
+            {
+                HostAllowance.Open(file, 0);
+                throw new InvalidOperationException("Invalid ledger accepted");
+            }
+            catch (InvalidDataException) { }
+        }
+        File.WriteAllBytes(path, [1]);
+        using (var file = File.Open(path, FileMode.Open))
+            HostAllowance.Open(file, 2);
+        using var readOnly = File.OpenRead(path);
+        var allowance = HostAllowance.Open(readOnly, 2)!;
+        var request = new ModelContext(new RunContext(Guid.NewGuid(), Guid.NewGuid(), "test"), 1, null);
+        try
+        {
+            allowance.Reserve(request, false);
+            throw new InvalidOperationException("Expected failed write");
+        }
+        catch (NotSupportedException) { }
+        if (allowance.Remaining != 0) throw new InvalidOperationException("Ledger still usable");
+        return;
+    }
+    finally { root.Delete(true); }
+}
+
 // Only this test executable supplies a handler. The published app accepts no override.
 if (args is [_, _, "--private-pipe", var output, var input])
 {
@@ -31,7 +69,7 @@ if (args is [_, _, "--private-pipe", var output, var input])
     return;
 }
 
-await WebEntry.Run(args, () => new Offline(Path.Combine(args[0], "dispatches")));
+await WebEntry.Run(args, () => new Offline(Path.Combine(args[0] == "--hosted" ? args[1] : args[0], "dispatches")));
 
 internal sealed class Offline(string log) : HttpMessageHandler
 {
@@ -67,6 +105,11 @@ internal sealed class Offline(string log) : HttpMessageHandler
 
         var editor = messages[0].GetProperty("content").GetString()!.StartsWith("Edit ", StringComparison.Ordinal);
         var agent = editor ? "Editor" : "Assistant";
+        if (File.Exists(log + ".hold"))
+        {
+            File.WriteAllText(log + ".waiting", "");
+            while (File.Exists(log + ".hold")) await Task.Delay(20, token);
+        }
         if (prompt == "Hold") await Task.Delay(Timeout.Infinite, token);
         if (prompt == "Denied")
             return new(HttpStatusCode.Unauthorized) { Content = new StringContent(key) };
@@ -96,7 +139,7 @@ internal sealed class Offline(string log) : HttpMessageHandler
             _ => Frame(new { role = "assistant", reasoning = "private-reasoning", content = route + " " }) +
                 Frame(new { content = agent + (prompt == "Recall" ? " remembered" : " ready") }, "stop")
         };
-        if (root.TryGetProperty("tools", out var tools))
+        if (root.TryGetProperty("tools", out var tools) && prompt != "Answer only")
         {
             var schema = tools.EnumerateArray().Single().GetProperty("function");
             var parameters = schema.GetProperty("parameters");

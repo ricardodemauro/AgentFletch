@@ -40,7 +40,9 @@ class Site:
             env['AGENTFLETCH_DIRECTORY'] = '1'
         if fixture:
             executable = fixture / 'ProviderFixture.dll'
-            env.update(OLLAMA_API_KEY='fixture-ollama-secret', OPENROUTER_API_KEY='fixture-router-secret')
+            env['OLLAMA_API_KEY'] = 'fixture-ollama-secret'
+            if not hosted:
+                env['OPENROUTER_API_KEY'] = 'fixture-router-secret'
         mode = ['--hosted'] if hosted else []
         process = subprocess.Popen(['dotnet', executable, *mode, self.data, str(self.port)],
                                    cwd=self.output, stdout=subprocess.DEVNULL, env=env)

@@ -8,7 +8,7 @@ using Microsoft.Extensions.AI;
 
 // Text by default. Only host-granted profiles admit one fixed tool. No client-supplied URL, headers, routing parameters or tools.
 internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSlim slots,
-    Func<HttpMessageHandler> transport, Action<DirectoryUsage>? observe = null, Func<bool>? granted = null, int number = 0, AgentFletch.ThreadSnapshot? checklist = null) : IChatClient
+    Func<HttpMessageHandler> transport, Action<DirectoryUsage>? observe = null, Func<bool>? granted = null, int number = 0, AgentFletch.ThreadSnapshot? checklist = null, Action? reserve = null) : IChatClient
 {
     private const int MaxBytes = 1024 * 1024;
     private bool Router => target.Provider switch
@@ -92,8 +92,10 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
             using var client = new HttpMessageInvoker(transport());
             var turn = observe == null ? null : new ToolTurn(checklist);
             using var request = Request(messages, options, turn);
-            if (observe != null && granted?.Invoke() != true) throw new InvalidOperationException();
+            if ((observe != null || reserve != null) && granted?.Invoke() != true) throw new InvalidOperationException();
             DirectoryUsage? usage = null;
+            cancellationToken.ThrowIfCancellationRequested();
+            reserve?.Invoke();
             using var response = await client.SendAsync(request, cancellationToken);
             if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentLength > MaxBytes ||
                 !string.Equals(response.Content.Headers.ContentType?.MediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase))
