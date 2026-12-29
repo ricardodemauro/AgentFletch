@@ -337,6 +337,11 @@ def provider(site, browser, fixture):
 
 
 if __name__ == '__main__':
+    # All children, including browser tooling and fixture initialization, start
+    # without the operator's provider credentials or service configuration.
+    for name in list(os.environ):
+        if name.startswith('AGENTFLETCH_') or name in ('OLLAMA_API_KEY', 'OPENROUTER_API_KEY'):
+            del os.environ[name]
     with TemporaryDirectory() as data, TemporaryDirectory() as temp:
         private = Path(data) / 'state'
         private.mkdir(mode=0o700)
