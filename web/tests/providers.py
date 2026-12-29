@@ -9,7 +9,7 @@ import time
 from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
-from browser import button, editor, enqueue, pair, queue, state, snapshot, TIMEOUT
+from browser import button, editor, enqueue, pair, queue, state, snapshot, TIMEOUT, workshop_submit
 from published import Site
 
 
@@ -922,6 +922,98 @@ def verify(site, fixture, browser):
         expect(tab.locator(".report")).to_have_count(1, timeout=TIMEOUT)
         assert len(count()) == before + 1 and readme.read_text() == content
 
+    handoff = "Handoff · QA Lead → Analyst · handbook"
+    catalog.write_text(json.dumps(profiles | dict(linked=edge, detached=edge, handoff=edge)))
+
+    def pass_review(prompt):
+        tab.goto(site.origin)
+        state(tab, "Ready")
+        tab.get_by_label("Agent", exact=True).select_option(handoff)
+        button(tab, "New project review").click()
+        tab.get_by_label("Review request").fill(prompt)
+        with tab.expect_response(lambda r: r.url.endswith("/review/prompt")) as admitted:
+            button(tab, "Pass review").click()
+        assert admitted.value.status == 202
+        return tab.url
+
+    def check_switches(saved):
+        with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
+            runs = db.execute("SELECT Id, ContinuationOf FROM Runs WHERE ThreadId=? ORDER BY Position", (thread,)).fetchall()
+            assert len(runs) == 3 + saved and [r[1] for r in runs] == [None, runs[0][0], runs[1][0]] + [None] * saved
+            assert db.execute("""SELECT h.IsReturn, h.RunId, t.Name, t.Status, h.Ordinals FROM Handoffs h
+                JOIN ToolInvocations t ON h.RunId=t.RunId AND h.CallId=t.CallId
+                WHERE h.ThreadId=? ORDER BY h.IsReturn""", (thread,)).fetchall() == [
+                    (0, runs[0][0], "transfer_to_agent", 3, "[]"), (1, runs[1][0], "return_to_agent", 3, "[]")]
+            assert db.execute("""SELECT r.Position,t.Name FROM Runs r JOIN ToolInvocations t ON r.Id=t.RunId
+                WHERE r.ThreadId=? ORDER BY r.Position,t.Position""", (thread,)).fetchall() == [
+                    (0, "transfer_to_agent"), (1, "read_file"), (1, "return_to_agent")] + [(3, "write_todo")] * saved
+            assert not db.execute("SELECT 1 FROM Tasks WHERE Root=?", (thread,)).fetchone()
+
+    with site.running(fixture, personal=True, workspace="handbook"):
+        tab.goto(site.origin)
+        pair(tab, site)
+        state(tab, "Ready")
+        url = pass_review("Inspect staging")
+        thread = url.split("/")[-1].upper()
+        expect(tab.locator(".report")).to_contain_text("staging dashboard", timeout=TIMEOUT)
+        returned = projection(tab, "/review")
+        assert [s["owner"] for s in returned["steps"]] == ["QA Lead", "Analyst", "QA Lead"]
+        assert returned["canSave"] and not returned["checklist"]["items"]
+        check_switches(0)
+        assert tab.request.get(site.origin + "/api/threads/" + thread + "/plan").status == 404
+
+        pass_review("Wrong target")
+        state(tab, "QA Lead · Ready")
+        rejected = projection(tab, "/review")
+        assert not rejected["canSave"] and not rejected["steps"][0]["result"]
+        assert workshop_submit(tab, "review", "prompt", dict(snapshot=rejected["snapshot"], message="[plan] No")) == 409
+
+        pass_review("Attempt child update")
+        state(tab, "Analyst · Blocked")
+        blocked = projection(tab, "/review")
+        assert not blocked["canSave"] and not blocked["checklist"]["items"]
+
+        pass_review("Queue before transfer")
+        expect(button(tab, "Queue for QA Lead")).to_be_visible(timeout=TIMEOUT)
+        active = projection(tab, "/review")
+        assert workshop_submit(tab, "review", "follow-up", dict(snapshot=active["snapshot"], message="[plan] No")) == 409
+        tab.get_by_label("Review request").fill("Review staging")
+        button(tab, "Queue for QA Lead").click()
+        expect(tab.get_by_label("Queued for QA Lead")).to_contain_text("Review staging", timeout=TIMEOUT)
+        (site.data / "dispatches.transfer").touch()
+        state(tab, "QA Lead · Paused")
+        button(tab, "Run queued review").click()
+        expect(tab.locator(".report")).to_contain_text("staging dashboard", timeout=TIMEOUT)
+        assert [s["owner"] for s in projection(tab, "/review")["steps"]] == ["QA Lead", "QA Lead", "Analyst", "QA Lead"]
+        before = len(count())
+
+    catalog.write_text(json.dumps(profiles | dict(linked=edge, detached=edge)))
+    with site.running(fixture, personal=True, workspace="handbook"):
+        tab.goto(site.origin)
+        pair(tab, site)
+        state(tab, "Ready")
+        denied(tab, agentId=handoff, modelId=None)
+        assert tab.request.get(site.origin + "/api/threads/" + thread + "/review").status == 404
+
+    catalog.write_text(json.dumps(profiles | dict(handoff=edge)))
+    with site.running(fixture, personal=True, workspace="handbook"):
+        phone.goto(url)
+        pair(phone, site)
+        expect(phone.locator(".report")).to_contain_text("staging dashboard", timeout=TIMEOUT)
+        assert phone.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert len(count()) == before
+        assert workshop_submit(phone, "review", "prompt", dict(snapshot=returned["snapshot"], message="[plan] Stale")) == 409
+        phone.get_by_label("Review request").fill("[plan] Save checks")
+        button(phone, "Save checks").click()
+        state(phone, "QA Lead · Ready")
+        expect(phone.get_by_role("list", name="Review checklist")).to_contain_text("Dashboard opens", timeout=TIMEOUT)
+        phone.reload()
+        state(phone, "QA Lead · Ready")
+        final = projection(phone, "/review")
+        assert not final["canSave"] and final["checklist"]["version"] == 1 and final["steps"][:3] == returned["steps"]
+        assert len(count()) == before + 2 and readme.read_text() == content
+        check_switches(1)
+
     context.close()
 
 
@@ -933,6 +1025,6 @@ if __name__ == "__main__":
         client = playwright.chromium.launch(executable_path=binary)
         try:
             verify(Site(sys.argv[1], folder), Path(sys.argv[2]).resolve(), client)
-            print("PASS Chromium", client.version, "offline routing, Directory, Cloud checklist, workspace inspection, named skill profiles, linked and background reviews, receipts, usage, rejection, restart and reconnect")
+            print("PASS Chromium", client.version, "offline routing, Directory, Cloud checklist, workspace inspection, named skill profiles, linked, background and same-thread reviews, receipts, usage, rejection, restart and reconnect")
         finally:
             client.close()

@@ -19,7 +19,11 @@
       } @empty {
         @if (view.reviewer) {
           <h1>What should {{view.reviewer}} inspect?</h1>
+          @if (view.handoffLead) {
+            <p>{{view.handoffLead}} passes this conversation to {{view.reviewer}} with a brief and no prior exchanges. Files are read-only. Charges may apply.</p>
+          } @else {
           <p>{{view.owner}} will handle clarification and report the findings. Files are read-only. Charges may apply.</p>
+          }
         } @else if (linked()) {
           <h1>How many people are coming?</h1>
           <p>Supplies calculates one pack per attendee and checks the spare pack policy with {{view.owner}}.</p>
@@ -55,6 +59,27 @@
           <button class="primary" [disabled]="disabled" (click)="act(action)">{{action === 'interrupt' ? 'Mark interrupted' : action === 'resume' ? 'Resume handoff' : view.reviewer ? 'Resume review' : 'Reopen workshop'}}</button>
         }
       </div>
+    } @else if (view.handoffLead; as lead) {
+      @if (view.phase === 'Blocked') {
+        <p role="alert">Review interrupted. Check saved steps before starting another review.</p>
+      } @else if (view.queued) {
+        <section class="queue" [attr.aria-label]="'Queued for ' + lead">
+          <b>Queued for {{lead}}</b>
+          <p>{{view.queued}}</p>
+          @if (view.phase === 'Paused') {
+            <button [disabled]="disabled" (click)="act('clear')">Clear queue</button>
+            <button class="primary" [disabled]="disabled" (click)="act('drain')">Run queued review</button>
+          }
+        </section>
+      } @else if (view.canQueue || view.canStart || view.canSave) {
+        @if (view.canQueue) { <p>Queuing stops the transfer. The new request stays with {{lead}} until you run it.</p> }
+        @if (view.canSave) { <p>Start with <code>[plan]</code> to save checks once with {{lead}}.</p> }
+        <div class="composer"><textarea aria-label="Review request" rows="2" maxlength="500" [readOnly]="sending()"
+          [placeholder]="view.canSave ? '[plan] Save acceptance checks' : 'Review the README for testable requirements'"
+          [value]="draft()" (input)="draft.set($any($event.target).value)"></textarea></div>
+        <button class="primary" [disabled]="disabled || !draft().trim() || (view.canSave ? !draft().trim().startsWith('[plan] ') : draft().trim().startsWith('[plan]'))"
+          (click)="act(view.canQueue ? 'follow-up' : 'prompt')">{{view.canQueue ? 'Queue for ' + lead : view.canSave ? 'Save checks' : 'Pass review'}}</button>
+      }
     } @else if (view.reviewer) {
       @if (view.phase === 'Blocked') {
         <p role="alert">Review stopped. Check saved steps before starting a new review. Nothing will replay.</p>

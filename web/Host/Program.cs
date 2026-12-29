@@ -99,7 +99,7 @@ internal static class WebEntry
         app.MapGet("/api/threads", threads.List);
         app.MapPost("/api/threads", threads.Create);
         app.MapGet("/api/threads/{id:guid}/queue", threads.Queue);
-        MapPanel("review", threads.Coordinator.Handle);
+        MapPanel("review", (id, action, request, token) => threads.ReviewPanel(id).Handle(id, action, request, token));
         MapPanel("plan", (id, action, request, token) => threads.Panel(id, false).Handle(id, action, request, token));
         MapPanel("background", (id, action, request, token) => threads.Panel(id, true).Handle(id, action, request, token));
         void MapPanel(string path, Func<Guid, string, ReviewRequest?, CancellationToken, Task<IResult>> handle)

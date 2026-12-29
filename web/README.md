@@ -222,6 +222,32 @@ Uncertain or interrupted work stays blocked. Removing the detached permission
 and restarting hides these reviews and prevents dispatch, even if linked
 reviews remain enabled.
 
+### Pass a project review to another agent in the same conversation
+
+To permit a same-thread review, add this property to the version 2
+`agents.json` example with the same two agents and restart the app.
+The `linked` and `detached` permissions are independent and may be omitted.
+
+```json
+"handoff": { "parent": "QA Lead", "child": "Analyst", "workspace": "handbook" }
+```
+
+Choose **Handoff · QA Lead → Analyst · handbook**, start a project review
+and ask “Read README.md and report the staging acceptance criteria.”
+Choose **Pass review**. QA Lead sends a bounded brief with no prior
+exchanges. Analyst can inspect the same read-only export and return only
+to QA Lead. The panel shows each change of owner. The provider receives
+briefs, file excerpts and messages. Charges may apply. Check the report
+before optionally sending **[plan] Save checks** once. Start a new review
+for another assignment.
+
+If you queue a replacement while QA Lead is preparing the transfer, the
+transfer cannot commit. Choose **Run queued review** or **Clear queue**.
+The queue stays with QA Lead. After restart, a saved unclaimed switch can
+be resumed explicitly. Never replay a claimed or uncertain operation.
+Removing the handoff permission and restarting hides these conversations
+until the exact grant is restored.
+
 ### Optional Cloud checklist
 
 Set `AGENTFLETCH_CHECKLIST=1` and configure `OLLAMA_API_KEY` on the host. Restart and choose **New chat → Cloud checklist → Ollama · GPT-OSS 120B**. Ask to add an item, then ask to mark it done. The local Checklist demo stays local. Removing the grant and restarting leaves cloud chat history read-only.
