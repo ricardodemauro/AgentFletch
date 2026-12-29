@@ -54,6 +54,14 @@ def admit(body, number, expected, remaining):
     return obj
 
 
+class ChecklistCount(ValueError):
+    """The user requested exactly three tester steps."""
+
+
+class ChecklistStatus(ValueError):
+    """This fixture additionally expects an entirely unstarted plan."""
+
+
 def proposal(raw, number, reads, written):
     chunks = [parse(s[5:]) for s in raw.decode().splitlines() if s.startswith('data:') and s[5:].strip() != '[DONE]']
     calls = [call for chunk in chunks for choice in chunk['choices'] for call in choice['delta'].get('tool_calls', [])]
@@ -68,7 +76,12 @@ def proposal(raw, number, reads, written):
     args = parse(''.join(c['function'].get('arguments', '') for c in calls))
     if name == 'write_todo':
         require(reads == FILES.keys() and set(args) == {'expectedVersion','items'} and args['expectedVersion'] == 0)
-        require(len(args['items']) == 3 and all(item['status'] == 'pending' for item in args['items']))
+        items = args['items']
+        require(isinstance(items,list))
+        if len(items) != 3:
+            raise ChecklistCount()
+        if not all(isinstance(item,dict) and item.get('status') == 'pending' for item in items):
+            raise ChecklistStatus()
     else:
         require(args['root'] == 'project')
         if name == 'read_file':
