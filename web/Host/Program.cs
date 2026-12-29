@@ -38,7 +38,9 @@ internal static class WebEntry
         if (!hosted && exclusive.Length != 0)
             throw new InvalidDataException("Reserved owner storage.");
         gateway?.Bind(directory, exclusive, initialize);
-        var store = await SqliteAgentStore.OpenAsync(directory);
+        var store = hosted && !initialize
+            ? await SqliteAgentStore.OpenExistingAsync(directory)
+            : await SqliteAgentStore.OpenAsync(directory);
         if (initialize) return;
         var owner = new Owner(directory);
         owner.Reset();

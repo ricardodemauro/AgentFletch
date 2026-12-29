@@ -179,6 +179,18 @@ def check(site, browser):
     backup = site.data.parent / 'backup'
     shutil.copytree(site.data, backup)
     assert receipt(backup) == original
+    with TemporaryDirectory() as damaged:
+        copy = shutil.copytree(backup, Path(damaged) / 'state')
+        database = copy / 'agentfletch.db'
+        database.write_bytes(b'')
+        for blank in (True, False):
+            if not blank:
+                with sqlite3.connect(database) as empty:
+                    empty.execute('VACUUM')
+                assert database.stat().st_size > 0
+            before = database.read_bytes()
+            launch(['--hosted', copy, str(site.port)], config, b'Missing store migration history')
+            assert database.read_bytes() == before
 
     with patch.dict(os.environ, {**env, **config}, clear=True), site.running(hosted=True):
         tab.set_viewport_size({'width': 390, 'height': 844})
