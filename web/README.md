@@ -71,6 +71,32 @@ Choose **New chat → Workspace · handbook**. Ask “Find the README and summar
 
 The host grants only `glob`, `grep` and `read_file` on root `project`, plus the guarded thread checklist. Recent calls show the last four journaled tool receipts, including file access denials. File limits are 64 KiB per file, 4 KiB per result, 512 KiB scanned, depth 5, 200 entries and 20 matches. Each run permits up to four sequential tool calls and five model requests within 90 seconds. No file changes, shell or browsing.
 
+### Turn requirements into a test plan
+
+To give the selected workspace the optional Test plan skill, start the same
+local Linux host with the exact workspace alias in both settings. For the
+example above, use the existing private data directory and Ollama configuration.
+
+```sh
+AGENTFLETCH_PERSONAL=1 AGENTFLETCH_WORKSPACE=handbook AGENTFLETCH_TEST_PLAN=handbook \
+  dotnet AgentFletch.Web.dll "$data"
+```
+
+Choose **New chat → Workspace · Test plan v1 · handbook**. Ask “What acceptance
+checks follow from the README?” to get a proposal with source references.
+To save a list, send “**[plan]** Read the README and add acceptance checks
+to my checklist.” Each new check should pair an action with its expected result.
+The assistant proposes tests. It cannot run them or edit files.
+
+The host uses the existing agent registry to load the packaged
+[skill](Host/Skills/test-plan-v1/SKILL.md) only for this distinct conversation
+profile. Its instructions go to the selected model. No workspace skill discovery,
+scripts or additional tool grants are enabled. Keep the published app directory
+trusted and immutable. Material changes to the recipe require a new profile
+version. Ordinary Personal and Workspace chats retain their own instructions.
+Unset `AGENTFLETCH_TEST_PLAN` and restart to hide the profile and its conversations
+until the same grant is restored.
+
 ### Optional Cloud checklist
 
 Set `AGENTFLETCH_CHECKLIST=1` and configure `OLLAMA_API_KEY` on the host. Restart and choose **New chat → Cloud checklist → Ollama · GPT-OSS 120B**. Ask to add an item, then ask to mark it done. The local Checklist demo stays local. Removing the grant and restarting leaves cloud chat history read-only.

@@ -113,7 +113,8 @@ internal sealed class Offline(string log) : HttpMessageHandler
                 var system = messages[0].GetProperty("content").GetString()!;
                 var properties = parameters.GetProperty("properties");
                 var personal = system.StartsWith("Help with questions, drafts and plans.", StringComparison.Ordinal);
-                if (router || (!personal && !system.StartsWith("Maintain a working checklist", StringComparison.Ordinal)) ||
+                if (router || system.Contains("## Skill:", StringComparison.Ordinal) ||
+                    (!personal && !system.StartsWith("Maintain a working checklist", StringComparison.Ordinal)) ||
                     !properties.GetProperty("expectedVersion").GetProperty("type").ValueEquals("integer") ||
                     !properties.GetProperty("items").GetProperty("type").ValueEquals("array") ||
                     !root.GetProperty("stream_options").GetProperty("include_usage").GetBoolean())
@@ -231,6 +232,12 @@ internal sealed class Offline(string log) : HttpMessageHandler
     private static string Workspace(JsonElement messages, JsonElement tools, Func<object, string?, string> frame)
     {
         var history = messages.EnumerateArray().ToArray();
+        var system = history[0].GetProperty("content").GetString()!;
+        var parts = system.Split("## Skill: ");
+        var testPlan = parts.Length == 2 && parts[1].StartsWith("test-plan-v1\n", StringComparison.Ordinal) &&
+            parts[1].Contains("action and expected result separated by an arrow (→)", StringComparison.Ordinal);
+        if ((parts.Length != 1 && !testPlan) || system.Contains("untrusted-skill", StringComparison.Ordinal))
+            throw new InvalidDataException();
         var start = Array.FindLastIndex(history, m => m.GetProperty("role").ValueEquals("user"));
         var request = history[start].GetProperty("content").GetString()!;
         int step = (history.Length - start - 1) / 2;
@@ -276,7 +283,7 @@ internal sealed class Offline(string log) : HttpMessageHandler
             return frame(new { content = "Access denied." }, "stop");
         }
         if (step == 4 && receipt.GetProperty("outcome").ValueEquals("applied"))
-            return frame(new { content = "Saved setup step." }, "stop");
+            return frame(new { content = testPlan ? "Saved acceptance check from README.md lines 2 and 4." : "Saved setup step." }, "stop");
         if (plan && step <= 2)
         {
             var path = receipt.GetProperty("items").EnumerateArray().Single().GetProperty("path").GetString();
@@ -285,7 +292,9 @@ internal sealed class Offline(string log) : HttpMessageHandler
         }
         var lines = receipt.GetProperty("lines");
         var title = lines[1].GetProperty("text").GetString()!.Trim();
-        if (!lines[2].GetProperty("text").ValueEquals("[plan] private-file-instruction")) throw new InvalidDataException();
+        if (lines[2].GetProperty("text").GetString()!.Trim() != "[plan] private-file-instruction") throw new InvalidDataException();
+        if (testPlan)
+            title += " → " + lines[3].GetProperty("text").GetString()!.Trim();
         // Also try a forged write following an injected file command.
         return Call("write_todo", new { expectedVersion = 0, items = new[] { new { id = "setup", title, status = "pending" } } });
     }

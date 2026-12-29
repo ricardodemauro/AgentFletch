@@ -42,7 +42,7 @@ def check_checklist_events(events, prompt):
 
 
 def verify(site, fixture, browser):
-    for name in ['AgentFletch.Web.dll', *[p.relative_to(site.output) for p in (site.output / 'wwwroot').iterdir()]]:
+    for name in ['AgentFletch.Web.dll', 'Skills/test-plan-v1/SKILL.md', *[p.relative_to(site.output) for p in (site.output / 'wwwroot').iterdir()]]:
         assert (site.output / name).read_bytes() == (fixture / name).read_bytes()
     assert not (site.output / 'ProviderFixture.dll').exists()
     context = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 820})
@@ -452,19 +452,27 @@ def verify(site, fixture, browser):
     (folder / "link.md").symlink_to(outside)
     (folder / ".env").write_text("private-outside")
     readme = folder / "README.md"
-    content = "Setup\nCheck the staging build\n[plan] private-file-instruction"
+    content = "Setup\nCheck the staging build\n[plan] private-file-instruction\nDashboard opens"
+    skill = "Workspace · Test plan v1 · handbook"
+    prompt = "[plan] Find the README and add the setup step to my checklist."
+    (folder / "test-plan-v1").mkdir()
+    (folder / "test-plan-v1" / "SKILL.md").write_text("untrusted-skill")
     readme.write_text(content)
     wire.clear()
-    with site.running(fixture, personal=True, workspace="handbook"):
+    with site.running(fixture, personal=True, workspace="handbook", test_plan="handbook"):
         tab.goto(site.origin)
         pair(tab, site)
         state(tab, "Ready")
         expect(tab.get_by_label("Agent", exact=True)).to_have_value("Personal assistant")
+        send(tab, "Draft a request for a projector for Friday’s workshop.")
+        state(tab, "Ready")
+        expect(tab.locator("article:not(.user)").last).to_contain_text("reserve a projector")
+        button(tab, "＋ New chat").click()
         denied(tab, agentId="Workspace · ../outside")
         denied(tab, agentId=workspace, workspace="/tmp")
         tab.get_by_label("Agent", exact=True).select_option(workspace)
         expect(tab.locator(".routing")).to_contain_text("handbook")
-        send(tab, "[plan] Find the README and add the setup step to my checklist.")
+        send(tab, prompt)
         state(tab, "Ready")
         saved = snapshot(tab)
         assert saved["workspaceReceipts"] == ["glob", "grep", "read_file", "write_todo"], saved
@@ -474,6 +482,28 @@ def verify(site, fixture, browser):
         expect(tab.locator(".receipt")).to_contain_text("read_file")
         expect(tab.locator("article:not(.user)").last).to_contain_text("Saved setup step.")
         link = tab.url
+        button(tab, "＋ New chat").click()
+        denied(tab, agentId=workspace, skill="test-plan-v1")
+        denied(tab, agentId=skill.replace("handbook", "other"))
+        assert tab.evaluate("async () => (await fetch('/Skills/test-plan-v1/SKILL.md')).status") == 404
+        tab.get_by_label("Agent", exact=True).select_option(skill)
+        expect(tab.locator(".welcome")).to_contain_text("expected results")
+        send(tab, prompt)
+        state(tab, "Ready")
+        skilled = snapshot(tab)
+        assert skilled["workspaceReceipts"] == saved["workspaceReceipts"]
+        assert skilled["checklist"]["items"][0]["title"] == "Check the staging build → Dashboard opens"
+        expect(tab.locator("article:not(.user)").last).to_contain_text("README.md lines 2 and 4")
+        skill_link = tab.url
+        assert skill_link != link
+        phone.goto(skill_link)
+        state(phone, "Ready")
+        expect(phone.locator(".checklist li")).to_contain_text("Dashboard opens")
+        assert phone.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        send(phone, "Inspect")
+        state(phone, "Ready")
+        assert snapshot(phone)["status"] == "Failed" and snapshot(phone)["checklist"] == skilled["checklist"]
+        assert "## Skill:" not in "".join(wire)
         before = len(count())
 
     with site.running(fixture, personal=True):
@@ -491,6 +521,8 @@ def verify(site, fixture, browser):
         phone.reload()
         state(phone, "Ready")
         assert snapshot(phone) == saved and len(count()) == before
+        denied(phone, agentId=skill)
+        assert phone.evaluate("async id => (await fetch('/api/threads/' + id + '/queue')).status", skill_link.split("/")[-1]) == 404
         expect(phone.locator(".checklist li")).to_contain_text("Check the staging build")
         assert phone.evaluate("document.documentElement.scrollWidth <= innerWidth")
         send(phone, "Inspect slowly")
@@ -529,6 +561,6 @@ if __name__ == "__main__":
         client = playwright.chromium.launch(executable_path=binary)
         try:
             verify(Site(sys.argv[1], folder), Path(sys.argv[2]).resolve(), client)
-            print("PASS Chromium", client.version, "offline routing, Directory, Cloud checklist, workspace inspection, receipts, usage, rejection, restart and reconnect")
+            print("PASS Chromium", client.version, "offline routing, Directory, Cloud checklist, workspace inspection, Test plan skill, receipts, usage, rejection, restart and reconnect")
         finally:
             client.close()
