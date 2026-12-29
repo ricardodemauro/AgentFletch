@@ -5,7 +5,7 @@ using AgentFletch;
 
 // A startup snapshot under the operator's private data directory. Only names
 // and packaged recipe IDs are configurable. A name alone is never a binding.
-internal sealed record WorkspaceAgents(int Version, string Workspace, WorkspaceAgents.Entry[] Agents, JsonElement Linked = default)
+internal sealed record WorkspaceAgents(int Version, string Workspace, WorkspaceAgents.Entry[] Agents, JsonElement Linked = default, JsonElement Detached = default)
 {
     internal sealed record Entry(string Name, JsonElement Skill = default, JsonElement Skills = default);
     private const string Plan = "test-plan-v1", Brief = "project-brief-v1";
@@ -26,9 +26,9 @@ internal sealed record WorkspaceAgents(int Version, string Workspace, WorkspaceA
         char.IsAsciiLetterOrDigit(name[0]) && name[^1] != ' ' && !name.Contains("  ", StringComparison.Ordinal) &&
         name.All(c => char.IsAsciiLetterOrDigit(c) || c is ' ' or '-' or '_');
 
-    public static Dictionary<string, string[]> Load(string directory, string alias, bool legacyPlan, out ReviewEdge? edge)
+    public static Dictionary<string, string[]> Load(string directory, string alias, bool legacyPlan, out List<ReviewEdge> edges)
     {
-        edge = null;
+        edges = [];
         var choices = new Dictionary<string, string[]> { ["Workspace · " + alias] = [] };
         if (legacyPlan) choices.Add("Workspace · Test plan v1 · " + alias, [Plan]);
         var file = new FileInfo(Path.Combine(directory, "agents.json"));
@@ -58,17 +58,24 @@ internal sealed record WorkspaceAgents(int Version, string Workspace, WorkspaceA
             if (Encoding.UTF8.GetByteCount(agent + "/" + DirectoryProfile.Route) > 128) throw Invalid();
             choices.Add(agent, skills);
         }
-        if (catalog.Linked.ValueKind != JsonValueKind.Undefined)
+        var routes = edges;
+        AddEdge(catalog.Linked, false);
+        AddEdge(catalog.Detached, true);
+        return choices;
+
+        void AddEdge(JsonElement element, bool detached)
         {
-            try { edge = catalog.Linked.Deserialize<ReviewEdge>(Strict); }
+            if (element.ValueKind == JsonValueKind.Undefined) return;
+            ReviewEdge? edge;
+            try { edge = element.Deserialize<ReviewEdge>(Strict); }
             catch (JsonException) { throw Invalid(); }
             if (catalog.Version != 2 || edge == null || edge.Workspace != alias ||
                 !ValidName(edge.Parent) || !ValidName(edge.Child) ||
                 choices.GetValueOrDefault($"Workspace · {edge.Parent} · {PlanLabel} · {alias}") is not [Plan] ||
                 choices.GetValueOrDefault($"Workspace · {edge.Child} · {BriefLabel} · {alias}") is not [Brief])
                 throw Invalid();
+            routes.Add(edge with { Detached = detached });
         }
-        return choices;
 
         static string[] Grants(int version, Entry entry)
         {

@@ -26,13 +26,14 @@ internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnaps
 
     public bool RequiresReview => Running || Tree.Paused || Interrupted;
     public bool CanSave => CanNote && Delivered && Assignment?.Status == DelegationStatus.Completed &&
-        !Running && root.Runs.Count(r => r.DeliveryId == null) == 1;
+        !Running && !root.Runs.Any(ReviewEdge.Consent);
 
     public Recovery Decision(IEnumerable<TaskRunObservation> holds)
     {
         if (edge != null)
-            return holds.Any() || Abandoned != null || Interrupted || Tree.Paused || Tree.Eligible.IsEmpty
+            return holds.Any() || Abandoned != null || Interrupted || !detached && (Tree.Paused || Tree.Eligible.IsEmpty)
                 ? new("Interrupted or held review. Inspect saved steps and reconcile uncertain effects. No work will replay.")
+                : detached ? new("Resume to enable background work under the saved wake settings. Paused work stays paused.", "reopen")
                 : new("An unclaimed delivery is pending. Resume the review to continue.", "reopen");
         var actors = holds.Select(h => h.ThreadId == root.Thread.Id ? Owner :
             h.ThreadId == child?.Thread.Id ? Child : throw new InvalidDataException()).Distinct().ToArray();
@@ -118,7 +119,7 @@ internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnaps
                 throw new InvalidDataException();
         }
         if (edge != null)
-            return ProjectReview(edge, blocked, snapshot, recovery);
+            return ProjectReview(edge, blocked, held, snapshot, recovery);
         foreach (var run in root.Runs)
         {
             if (run.DeliveryId == null)
@@ -175,14 +176,7 @@ internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnaps
             recovery,
             phase,
             owner = Owner,
-            background = detached ? new
-            {
-                wake = blocked ? null : WakeAction,
-                requested = Requested,
-                question = state.Wake.Clarification,
-                completion = state.Wake.Completion,
-                held
-            } : null,
+            background = Background(blocked, held),
             steps,
             queued = Queued,
             canQueue = !blocked && CanQueue,
@@ -198,13 +192,23 @@ internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnaps
         };
     }
 
-    private object ProjectReview(ReviewEdge route, bool blocked, string snapshot, Recovery? recovery)
+    private object? Background(bool blocked, bool held) => detached ? new
     {
-        if (Assignment?.ContinueParent == true || Queued != null || root.Runs.Count(r => r.DeliveryId == null) > 2 ||
+        wake = blocked ? null : WakeAction,
+        requested = Requested,
+        question = state.Wake.Clarification,
+        completion = state.Wake.Completion,
+        held
+    } : null;
+
+    private object ProjectReview(ReviewEdge route, bool blocked, bool held, string snapshot, Recovery? recovery)
+    {
+        if (Assignment?.ContinueParent == true || Queued != null || root.Runs.Count(ReviewEdge.Consent) > 1 ||
+            !detached && root.Runs.Count(r => r.DeliveryId == null) > 2 ||
             root.Invocations.Any(i => i.Call.Name == TodoTool.ToolName && !root.Runs.Skip(1).Any(r =>
-                r.Id == i.RunId && r.DeliveryId == null && r.Input.StartsWith("[plan] ", StringComparison.Ordinal))) ||
+                r.Id == i.RunId && ReviewEdge.Consent(r))) ||
             child?.Invocations.Any(i => !WorkspaceProfile.Reader(i.Call.Name) && i.Call.Name != "ask_parent") == true ||
-            root.Invocations.Any(i => i.Call.Name is not ("delegate_task" or "answer_child" or TodoTool.ToolName)))
+            root.Invocations.Any(i => i.Call.Name != route.AssignmentTool && i.Call.Name is not ("answer_child" or TodoTool.ToolName)))
             throw new InvalidDataException();
         var steps = new List<ReviewStep>();
         var question = Tree.Receipts.SingleOrDefault(r => r.Delivery.Kind == DeliveryKind.Question);
@@ -229,16 +233,17 @@ internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnaps
             if (delivery != null && (delivery.Kind != DeliveryKind.Result || delivery.Outcome != Assignment?.Outcome))
                 throw new InvalidDataException();
             string? report = null;
-            if (delivery != null && run.Status == RunStatus.Completed && Assignment?.Status == DelegationStatus.Completed)
+            var note = detached && delivery == null && run != root.Runs[0] && !ReviewEdge.Consent(run);
+            if (run.Status == RunStatus.Completed && (note || delivery != null && Assignment?.Status == DelegationStatus.Completed))
             {
                 var last = root.Messages.Last(m => m.RunId == run.Id);
                 if (last.Role != MessageRole.Assistant || last.Content is not [TextBlock text]) throw new InvalidDataException();
                 report = text.Text;
             }
             steps.Add(new(route.Parent, run.Id == Assignment?.Link.ParentRunId ? $"Assigned to {route.Child}" :
-                report != null ? "Received findings" : run.Status.ToString(), delivery == null ? run.Input : null, report));
+                report != null ? note ? "Replied" : "Received findings" : run.Status.ToString(), delivery == null ? run.Input : null, report));
         }
-        blocked |= Interrupted || Tree.Paused;
+        blocked |= Interrupted || !detached && Tree.Paused;
         return new
         {
             snapshot,
@@ -249,9 +254,13 @@ internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnaps
             taskId = TaskId,
             status = Assignment?.Status.ToString(),
             delivered = Delivered,
-            phase = blocked ? "Blocked" : Running ? "Working" : "Ready",
+            phase = blocked ? "Blocked" : CanDrain ? "Paused" : Running ? "Working" : "Ready",
             canCancel = !blocked && CanCancel,
-            canNote = !blocked && CanSave,
+            background = Background(blocked, held),
+            canAbort = !blocked && detached && CanAbort,
+            canDrain = !blocked && detached && CanDrain,
+            canNote = !blocked && (detached ? CanNote : CanSave),
+            canSave = !blocked && CanSave,
             checklist = TodoTool.Read(root)
         };
     }

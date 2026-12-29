@@ -100,10 +100,8 @@ internal static class WebEntry
         app.MapPost("/api/threads", threads.Create);
         app.MapGet("/api/threads/{id:guid}/queue", threads.Queue);
         MapPanel("review", threads.Coordinator.Handle);
-        MapPanel("plan", (id, action, request, token) =>
-            threads.Named is { } named && Conversations.CatalogAgent(directory, id) == models.Workspace!.Edge!.Marker
-                ? named.Handle(id, action, request, token) : threads.Planner.Handle(id, action, request, token));
-        MapPanel("background", threads.Background.Handle);
+        MapPanel("plan", (id, action, request, token) => threads.Panel(id, false).Handle(id, action, request, token));
+        MapPanel("background", (id, action, request, token) => threads.Panel(id, true).Handle(id, action, request, token));
         void MapPanel(string path, Func<Guid, string, ReviewRequest?, CancellationToken, Task<IResult>> handle)
         {
             app.MapGet("/api/threads/{id:guid}/" + path, (Guid id, CancellationToken token) =>
@@ -155,7 +153,7 @@ internal static class WebEntry
         Console.WriteLine($"Open {origin} and use pairing.txt in the private directory.");
         try
         {
-            await threads.Background.StartWorker(stopping);
+            await threads.StartWorkers(stopping);
             await app.RunAsync();
         }
         finally { await threads.Stop(); }
