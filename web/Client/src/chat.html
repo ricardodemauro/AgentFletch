@@ -90,7 +90,7 @@
         <div class="center welcome">
           <svg class="large"><use href="#bird"/></svg>
           @if (remote()) {
-            <h1>{{skill() === 'Test plan v1' ? 'What should we verify?' : personal() ? 'What can I help you with?' : cloudList() ? 'What should go on your checklist?' : agent() === 'Directory' ? 'Look up synthetic entry 7' : agent() === 'Editor' ? 'Polish a draft' : 'What can I help with?'}}</h1>
+            <h1>{{hasSkill('Test plan v1') ? 'What should we verify?' : personal() ? 'What can I help you with?' : cloudList() ? 'What should go on your checklist?' : agent() === 'Directory' ? 'Look up synthetic entry 7' : agent() === 'Editor' ? 'Polish a draft' : 'What can I help with?'}}</h1>
             @if (!active()) {
               <label class="model">Model for this conversation
                 <select aria-label="Model" [disabled]="!configured() || state() !== 'Ready'" (change)="modelId.set($any($event.target).value)">
@@ -100,9 +100,11 @@
                   }
                 </select>
               </label>
-              @if (skill() === 'Test plan v1' && configured()) {
+              @if (hasSkill('Test plan v1') && hasSkill('Project brief v1') && configured()) {
+                <p>Try “<code>[plan]</code> Brief me on the README, flag open questions and save acceptance checks with expected results.”</p>
+              } @else if (hasSkill('Test plan v1') && configured()) {
                 <p>Test plan turns documented requirements into checks with expected results. Try “<code>[plan]</code> Read the README and add acceptance checks to my checklist.”</p>
-              } @else if (skill() === 'Project brief v1' && configured()) {
+              } @else if (hasSkill('Project brief v1') && configured()) {
                 <p>Get a short brief with sources and open questions. Try “Read the README and explain the first steps for a new teammate.”</p>
               } @else if (workspace() && configured()) {
                 <p>Try “Read the README and summarize setup.” To replace this chat’s checklist once, start with <code>[plan]</code> and a space.</p>

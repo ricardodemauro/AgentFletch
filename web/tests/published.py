@@ -165,6 +165,10 @@ def reject_catalogs(site):
                     dict(agents=[entry, entry | dict(name='analyst')]), dict(agents=[entry | dict(tools=['write_file'])])]:
         catalog.write_text(json.dumps(valid | changes))
         rejected()
+    for grant in [dict(skills=[]), dict(skills=["unknown"]), dict(skills=[entry["skill"]] * 2),
+                  dict(skills=[entry["skill"]], skill=None), dict(skill=entry["skill"])]:
+        catalog.write_text(json.dumps(dict(version=2, workspace="docs", agents=[dict(name="Analyst", **grant)])))
+        rejected()
     catalog.write_text('{"version":1,' + json.dumps(valid)[1:])
     rejected()
     catalog.unlink()

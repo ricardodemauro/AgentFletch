@@ -586,8 +586,43 @@ def verify(site, fixture, browser):
         assert readme.read_text() == content and "## Skill:" not in "".join(wire)
         before = len(count())
 
+    # Upgrade a single grant without changing identity, then exercise both skills.
+    both = "Workspace · Reviewer · Project brief v1 + Test plan v1 · handbook"
+    reviewer = dict(name="Reviewer", skills=[review["skill"], brief["skill"]])
+    combined = dict(version=2, workspace="handbook", agents=[dict(name="QA Lead", skills=[review["skill"]]), reviewer])
+    catalog.write_text(json.dumps(combined))
+    with site.running(fixture, personal=True, workspace="handbook"):
+        tab.goto(qa_url)
+        pair(tab, site)
+        state(tab, "Ready")
+        assert snapshot(tab)["checklist"] == skilled["checklist"] and len(count()) == before
+        denied(tab, agentId=qa, skills=reviewer["skills"])
+        phone.goto(site.origin)
+        state(phone, "Ready")
+        phone.get_by_label("Agent", exact=True).select_option(both)
+        expect(phone.locator(".routing")).to_contain_text(both)
+        expect(phone.locator(".welcome")).to_contain_text("open questions")
+        send(phone, "[plan] Brief me on the README, flag open questions and save acceptance checks.")
+        state(phone, "Ready")
+        combined_url = phone.url
+        result = snapshot(phone)
+        assert result["workspaceReceipts"] == ["glob", "grep", "read_file", "write_todo"]
+        assert result["checklist"] == skilled["checklist"] and readme.read_text() == content
+        expect(phone.locator("article:not(.user)").last).to_contain_text("Open question")
+        assert phone.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        before = len(count())
+
+    reviewer["skills"].reverse()
+    catalog.write_text(json.dumps(combined))
+    with site.running(fixture, personal=True, workspace="handbook"):
+        tab.goto(combined_url)
+        pair(tab, site)
+        state(tab, "Ready")
+        assert snapshot(tab) == result and len(count()) == before
+        expect(tab.locator(".routing")).to_contain_text(both)
+
     # Reassigning a name cannot retarget an older thread. Remove Analyst too.
-    catalog.write_text(json.dumps(config | dict(agents=[dict(brief, name="QA Lead")])))
+    catalog.write_text(json.dumps(config | dict(agents=[dict(brief, name="QA Lead"), dict(brief, name="Reviewer")])))
     with site.running(fixture, personal=True, workspace="handbook"):
         tab.goto(qa_url)
         pair(tab, site)
@@ -596,6 +631,10 @@ def verify(site, fixture, browser):
         assert snapshot(tab)["checklist"] == skilled["checklist"]
         denied(tab, agentId=qa)
         denied(tab, agentId=analyst)
+        denied(tab, agentId=both)
+        phone.goto(combined_url)
+        state(phone, "Read only")
+        assert snapshot(phone)["checklist"] == result["checklist"]
         phone.goto(brief_url)
         state(phone, "Read only")
         expect(phone.locator("article:not(.user)").last).to_contain_text("Open question")

@@ -234,11 +234,11 @@ internal sealed class Offline(string log) : HttpMessageHandler
         var history = messages.EnumerateArray().ToArray();
         var system = history[0].GetProperty("content").GetString()!;
         var parts = system.Split("## Skill: ");
-        var testPlan = parts.Length == 2 && parts[1].StartsWith("test-plan-v1\n", StringComparison.Ordinal) &&
-            parts[1].Contains("action and expected result separated by an arrow (→)", StringComparison.Ordinal);
-        var brief = parts.Length == 2 && parts[1].StartsWith("project-brief-v1\n", StringComparison.Ordinal) &&
+        var testPlan = parts.Length >= 2 && parts[^1].StartsWith("test-plan-v1\n", StringComparison.Ordinal) &&
+            parts[^1].Contains("action and expected result separated by an arrow (→)", StringComparison.Ordinal);
+        var brief = parts.Length >= 2 && parts[1].StartsWith("project-brief-v1\n", StringComparison.Ordinal) &&
             parts[1].Contains("Separate documented facts from open questions", StringComparison.Ordinal);
-        if ((parts.Length != 1 && !testPlan && !brief) || system.Contains("untrusted-skill", StringComparison.Ordinal))
+        if (parts.Length != 1 + (testPlan ? 1 : 0) + (brief ? 1 : 0) || system.Contains("untrusted-skill", StringComparison.Ordinal))
             throw new InvalidDataException();
         var start = Array.FindLastIndex(history, m => m.GetProperty("role").ValueEquals("user"));
         var request = history[start].GetProperty("content").GetString()!;
@@ -290,7 +290,11 @@ internal sealed class Offline(string log) : HttpMessageHandler
             return frame(new { content = "Access denied." }, "stop");
         }
         if (step == 4 && receipt.GetProperty("outcome").ValueEquals("applied"))
-            return frame(new { content = testPlan ? "Saved acceptance check from README.md lines 2 and 4." : "Saved setup step." }, "stop");
+        {
+            var summary = testPlan ? "Saved acceptance check from README.md lines 2 and 4." : "Saved setup step.";
+            if (brief) summary += " Open question: Who owns setup?";
+            return frame(new { content = summary }, "stop");
+        }
         if (plan && step <= 2)
         {
             var path = receipt.GetProperty("items").EnumerateArray().Single().GetProperty("path").GetString();

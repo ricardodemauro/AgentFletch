@@ -121,8 +121,29 @@ In a separate **QA Lead** chat ask “**[plan]** Turn the README into acceptance
 checks.” Both use Ollama GPT-OSS 120B and the same read-only project tools.
 The checklist belongs to each conversation. Personal assistant has no file access.
 
-Each entry allows one packaged instruction set, either the scoped Test plan
-above or the [shared Project brief](Host/SharedSkills/project-brief-v1/SKILL.md).
+Version 1 keeps the single `skill` field. For one or both recipes use version
+2 with a `skills` list on **every** entry. A single grant keeps the same chat
+identity across versions. For example, use the following catalog to brief a
+teammate and save a test plan in one chat.
+
+```json
+{
+  "version": 2,
+  "workspace": "handbook",
+  "agents": [
+    { "name": "Reviewer", "skills": ["test-plan-v1", "project-brief-v1"] }
+  ]
+}
+```
+
+Choose **Reviewer** and send “**[plan]** Brief me on the README, flag open
+questions and save acceptance checks.” The registry loads the
+[shared Project brief](Host/SharedSkills/project-brief-v1/SKILL.md) before
+the scoped Test plan in ordinal ID order. Reordering the list keeps existing
+chats usable. Adding or removing a skill changes the binding. The two recipes
+share one run budget and the same single checklist replacement permission.
+
+Empty lists, duplicates, unknown IDs and mixed version fields are rejected.
 Shared skills also require explicit selection by the operator. No paths, tool
 overrides or secrets are accepted. Use up to eight distinct names ignoring case,
 1–24 ASCII letters, digits, underscores, hyphens or single internal spaces,

@@ -7,8 +7,10 @@ using AgentFletch;
 // and packaged recipe IDs are configurable. A name alone is never a binding.
 internal sealed record WorkspaceAgents(int Version, string Workspace, WorkspaceAgents.Entry[] Agents)
 {
-    internal sealed record Entry(string Name, string Skill);
+    internal sealed record Entry(string Name, JsonElement Skill = default, JsonElement Skills = default);
     private const string Plan = "test-plan-v1", Brief = "project-brief-v1";
+    private const string PlanLabel = "Test plan v1", BriefLabel = "Project brief v1";
+    private const string Combined = BriefLabel + " + " + PlanLabel;
     private const string Separator = " · ";
     private static readonly JsonSerializerOptions Strict = new()
     {
@@ -24,10 +26,10 @@ internal sealed record WorkspaceAgents(int Version, string Workspace, WorkspaceA
         char.IsAsciiLetterOrDigit(name[0]) && name[^1] != ' ' && !name.Contains("  ", StringComparison.Ordinal) &&
         name.All(c => char.IsAsciiLetterOrDigit(c) || c is ' ' or '-' or '_');
 
-    public static Dictionary<string, string?> Load(string directory, string alias, bool legacyPlan)
+    public static Dictionary<string, string[]> Load(string directory, string alias, bool legacyPlan)
     {
-        var choices = new Dictionary<string, string?> { ["Workspace · " + alias] = null };
-        if (legacyPlan) choices.Add("Workspace · Test plan v1 · " + alias, Plan);
+        var choices = new Dictionary<string, string[]> { ["Workspace · " + alias] = [] };
+        if (legacyPlan) choices.Add("Workspace · Test plan v1 · " + alias, [Plan]);
         var file = new FileInfo(Path.Combine(directory, "agents.json"));
         if (file.LinkTarget != null) throw Invalid();
         try
@@ -43,32 +45,54 @@ internal sealed record WorkspaceAgents(int Version, string Workspace, WorkspaceA
         WorkspaceAgents? catalog;
         try { catalog = JsonSerializer.Deserialize<WorkspaceAgents>(bytes, Strict); }
         catch (JsonException) { throw Invalid(); }
-        if (catalog is not { Version: 1, Agents.Length: <= 8 } || catalog.Workspace != alias) throw Invalid();
+        if (catalog is not { Version: 1 or 2, Agents.Length: <= 8 } || catalog.Workspace != alias) throw Invalid();
 
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in catalog.Agents)
         {
             if (entry == null || !ValidName(entry.Name) || !names.Add(entry.Name)) throw Invalid();
-            var label = entry.Skill switch { Plan => "Test plan v1", Brief => "Project brief v1", _ => throw Invalid() };
+            var skills = Grants(catalog.Version, entry);
+            var label = string.Join(" + ", skills.Select(id => id == Brief ? BriefLabel : PlanLabel));
             var agent = string.Join(Separator, "Workspace", entry.Name, label, alias);
             if (Encoding.UTF8.GetByteCount(agent + "/" + DirectoryProfile.Route) > 128) throw Invalid();
-            choices.Add(agent, entry.Skill);
+            choices.Add(agent, skills);
         }
         return choices;
+
+        static string[] Grants(int version, Entry entry)
+        {
+            var (_, single, many) = entry;
+            if (version == 1 && single.ValueKind == JsonValueKind.String && many.ValueKind == JsonValueKind.Undefined)
+                return [Approved(single)];
+            if (version != 2 || single.ValueKind != JsonValueKind.Undefined || many.ValueKind != JsonValueKind.Array ||
+                many.GetArrayLength() is < 1 or > 2) throw Invalid();
+            var ids = many.EnumerateArray().Select(Approved).Order(StringComparer.Ordinal).ToArray();
+            if (ids.Distinct(StringComparer.Ordinal).Count() != ids.Length) throw Invalid();
+            return ids;
+        }
+
+        static string Approved(JsonElement value) =>
+            value.ValueKind == JsonValueKind.String && value.GetString() is string id && id is Brief or Plan
+                ? id : throw Invalid();
 
         static InvalidDataException Invalid() => new("Invalid agents.json. Check version, workspace, agent names and skill grants.");
     }
 
     public static bool Named(string agent, string alias) =>
-        agent.Split(Separator) is ["Workspace", var name, "Test plan v1" or "Project brief v1", var workspace] &&
+        agent.Split(Separator) is ["Workspace", var name, PlanLabel or BriefLabel or Combined, var workspace] &&
         workspace == alias && ValidName(name);
 
-    public static AgentDefinition Resolve(AgentDefinition definition, string skill)
+    public static AgentDefinition Resolve(AgentDefinition definition, string[] skills)
     {
-        var root = AppContext.BaseDirectory;
-        var registration = new AgentRegistration(definition, allowedSkills: [skill],
-            skillRoot: skill == Plan ? Path.Combine(root, "Skills") : null);
-        return new AgentRegistry([registration], globalSkillRoot: skill == Brief ? Path.Combine(root, "SharedSkills") : null)
-            .Get(definition.Id).Definition;
+        var local = skills.Contains(Plan) ? Path.Combine(AppContext.BaseDirectory, "Skills") : null;
+        var shared = skills.Contains(Brief) ? Path.Combine(AppContext.BaseDirectory, "SharedSkills") : null;
+        // Registry lookup prefers local entries, then falls back to shared ones.
+        // Neither packaged recipe may be substituted from the other scope.
+        if (local != null && shared != null &&
+            (Directory.EnumerateFileSystemEntries(local, Brief).Any() ||
+             Directory.EnumerateFileSystemEntries(shared, Plan).Any()))
+            throw new InvalidDataException("Conflicting packaged skill scopes.");
+        var registration = new AgentRegistration(definition, allowedSkills: skills, skillRoot: local);
+        return new AgentRegistry([registration], globalSkillRoot: shared).Get(definition.Id).Definition;
     }
 }

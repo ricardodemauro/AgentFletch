@@ -104,8 +104,8 @@ internal sealed class Models
                                 next(new ProviderClient(option, key!, slots, transport,
                                     usage => usage.Save(directory, run, number), () => Granted(thread), number, state, inspecting));
                         }]));
-                    if (inspecting && Workspace!.Choices[agent] is string skill)
-                        profile = WorkspaceAgents.Resolve(profile, skill);
+                    if (inspecting && Workspace!.Choices[agent] is { Length: > 0 } skills)
+                        profile = WorkspaceAgents.Resolve(profile, skills);
                     dispatcher = new PiDispatcher(store, profile, new PiModel("openai-completions", provider, model));
                 }
                 Bindings.Add(id, new(id, agent, option with { Configured = dispatcher != null }, dispatcher));
