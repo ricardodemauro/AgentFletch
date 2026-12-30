@@ -839,6 +839,18 @@ def verify(site, fixture, browser):
         with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
             assert db.execute("SELECT count(*) FROM Receipts WHERE Root=?", (pending_id.upper(),)).fetchone() == (4,)
 
+    def worker_turns(root, task_id):
+        # Preserve the admitted identities too. Identical counts can hide a replaced run.
+        with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
+            return db.execute("""SELECT d.Kind, d.Delivery, r.Run, u.Status
+                FROM Tasks t JOIN TaskRoots w ON t.Root=w.Root
+                JOIN Deliveries d ON d.Task=t.Task AND d.Root=t.Root
+                JOIN Receipts r ON r.Delivery=d.Delivery AND r.Root=d.Root AND r.Destination=d.Destination
+                JOIN Runs u ON u.Id=r.Run AND u.ThreadId=r.Destination
+                WHERE t.Root=? AND t.Task=? AND t.WorkerOwned AND w.WakeCompletion AND w.WakeClarification
+                AND r.Authorized AND d.Destination=CASE WHEN d.Kind IN (0,3) THEN t.ChildThread ELSE t.ParentThread END
+                ORDER BY d.Position""", (root,task_id.upper())).fetchall()
+
     background = "Background · QA Lead → Analyst · handbook"
     for flag in ["returning", "release"]:
         (site.data / ("dispatches." + flag)).unlink(missing_ok=True)
@@ -858,6 +870,9 @@ def verify(site, fixture, browser):
         expect(button(tab, "Cancel Analyst")).to_be_visible(timeout=TIMEOUT)
         result = projection(tab, "/background")
         assert result["canCancel"] and result["canNote"] and not result["canSave"]
+        held = worker_turns(parent, result["taskId"])
+        # Start and Question settled. The Answer run is still executing in the worker.
+        assert [(kind, status) for kind, _, _, status in held] == [(0, 2), (2, 2), (3, 1)]
         request = tab.get_by_label("Review request")
         request.fill("What is 7 plus 5?")
         button(tab, "Send message").click()
@@ -868,6 +883,11 @@ def verify(site, fixture, browser):
         button(tab, "Resume QA Lead").click(timeout=TIMEOUT)
         expect(request).to_be_visible(timeout=TIMEOUT)
         assert projection(tab, "/background")["canCancel"]
+        assert worker_turns(parent, result["taskId"]) == held
+        with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
+            assert db.execute("""SELECT Input, Status FROM Runs WHERE ThreadId=?
+                AND Input IN ('What is 7 plus 5?', 'Hold') ORDER BY Position""", (parent,)).fetchall() == [
+                    ("What is 7 plus 5?", 2), ("Hold", 4)]
         tab.goto("about:blank")
         (site.data / "dispatches.release").touch()
         phone.goto(url)
@@ -876,6 +896,9 @@ def verify(site, fixture, browser):
         result = projection(phone, "/background")
         assert result["delivered"] and result["canSave"] and not result["checklist"]["items"]
         child = verify_tree(0, "detach_task")
+        completed = worker_turns(parent, result["taskId"])
+        assert completed[:2] == held[:2] and completed[2] == (*held[2][:3], 2)
+        assert [turn[0] for turn in completed] == [0, 2, 3, 4] and completed[-1][-1] == 2
         assert phone.request.get(site.origin + "/api/threads/" + child + "/background").status == 404
         assert phone.request.get(site.origin + "/api/threads/" + parent + "/plan").status == 404
         phone.get_by_label("Review request").fill("[plan] Save acceptance checks")
@@ -887,16 +910,36 @@ def verify(site, fixture, browser):
         assignment(tab, "Wrong target", background)
         expect(tab.get_by_role("alert")).to_contain_text("Review stopped", timeout=TIMEOUT)
         assert not projection(tab, "/background")["taskId"]
-        assignment(tab, "Hold review", background)
+        before_cancel = len(count())
+        cancel_url = assignment(tab, "Hold review", background)
+        cancel_root = cancel_url.split("/")[-1].upper()
         expect(button(tab, "Cancel Analyst")).to_be_visible(timeout=TIMEOUT)
+        # CanCancel also covers unclaimed work. Wait for the parent and held child dispatches.
+        deadline = time.monotonic() + TIMEOUT / 1000
+        while len(count()) < before_cancel + 2:
+            assert time.monotonic() < deadline
+            time.sleep(.05)
         other = projection(tab, "/background")
+        started = worker_turns(cancel_root, other["taskId"])
+        assert len(started) == 1 and started[0][0] == 0 and started[0][-1] == 1
         assert tab.evaluate("""async body => (await fetch('/api/threads/' + location.pathname.split('/').pop() + '/background/cancel',
             {method:'POST',headers:{'Content-Type':'application/json','X-XSRF-TOKEN':document.cookie.split('__Host-XSRF-TOKEN=')[1].split(';')[0]},
             body:JSON.stringify(body)})).status""", dict(snapshot=other["snapshot"], taskId=result["taskId"])) == 409
-        button(tab, "Cancel Analyst").click()
+        assert projection(tab, "/background")["snapshot"] == other["snapshot"]
+        # Load the claimed snapshot into Angular too, independently of its poll interval.
+        tab.reload()
+        expect(button(tab, "Cancel Analyst")).to_be_visible(timeout=TIMEOUT)
+        with tab.expect_response(lambda r: r.url.endswith("/background/cancel")) as cancelled_request:
+            button(tab, "Cancel Analyst").click()
+        assert cancelled_request.value.status == 202
         expect(tab.locator(".supply")).to_contain_text("Cancelled", timeout=TIMEOUT)
         expect(tab.locator(".supply")).to_contain_text("Delivered", timeout=TIMEOUT)
         assert not projection(tab, "/background")["canSave"]
+        cancelled = worker_turns(cancel_root, other["taskId"])
+        # Cancel the claimed Start run. Only the parent consumes the cancellation Result.
+        assert cancelled[0] == (*started[0][:3], 4)
+        assert len(cancelled) == 2 and cancelled[1][0] == 4 and cancelled[1][-1] == 2
+        assert worker_turns(parent, result["taskId"]) == completed
 
         waiting = assignment(tab, "Check the README", background, manual=True)
         button(tab, "Wake QA Lead for question").click(timeout=TIMEOUT)
@@ -920,6 +963,12 @@ def verify(site, fixture, browser):
         expect(phone.get_by_label("Review request")).to_be_visible(timeout=TIMEOUT)
         assert not projection(phone, "/background")["canSave"]
         verify_tree(1, "detach_task")
+        assert worker_turns(parent, result["taskId"]) == completed
+        tab.goto(cancel_url)
+        button(tab, "Resume review").click(timeout=TIMEOUT)
+        expect(tab.locator(".supply")).to_contain_text("Cancelled", timeout=TIMEOUT)
+        expect(tab.locator(".supply")).to_contain_text("Delivered", timeout=TIMEOUT)
+        assert worker_turns(cancel_root, other["taskId"]) == cancelled
         tab.goto(waiting)
         button(tab, "Resume review").click(timeout=TIMEOUT)
         expect(button(tab, "Wake QA Lead for result")).to_be_visible(timeout=TIMEOUT)
