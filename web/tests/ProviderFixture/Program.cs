@@ -24,10 +24,10 @@ try
 catch (InvalidDataException) { }
 
 // Only this test executable supplies a handler. The published app accepts no override.
-if (args is [_, _, "--private-pipe" or "--workspace-pipe" or "--handoff-pipe" or "--handoff-offline", var output, var input])
+if (args is [_, _, "--private-pipe" or "--workspace-pipe" or "--handoff-pipe" or "--handoff-offline" or "--linked-pipe" or "--linked-offline", var output, var input])
 {
-    var maximum = args[2] switch { "--private-pipe" => 2, "--workspace-pipe" => 5, _ => 4 };
-    var pipe = new PrivatePipe(output, input, maximum, args[2] == "--handoff-offline" ? Path.Combine(args[0], "dispatches") : null);
+    var maximum = args[2] switch { "--private-pipe" => 2, "--workspace-pipe" => 5, "--linked-pipe" or "--linked-offline" => 6, _ => 4 };
+    var pipe = new PrivatePipe(output, input, maximum, args[2] is "--handoff-offline" or "--linked-offline" ? Path.Combine(args[0], "dispatches") : null);
     await WebEntry.Run(args[..2], () => new PrivatePipe.Handler(pipe), maximum > 2 ? TimeSpan.FromSeconds(450) : null);
     return;
 }
@@ -334,6 +334,8 @@ internal sealed class Offline(string log) : HttpMessageHandler
                 return Call("read_file", new { root = "project", path = "README.md" });
             }
             var lines = JsonSerializer.Deserialize<JsonElement>(prompt).GetProperty("lines");
+            if (lines[0].GetProperty("text").GetString()!.StartsWith("Release checks", StringComparison.Ordinal))
+                return frame(new { content = "README.md | staging | " + lines[3].GetProperty("text").GetString() }, "stop");
             return frame(new
             {
                 content = lines[1].GetProperty("text").GetString() + " → " +
@@ -348,7 +350,7 @@ internal sealed class Offline(string log) : HttpMessageHandler
                 targetId = prompt == "Wrong target" ? "Other" : "Analyst",
                 brief = new
                 {
-                    objective = prompt,
+                    objective = prompt.StartsWith("Review release checks.", StringComparison.Ordinal) ? "Ask which environment, then read README.md" : prompt,
                     relevantContext = "private-brief",
                     priorDecisions = "None",
                     constraints = "Read only",
@@ -371,6 +373,8 @@ internal sealed class Offline(string log) : HttpMessageHandler
         if (last.GetProperty("role").ValueEquals("tool") && prompt.Contains("applied"))
             return frame(new { content = "Saved." }, "stop");
         if (prompt == "What is 7 plus 5?") return frame(new { content = "The answer is twelve." }, "stop");
+        if (prompt.Contains("README.md | staging | Dashboard opens"))
+            return frame(new { content = "README.md | staging | Dashboard opens" }, "stop");
         if (prompt.Contains("Dashboard opens") && prompt.Contains("Check the staging build"))
             return frame(new { content = "README.md requires the staging dashboard to open." }, "stop");
         return frame(new { content = "No findings." }, "stop");

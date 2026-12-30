@@ -1,4 +1,4 @@
-"""One paired handoff panel turn. Four exchanges with three distinct run identities."""
+"""Shared paired review transport. The same-thread scenario has four exchanges in three runs."""
 from contextlib import closing, contextmanager
 import json
 import os
@@ -34,7 +34,8 @@ TOOLS = ['transfer_to_agent', 'read_file', 'return_to_agent']
 
 
 class HandoffMeter(Meter):
-    limit = 4 * RESERVE
+    requests = 4
+    limit = requests * RESERVE
 
 
 class DeepSeekMeter(HandoffMeter):
@@ -134,7 +135,7 @@ def validate_brief(args):
         raise BriefError('brief', 'unexpected-field')
 
 
-def proposal(raw, index):
+def response(raw, expected):
     chunks = frames(raw)
     stream = chunks[0].get('id')
     parts, text, finish = [], [], None
@@ -175,11 +176,11 @@ def proposal(raw, index):
     check(finish != '', 'finish-empty')
     check(finish != 'length', 'finish-length')
     check(finish in ('tool_calls', 'stop'), 'finish-other')
-    if index == 3:
+    if expected is None:
         check(not parts, 'report-tool')
         check(finish == 'stop', 'report-finish-tool-calls')
         check(any(t.strip() for t in text), 'empty-report')
-        return None
+        return ''.join(text)
     check(parts, 'no-call-stop' if finish == 'stop' else 'no-call-tool-calls')
     check(finish == 'tool_calls', 'call-finish-stop')
     fragments = []
@@ -195,20 +196,28 @@ def proposal(raw, index):
         fragments.append(fragment)
     cid, name = parts[0].get('id'), parts[0]['function'].get('name')
     check(isinstance(cid, str) and re.fullmatch('[a-zA-Z0-9_-]{1,128}', cid), 'call-id')
-    check(name == TOOLS[index], 'unexpected-tool')
+    check(name == expected, 'unexpected-tool')
     try:
         args = parse(''.join(fragments))
     except (ValueError, RecursionError):
         raise ResponseError('argument-json') from None
     check(isinstance(args, dict), 'argument-object')
-    if index == 1:
+    if name == 'read_file':
         check(set(args) <= {'root','path','offset','limit'}, 'read-fields')
         check(args.get('root') == 'project', 'read-root')
         check(args.get('path') == 'README.md', 'read-path')
         offset, limit = args.get('offset', 1), args.get('limit', 4)
         check(type(offset) is int and offset == 1, 'read-offset')
         check(type(limit) is int and 4 <= limit <= 200, 'read-limit')
-    else:
+    return cid, name, args
+
+
+def proposal(raw, index):
+    result = response(raw, TOOLS[index] if index < 3 else None)
+    if index == 3:
+        return None
+    cid, name, args = result
+    if index != 1:
         validate_brief(args)
         if index == 0:
             check(set(args) <= {'targetId','brief','historyExchanges'}, 'transfer-fields')
@@ -281,7 +290,8 @@ def paid(root, meter, index, body, checked, deadline, alive):
             meter.check_hour()
         now = time.monotonic()
         require(alive() and time.gmtime().tm_min < 55 and now-checked < 20)
-        require(deadline-now >= (4-index)*80 and meter.before[3] >= (4-index)*RESERVE)
+        require(0 <= index < meter.requests)
+        require(deadline-now >= (meter.requests-index)*80 and meter.before[3] >= (meter.requests-index)*RESERVE)
         require((index+1)*RESERVE <= meter.limit and meter.spent <= index*RESERVE)
     ready()
     reserve(root,index+1,body)
@@ -330,21 +340,29 @@ def corruptions(data, prior, calls, first, body, read, model):
             db.rollback()
 
 
-def drive(data, rx, tx, host, browser, root, meter, checked, model):
+def drive(data, rx, tx, host, browser, root, meter, checked, model, linked=None):
+    positions = linked.POSITIONS if linked else POSITIONS
+    verify = linked.checkpoint if linked else checkpoint
+    total = len(positions)
+    require(not meter or (meter.requests == total and meter.limit == total*RESERVE))
     require(meter is None or meter.model == model)
     prior, calls, counts, first = (None, []), [], [], None
-    deadline = checked+360
+    deadline = checked+total*80+40
 
     def alive():
         return host.poll() is None and browser.poll() is None
 
-    for index, (run,number) in enumerate(POSITIONS):
+    for index, (run,number) in enumerate(positions):
         with gate(max(0,index-1), 'await-next-request' if index else 'initial-request'):
             body = packet(rx,8192)
         with gate(max(0,index-1), 'checkpoint'):
-            prior, read = checkpoint(data,index,calls,prior,counts)
-        first = admit(body,first,calls,read,model)
-        require(alive() and deadline-time.monotonic() >= (4-index)*80)
+            prior, read = verify(data,index,calls,prior,counts)
+        with gate(index, 'request'):
+            if linked:
+                linked.admit(body,index,calls,prior,read)
+            else:
+                first = admit(body,first,calls,read,model)
+        require(alive() and deadline-time.monotonic() >= (total-index)*80)
         if meter:
             raw, count = paid(root,meter,index,body,checked,deadline,alive)
             checked = time.monotonic()
@@ -355,7 +373,7 @@ def drive(data, rx, tx, host, browser, root, meter, checked, model):
         with gate(index, 'settled-response' if meter else 'offline-response'):
             if meter and model == DEEPSEEK:
                 meter.check_hour()
-            call = proposal(raw,index)
+            call = linked.proposal(raw,index,prior) if linked else proposal(raw,index)
         if call:
             calls.append(call)
         counts.append(count)
@@ -366,23 +384,35 @@ def drive(data, rx, tx, host, browser, root, meter, checked, model):
             reply = memoryview(struct.pack('!I',len(raw))+raw)
             while reply:
                 reply = reply[os.write(tx,reply):]
-    with gate(3, 'panel'):
+    with gate(total-1, 'panel'):
         require(browser.wait(timeout=20)==0)
-    with gate(3, 'checkpoint'):
-        checkpoint(data,4,calls,prior,counts)
+    with gate(total-1, 'checkpoint'):
+        verify(data,total,calls,prior,counts)
+        if linked:
+            thread, view = parse((data/'ui.json').read_bytes())
+            require(thread == prior.parent.lower())
+            linked.panel(view, prior)
     if not meter:
-        corruptions(data,prior,calls,first,body,read,model)
+        if linked:
+            linked.corruptions(data,prior,calls,body)
+        else:
+            corruptions(data,prior,calls,first,body,read,model)
     return prior,calls,counts
 
 
-def exercise(data, build, root, meter, model):
+def exercise(data, build, root, meter, model, linked=None):
+    edge = 'linked' if linked else 'handoff'
+    total = len(linked.POSITIONS if linked else POSITIONS)
     env = {k:os.environ[k] for k in ('PATH','HOME','DOTNET_ROOT') if k in os.environ}
     if model == DEEPSEEK:
         env['TEST_DEEPSEEK'] = '1'
+    if linked:
+        require(model == DEEPSEEK)
+        env['TEST_LINKED'] = '1'
     settings = dict(AGENTFLETCH_PERSONAL='1', AGENTFLETCH_WORKSPACE='handbook', OLLAMA_API_KEY='fixture-ollama-secret')
     (data/'agents.json').write_text(json.dumps(dict(version=2,workspace='handbook',
         agents=[dict(name='QA Lead',skills=['test-plan-v1']),dict(name='Analyst',skills=['project-brief-v1'])],
-        handoff=dict(parent='QA Lead',child='Analyst',workspace='handbook'))))
+        **{edge:dict(parent='QA Lead',child='Analyst',workspace='handbook')})))
     with socket.socket() as sock:
         sock.bind(('127.0.0.1',0))
         port = sock.getsockname()[1]
@@ -390,7 +420,7 @@ def exercise(data, build, root, meter, model):
     ui = [sys.executable,Path(__file__).resolve().with_name('handoff_ui.py'),'https://localhost:'+str(port)]
     rx,output = os.pipe()
     incoming,tx = os.pipe()
-    mode = '--handoff-pipe' if meter else '--handoff-offline'
+    mode = '--'+edge+('-pipe' if meter else '-offline')
     try:
         with process(host+[mode,str(output),str(incoming)],env|settings,data,(output,incoming)) as server:
             start(server,port)
@@ -398,7 +428,7 @@ def exercise(data, build, root, meter, model):
                 meter.ready()
             checked = time.monotonic()
             with process(ui,env,data) as browser:
-                prior,calls,counts = drive(data,rx,tx,server,browser,root,meter,checked,model)
+                prior,calls,counts = drive(data,rx,tx,server,browser,root,meter,checked,model,linked)
     finally:
         os.close(rx)
         os.close(tx)
@@ -406,15 +436,18 @@ def exercise(data, build, root, meter, model):
     thread = prior[0].lower()
     log = data/'dispatches'
     before = log.read_bytes() if log.exists() else b''
-    require(before == (b'' if meter else b'Ollama\n'*4))
-    with gate(3, 'reopen'), process(host,env|settings,data) as server:
+    require(before == (b'' if meter else b'Ollama\n'*total))
+    with gate(total-1, 'reopen'), process(host,env|settings,data) as server:
         start(server,port)
         with process(ui+[thread],env,data) as browser:
             require(browser.wait(timeout=40)==0)
-        checkpoint(data,4,calls,prior,counts)
+        verify = linked.checkpoint if linked else checkpoint
+        verify(data,total,calls,prior,counts)
         require((log.read_bytes() if log.exists() else b'') == before)
         tid,view = parse((data/'ui.json').read_bytes())
         require(tid == thread)
+        if linked:
+            linked.panel(view, prior)
         answer = view['steps'][-1]['result']
         require(len(answer)<=4096 and (not meter or os.environ['OLLAMA_API_KEY'] not in answer))
         if meter and model == DEEPSEEK:
