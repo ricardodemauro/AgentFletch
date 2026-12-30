@@ -2,7 +2,7 @@ using AgentFletch;
 using AgentFletch.Tools.Todo;
 using static Plans;
 
-internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnapshot? child, bool detached, ReviewEdge? edge = null)
+internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnapshot? child, bool detached, ReviewEdge? edge = null, CompletionStops? stops = null)
 {
     private LinkedState Tree => state.Tree;
     private LinkedTask? Assignment => Tree.Tasks.SingleOrDefault();
@@ -227,7 +227,8 @@ internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnaps
             if (delivery?.Kind == DeliveryKind.Question)
             {
                 steps.Add(new(route.Child, $"Asked {route.Parent} for clarification", null, null));
-                steps.Add(new(route.Parent, answer != null ? $"Answered {route.Child}" : run.Status.ToString(), null, null));
+                steps.Add(new(route.Parent, answer != null ? $"Answered {route.Child}" : run.Status.ToString(), null, null,
+                    stops?.Matches(run) == true));
                 continue;
             }
             if (delivery != null && (delivery.Kind != DeliveryKind.Result || delivery.Outcome != Assignment?.Outcome))
@@ -241,7 +242,8 @@ internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnaps
                 report = text.Text;
             }
             steps.Add(new(route.Parent, run.Id == Assignment?.Link.ParentRunId ? $"Assigned to {route.Child}" :
-                report != null ? note ? "Replied" : "Received findings" : run.Status.ToString(), delivery == null ? run.Input : null, report));
+                report != null ? note ? "Replied" : "Received findings" : run.Status.ToString(), delivery == null ? run.Input : null, report,
+                stops?.Matches(run) == true));
         }
         blocked |= Interrupted || !detached && Tree.Paused;
         return new

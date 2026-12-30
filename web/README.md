@@ -41,6 +41,24 @@ The authenticated model catalog at `GET /api/models` returns public IDs, labels 
 
 Assistant and Editor use a text-only IChatClient with the platform proxy and TLS policy. No redirect, automatic retry, fallback, tools or plugin execution. The runner selects up to 32 KiB of context. Each run permits one request up to 64 KiB, 1,536 requested completion tokens, 1 MiB of SSE input, 16,384 text characters and 90 seconds. At most two cloud calls can run at once. Explicit queued inputs can cause separate calls. These operational bounds do not impose a billing cap. Malformed, incomplete, mismatched or tool-bearing streams fail without persisting a partial assistant reply. A provider failure can still leave a saved user message.
 
+### When a model reaches its output limit
+
+All web provider requests specify 1,536 completion tokens. On
+[Ollama's OpenAI-compatible route](https://docs.ollama.com/api/openai-chat-completions)
+this includes reasoning. A short visible answer can still exhaust the allowance.
+The app does not override the provider's reasoning setting.
+
+After a validated `length` finish and stream terminator, the failed chat turn
+or visible review step can show an output-limit hint. Check saved results,
+pending messages and the checklist before manually asking for a smaller part
+of the task. Earlier tool effects can remain committed. A truncated proposal
+cannot dispatch a tool. The app does not automatically resend the request.
+
+The host remembers only the most recent 128 affected run and call identifiers
+in memory for this hint. Browser refresh retains it. Host restart, eviction,
+private child runs and incomplete streams use ordinary failure reporting.
+The diagnostic has no effect on durable status, permissions or recovery.
+
 ### Personal assistant for local chat
 
 Set `AGENTFLETCH_PERSONAL=1` on the local web process and supply `OLLAMA_API_KEY` privately. Restart and open **New chat**. Personal assistant defaults to Ollama GPT-OSS 120B. Selecting it does not send a request. With the key missing, choose a local agent or configure Ollama. There is no automatic fallback.

@@ -8,8 +8,9 @@ using Microsoft.Extensions.AI;
 
 // Text by default. Only host-granted profiles admit fixed tools. No client-supplied URL, headers, routing parameters or tools.
 internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSlim slots,
-    Func<HttpMessageHandler> transport, Action<DirectoryUsage>? observe = null, Func<bool>? granted = null, int number = 0, AgentFletch.ThreadSnapshot? checklist = null, bool inspecting = false, ReviewStage? stage = null) : IChatClient
+    Func<HttpMessageHandler> transport, Action<DirectoryUsage>? observe = null, Func<bool>? granted = null, int number = 0, AgentFletch.ThreadSnapshot? checklist = null, bool inspecting = false, ReviewStage? stage = null, Action? onLength = null) : IChatClient
 {
+    internal const int CompletionTokens = 1536;
     private const int MaxBytes = 1024 * 1024;
     private const int MaxToolText = 1024;
     private bool Router => target.Provider switch
@@ -48,7 +49,7 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
         {
             ["model"] = target.Model,
             ["stream"] = true,
-            ["max_completion_tokens"] = 1536,
+            ["max_completion_tokens"] = CompletionTokens,
             ["messages"] = messages.Select(message =>
             {
                 if (message.Role.Value is not ("user" or "assistant" or "system") ||
@@ -105,6 +106,7 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
             var parser = SseParser.Create(stream, (_, bytes) => utf8.GetString(bytes));
             string? id = null;
             var finished = false;
+            var truncated = false;
             var textSeen = false;
             // A later fragment may turn apparent prose into a tool preamble. Never
             // publish that prose as a Pi delta, history, or authority for the call.
@@ -114,6 +116,15 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
             {
                 if (frame.EventType != "message")
                     throw new InvalidDataException();
+                if (frame.Data == "[DONE]" && truncated)
+                {
+                    // Reasoning alone can consume the allowance. Never complete
+                    // a partial tool call or publish held prose as an answer.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (usage != null) observe!(usage);
+                    onLength?.Invoke();
+                    throw new InvalidDataException();
+                }
                 if (frame.Data == "[DONE]" && finished && (textSeen || turn?.Proposed == true))
                 {
                     if (held != null)
@@ -169,12 +180,14 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
                 }
                 if (choice.TryGetProperty("finish_reason", out var reason) && reason.ValueKind != JsonValueKind.Null)
                 {
-                    if (!reason.ValueEquals(turn?.Proposed == true ? "tool_calls" : "stop"))
+                    truncated = reason.ValueEquals("length");
+                    if (!truncated && !reason.ValueEquals(turn?.Proposed == true ? "tool_calls" : "stop"))
                         throw new InvalidDataException();
                     finished = true;
                 }
                 if (!delta.TryGetProperty("content", out var content) || content.GetString() is not { Length: > 0 } text)
                     continue;
+                if (truncated) continue;
                 textSeen |= !string.IsNullOrWhiteSpace(text);
                 if (held != null)
                 {

@@ -114,6 +114,7 @@ internal sealed class Offline(string log) : HttpMessageHandler
         }
         var body = prompt switch
         {
+            "Truncated" or "Unterminated" => Frame(new { reasoning = "private-reasoning" }, "length"),
             "Reflect" => Frame(new { content = key[..8] }) + Frame(new { content = key[8..] }, "stop"),
             "Tools" => Frame(new { tool_calls = new[] { key } }, "stop"),
             "Missing" => Frame(new { content = "incomplete" }, "stop"),
@@ -294,7 +295,7 @@ internal sealed class Offline(string log) : HttpMessageHandler
             };
             if (prompt != "Missing usage") body += $"data: {JsonSerializer.Serialize(stats)}\n\n";
         }
-        var bytesOnWire = Encoding.UTF8.GetBytes(": keepalive\n\n" + body + (prompt == "Missing" ? "" : "data: [DONE]\n\n"));
+        var bytesOnWire = Encoding.UTF8.GetBytes(": keepalive\n\n" + body + (prompt is "Missing" or "Unterminated" ? "" : "data: [DONE]\n\n"));
         // A non-seekable stream leaves Content-Length unknown.
         var content = new StreamContent(PipeReader.Create(new MemoryStream(bytesOnWire)).AsStream());
         content.Headers.ContentType = new("text/event-stream");
@@ -316,6 +317,13 @@ internal sealed class Offline(string log) : HttpMessageHandler
             index = 0, id = "private-" + (name == "return_to_agent" ? "transfer_to_agent" : name), type = "function",
             function = new { name, arguments = JsonSerializer.Serialize(args) } } }
         }, "tool_calls");
+        if (prompt == "Truncated" && names.SequenceEqual(["detach_task"]))
+            return frame(new
+            {
+                content = "private-preamble",
+                tool_calls = new[] { new { index = 0, id = "private-call", type = "function",
+                    function = new { name = "detach_task", arguments = "{" } } }
+            }, "length");
         if (system.StartsWith("Inspect the read-only project during handoff", StringComparison.Ordinal))
         {
             if (!system.Contains("## Skill: project-brief-v1") || system.Contains("## Skill: test-plan-v1") ||
