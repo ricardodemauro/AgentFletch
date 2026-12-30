@@ -32,6 +32,8 @@ TOOLS = ('delegate_task', 'ask_parent', 'answer_child', 'read_file', None, None)
 # First request in full. Subsequent system message, endpoint payload and tool schemas.
 FIRST = '17c4c042f474564d13df22ddf02bdf5a1ca982294db8d77c77bf3d868277b5c0'
 READER = '7d9b5672c0a746d0e12c94bb0ef732c264faa17c04158ba420826188a106c37d'
+if POLICY == EXTENDED:
+    FIRST = '25d108fd724dd88e8721e0ec5d49240bd8a9dc81ff43c7b4786583577e083d25'
 SCOPES = (FIRST, '0e473ec4191a8f4f9abcb8bb2b7d8e0d5ba38dc89c10f68963c5f36ed0244a9f',
           'ee93e40c8b962dd8e4d40042ac8b2bc620020cdcebd8f412e33c92edfed28a3d',
           READER, READER, 'd339ec0c86c150ff0c5c5facf75781891cd0787501d7ff719fad52b113640fd3')
@@ -109,12 +111,15 @@ def admit(body, index, calls, state, read, *, scopes=SCOPES, prompt=PROMPT):
     check(0 < len(body) <= 8192, 'request-size')
     obj = parse(body)
     check(obj.get('model') == DEEPSEEK, 'request-model')
-    check(obj.get('max_completion_tokens') == completion_limit(DEEPSEEK, POLICY), 'request-budget')
+    cap = obj.get('max_completion_tokens')
+    check(type(cap) is int and cap == completion_limit(DEEPSEEK, POLICY), 'request-budget')
     if not index:
         check(digest(body) == scopes[0], 'initial-payload')
         return
     messages = obj['messages']
-    envelope = obj | dict(messages=messages[:1])
+    # Budget checked separately above. Pin every other field to the same
+    # reviewed 1536 envelope, without modifying the actual outbound bytes.
+    envelope = obj | dict(messages=messages[:1], max_completion_tokens=completion_limit(DEEPSEEK,None))
     check(digest(json.dumps(envelope,sort_keys=True).encode()) == scopes[index], 'grant-or-system')
 
     def pair(i, result='Prior file result omitted. Read again if needed.'):
@@ -319,6 +324,7 @@ def corruptions(data,prior,calls,body,*,detached=False,admission=admit):
 
 def main(case):
     try:
+        completion_limit(DEEPSEEK, POLICY)  # Reject unsupported operator settings before startup.
         mode, directory, *rest = sys.argv[1:]
         require(mode in ('--offline','--live-once') and len(rest) == int(mode == '--live-once'))
         run_case(mode,directory,rest[0] if rest else None,case.FIRST,FILES,case.METER,

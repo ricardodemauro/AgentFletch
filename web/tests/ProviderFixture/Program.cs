@@ -29,8 +29,26 @@ if (args is [_, _, "--detached-offline", _, _])
     {
         try { attempt(); }
         catch (InvalidDataException) { return; }
-        throw new InvalidOperationException("Pipe admission was not exclusive");
+        throw new InvalidOperationException("Invalid admission accepted");
     }
+    const string profile = "deepseek-1214-3072-v1";
+    var target = new ModelOption("v1/ollama/deepseek-v4.1-flash:1214", "Ollama", "deepseek-v4.1-flash:1214", "Test", true);
+    foreach (var (name, route) in new[] { ("3072", target), (profile, target with { Model = "gpt-oss:120b" }),
+        (profile, target with { Id = "v1/ollama/gpt-oss:120b" }), (profile, target with { Provider = "OpenRouter" }) })
+    {
+        try { CompletionBudget.ForReviews(name, route); }
+        catch (InvalidOperationException) { continue; }
+        throw new InvalidOperationException("Invalid budget binding accepted");
+    }
+    var budget = CompletionBudget.ForReviews(profile, target);
+    static JsonElement Counts(int output) => JsonSerializer.SerializeToElement(new
+    {
+        prompt_tokens = 10,
+        completion_tokens = output,
+        total_tokens = output + 10
+    });
+    Reject(() => DirectoryUsage.Parse(Counts(1537), 100, CompletionBudget.ForReviews(null, target)));
+    Reject(() => DirectoryUsage.Parse(Counts(3073), 100, budget));
     var overlap = new ExchangeGate(6);
     overlap.Begin();
     Reject(overlap.Begin);

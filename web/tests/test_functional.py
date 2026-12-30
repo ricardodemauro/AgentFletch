@@ -408,6 +408,36 @@ class LinkedPanel(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,reason):
                 linked.validate('detach_task',args|change,None)
 
+    def test_extended_budget_pins_manifest_usage_and_rate(self):
+        import linked_check as linked
+        from functional_meter import DEEPSEEK, EXTENDED, estimate
+        meter = linked.LinkedMeter(None)
+        meter.utc = linked.time.strptime('2026-12-30 14:00','%Y-%m-%d %H:%M')
+        plan = dict(model=DEEPSEEK, scenario='linked-v1', utc_hour='2026-12-30T14:00:00Z')
+        meter.policy = EXTENDED
+        with self.assertRaisesRegex(ValueError,'manifest-budget'):
+            meter.verify_plan(plan)
+        meter.verify_plan(plan | dict(budget=EXTENDED))
+        with self.assertRaises(ValueError):
+            Meter().verify_plan(dict(budget=EXTENDED))
+        with patch.object(linked, 'POLICY', EXTENDED):
+            for cap in (1536,3072.0,4096):
+                with self.assertRaisesRegex(ValueError, 'request-budget'):
+                    linked.admit(json.dumps(dict(model=DEEPSEEK,max_completion_tokens=cap)).encode(),
+                                 0,[],None,None)
+
+        receipt = (8192,0,3072)
+        rate = estimate(*receipt,model=DEEPSEEK,utc=meter.utc)
+        self.assertEqual(rate*6,D('.036864'))
+        def verify(output, charge, policy=EXTENDED, model=DEEPSEEK):
+            rows = [(8192,0,output)]
+            return reconcile(BEFORE,[state(rows,charge)]*2,rows,model=model,utc=meter.utc,policy=policy)
+        self.assertEqual(verify(3072,rate)[:2],(rate,rate))
+        for invalid in ((3073,rate),(3072,rate+D('.000011')),(3072,rate,None),
+                        (3072,rate,'unknown'),(3072,rate,EXTENDED,Meter.model)):
+            with self.assertRaises(ValueError):
+                verify(*invalid)
+
     def test_six_reservations_and_individual_debits(self):
         import linked_check as linked
         import handoff_check as h

@@ -584,6 +584,38 @@ or $0.0086016 off-peak. Keep the $0.10 reservation, separate 8,192-byte
 request cap, 80/360 second limits, exact individual usage and debit agreement,
 and $0.00001 estimate check. Never retry an ambiguous exchange.
 
+#### Completion budget for linked and detached reviews
+
+Leave `AGENTFLETCH_REVIEW_BUDGET` unset for the standard 1,536-token limit.
+The normal executable rejects the extended profile. It does not enable another
+model. In the **isolated DeepSeek build only**, the operator may select the
+following versioned profile at process startup for both sides of a configured
+linked or detached review. Use a fresh workspace and state directory.
+
+```sh
+AGENTFLETCH_REVIEW_BUDGET=deepseek-1214-3072-v1 python3 web/tests/linked_check.py --offline "$build"
+AGENTFLETCH_REVIEW_BUDGET=deepseek-1214-3072-v1 python3 web/tests/detached_check.py --offline "$build"
+```
+
+Only the exact Ollama `deepseek-v4.1-flash:1214` binding qualifies. Unknown
+settings and incompatible configurations fail startup. Each DeepSeek linked
+or detached root records the revision and budget in its existing private
+owner marker. A changed or removed policy hides those roots and excludes them
+from worker recovery. Restore the original policy to reopen, or start a new
+conversation. Pre-policy disposable DeepSeek roots are unsupported. Production
+GPT-OSS markers, ordinary chat and handoff stay unchanged.
+
+[Ollama chat completions](https://docs.ollama.com/api/openai-chat-completions)
+count reasoning and visible output together under `max_completion_tokens`.
+The same profile bounds reported completion usage. No reasoning parameter
+is sent. An extended live admission requires separate approval and an exact
+`budget` manifest field matching the operator setting. Compute the scenario's
+`FIRST` under that setting. The first request digest differs. Later scope
+checks pin the budget independently and compare every other field to the
+standard fixture. At 3,072 tokens per exchange the six-call peak/off-peak
+estimates are $0.036864 and $0.018432 at the cited rates. Keep all other
+limits below, including the $0.15 reservation and per-call settlement.
+
 #### Linked clarification through the project review panel
 
 Build the private DeepSeek fixture above from the exact reviewed commit.

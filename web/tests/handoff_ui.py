@@ -36,15 +36,16 @@ def run(origin, thread=None, denial=None):
         page.goto(origin + ('/t/'+thread if reopening else ''))
         field = page.get_by_label('Pairing code')
         field.fill(Path('pairing.txt').read_text().strip())
-        field.press('Enter')
         if denial:
             assert denial == 'denied' and reopening
-            expect(field).not_to_be_visible()
-            catalog = page.request.get(origin+'/api/threads')
+            with page.expect_response(origin+'/api/threads') as loaded:
+                field.press('Enter')
+            catalog = loaded.value
             assert catalog.ok and catalog.json() == []
             assert page.request.get(origin+'/api/threads/'+thread+panel).status == 404
             browser.close()
             return
+        field.press('Enter')
         if not reopening:
             state(page, 'Ready')
             page.get_by_label('Agent', exact=True).select_option(('Background' if detached else edge.title())+' · QA Lead → Analyst · handbook')
