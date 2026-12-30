@@ -28,7 +28,8 @@ def prepare(commit, directory):
         target.write_text(text.replace(old,new))
 
     # The linked answer run spans two individually metered exchanges.
-    bind('Host/ReviewEdge.cs', 'Handoff && workspaceFixtureTimeout.HasValue', 'workspaceFixtureTimeout.HasValue')
+    bind('Host/ReviewEdge.cs', 'Handoff && workspaceFixtureTimeout.HasValue',
+         '!Detached && workspaceFixtureTimeout.HasValue')
     # Never allow this disposable build to start as a standalone service.
     bind('Host/Program.cs', 'await WebEntry.Run(args, ProviderClient.Transport);',
          'await Task.FromException(new InvalidOperationException("ProviderFixture only."));')

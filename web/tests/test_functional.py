@@ -349,5 +349,61 @@ class DeepSeekHandoff(unittest.TestCase):
             self.assertEqual(meter.spent,0)
 
 
+
+class LinkedPanel(unittest.TestCase):
+    def test_clarification_and_complete_reports_are_scoped(self):
+        import linked_check as linked
+        saved = linked.State('parent', [], 'child', 'task', 'question', [])
+        answer = dict(taskId='task',questionId='question',text=linked.ANSWER)
+        linked.validate('answer_child',answer,saved)
+        for wrong in [dict(taskId='other'),dict(questionId='other'),dict(text='Use preview'),dict(extra=True)]:
+            with self.assertRaisesRegex(ValueError,'answer'):
+                linked.validate('answer_child',answer|wrong,saved)
+        with self.assertRaisesRegex(ValueError,'question'):
+            linked.validate('ask_parent',dict(text='Ask the user'),saved)
+        assign = dict(targetId='Analyst',brief=dict(objective='Check README.md',relevantContext='Ask environment',
+                      priorDecisions='None',constraints='Read only',expectedResult='One cited line'))
+        linked.validate('delegate_task',assign,saved)
+        for change in [dict(historyExchanges=True),dict(continue_parent=True),dict(targetId='Other'),
+                       dict(brief=assign['brief']|dict(relevantContext='The environment is staging'))]:
+            with self.assertRaises(ValueError):
+                linked.validate('delegate_task',assign|change,saved)
+        for i in (4,5):
+            raw = mock('lookup').replace(b'HARBOR-47',linked.REPORT.encode())
+            self.assertIsNone(linked.proposal(raw,i,saved))
+            for bad in (b'Banner visible',b'Dashboard opens, but this is not required'):
+                with self.assertRaisesRegex(ValueError,'full-report'):
+                    linked.proposal(raw.replace(b'Dashboard opens',bad),i,saved)
+
+    def test_six_reservations_and_individual_debits(self):
+        import linked_check as linked
+        import handoff_check as h
+        from functional_meter import estimate
+        utc = h.time.strptime('2026-12-30 14:00','%Y-%m-%d %H:%M')
+        frozen = patch.object(h.time,'gmtime',return_value=utc)
+        with frozen, TemporaryDirectory() as tmp, patch.dict(h.os.environ,OLLAMA_API_KEY='fixture-key'), \
+                patch.object(h.signal,'setitimer',return_value=(560,0)), \
+                patch.object(h,'exchange',return_value=mock('reply').replace(h.MODEL.encode(),h.DEEPSEEK.encode())) as post:
+            meter = linked.LinkedMeter(None)
+            meter.before = BEFORE
+            self.assertEqual(meter.limit,D('.15'))
+            self.assertEqual(6*estimate(8192,0,1536,model=meter.model,utc=utc),D('.0258048'))
+            now = h.time.monotonic()
+            def send(i, seconds=520):
+                h.paid(Path(tmp),meter,i,b'body',now,now+seconds,lambda:True)
+            with self.assertRaises(ValueError):
+                send(0,479)
+            price = estimate(400,64,30,model=meter.model,utc=utc)
+            for i in range(6):
+                after = state([(400,64,30)]*(i+1),price*(i+1))
+                with patch.object(Meter,'read',side_effect=[after,after]):
+                    send(i)
+            with self.assertRaises(ValueError):
+                send(6)
+            self.assertEqual(post.call_count,6)
+            self.assertEqual(meter.spent,6*price)
+            self.assertEqual(len(list(Path(tmp).glob('reserved-*'))),6)
+
+
 if __name__=='__main__':
     unittest.main()

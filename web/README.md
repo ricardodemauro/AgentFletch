@@ -521,7 +521,7 @@ The controller alone verifies structure and citation presence. An allowance cann
 
 Use a private disposable build only. The published product still uses GPT-OSS.
 The fixture helper extracts an exact Git commit and changes only the model
-and route literals, UI label and offline model in that copy. It disables the
+and route literals, UI label, offline model and linked test timeout in that copy. It disables the
 standalone host entry point. Only ProviderFixture starts the copied WebEntry.
 The request guard and SSE parser see the actual revision on the wire. No
 model translation, alternate endpoint or fallback is permitted. Use only
@@ -565,3 +565,56 @@ token ceilings, four entirely uncached requests estimate $0.0172032 peak
 or $0.0086016 off-peak. Keep the $0.10 reservation, separate 8,192-byte
 request cap, 80/360 second limits, exact individual usage and debit agreement,
 and $0.00001 estimate check. Never retry an ambiguous exchange.
+
+#### Linked clarification through the project review panel
+
+Build the private DeepSeek fixture above from the exact reviewed commit.
+With provider variables unset, run
+`python3 web/tests/linked_check.py --offline "$build"`.
+The paired mobile Chromium session uses **Linked · QA Lead → Analyst · handbook**,
+**Assign review** and the existing authenticated HTTP plan timeline. The
+offline provider returns synthetic SSE through the same bounded pipe. The
+controller checks every request against the observed scope and correlated
+history before releasing a response. No Pi extension or public listener is needed.
+
+| Exchange | Agent and run | Expected action |
+| --- | --- | --- |
+| 1 | Lead 1 | Assign Analyst with no shared history and wait |
+| 2 | Analyst 1 | Ask the parent which environment to review |
+| 3 | Lead 2 | Answer the matching task and question using the original request |
+| 4 | Analyst 2 | Read the four lines of README.md |
+| 5 | Analyst 2 | Send the cited finding to the parent |
+| 6 | Lead 3 | Report the finding to the user |
+
+The test checks both thread owners, five runs, four authorized deliveries,
+question and answer linkage, exact tool receipts and six usage records. It
+compares the whole filtered view across a process restart with no new dispatch.
+In-memory faults test wrong ownership, task, delivery, history and effect holds.
+Use the existing `providers.py` suite for browser cancellation, restart while a
+child is running, denied child access, revoked grants and stale submissions.
+
+**Semantic review.** Before running, independently read `PROMPT`, `FILES` and
+`REPORT` in `linked_check.py`. The Lead knows the environment. The child must
+ask before reading. Check the selected section against the preview decoy.
+The entire expected report is `README.md | staging | Dashboard opens`.
+Both model outputs, durable messages, the result delivery and displayed report
+must match this single line. Compare the literal above to the source again
+before recording acceptance. No free-form provider output is printed or
+retained for manual review. Any difference, including harmless formatting,
+stops acceptance. This proves a constrained extraction, not general prose quality.
+
+**Future live gate.** Separate authorization is required. Use the same private
+single-use manifest procedure, replacing request and file pins with
+`linked_check.FIRST` and hashes of `linked_check.FILES`. Require
+`scenario: linked-v1`, exact `deepseek-v4.1-flash:1214`, reviewed build hashes,
+approved proxy hash and current UTC hour. Verify catalog and rates again.
+Start before minute 45. Only then use
+`python3 web/tests/linked_check.py --live-once "$build" "$manifest"`.
+Six individual reservations of $0.025 total $0.15. Each exchange permits
+8,192 request bytes, 8,192 reported input tokens, 1,536 completion tokens and
+80 seconds including strict settlement. At the above uncached rates the
+six-call estimates are $0.0258048 peak or $0.0129024 off-peak. These estimates
+are not billing guarantees. The exchange loop has 520 seconds within the
+existing 570-second outer alarm. The isolated build uses the 450-second test
+run timeout for linked work because the second Analyst run must wait for two
+settlements. Production retains 90 seconds. Never retry or fall back.
