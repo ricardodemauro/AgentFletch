@@ -492,3 +492,52 @@ to accommodate settlement. The application retains 90 seconds per run.
 Stop on any discrepancy, including a different legal tool sequence. Inspect
 the final report manually against the synthetic requirement before claiming
 semantic acceptance. An allowance cannot guarantee a provider billing cap.
+
+#### Optional DeepSeek handoff fixture
+
+Use a private disposable build only. The published product still uses GPT-OSS.
+The fixture helper extracts an exact Git commit and changes only the model
+and route literals, UI label and offline model in that copy. It disables the
+standalone host entry point. Only ProviderFixture starts the copied WebEntry.
+The request guard and SSE parser see the actual revision on the wire. No
+model translation, alternate endpoint or fallback is permitted. Use only
+fresh synthetic state because the handoff marker does not name the model.
+
+From a clean reviewed checkout with the approved toolchain and browser,
+without provider credentials, build the UI and both publish folders in isolation.
+
+```bash
+set -eu
+umask 077
+scratch=$(mktemp -d)
+build="$scratch/pub"
+python3 web/tests/deepseek_fixture.py "$(git rev-parse HEAD)" "$scratch/src"
+(
+  cd "$scratch/src"
+  (cd web/Client && npm ci --ignore-scripts && npm run build)
+  dotnet publish web/Host -c Release -warnaserror -o "$build/Host"
+  dotnet publish web/tests/ProviderFixture -c Release -warnaserror -o "$build/ProviderFixture"
+)
+python3 web/tests/handoff_check.py --deepseek-offline "$build"
+```
+
+Never ship this variant. Remove its disposable directory after acceptance.
+The controller checks the visible label, all three request fingerprints,
+each response model, and the same journal and restart invariants as above.
+
+Live work requires separate approval, a new single-use manifest and a
+verified price window. Use `--deepseek-live-once` only with the exact reviewed
+fixture fingerprint, handoff files, approved proxy hash, `request` set to
+`handoff_check.HASHES[DEEPSEEK][0]`, `model` set to `deepseek-v4.1-flash:1214`
+and `utc_hour` in `YYYY-MM-DDTHH:00:00Z` form. Use the current UTC hour and
+start before minute 50. A different model group, including the untagged
+alias, or an hour change stops acceptance.
+
+Verify [Ollama pricing](https://ollama.com/pricing) before admission.
+Weekdays from 12:00 inclusive to 18:00 exclusive UTC use $0.30 / $0.006 /
+$1.20 per million uncached input / cached input / output tokens. Otherwise
+use $0.15 / $0.003 / $0.60. At the 8,192 reported input and 1,536 output
+token ceilings, four entirely uncached requests estimate $0.0172032 peak
+or $0.0086016 off-peak. Keep the $0.10 reservation, separate 8,192-byte
+request cap, 80/360 second limits, exact individual usage and debit agreement,
+and $0.00001 estimate check. Never retry an ambiguous exchange.

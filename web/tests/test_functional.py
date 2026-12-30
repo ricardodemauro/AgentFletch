@@ -208,5 +208,90 @@ class Workspace(unittest.TestCase):
             usage(offline(1).replace(b'[DONE]',b''),100)
 
 
+
+class DeepSeekHandoff(unittest.TestCase):
+    def test_model_is_exact_for_manifest_request_and_every_sse_frame(self):
+        import handoff_check as h
+        model = h.DEEPSEEK
+        meter = h.DeepSeekMeter(None)
+        hour = h.time.strftime('%Y-%m-%dT%H:00:00Z', meter.utc)
+        meter.verify_plan(dict(model=model, utc_hour=hour))
+        sample = dict(model=model, choices=[], usage=dict(prompt_tokens=12, completion_tokens=4,
+                      total_tokens=16, prompt_tokens_details=dict(cached_tokens=3)))
+        raw = ('data: '+json.dumps(sample)+'\n\ndata: [DONE]\n\n').encode()
+        self.assertEqual(usage(raw,400,model=model)['Cached'],3)
+        for other in ('deepseek-v4.1-flash','deepseek-v4.1-flash:1017',h.MODEL):
+            with self.subTest(other=other), self.assertRaises(ValueError):
+                meter.verify_plan(dict(model=other,utc_hour=hour))
+            with self.assertRaises(ValueError):
+                usage(('data: '+json.dumps(dict(model=other,choices=[]))+'\n\n').encode()+raw,400,model=model)
+            with self.assertRaises(ValueError):
+                h.admit(json.dumps(dict(model=other)).encode(),None,[],None,model)
+        with self.assertRaises(ValueError):
+            meter.verify_plan(dict(model=model,utc_hour='stale'))
+
+    def test_utc_prices_and_single_exchange_settlement(self):
+        import time
+        from functional_meter import DEEPSEEK, estimate
+        receipt = (1000,500,100)
+        for when, peak in [('2026-12-30 11:59',False), ('2026-12-30 12:00',True),
+                           ('2026-12-30 17:59',True), ('2026-12-30 18:00',False),
+                           ('2027-01-02 14:00',False)]:
+            utc = time.strptime(when,'%Y-%m-%d %H:%M')
+            cost = D('.000273') if peak else D('.0001365')
+            self.assertEqual(estimate(*receipt,model=DEEPSEEK,utc=utc),cost)
+            self.assertEqual(4*estimate(8192,0,1536,model=DEEPSEEK,utc=utc),
+                             D('.0172032') if peak else D('.0086016'))
+            good = state([receipt],cost)
+            paid,predicted,_ = reconcile(BEFORE,[good,good],[receipt],model=DEEPSEEK,utc=utc)
+            self.assertEqual((paid,predicted),(cost,cost))
+            for bad in (state([receipt],cost/2 if peak else cost*2),
+                        state([receipt],cost,cost+D('.000001')), state([(1000,0,100)],cost)):
+                with self.assertRaises(ValueError):
+                    reconcile(BEFORE,[bad,bad],[receipt],model=DEEPSEEK,utc=utc)
+
+    def test_usage_must_accrue_to_the_exact_revision(self):
+        import time
+        from functional_meter import DEEPSEEK, snapshot
+        utc = time.strptime('2026-12-30 14:00','%Y-%m-%d %H:%M')
+        since = '2026-12-29T14:00:00Z'
+        base = dict(range='24h', scope='self', group_by='model', granularity='hour')
+        base['from'] = since
+
+        def read(model, n):
+            cost = D('.000273')
+            row = dict(request_count=n, input_tokens=1000*n, cached_input_tokens=500*n,
+                       output_tokens=100*n, usage_usd=cost*n)
+            balance = dict(included=dict(balance_usd=0,allowance_usd=0), purchased=dict(balance_usd=1-cost*n))
+            usage = dict(base, totals=dict(row, groups=[dict(row,model=model)] if n else []))
+            with patch.object(time, 'time', return_value=1798639200):
+                return snapshot(usage, balance, model=DEEPSEEK)
+
+        before = read(DEEPSEEK,0)
+        for model in (DEEPSEEK, 'deepseek-v4.1-flash'):
+            after = read(model,1)
+            if model == DEEPSEEK:
+                self.assertEqual(after[1][:4], (1,1000,500,100))
+            else:
+                with self.assertRaises(ValueError):
+                    reconcile(before,[after,after],[(1000,500,100)],model=DEEPSEEK,utc=utc)
+
+    def test_hour_rollover_stops_before_dispatch_and_during_settlement(self):
+        import handoff_check as h
+        first, second = [h.time.strptime('2026-12-30 '+t,'%Y-%m-%d %H:%M') for t in ('11:40','12:00')]
+        with patch.object(h.time,'gmtime',return_value=first):
+            meter = h.DeepSeekMeter(None)
+        meter.before = BEFORE
+        now = h.time.monotonic()
+        with patch.object(h.time,'gmtime',return_value=second), patch.object(h,'exchange') as post:
+            with self.assertRaises(ValueError):
+                h.paid(None,meter,0,b'body',now,now+360,lambda:True)
+            post.assert_not_called()
+        with patch.object(h.time,'gmtime',side_effect=[first,second]), patch.object(Meter,'read',return_value=BEFORE):
+            with self.assertRaises(ValueError):
+                meter.settle((1000,500,100))
+            self.assertEqual(meter.spent,0)
+
+
 if __name__=='__main__':
     unittest.main()
