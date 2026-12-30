@@ -414,6 +414,8 @@ def drive(data, rx, tx, host, browser, root, meter, checked, model, linked=None)
     for index, (run,number) in enumerate(positions):
         with gate(max(0,index-1), 'await-next-request' if index else 'initial-request'):
             body = packet(rx,8192)
+        if number == 1:
+            run_started = time.monotonic()
         with gate(max(0,index-1), 'checkpoint'):
             prior, read = verify(data,index,calls,prior,counts)
         with gate(index, 'request'):
@@ -438,6 +440,7 @@ def drive(data, rx, tx, host, browser, root, meter, checked, model, linked=None)
             calls.append(call)
         counts.append(count)
         print('exchange',index+1,'run',run,'local',number,'bytes',len(body),
+              'run-pipe-seconds',round(time.monotonic()-run_started,3),
               'proposal',call[1] if call else 'report',flush=True)
         with gate(index, 'release'):
             check(alive(), 'process-exited')
@@ -462,14 +465,14 @@ def drive(data, rx, tx, host, browser, root, meter, checked, model, linked=None)
 
 
 def exercise(data, build, root, meter, model, linked=None):
-    edge = 'linked' if linked else 'handoff'
+    edge = linked.EDGE if linked else 'handoff'
     total = len(linked.POSITIONS if linked else POSITIONS)
     env = {k:os.environ[k] for k in ('PATH','HOME','DOTNET_ROOT') if k in os.environ}
     if model == DEEPSEEK:
         env['TEST_DEEPSEEK'] = '1'
     if linked:
         check(model == DEEPSEEK, 'linked-model')
-        env['TEST_LINKED'] = '1'
+        env['TEST_REVIEW'] = edge
     settings = dict(AGENTFLETCH_PERSONAL='1', AGENTFLETCH_WORKSPACE='handbook', OLLAMA_API_KEY='fixture-ollama-secret')
     (data/'agents.json').write_text(json.dumps(dict(version=2,workspace='handbook',
         agents=[dict(name='QA Lead',skills=['test-plan-v1']),dict(name='Analyst',skills=['project-brief-v1'])],

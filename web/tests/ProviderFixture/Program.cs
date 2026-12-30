@@ -41,10 +41,18 @@ if (args is [_, _, "--detached-offline", _, _])
 }
 
 // Only this test executable supplies a handler. The published app accepts no override.
-if (args is [_, _, "--private-pipe" or "--workspace-pipe" or "--handoff-pipe" or "--handoff-offline" or "--linked-pipe" or "--linked-offline" or "--detached-pipe" or "--detached-offline", var output, var input])
+if (args is [_, _, var mode, var output, var input])
 {
-    var maximum = args[2] switch { "--private-pipe" => 2, "--workspace-pipe" => 5, "--linked-pipe" or "--linked-offline" or "--detached-pipe" or "--detached-offline" => 6, _ => 4 };
-    var pipe = new PrivatePipe(output, input, maximum, args[2] is "--handoff-offline" or "--linked-offline" or "--detached-offline" ? Path.Combine(args[0], "dispatches") : null);
+    var maximum = mode switch
+    {
+        "--private-pipe" => 2,
+        "--handoff-pipe" or "--handoff-offline" => 4,
+        "--workspace-pipe" => 5,
+        "--linked-pipe" or "--linked-offline" or "--detached-pipe" or "--detached-offline" => 6,
+        _ => throw new InvalidDataException()
+    };
+    var capture = mode.EndsWith("-offline", StringComparison.Ordinal) ? Path.Combine(args[0], "dispatches") : null;
+    var pipe = new PrivatePipe(output, input, maximum, capture);
     await WebEntry.Run(args[..2], () => new PrivatePipe.Handler(pipe), maximum > 2 ? TimeSpan.FromSeconds(450) : null);
     return;
 }

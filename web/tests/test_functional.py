@@ -390,6 +390,24 @@ class LinkedPanel(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'full-report'):
                     linked.proposal(raw.replace(b'Dashboard opens',bad),i,saved)
 
+    def test_worker_assignment_and_manifest_are_not_linked(self):
+        import detached_check as background
+        import linked_check as linked
+        meter = background.DetachedMeter(None)
+        manifest = dict(model=meter.model, scenario='detached-v1',
+                        utc_hour=linked.time.strftime('%Y-%m-%dT%H:00:00Z',meter.utc))
+        meter.verify_plan(manifest)
+        with self.assertRaisesRegex(ValueError,'scenario'):
+            meter.verify_plan(manifest | dict(scenario='linked-v1'))
+        args = dict(targetId='Analyst',brief=dict(objective='Inspect README.md', relevantContext='Ask for release tier',
+                    priorDecisions='None', constraints='Read only', expectedResult='One cited line'))
+        linked.validate('detach_task',args,None)
+        for change,reason in [(dict(continue_parent=False),'assignment-fields'),
+                              (dict(historyExchanges=1),'assignment-history'),
+                              (dict(targetId='Other'),'assignment-target')]:
+            with self.assertRaisesRegex(ValueError,reason):
+                linked.validate('detach_task',args|change,None)
+
     def test_six_reservations_and_individual_debits(self):
         import linked_check as linked
         import handoff_check as h

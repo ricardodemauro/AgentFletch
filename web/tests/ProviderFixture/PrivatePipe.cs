@@ -9,7 +9,6 @@ internal sealed class PrivatePipe(string output, string input, int limit, string
     private readonly ExchangeGate gate = new(limit);
     private readonly string? offline = capture;
 
-
     internal sealed class Handler(PrivatePipe pipe) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)

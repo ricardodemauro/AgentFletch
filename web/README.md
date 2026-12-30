@@ -626,3 +626,33 @@ are not billing guarantees. The exchange loop has 520 seconds within the
 existing 570-second outer alarm. The isolated build uses the 450-second test
 run timeout for linked work because the second Analyst run must wait for two
 settlements. Production retains 90 seconds. Never retry or fall back.
+
+#### Detached clarification through the background panel
+
+From the same private DeepSeek build, with provider variables unset, run
+`python3 web/tests/detached_check.py --offline "$build"`. The paired Chromium
+client selects **Background · QA Lead → Analyst · handbook** and assigns one
+review with both automatic wakes enabled. It sends no other input. The real
+worker admits Start, Question, Answer and Result. The six exchanges follow
+the linked table above with `detach_task` at step one. Its schema excludes
+`continue_parent`. The same synthetic document, brief rubric, exact controlled
+question, answer and full-report checks apply.
+
+The controller pins separate parent request fingerprints and checks the
+worker-owned task, automatic wake policy, both thread identities, all five
+runs, authorized receipts, scope and usage before advancing. Overlapping pipe
+requests invalidate the session. After restart the paired browser inspects
+the archived result, explicitly resumes the review and compares the original
+panel and journal. No model is connected on reopen. Keep concurrent parent
+messages, abort and exact-ID cancellation in the independent offline
+`providers.py` journey. They cannot share a metered six-request admission.
+
+For a separately authorized live run, follow the linked gate using
+`scenario: detached-v1`, `request` equal to `detached_check.FIRST`, the same
+file hashes and `python3 web/tests/detached_check.py --live-once "$build" "$manifest"`.
+All linked per-request, hour, credit, price and settlement limits apply.
+The disposable fixture extends the detached run timeout to 450 seconds.
+Record the journal duration of the Analyst Answer run (exchanges four and
+five) against the production 90-second limit. The cumulative pipe time starts
+at the first request of each run. Both measures include controller delays.
+Buffered settlement does not measure interactive streaming latency.
