@@ -305,6 +305,7 @@ def run_case(mode, directory, manifest, first, files, meter_type, scenario):
         require(root.stat().st_mode & 0o077 == 0 and plan['build']==hashes and plan['request']==first)
         require(plan['files']=={k:digest(v.encode()) for k,v in files.items()})
         meter = meter_type(plan['proxy'])
+        meter.verify_plan(plan)
         with (root/'consumed').open('x') as f:
             f.write(digest(Path(manifest).read_bytes()))
             f.flush()

@@ -1,4 +1,4 @@
-"""Read-only account checks for isolated GPT-OSS browser acceptance. Never infer billing precision."""
+"""Read-only account checks for isolated browser acceptance. Never infer billing precision."""
 from decimal import Decimal as D
 import json
 import os
@@ -8,6 +8,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from functional import MODEL, digest, require
 
+DEEPSEEK = 'deepseek-v4.1-flash:1214'
 RESERVE = D('.025')
 LIMIT = 3 * RESERVE
 USAGE = 'api/usage?range=24h&scope=self&group_by=model'
@@ -73,7 +74,8 @@ def counts(row):
     return values
 
 
-def snapshot(usage, balance):
+def snapshot(usage, balance, *, model=MODEL):
+    require(model in (MODEL, DEEPSEEK))
     require((usage['range'],usage['scope'],usage['group_by'],usage['granularity']) == ('24h','self','model','hour'))
     total = usage['totals']
     require('remainder' not in total and usage['from'] == time.strftime('%Y-%m-%dT%H:00:00Z',time.gmtime(time.time()-86400)))
@@ -84,19 +86,27 @@ def snapshot(usage, balance):
     require(included['balance_usd'] == included['allowance_usd'] == 0)
     purchased = balance['purchased']['balance_usd']
     require(type(purchased) in (D,int) and purchased >= 0)
-    return usage['from'],groups.pop(MODEL,(0,)*5),groups,purchased
+    return usage['from'],groups.pop(model,(0,)*5),groups,purchased
 
 
-def estimate(i,c,o):
-    return ((i-c)*D('.15') + c*D('.014') + o*D('.60'))/1000000
+def estimate(i,c,o, *, model=MODEL, utc=None):
+    if model == MODEL:
+        rates = ('.15', '.014', '.60')
+    else:
+        require(model == DEEPSEEK and utc is not None)
+        peak = utc.tm_wday < 5 and 12 <= utc.tm_hour < 18
+        rates = ('.30', '.006', '1.20') if peak else ('.15', '.003', '.60')
+    uncached, cached, output = map(D, rates)
+    return ((i-c)*uncached + c*cached + o*output)/1000000
 
 
-def reconcile(before, samples, receipts):
+def reconcile(before, samples, receipts, *, model=MODEL, utc=None):
     # A batch is used only for replaying historical aggregate observations offline.
     require(receipts and all(type(v) is int for r in receipts for v in r))
     require(all(0 <= c <= i <= 8192 and i and 0 < o <= 1536 for i,c,o in receipts))
+    require(model != DEEPSEEK or len(receipts) == 1)
     expected = (len(receipts), *map(sum,zip(*receipts)))
-    predicted = sum(estimate(*r) for r in receipts)
+    predicted = sum(estimate(*r,model=model,utc=utc) for r in receipts)
     seen = paid = settled = None
     for after in samples:
         require(before[0] == after[0] and before[2] == after[2])
@@ -126,11 +136,17 @@ def reconcile(before, samples, receipts):
 
 class Meter:
     limit = LIMIT
+    model = MODEL
+    utc = None
+
     def __init__(self, proxy=None):
         self.proxy = proxy
         self.next_read = 0
         self.before = None
         self.spent = D(0)
+
+    def verify_plan(self, plan):
+        require(plan.get('model', MODEL) == self.model)
 
     def get(self,path):
         time.sleep(max(0,self.next_read-time.monotonic()))
@@ -139,7 +155,7 @@ class Meter:
         return value
 
     def read(self):
-        return snapshot(self.get(USAGE),self.get(BALANCE))
+        return snapshot(self.get(USAGE),self.get(BALANCE),model=self.model)
 
     def ready(self):
         require(time.gmtime().tm_min < 50)
@@ -155,7 +171,7 @@ class Meter:
                 state = self.read()
                 require(time.monotonic() <= end)
                 yield state
-        debit,predicted,after = reconcile(self.before,samples(),[receipt])
+        debit,predicted,after = reconcile(self.before,samples(),[receipt],model=self.model,utc=self.utc)
         self.spent += debit
         print('tokens input/cached/output',*receipt,'usage=debit',debit,'estimate',predicted,flush=True)
         # Retain the existing single-request anomaly stop. No aggregate rate audit verdict.

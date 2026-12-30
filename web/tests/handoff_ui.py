@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import sys
 
+from deepseek_fixture import LABEL
 from browser import button, expect, state, sync_playwright
 
 PROMPT = ('Pass this review to Analyst with zero history. Have Analyst read README.md once in full '
@@ -29,6 +30,9 @@ def run(origin, thread=None):
             state(page, 'Ready')
             page.get_by_label('Agent', exact=True).select_option('Handoff · QA Lead → Analyst · handbook')
             button(page, 'New project review').click()
+        label = LABEL if os.environ.get('TEST_DEEPSEEK') == '1' else 'GPT-OSS 120B'
+        expect(page.locator('header .tag.remote')).to_have_text('Ollama · '+label, timeout=15000)
+        if not reopening:
             page.get_by_label('Review request').fill(PROMPT)
             with page.expect_response(lambda r: r.url.endswith('/review/prompt')) as admitted:
                 button(page, 'Pass review').click()

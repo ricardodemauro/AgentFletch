@@ -11,8 +11,8 @@ import struct
 import sys
 import time
 
-from functional import digest, process, require
-from functional_meter import COMPLETION, Meter, RESERVE, exchange, parse
+from functional import MODEL, digest, process, require
+from functional_meter import DEEPSEEK, COMPLETION, Meter, RESERVE, exchange, parse
 from reopen import usage
 from workspace_check import receive, reserve, run_case, start
 
@@ -20,6 +20,12 @@ FIRST = 'd60f5cea76ef5ff87ee493915dc0213089a14a0eac131b4713c43fd007ca0cab'
 # Full request except messages after the system instruction.
 CHILD = '7f1bcdedff4da231228bb1d50361a107ecfe39af8618c93eb3d07e6f8850c249'
 RETURNED = '6d8aa2f8601bea2c226d78bf6cdfd1b0dca13983c6b28a4861b6a45cb8effd1c'
+HASHES = {
+    MODEL: (FIRST, CHILD, RETURNED),
+    DEEPSEEK: ('d7f2affcf7f47eab8b927763346a7015141ebfade82000ebbac1294ffead92d5',
+               'ba4a16222f152a40d7ecc20431e554db9482a7233eafd464ecd57335a8ddbe9c',
+               'b3d755dc6f6b94c88399113f64e162a57b15b6842d051d55d6eaee42ed310d1d'),
+}
 FILES = {'README.md': 'Setup\nCheck the staging build\nRequirement\nDashboard opens'}
 LEAD = 'qa-ho1:handbook:QA Lead:Analyst'
 OWNERS = [LEAD, 'Analyst', LEAD]
@@ -31,16 +37,40 @@ class HandoffMeter(Meter):
     limit = 4 * RESERVE
 
 
-def admit(body, first, calls, read):
+class DeepSeekMeter(HandoffMeter):
+    model = DEEPSEEK
+
+    def __init__(self, proxy):
+        super().__init__(proxy)
+        self.utc = time.gmtime()
+
+    def verify_plan(self, plan):
+        super().verify_plan(plan)
+        require(plan['utc_hour'] == time.strftime('%Y-%m-%dT%H:00:00Z', self.utc))
+
+    def check_hour(self):
+        # Freeze the account window too, even if two hours have identical prices.
+        require(time.gmtime()[:4] == self.utc[:4])
+
+    def read(self):
+        self.check_hour()
+        value = super().read()
+        self.check_hour()
+        return value
+
+
+def admit(body, first, calls, read, model):
     require(0 < len(body) <= 8192 and len(calls) < 4)
     obj = parse(body)
+    require(model in HASHES and obj['model'] == model)
+    initial, child, returned = HASHES[model]
     if not calls:
-        require(digest(body) == FIRST)
+        require(digest(body) == initial)
         return obj['messages'][1:]
     returning = len(calls) == 3
     messages = obj['messages']
     envelope = obj | dict(messages=messages[:1])
-    require(digest(json.dumps(envelope, sort_keys=True).encode()) == (RETURNED if returning else CHILD))
+    require(digest(json.dumps(envelope, sort_keys=True).encode()) == (returned if returning else child))
     expected = list(first) if returning else []
 
     def pair(index, text):
@@ -181,6 +211,8 @@ def packet(fd, maximum):
 
 def paid(root, meter, index, body, checked, deadline, alive):
     def ready():
+        if meter.model == DEEPSEEK:
+            meter.check_hour()
         now = time.monotonic()
         require(alive() and time.gmtime().tm_min < 55 and now-checked < 20)
         require(deadline-now >= (4-index)*80 and meter.before[3] >= (4-index)*RESERVE)
@@ -193,7 +225,7 @@ def paid(root, meter, index, body, checked, deadline, alive):
     start_time = time.monotonic()
     require(outer >= 80)
     raw = exchange(meter.proxy, COMPLETION, body)
-    count = usage(raw,len(body),os.environ['OLLAMA_API_KEY'])
+    count = usage(raw,len(body),os.environ['OLLAMA_API_KEY'],model=meter.model)
     meter.settle((count['Input'],count['Cached'],count['Output']))
     elapsed = time.monotonic()-start_time
     require(elapsed < 80)
@@ -209,12 +241,12 @@ def negative(check, *args):
     raise AssertionError("Corrupt handoff admitted")
 
 
-def corruptions(data, prior, calls, first, body, read):
+def corruptions(data, prior, calls, first, body, read, model):
     # Exercise real captured history and journal shapes. Mutate only an in-memory copy.
     require(calls[0][0] == calls[2][0])
     request = parse(body)
     request['messages'].append(dict(role='tool',tool_call_id=calls[1][0],content=read))
-    negative(admit,json.dumps(request).encode(),first,calls,read)
+    negative(admit,json.dumps(request).encode(),first,calls,read,model)
     with closing(sqlite3.connect(':memory:')) as db:
         with closing(sqlite3.connect((data/'agentfletch.db').as_uri()+'?mode=ro', uri=True)) as source:
             source.backup(db)
@@ -228,7 +260,8 @@ def corruptions(data, prior, calls, first, body, read):
             db.rollback()
 
 
-def drive(data, rx, tx, host, browser, root, meter, checked):
+def drive(data, rx, tx, host, browser, root, meter, checked, model):
+    require(meter is None or meter.model == model)
     prior, calls, counts, first = (None, []), [], [], None
     deadline = checked+360
 
@@ -238,14 +271,16 @@ def drive(data, rx, tx, host, browser, root, meter, checked):
     for index, (run,number) in enumerate(POSITIONS):
         body = packet(rx,8192)
         prior, read = checkpoint(data,index,calls,prior,counts)
-        first = admit(body,first,calls,read)
+        first = admit(body,first,calls,read,model)
         require(alive() and deadline-time.monotonic() >= (4-index)*80)
         if meter:
             raw, count = paid(root,meter,index,body,checked,deadline,alive)
             checked = time.monotonic()
         else:
             raw = packet(rx,1048576)
-            count = usage(raw,len(body))
+            count = usage(raw,len(body),model=model)
+        if meter and model == DEEPSEEK:
+            meter.check_hour()
         call = proposal(raw,index)
         if call:
             calls.append(call)
@@ -259,12 +294,14 @@ def drive(data, rx, tx, host, browser, root, meter, checked):
     require(browser.wait(timeout=20)==0)
     checkpoint(data,4,calls,prior,counts)
     if not meter:
-        corruptions(data,prior,calls,first,body,read)
+        corruptions(data,prior,calls,first,body,read,model)
     return prior,calls,counts
 
 
-def exercise(data, build, root, meter):
+def exercise(data, build, root, meter, model):
     env = {k:os.environ[k] for k in ('PATH','HOME','DOTNET_ROOT') if k in os.environ}
+    if model == DEEPSEEK:
+        env['TEST_DEEPSEEK'] = '1'
     settings = dict(AGENTFLETCH_PERSONAL='1', AGENTFLETCH_WORKSPACE='handbook', OLLAMA_API_KEY='fixture-ollama-secret')
     (data/'agents.json').write_text(json.dumps(dict(version=2,workspace='handbook',
         agents=[dict(name='QA Lead',skills=['test-plan-v1']),dict(name='Analyst',skills=['project-brief-v1'])],
@@ -284,7 +321,7 @@ def exercise(data, build, root, meter):
                 meter.ready()
             checked = time.monotonic()
             with process(ui,env,data) as browser:
-                prior,calls,counts = drive(data,rx,tx,server,browser,root,meter,checked)
+                prior,calls,counts = drive(data,rx,tx,server,browser,root,meter,checked,model)
     finally:
         os.close(rx)
         os.close(tx)
@@ -303,14 +340,21 @@ def exercise(data, build, root, meter):
         require(tid == thread)
         answer = view['steps'][-1]['result']
         require(len(answer)<=4096 and (not meter or os.environ['OLLAMA_API_KEY'] not in answer))
+        if meter and model == DEEPSEEK:
+            meter.check_hour()
         print('Verified restart. Untrusted synthetic report',ascii(answer))
 
 
 if __name__ == '__main__':
     try:
         mode, directory, *rest = sys.argv[1:]
+        require(mode in ('--offline','--live-once','--deepseek-offline','--deepseek-live-once'))
+        selected = DEEPSEEK if mode.startswith('--deepseek-') else MODEL
+        mode = mode.replace('--deepseek-', '--')
         require(len(rest) == int(mode=='--live-once'))
-        run_case(mode,directory,rest[0] if rest else None,FIRST,FILES,HandoffMeter,exercise)
+        meter_type = DeepSeekMeter if selected == DEEPSEEK else HandoffMeter
+        run_case(mode,directory,rest[0] if rest else None,HASHES[selected][0],FILES,meter_type,
+                 lambda data,build,root,meter: exercise(data,build,root,meter,selected))
     except BriefError as exc:
         print('Stopped BriefError', *exc.args)
         sys.exit(1)

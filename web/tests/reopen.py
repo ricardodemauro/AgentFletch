@@ -8,7 +8,7 @@ import sys
 import time
 
 from functional import MODEL, digest, exercise, inspect, require
-from functional_meter import COMPLETION, Meter, exchange, parse
+from functional_meter import DEEPSEEK, COMPLETION, Meter, exchange, parse
 
 ITEM = dict(id='item1', title='Pack kit', status='completed')
 UPDATE = dict(expectedVersion=1, items=[ITEM])
@@ -39,13 +39,14 @@ def mock(todo):
     return ('data: '+json.dumps(frame)+'\n\ndata: [DONE]\n\n').encode()
 
 
-def usage(raw, size, key=None):
+def usage(raw, size, key=None, *, model=MODEL):
+    require(model in (MODEL, DEEPSEEK))
     # The actual adapter still validates the complete stream before any tool can execute.
     lines = raw.decode().splitlines()
     data = [s[5:].strip() for s in lines if s.startswith('data:')]
     require(data.pop() == '[DONE]' and data)
     chunks = [parse(s) for s in data]
-    require(all(c['model']==MODEL and 'error' not in c for c in chunks))
+    require(all(c['model']==model and 'error' not in c for c in chunks))
     if key:
         for field in ('content','reasoning','reasoning_content'):
             require(key not in ''.join(choice['delta'].get(field) or '' for c in chunks for choice in c['choices']))
