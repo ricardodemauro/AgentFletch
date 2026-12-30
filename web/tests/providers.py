@@ -83,7 +83,7 @@ def verify(site, fixture, browser):
     def clean():
         for path in ["/api/models", "/api/agents", "/api/threads"]:
             wire.append(tab.request.get(site.origin + path).text())
-        for sentinel in ("fixture-ollama-secret", "fixture-router-secret", "private-reasoning"):
+        for sentinel in ("fixture-ollama-secret", "fixture-router-secret", "private-reasoning", "private-preamble"):
             assert sentinel not in json.dumps(wire) and sentinel not in tab.content()
             assert all(sentinel.encode() not in path.read_bytes() for path in site.data.iterdir() if path.is_file())
 
@@ -246,7 +246,7 @@ def verify(site, fixture, browser):
         partial = snapshot(phone)["directoryUsage"]
         assert not partial["complete"] and partial["reported"] == 2
         ledger.write_bytes(original)
-        negative = ("Extra", "Invalid", "Duplicate", "Scope", "Other", "Mixed", "Missing usage", "Null usage")
+        negative = ("Extra", "Invalid", "Duplicate", "Scope", "Other", "Wrong finish", "Two calls", "Too long", "Split reflection", "Missing usage", "Null usage")
         for index, invalid in enumerate(negative, 1):
             button(tab, "＋ New chat").click()
             choose("Directory", "Ollama")
@@ -258,6 +258,14 @@ def verify(site, fixture, browser):
             assert len(count()) == before + 3 + index
         with sqlite3.connect(site.data / "agentfletch.db") as database:
             assert database.execute("SELECT Name,Status FROM ToolInvocations").fetchall() == [("directory_lookup", 3)]
+        button(tab, "＋ New chat").click()
+        choose("Directory", "Ollama")
+        send(tab, "Excess lookup")
+        state(tab, "Ready")
+        failed = snapshot(tab)
+        assert failed["status"] == "Failed" and failed["directoryUsage"]["receipts"] == 1
+        assert len(count()) == before + 5 + len(negative)
+        assert "private-preamble" not in json.dumps(wire)
         button(tab, "＋ New chat").click()
         choose("Directory", "Ollama")
         send(tab, "Wait for lookup")
@@ -298,7 +306,7 @@ def verify(site, fixture, browser):
         with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
             assert db.execute("SELECT count(*) FROM Runs WHERE ThreadId = ? COLLATE NOCASE",
                               (tab.url.split("/")[-1],)).fetchone() == (1,)
-        assert len(count()) == before + 5 + len(negative)
+        assert len(count()) == before + 7 + len(negative)
         phone.goto(link)
         state(phone, "Ready")
         marker = site.data / (root + '.thread')
@@ -314,7 +322,7 @@ def verify(site, fixture, browser):
         pair(phone, site)
         state(phone, "Read only")
         expect(phone.get_by_text("You looked up Harbor 47.", exact=True)).to_be_visible()
-        assert len(count()) == before + 5 + len(negative)
+        assert len(count()) == before + 7 + len(negative)
         denied(phone)
         wire.append(phone.request.get(site.origin + '/api/threads/' + root + '/history').text())
         for sentinel in ('private-call', 'private-extra', 'HARBOR-47', 'toolCall', 'toolResult', 'tool_execution', 'directory_lookup'):
@@ -959,6 +967,7 @@ def verify(site, fixture, browser):
         returned = projection(tab, "/review")
         assert [s["owner"] for s in returned["steps"]] == ["QA Lead", "Analyst", "QA Lead"]
         assert returned["canSave"] and not returned["checklist"]["items"]
+        assert "private-preamble" not in json.dumps(returned) and "private-preamble" not in tab.content()
         check_switches(0)
         assert tab.request.get(site.origin + "/api/threads/" + thread + "/plan").status == 404
 
@@ -971,6 +980,8 @@ def verify(site, fixture, browser):
         pass_review("Attempt child update")
         state(tab, "Analyst · Blocked")
         blocked = projection(tab, "/review")
+        expect(tab.get_by_role("alert")).to_contain_text("This turn cannot be replayed.")
+        assert not blocked["recovery"].get("action")
         assert not blocked["canSave"] and not blocked["checklist"]["items"]
 
         for reply, gate in [("transfer", "transfer"), ("direct reply", "direct")]:

@@ -273,6 +273,22 @@ The owner queue snapshot includes a count of successful SQLite receipts and sums
 - Admission race check. Delay inbound socket frames during creation. The composer must stay read-only until the prompt reply. Then delay frames on one idle tab while another tab starts a long Outline turn. Send from the stale tab, release the frames and verify a decline, the original editable draft and exactly one committed exchange for the winning tab.
 
 
+## Text alongside tool calls
+
+For the [OpenAI-compatible chat route](https://docs.ollama.com/api/openai-chat-completions),
+the host chooses how to present assistant content. Ordinary text chat streams
+as before. Whenever a request includes tool schemas, even on the last allowed turn, the host holds
+up to 16,384 UTF-16 units of text until the stream ends. A text-only answer
+with `stop` appears at completion. This can delay the first visible text.
+
+For one authorized tool call, up to 1,024 UTF-16 units of accompanying text
+(including whitespace across fragments) are discarded. They never enter Pi
+events, history, grants or a handoff brief. Longer mixed responses fail.
+The host still requires `tool_calls`, a complete stream, validated and saved
+usage and the normal argument and permission checks before dispatch. A saved
+usage record alone does not prove a tool ran. Check the receipt before taking
+another action.
+
 ## While a reply streams
 
 **Steer** adds text at the next safe turn boundary. **Follow up** waits for the current work and steering to finish. The buttons are explicit because Enter during streaming inserts a newline. **Stop** requests cancellation and leaves unclaimed messages paused. An item already claimed may have run. **Resume queue** drains remaining work, starting with steering. **Clear queue** removes all currently pending items across tabs without cancelling the active turn.
@@ -480,11 +496,10 @@ run IDs, continuation links, exact role histories, successful receipts and
 unchanged empty checklist. Reopen with the offline fixture and compare the
 authorized view, usage and journal without another dispatch.
 
-The web adapter requires tool turns to finish with `tool_calls` and contain
-no nonempty assistant text, even whitespace. Other clients of the core runner
-can emit both text and calls. The exact four actions above are fixture policy.
+The controller matches the web adapter's tool finish and accompanying text
+limit. The exact four actions above are fixture policy.
 A stop identifies the one-based exchange, stage and bounded reason. For example,
-`2 settled-response mixed-text-tool` means the charge reconciled but the
+`2 settled-response tool-text-limit` means the charge reconciled but the
 controller withheld the response before the Analyst could read. A transport or
 usage stop leaves the charge unconfirmed. Never replay a consumed request.
 Diagnostics withhold report text, tool arguments and provider content.

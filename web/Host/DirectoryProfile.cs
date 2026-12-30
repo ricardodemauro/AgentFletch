@@ -50,6 +50,7 @@ internal sealed class ToolTurn(ThreadSnapshot? checklist, bool inspecting, Revie
         checklist?.Thread.ActiveRunId is Guid run && WorkspaceProfile.CanPlan(checklist, run));
     private string? call;
     private string arguments = "";
+    public bool HasOffers { get; private set; }
     public bool Proposed => call != null;
 
     public void Configure(Dictionary<string, object> payload, IEnumerable<ChatMessage> messages, ChatOptions? options)
@@ -60,7 +61,8 @@ internal sealed class ToolTurn(ThreadSnapshot? checklist, bool inspecting, Revie
             throw new InvalidDataException();
         payload["stream_options"] = new { include_usage = true };
         var offered = tools.Where(t => Offered(t.Name)).ToArray();
-        if (offered.Length != 0) payload["tools"] = offered.Select(tool => new
+        HasOffers = offered.Length != 0;
+        if (HasOffers) payload["tools"] = offered.Select(tool => new
         {
             type = "function",
             function = new { name = tool.Name, description = tool.Description, parameters = tool.JsonSchema }

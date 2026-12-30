@@ -61,7 +61,7 @@
       </div>
     } @else if (view.handoffLead; as lead) {
       @if (view.phase === 'Blocked') {
-        <p role="alert">Review interrupted. Check saved steps before starting another review.</p>
+        <p role="alert">Review stopped. Check the last saved step and checklist before starting a new review. Nothing will retry automatically.</p>
       } @else if (view.queued) {
         <section class="queue" [attr.aria-label]="'Queued for ' + lead">
           <b>Queued for {{lead}}</b>
