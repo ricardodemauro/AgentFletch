@@ -260,6 +260,14 @@ def verify(site, fixture, browser):
             assert database.execute("SELECT Name,Status FROM ToolInvocations").fetchall() == [("directory_lookup", 3)]
         button(tab, "＋ New chat").click()
         choose("Directory", "Ollama")
+        send(tab, "Excess lookup")
+        state(tab, "Ready")
+        failed = snapshot(tab)
+        assert failed["status"] == "Failed" and failed["directoryUsage"]["receipts"] == 1
+        assert len(count()) == before + 5 + len(negative)
+        assert "private-preamble" not in json.dumps(wire)
+        button(tab, "＋ New chat").click()
+        choose("Directory", "Ollama")
         send(tab, "Wait for lookup")
         tab.wait_for_function("""async () => {
           let r = await fetch('/api/threads/' + location.pathname.split('/')[2] + '/queue');
@@ -298,7 +306,7 @@ def verify(site, fixture, browser):
         with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
             assert db.execute("SELECT count(*) FROM Runs WHERE ThreadId = ? COLLATE NOCASE",
                               (tab.url.split("/")[-1],)).fetchone() == (1,)
-        assert len(count()) == before + 5 + len(negative)
+        assert len(count()) == before + 7 + len(negative)
         phone.goto(link)
         state(phone, "Ready")
         marker = site.data / (root + '.thread')
@@ -314,7 +322,7 @@ def verify(site, fixture, browser):
         pair(phone, site)
         state(phone, "Read only")
         expect(phone.get_by_text("You looked up Harbor 47.", exact=True)).to_be_visible()
-        assert len(count()) == before + 5 + len(negative)
+        assert len(count()) == before + 7 + len(negative)
         denied(phone)
         wire.append(phone.request.get(site.origin + '/api/threads/' + root + '/history').text())
         for sentinel in ('private-call', 'private-extra', 'HARBOR-47', 'toolCall', 'toolResult', 'tool_execution', 'directory_lookup'):

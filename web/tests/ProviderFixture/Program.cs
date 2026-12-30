@@ -245,7 +245,13 @@ internal sealed class Offline(string log) : HttpMessageHandler
                         throw new InvalidDataException();
                     if (messages[1].GetProperty("content").ValueEquals("Wait for lookup"))
                         await Task.Delay(Timeout.Infinite, token);
-                    body = Frame(new { content = recall ? "You looked up " : "The reference is " }) +
+                    if (messages[1].GetProperty("content").ValueEquals("Excess lookup"))
+                        body = Frame(new { content = "private-preamble" }) + Frame(new
+                        {
+                            tool_calls = new[] { new { index = 0, id = "again", type = "function", function = new { name, arguments = "{\"id\":7}" } } }
+                        }, "tool_calls");
+                    else
+                        body = Frame(new { content = recall ? "You looked up " : "The reference is " }) +
                         Frame(new { content = "Harbor 47." }, "stop");
                 }
             }

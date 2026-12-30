@@ -108,7 +108,7 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
             var textSeen = false;
             // A later fragment may turn apparent prose into a tool preamble. Never
             // publish that prose as a Pi delta, history, or authority for the call.
-            var held = turn?.HasOffers == true && number <= (inspecting ? 4 : 1) ? new StringBuilder() : null;
+            var held = turn?.HasOffers == true ? new StringBuilder() : null;
             var pending = "";
             await foreach (var frame in parser.EnumerateAsync(cancellationToken))
             {
@@ -164,7 +164,7 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
                     throw new InvalidDataException();
                 if (delta.TryGetProperty("tool_calls", out var calls))
                 {
-                    if (turn == null || held == null || held.Length > MaxToolText) throw new InvalidDataException();
+                    if (turn == null || held == null || number > (inspecting ? 4 : 1) || held.Length > MaxToolText) throw new InvalidDataException();
                     turn.Append(calls, key);
                 }
                 if (choice.TryGetProperty("finish_reason", out var reason) && reason.ValueKind != JsonValueKind.Null)

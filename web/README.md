@@ -277,7 +277,7 @@ The owner queue snapshot includes a count of successful SQLite receipts and sums
 
 For the [OpenAI-compatible chat route](https://docs.ollama.com/api/openai-chat-completions),
 the host chooses how to present assistant content. Ordinary text chat streams
-as before. When the host offers tools and another call is allowed, it holds
+as before. Whenever a request includes tool schemas, even on the last allowed turn, the host holds
 up to 16,384 UTF-16 units of text until the stream ends. A text-only answer
 with `stop` appears at completion. This can delay the first visible text.
 
