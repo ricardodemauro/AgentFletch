@@ -1,5 +1,5 @@
 """One paired handoff panel turn. Four exchanges with three distinct run identities."""
-from contextlib import closing
+from contextlib import closing, contextmanager
 import json
 import os
 from pathlib import Path
@@ -12,8 +12,8 @@ import sys
 import time
 
 from functional import MODEL, digest, process, require
-from functional_meter import DEEPSEEK, COMPLETION, Meter, RESERVE, exchange, parse
-from reopen import usage
+from functional_meter import DEEPSEEK, COMPLETION, Meter, RESERVE, ResponseError, check, exchange, parse
+from reopen import frames, usage
 from workspace_check import receive, reserve, run_case, start
 
 FIRST = 'd60f5cea76ef5ff87ee493915dc0213089a14a0eac131b4713c43fd007ca0cab'
@@ -103,6 +103,17 @@ class BriefError(ValueError):
     """Only fixed field names and reasons may reach the controller output."""
 
 
+@contextmanager
+def gate(index, stage):
+    """Only controlled guard exceptions carry publishable arguments."""
+    try:
+        yield
+    except Exception as exc:
+        detail = exc.args if isinstance(exc, (BriefError, ResponseError)) else (
+            'timeout' if isinstance(exc, TimeoutError) else 'failed',)
+        raise ResponseError('exchange', index+1, stage, *detail) from None
+
+
 def validate_brief(args):
     if 'brief' not in args:
         raise BriefError('brief', 'missing')
@@ -124,33 +135,83 @@ def validate_brief(args):
 
 
 def proposal(raw, index):
-    events = [parse(s[5:]) for s in raw.decode().splitlines() if s.startswith('data:') and s[5:].strip() != '[DONE]']
-    choices = [c for e in events for c in e['choices']]
-    require(all(c['index'] == 0 for c in choices))
-    parts = [p for c in choices for p in c['delta'].get('tool_calls', [])]
-    finishes = [c['finish_reason'] for c in choices if c.get('finish_reason')]
+    chunks = frames(raw)
+    stream = chunks[0].get('id')
+    parts, text, finish = [], [], None
+    for chunk in chunks:
+        check(isinstance(stream, str) and stream.strip() and chunk.get('id') == stream, 'stream-id')
+        check('provider' not in chunk, 'unexpected-provider')
+        choices = chunk.get('choices')
+        if choices == [] and finish is not None and 'usage' in chunk:
+            continue
+        check(isinstance(choices, list) and len(choices) == 1, 'choice-count')
+        choice = choices[0]
+        check(isinstance(choice, dict) and 'error' not in choice, 'choice-invalid')
+        check(type(choice.get('index')) is int and choice['index'] == 0, 'choice-index')
+        reason = choice.get('finish_reason')
+        check(finish is None, 'duplicate-finish' if reason is not None else 'after-finish')
+        check(chunk.get('usage') is None or reason is not None, 'early-usage')
+        delta = choice.get('delta')
+        check(isinstance(delta, dict) and 'function_call' not in delta, 'delta-invalid')
+        check(delta.get('role', 'assistant') == 'assistant', 'delta-role')
+        content = delta.get('content')
+        check(content is None or isinstance(content, str), 'content-type')
+        if content:
+            text.append(content)
+        if 'tool_calls' in delta:
+            calls = delta['tool_calls']
+            check(isinstance(calls, list) and len(calls) == 1, 'call-count')
+            parts.extend(calls)
+        finish = reason
+
+    # Match the web adapter even when a preamble arrives several frames before a call.
+    check(not (parts and text), 'mixed-text-tool' if any(t.strip() for t in text) else 'mixed-space-tool')
+    check(finish is not None, 'finish-missing')
+    check(finish != '', 'finish-empty')
+    check(finish != 'length', 'finish-length')
+    check(finish in ('tool_calls', 'stop'), 'finish-other')
     if index == 3:
-        require(not parts and finishes == ['stop'])
+        check(not parts, 'report-tool')
+        check(finish == 'stop', 'report-finish-tool-calls')
+        check(any(t.strip() for t in text), 'empty-report')
         return None
-    require(parts and finishes == ['tool_calls'] and not any(c['delta'].get('content') for c in choices))
-    require(all(p['index'] == 0 for p in parts))
-    require(all('id' not in p and 'name' not in p['function'] for p in parts[1:]))
-    cid, name = parts[0]['id'], parts[0]['function']['name']
-    require(re.fullmatch('[a-zA-Z0-9_-]{1,128}', cid) and name == TOOLS[index])
-    args = parse(''.join(p['function'].get('arguments', '') for p in parts))
+    check(parts, 'no-call-stop' if finish == 'stop' else 'no-call-tool-calls')
+    check(finish == 'tool_calls', 'call-finish-stop')
+    fragments = []
+    for n, part in enumerate(parts):
+        check(isinstance(part, dict) and set(part) <= {'index','id','type','function'}, 'call-shape')
+        check(type(part.get('index')) is int and part['index'] == 0, 'call-index')
+        fn = part.get('function')
+        check(isinstance(fn, dict) and set(fn) <= {'name','arguments'}, 'function-shape')
+        check(part.get('type', 'function' if n else None) == 'function', 'call-type')
+        check(not n or ('id' not in part and 'name' not in fn), 'repeated-identity')
+        fragment = fn.get('arguments', '')
+        check(isinstance(fragment, str), 'argument-fragment')
+        fragments.append(fragment)
+    cid, name = parts[0].get('id'), parts[0]['function'].get('name')
+    check(isinstance(cid, str) and re.fullmatch('[a-zA-Z0-9_-]{1,128}', cid), 'call-id')
+    check(name == TOOLS[index], 'unexpected-tool')
+    try:
+        args = parse(''.join(fragments))
+    except (ValueError, RecursionError):
+        raise ResponseError('argument-json') from None
+    check(isinstance(args, dict), 'argument-object')
     if index == 1:
-        require(set(args) <= {'root','path','offset','limit'} and args['root']=='project' and args['path']=='README.md')
+        check(set(args) <= {'root','path','offset','limit'}, 'read-fields')
+        check(args.get('root') == 'project', 'read-root')
+        check(args.get('path') == 'README.md', 'read-path')
         offset, limit = args.get('offset', 1), args.get('limit', 4)
-        require(type(offset) is int and offset == 1 and type(limit) is int and 4 <= limit <= 200)
+        check(type(offset) is int and offset == 1, 'read-offset')
+        check(type(limit) is int and 4 <= limit <= 200, 'read-limit')
     else:
-        require(isinstance(args, dict))
         validate_brief(args)
         if index == 0:
-            require(set(args) <= {'targetId','brief','historyExchanges'} and args['targetId']=='Analyst')
+            check(set(args) <= {'targetId','brief','historyExchanges'}, 'transfer-fields')
+            check(args.get('targetId') == 'Analyst', 'transfer-target')
             count = args.get('historyExchanges', 0)
-            require(type(count) is int and count == 0)
+            check(type(count) is int and count == 0, 'transfer-history')
         else:
-            require(set(args) == {'brief'})
+            check(set(args) == {'brief'}, 'return-fields')
     return cid, name, args
 
 
@@ -224,9 +285,13 @@ def paid(root, meter, index, body, checked, deadline, alive):
     outer = signal.setitimer(signal.ITIMER_REAL,80)[0]
     start_time = time.monotonic()
     require(outer >= 80)
-    raw = exchange(meter.proxy, COMPLETION, body)
-    count = usage(raw,len(body),os.environ['OLLAMA_API_KEY'],model=meter.model)
-    meter.settle((count['Input'],count['Cached'],count['Output']))
+    with gate(index, 'transport-unsettled'):
+        raw = exchange(meter.proxy, COMPLETION, body)
+    with gate(index, 'usage-unsettled'):
+        count = usage(raw,len(body),os.environ['OLLAMA_API_KEY'],model=meter.model)
+    with gate(index, 'settlement-unconfirmed'):
+        meter.settle((count['Input'],count['Cached'],count['Output']))
+    print('exchange',index+1,'settled',flush=True)
     elapsed = time.monotonic()-start_time
     require(elapsed < 80)
     signal.setitimer(signal.ITIMER_REAL, outer-elapsed)
@@ -269,30 +334,37 @@ def drive(data, rx, tx, host, browser, root, meter, checked, model):
         return host.poll() is None and browser.poll() is None
 
     for index, (run,number) in enumerate(POSITIONS):
-        body = packet(rx,8192)
-        prior, read = checkpoint(data,index,calls,prior,counts)
+        with gate(max(0,index-1), 'await-next-request' if index else 'initial-request'):
+            body = packet(rx,8192)
+        with gate(max(0,index-1), 'checkpoint'):
+            prior, read = checkpoint(data,index,calls,prior,counts)
         first = admit(body,first,calls,read,model)
         require(alive() and deadline-time.monotonic() >= (4-index)*80)
         if meter:
             raw, count = paid(root,meter,index,body,checked,deadline,alive)
             checked = time.monotonic()
         else:
-            raw = packet(rx,1048576)
-            count = usage(raw,len(body),model=model)
-        if meter and model == DEEPSEEK:
-            meter.check_hour()
-        call = proposal(raw,index)
+            with gate(index, 'offline-usage'):
+                raw = packet(rx,1048576)
+                count = usage(raw,len(body),model=model)
+        with gate(index, 'settled-response' if meter else 'offline-response'):
+            if meter and model == DEEPSEEK:
+                meter.check_hour()
+            call = proposal(raw,index)
         if call:
             calls.append(call)
         counts.append(count)
         print('exchange',index+1,'run',run,'local',number,'bytes',len(body),
               'proposal',call[1] if call else 'report',flush=True)
-        require(alive() and time.monotonic() < deadline)
-        reply = memoryview(struct.pack('!I',len(raw))+raw)
-        while reply:
-            reply = reply[os.write(tx,reply):]
-    require(browser.wait(timeout=20)==0)
-    checkpoint(data,4,calls,prior,counts)
+        with gate(index, 'release'):
+            require(alive() and time.monotonic() < deadline)
+            reply = memoryview(struct.pack('!I',len(raw))+raw)
+            while reply:
+                reply = reply[os.write(tx,reply):]
+    with gate(3, 'panel'):
+        require(browser.wait(timeout=20)==0)
+    with gate(3, 'checkpoint'):
+        checkpoint(data,4,calls,prior,counts)
     if not meter:
         corruptions(data,prior,calls,first,body,read,model)
     return prior,calls,counts
@@ -330,7 +402,7 @@ def exercise(data, build, root, meter, model):
     log = data/'dispatches'
     before = log.read_bytes() if log.exists() else b''
     require(before == (b'' if meter else b'Ollama\n'*4))
-    with process(host,env|settings,data) as server:
+    with gate(3, 'reopen'), process(host,env|settings,data) as server:
         start(server,port)
         with process(ui+[thread],env,data) as browser:
             require(browser.wait(timeout=40)==0)
@@ -342,7 +414,7 @@ def exercise(data, build, root, meter, model):
         require(len(answer)<=4096 and (not meter or os.environ['OLLAMA_API_KEY'] not in answer))
         if meter and model == DEEPSEEK:
             meter.check_hour()
-        print('Verified restart. Untrusted synthetic report',ascii(answer))
+        print('Verified restart. Report content withheld.')
 
 
 if __name__ == '__main__':
@@ -355,8 +427,8 @@ if __name__ == '__main__':
         meter_type = DeepSeekMeter if selected == DEEPSEEK else HandoffMeter
         run_case(mode,directory,rest[0] if rest else None,HASHES[selected][0],FILES,meter_type,
                  lambda data,build,root,meter: exercise(data,build,root,meter,selected))
-    except BriefError as exc:
-        print('Stopped BriefError', *exc.args)
+    except (BriefError, ResponseError) as exc:
+        print('Stopped', type(exc).__name__, *exc.args)
         sys.exit(1)
     except Exception as exc:
         import traceback
