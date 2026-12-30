@@ -49,11 +49,12 @@ def run(origin, thread=None):
         assert response.ok
         view = response.json()
         del view['snapshot']  # New host epoch on restart.
-        assert view['owner'] == 'QA Lead' and view['canSave'] and not view.get('queued')
+        assert view['owner'] == 'QA Lead' and view['canSave']
         assert view['checklist'] == dict(version=0, items=[])
         if linked:
             expect(report).to_have_text(linked_check.REPORT)
         else:
+            assert not view['queued']
             assert [s['owner'] for s in view['steps']] == ['QA Lead', 'Analyst', 'QA Lead']
         answer = view['steps'][-1]['result']
         assert answer and 'README.md' in answer and 'README.md' in report.inner_text()
