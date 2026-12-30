@@ -480,6 +480,15 @@ run IDs, continuation links, exact role histories, successful receipts and
 unchanged empty checklist. Reopen with the offline fixture and compare the
 authorized view, usage and journal without another dispatch.
 
+The web adapter requires tool turns to finish with `tool_calls` and contain
+no nonempty assistant text, even whitespace. Other clients of the core runner
+can emit both text and calls. The exact four actions above are fixture policy.
+A stop identifies the one-based exchange, stage and bounded reason. For example,
+`2 settled-response mixed-text-tool` means the charge reconciled but the
+controller withheld the response before the Analyst could read. A transport or
+usage stop leaves the charge unconfirmed. Never replay a consumed request.
+Diagnostics withhold report text, tool arguments and provider content.
+
 Live acceptance needs separate approval. Use the single-use workspace manifest
 procedure above with handoff_check.FIRST and handoff_check.FILES, reviewed
 build and proxy hashes and `handoff_check.py --live-once "$build" "$manifest"`.
@@ -489,9 +498,9 @@ preflight and strict individual settlement before each response reaches
 the host. Allow 80 seconds per paid exchange within a 360-second controller
 window. Only the test executable supplies the 450-second fixture run limit
 to accommodate settlement. The application retains 90 seconds per run.
-Stop on any discrepancy, including a different legal tool sequence. Inspect
-the final report manually against the synthetic requirement before claiming
-semantic acceptance. An allowance cannot guarantee a provider billing cap.
+Stop on any discrepancy, including a different legal tool sequence. Semantic acceptance requires
+separate private inspection of the report against the synthetic requirement.
+The controller alone verifies structure and citation presence. An allowance cannot guarantee a provider billing cap.
 
 #### Optional DeepSeek handoff fixture
 

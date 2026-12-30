@@ -92,7 +92,7 @@ class Accounting(unittest.TestCase):
 
     def test_no_missing_meter_or_altered_history(self):
         for key in (b'cached_tokens',b'completion_tokens',b'prompt_tokens'):
-            with self.assertRaises(KeyError):
+            with self.assertRaisesRegex(ValueError, '^usage-fields$'):
                 usage(mock('proposal').replace(key,b'missing'),100)
         with self.assertRaises(ValueError):
             continuation(b'{"messages":[{},{}]}',{'messages':[]},('sample',UPDATE,'receipt'))
@@ -129,8 +129,8 @@ class Workspace(unittest.TestCase):
         def stream(index, args):
             tool = 'transfer_to_agent' if index == 0 else 'return_to_agent'
             fn = dict(name=tool, arguments=json.dumps(args))
-            delta = dict(tool_calls=[dict(index=0, id='reused', function=fn)])
-            event = dict(choices=[dict(index=0, delta=delta, finish_reason='tool_calls')])
+            delta = dict(tool_calls=[dict(index=0, id='reused', type='function', function=fn)])
+            event = dict(id='stream', choices=[dict(index=0, delta=delta, finish_reason='tool_calls')])
             return ('data: '+json.dumps(event)+'\n\ndata: [DONE]\n\n').encode()
 
         good = dict(objective='Review', relevantContext='README.md', priorDecisions='Staging',
@@ -156,6 +156,59 @@ class Workspace(unittest.TestCase):
                     with self.assertRaises(BriefError) as error:
                         proposal(stream(index, bad), index)
                     self.assertEqual(error.exception.args, (field, reason))
+
+    def test_handoff_response_diagnostics_are_positioned_and_redacted(self):
+        import handoff_check as h
+
+        def frame(delta, finish=None):
+            return dict(id='private', model=h.DEEPSEEK,
+                        choices=[dict(index=0, delta=delta, finish_reason=finish)])
+
+        def stream(*events):
+            return b''.join(b'data: '+json.dumps(e).encode()+b'\n\n' for e in events)+b'data: [DONE]\n\n'
+
+        def call(args):
+            return dict(index=0, id='private', type='function', function=dict(name='read_file', arguments=args))
+
+        first = call('{"root":"project",')
+        start = frame(dict(tool_calls=[first]))
+        end = frame(dict(tool_calls=[dict(index=0, function=dict(arguments='"path":"README.md"}'))]), 'tool_calls')
+        counts = dict(id='private', model=h.DEEPSEEK, choices=[], usage=dict(prompt_tokens=10,
+                      prompt_tokens_details=dict(cached_tokens=0), completion_tokens=4, total_tokens=14))
+        good = stream(start, end, counts)
+        self.assertEqual(usage(good, 100, 'fixture-key', model=h.DEEPSEEK)['Output'], 4)
+        self.assertEqual(h.proposal(good,1)[2], dict(root='project',path='README.md'))
+        text = frame(dict(content='private'))
+        stop = frame(dict(content='private'), 'stop')
+        self.assertIsNone(h.proposal(stream(stop),3))
+        for events, code in [
+            ([text,start,end], 'mixed-text-tool'),
+            ([start,text,end], 'mixed-text-tool'),
+            ([frame(dict(content=' ',tool_calls=[first]),'tool_calls')], 'mixed-space-tool'),
+            ([stop], 'no-call-stop'),
+            ([start,frame({},'stop')], 'call-finish-stop'),
+            ([start], 'finish-missing'),
+            ([start,frame({},'')], 'finish-empty'),
+            ([start,frame({},'length')], 'finish-length'),
+            ([start,frame({},'private')], 'finish-other'),
+            ([start,end,end], 'duplicate-finish'),
+            ([start,end,text], 'after-finish'),
+            ([frame(dict(tool_calls=[first,first]),'tool_calls')], 'call-count'),
+            ([start,start,end], 'repeated-identity'),
+            ([start,frame({},'tool_calls')], 'argument-json'),
+            ([frame(dict(tool_calls=[call('{"root":"project","path":"private"}')]),'tool_calls')], 'read-path'),
+        ]:
+            with self.subTest(code=code), self.assertRaises(h.ResponseError) as error:
+                with h.gate(1,'offline-response'):
+                    h.proposal(stream(*events),1)
+            self.assertEqual(error.exception.args, ('exchange',2,'offline-response',code))
+        for raw, code in [(good.replace(b'[DONE]',b''),'sse-terminal'), (b'data: private\n\n'+good,'sse-json'),
+                          (stream(start,end), 'usage-count'), (stream(start,end,dict(counts, usage=dict(counts['usage'],total_tokens=15))), 'usage-total'),
+                          (good.replace(b'README.md',b'fixture-key'),'reflection')]:
+            with self.subTest(code=code), self.assertRaises(h.ResponseError) as error:
+                with h.gate(1,'usage-unsettled'):
+                    usage(raw,100,'fixture-key',model=h.DEEPSEEK)
+            self.assertEqual(error.exception.args, ('exchange',2,'usage-unsettled',code))
 
     def test_handoff_stops_before_releasing_an_unreconciled_response(self):
         import handoff_check as h

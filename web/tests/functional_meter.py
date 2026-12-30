@@ -16,6 +16,15 @@ BALANCE = 'api/balance'
 COMPLETION = 'v1/chat/completions'
 
 
+class ResponseError(ValueError):
+    """Only constant codes, never values supplied by the provider."""
+
+
+def check(condition, code):
+    if not condition:
+        raise ResponseError(code)
+
+
 def unique(pairs):
     obj = dict(pairs)
     require(len(obj) == len(pairs))
@@ -60,10 +69,12 @@ def exchange(proxy, path, body=None):
         exc.close()
         raise
     with response:
-        require(response.status == 200 and response.headers.get_content_type() == mime)
+        check(response.status == 200, 'http-status')
+        check(response.headers.get_content_type() == mime, 'media-type')
         limit = 1048576 if body is not None else 102400
         raw = response.read(limit+1)
-        require(0 < len(raw) <= limit and key.encode() not in raw)
+        check(0 < len(raw) <= limit, 'response-size')
+        check(key.encode() not in raw, 'reflection')
         return raw if body is not None else parse(raw)
 
 
