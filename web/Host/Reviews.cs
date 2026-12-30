@@ -80,7 +80,7 @@ internal sealed class Reviews
         if (state.Invocations.Any(Recovery.Unsafe))
             return Recovery.Held(Display(actor));
         if (actor == Recipient && state.Thread.ActiveRunId == null && state.Handoffs!.Pending == null)
-            return new($"{Recipient} already claimed this turn. It cannot be reassigned or repeated. Start a new review.");
+            return new($"{Recipient} stopped without returning control. This turn cannot be replayed. Check the saved steps before starting a new review.");
         if (session.Frozen != snapshot || session.Faulted)
             return null;
         if (state.Thread.ActiveRunId is Guid active && state.Runs.LastOrDefault() is { Status: RunStatus.Running } run &&

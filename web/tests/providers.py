@@ -980,7 +980,8 @@ def verify(site, fixture, browser):
         pass_review("Attempt child update")
         state(tab, "Analyst · Blocked")
         blocked = projection(tab, "/review")
-        expect(tab.get_by_role("alert")).to_contain_text("Nothing will retry automatically.")
+        expect(tab.get_by_role("alert")).to_contain_text("This turn cannot be replayed.")
+        assert not blocked["recovery"].get("action")
         assert not blocked["canSave"] and not blocked["checklist"]["items"]
 
         for reply, gate in [("transfer", "transfer"), ("direct reply", "direct")]:
