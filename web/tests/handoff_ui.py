@@ -15,7 +15,7 @@ PROMPT = ('Pass this review to Analyst with zero history. Have Analyst read READ
           'needed in expectedResult. Relay these brief rules to Analyst.')
 
 
-def run(origin, thread=None):
+def run(origin, thread=None, denial=None):
     assert __debug__ and not {'OLLAMA_API_KEY', 'OPENROUTER_API_KEY'}.intersection(os.environ)
     edge = os.environ.get('TEST_REVIEW','handoff')
     detached = edge == 'detached'
@@ -37,6 +37,14 @@ def run(origin, thread=None):
         field = page.get_by_label('Pairing code')
         field.fill(Path('pairing.txt').read_text().strip())
         field.press('Enter')
+        if denial:
+            assert denial == 'denied' and reopening
+            expect(field).not_to_be_visible()
+            catalog = page.request.get(origin+'/api/threads')
+            assert catalog.ok and catalog.json() == []
+            assert page.request.get(origin+'/api/threads/'+thread+panel).status == 404
+            browser.close()
+            return
         if not reopening:
             state(page, 'Ready')
             page.get_by_label('Agent', exact=True).select_option(('Background' if detached else edge.title())+' · QA Lead → Analyst · handbook')

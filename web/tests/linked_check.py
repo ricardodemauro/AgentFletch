@@ -1,6 +1,7 @@
 """One private linked assignment. Never include the expected finding in the prompt."""
 from contextlib import closing
 import json
+import os
 import re
 import unicodedata
 import sqlite3
@@ -10,9 +11,10 @@ from typing import NamedTuple
 
 import handoff_check as h
 from functional import digest, require
-from functional_meter import DEEPSEEK, RESERVE, ResponseError, check, parse
+from functional_meter import EXTENDED, completion_limit, DEEPSEEK, RESERVE, ResponseError, check, parse
 from workspace_check import run_case
 
+POLICY = os.environ.get('AGENTFLETCH_REVIEW_BUDGET')
 EDGE = 'linked'
 INSTRUCTIONS = ('Use five nonblank brief fields (1200 chars total incl spaces). Name README.md and '
           'require ask_parent "Which environment?" first. Keep environment names and findings '
@@ -36,6 +38,7 @@ SCOPES = (FIRST, '0e473ec4191a8f4f9abcb8bb2b7d8e0d5ba38dc89c10f68963c5f36ed0244a
 
 
 class LinkedMeter(h.DeepSeekMeter):
+    policy = POLICY
     scenario = 'linked-v1'
     requests = len(POSITIONS)
     limit = requests * RESERVE
@@ -106,6 +109,7 @@ def admit(body, index, calls, state, read, *, scopes=SCOPES, prompt=PROMPT):
     check(0 < len(body) <= 8192, 'request-size')
     obj = parse(body)
     check(obj.get('model') == DEEPSEEK, 'request-model')
+    check(obj.get('max_completion_tokens') == completion_limit(DEEPSEEK, POLICY), 'request-budget')
     if not index:
         check(digest(body) == scopes[0], 'initial-payload')
         return
@@ -166,6 +170,7 @@ def inspect(db,index,calls,prior,detached=False):
         check(wake_result == 1, 'wake-result')
         check(not rows('1 FROM Deliveries WHERE Requested != 0'), 'manual-wake')
     marker = 'qa-bg1:handbook:QA Lead:Analyst' if detached else PARENT
+    marker = (POLICY or 'deepseek-1214-1536-v1') + ':' + marker
     check(not paused, 'root-paused')
     threads = dict(rows('AgentId,Id FROM Threads'))
     child = threads.get('Analyst')

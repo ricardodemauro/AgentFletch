@@ -474,6 +474,8 @@ def exercise(data, build, root, meter, model, linked=None):
         check(model == DEEPSEEK, 'linked-model')
         env['TEST_REVIEW'] = edge
     settings = dict(AGENTFLETCH_PERSONAL='1', AGENTFLETCH_WORKSPACE='handbook', OLLAMA_API_KEY='fixture-ollama-secret')
+    if linked and linked.METER.policy:
+        settings['AGENTFLETCH_REVIEW_BUDGET'] = linked.METER.policy
     (data/'agents.json').write_text(json.dumps(dict(version=2,workspace='handbook',
         agents=[dict(name='QA Lead',skills=['test-plan-v1']),dict(name='Analyst',skills=['project-brief-v1'])],
         **{edge:dict(parent='QA Lead',child='Analyst',workspace='handbook')})))
@@ -501,6 +503,14 @@ def exercise(data, build, root, meter, model, linked=None):
     log = data/'dispatches'
     before = log.read_bytes() if log.exists() else b''
     check(before == (b'' if meter else b'Ollama\n'*total), 'fixture-dispatch-count')
+    if linked and linked.METER.policy and not meter:
+        # Restart without the opt-in. An authenticated owner cannot attach the
+        # extended root under the standard budget, including worker recovery.
+        standard = {k:v for k,v in settings.items() if k != 'AGENTFLETCH_REVIEW_BUDGET'}
+        with gate(total-1,'policy-drift'), process(host,env|standard,data) as server:
+            start(server,port)
+            with process(ui+[thread,'denied'],env,data) as browser:
+                check(browser.wait(timeout=30)==0, 'budget-rebinding')
     with gate(total-1, 'reopen'), process(host,env|settings,data) as server:
         start(server,port)
         with process(ui+[thread],env,data) as browser:

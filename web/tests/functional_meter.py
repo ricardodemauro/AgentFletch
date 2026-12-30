@@ -9,6 +9,16 @@ from urllib.parse import urlsplit
 from functional import MODEL, digest, require
 
 DEEPSEEK = 'deepseek-v4.1-flash:1214'
+EXTENDED = 'deepseek-1214-3072-v1'
+
+
+def completion_limit(model, policy):
+    if policy is None:
+        return 1536
+    require(model == DEEPSEEK and policy == EXTENDED)
+    return 3072
+
+
 RESERVE = D('.025')
 LIMIT = 3 * RESERVE
 USAGE = 'api/usage?range=24h&scope=self&group_by=model'
@@ -111,10 +121,11 @@ def estimate(i,c,o, *, model=MODEL, utc=None):
     return ((i-c)*uncached + c*cached + o*output)/1000000
 
 
-def reconcile(before, samples, receipts, *, model=MODEL, utc=None):
+def reconcile(before, samples, receipts, *, model=MODEL, utc=None, policy=None):
     # A batch is used only for replaying historical aggregate observations offline.
     require(receipts and all(type(v) is int for r in receipts for v in r))
-    require(all(0 <= c <= i <= 8192 and i and 0 < o <= 1536 for i,c,o in receipts))
+    limit = completion_limit(model, policy)
+    require(all(0 <= c <= i <= 8192 and i and 0 < o <= limit for i,c,o in receipts))
     require(model != DEEPSEEK or len(receipts) == 1)
     expected = (len(receipts), *map(sum,zip(*receipts)))
     predicted = sum(estimate(*r,model=model,utc=utc) for r in receipts)
@@ -152,6 +163,7 @@ class Meter:
     limit = LIMIT
     model = MODEL
     utc = None
+    policy = None
 
     def __init__(self, proxy=None):
         self.proxy = proxy
@@ -161,6 +173,10 @@ class Meter:
 
     def verify_plan(self, plan):
         require(plan.get('model', MODEL) == self.model)
+        check(plan.get('budget') == self.policy, 'manifest-budget')
+        cap = completion_limit(self.model, self.policy)
+        if self.policy:
+            check(estimate(8192,0,cap,model=self.model,utc=self.utc) <= RESERVE, 'budget-reserve')
 
     def get(self,path):
         time.sleep(max(0,self.next_read-time.monotonic()))
@@ -186,7 +202,7 @@ class Meter:
                 state = self.read()
                 check(time.monotonic() <= end, 'ledger-timeout')
                 yield state
-        debit,predicted,after = reconcile(self.before,samples(),[receipt],model=self.model,utc=self.utc)
+        debit,predicted,after = reconcile(self.before,samples(),[receipt],model=self.model,utc=self.utc,policy=self.policy)
         self.spent += debit
         print('tokens input/cached/output',*receipt,'usage=debit',debit,'estimate',predicted,flush=True)
         # Retain the existing single-request anomaly stop. No aggregate rate audit verdict.

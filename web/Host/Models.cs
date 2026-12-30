@@ -28,6 +28,9 @@ internal sealed class Models
     public Models(SqliteAgentStore store, string directory, Func<HttpMessageHandler> transport, TimeSpan? workspaceFixtureTimeout)
     {
         Workspace = WorkspaceProfile.Load(directory);
+        var policy = Environment.GetEnvironmentVariable("AGENTFLETCH_REVIEW_BUDGET");
+        if (policy != null && Workspace?.Edges.Any(edge => !edge.Handoff) != true)
+            throw new InvalidOperationException("Completion budget requires a linked or background review.");
         if (Workspace != null) Agents = [.. Agents, .. Workspace.Choices.Keys];
         foreach (var id in new[] { "Outline", "Echo" })
             Bindings.Add(id, new(id, id, null, new PiDispatcher(store,
@@ -69,13 +72,15 @@ internal sealed class Models
                         "Only an initial [plan] command permits one requested checklist replacement after inspection. " +
                         "Otherwise summarize and suggest [plan] for changes. Never claim file changes. " + checklistRules;
                     foreach (var agent in Workspace.Choices.Keys) Bind(agent, inspection);
-                    foreach (var edge in Workspace.Edges)
+                    var budget = CompletionBudget.ForReviews(policy, option);
+                    foreach (var configuredEdge in Workspace.Edges)
                     {
                         if (client == null) break;
+                        var edge = configuredEdge.Handoff ? configuredEdge : configuredEdge with { Budget = budget };
                         ReviewsByRoute.Add(edge, edge.Registry(store, directory, Workspace.Readers, client,
                             (usage, granted, number, state, stage) => new ProviderClient(option, key!, slots,
                                 transport, usage, granted, number, state, true, stage,
-                                () => Stops.Record(state.Thread.ActiveRunId!.Value, number)), workspaceFixtureTimeout));
+                                () => Stops.Record(state.Thread.ActiveRunId!.Value, number), edge.Budget), workspaceFixtureTimeout));
                         Agents = [.. Agents, edge.Label];
                     }
                 }
