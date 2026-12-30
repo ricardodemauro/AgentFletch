@@ -595,7 +595,15 @@ child is running, denied child access, revoked grants and stale submissions.
 
 **Semantic review.** Before running, independently read `PROMPT`, `FILES` and
 `REPORT` in `linked_check.py`. The Lead knows the environment. The child must
-ask before reading. Check the selected section against the preview decoy.
+ask before reading. The synthetic brief must name README.md and the environment
+question (also accepted as env, deployment target or release tier). The 1,200
+character bound and checks for both environment names, both findings and the
+plan marker are fixture controls. They cannot detect every semantic disclosure.
+The exact question and answer are controlled test data. These wording checks
+do not grant access. The pinned schema, scoped history, zero shared exchanges,
+task identities, receipt checks and per-request settlement still apply.
+A rejection identifies the stage and a fixed field or category without printing
+the submitted value. Check the selected section against the preview decoy.
 The entire expected report is `README.md | staging | Dashboard opens`.
 Both model outputs, durable messages, the result delivery and displayed report
 must match this single line. Compare the literal above to the source again

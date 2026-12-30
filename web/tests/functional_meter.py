@@ -120,25 +120,28 @@ def reconcile(before, samples, receipts, *, model=MODEL, utc=None):
     predicted = sum(estimate(*r,model=model,utc=utc) for r in receipts)
     seen = paid = settled = None
     for after in samples:
-        require(before[0] == after[0] and before[2] == after[2])
+        check(before[0] == after[0], 'ledger-window')
+        check(before[2] == after[2], 'other-model-activity')
         delta = tuple(a-b for a,b in zip(after[1],before[1],strict=True))
         debit = before[3]-after[3]
-        require(seen is None or seen == delta)
-        require(paid is None or paid == debit)
+        check(seen is None or seen == delta, 'ledger-changed')
+        check(paid is None or paid == debit, 'debit-changed')
         if any(delta):
-            require(delta[:4] == expected and 0 < delta[4] <= RESERVE*len(receipts))
+            for actual, target, field in zip(delta[:4], expected, ('requests','input','cached','output'), strict=True):
+                check(actual == target, 'ledger-'+field)
+            check(0 < delta[4] <= RESERVE*len(receipts), 'usage-reserve')
             seen = delta
         if debit:
-            require(0 < debit <= RESERVE*len(receipts))
+            check(0 < debit <= RESERVE*len(receipts), 'debit-reserve')
             paid = debit
         if seen and paid:
             print('observed requests/input/cached/output/usage',*seen,'debit',paid,flush=True)
         if len(receipts) == 1:
-            for value in (seen[4] if seen else None, paid):
+            for code,value in (('usage-rate',seen[4] if seen else None), ('debit-rate',paid)):
                 if value is not None:
-                    require(abs(value-predicted) <= D('.00001'))
+                    check(abs(value-predicted) <= D('.00001'), code)
         if seen and paid:
-            require(seen[4] == paid)
+            check(seen[4] == paid, 'ledger-debit')
             if settled == after:
                 return paid,predicted,after
             settled = after
@@ -171,8 +174,9 @@ class Meter:
     def ready(self):
         require(time.gmtime().tm_min < 50)
         first = self.read()
-        require(first == self.read() and first[3] >= self.limit)
-        require(self.before is None or first == self.before)
+        check(first == self.read(), 'baseline-unstable')
+        check(first[3] >= self.limit, 'baseline-credit')
+        check(self.before is None or first == self.before, 'baseline-changed')
         self.before = first
 
     def settle(self, receipt):
@@ -180,11 +184,11 @@ class Meter:
             end = time.monotonic()+60
             for _ in range(4):
                 state = self.read()
-                require(time.monotonic() <= end)
+                check(time.monotonic() <= end, 'ledger-timeout')
                 yield state
         debit,predicted,after = reconcile(self.before,samples(),[receipt],model=self.model,utc=self.utc)
         self.spent += debit
         print('tokens input/cached/output',*receipt,'usage=debit',debit,'estimate',predicted,flush=True)
         # Retain the existing single-request anomaly stop. No aggregate rate audit verdict.
-        require(self.spent <= self.limit)
+        check(self.spent <= self.limit, 'spend-limit')
         self.before = after
