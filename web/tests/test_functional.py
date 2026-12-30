@@ -123,6 +123,40 @@ class Workspace(unittest.TestCase):
         with self.assertRaises(ValueError):
             proposal(offline(4),4,set(FILES),False,analyst=True)
 
+    def test_handoff_brief_rejection_is_specific_and_private(self):
+        from handoff_check import BriefError, proposal
+
+        def stream(index, args):
+            tool = 'transfer_to_agent' if index == 0 else 'return_to_agent'
+            fn = dict(name=tool, arguments=json.dumps(args))
+            delta = dict(tool_calls=[dict(index=0, id='reused', function=fn)])
+            event = dict(choices=[dict(index=0, delta=delta, finish_reason='tool_calls')])
+            return ('data: '+json.dumps(event)+'\n\ndata: [DONE]\n\n').encode()
+
+        good = dict(objective='Review', relevantContext='README.md', priorDecisions='Staging',
+                    constraints='Read only', expectedResult='Cited summary')
+        for index, outer in [(0, dict(targetId='Analyst', historyExchanges=0)), (2, {})]:
+            args = dict(outer, brief=good)
+            cid, _, accepted = proposal(stream(index, args), index)
+            self.assertEqual((cid, accepted), ('reused', args))
+            missing = good.copy()
+            del missing['objective']
+            for bad, field, reason in [
+                (outer, 'brief', 'missing'),
+                (dict(outer, brief=None), 'brief', 'null'),
+                (dict(outer, brief='private'), 'brief', 'non-object'),
+                (dict(outer, brief=missing), 'objective', 'missing'),
+                (dict(outer, brief=dict(good, relevantContext=None)), 'relevantContext', 'null'),
+                (dict(outer, brief=dict(good, priorDecisions=['private'])), 'priorDecisions', 'non-string'),
+                (dict(outer, brief=dict(good, constraints=' \t\n\u2003')), 'constraints', 'blank'),
+                (dict(outer, brief=dict(good, expectedResult='')), 'expectedResult', 'blank'),
+                (dict(outer, brief=dict(good, private='private')), 'brief', 'unexpected-field'),
+            ]:
+                with self.subTest(index=index, field=field, reason=reason):
+                    with self.assertRaises(BriefError) as error:
+                        proposal(stream(index, bad), index)
+                    self.assertEqual(error.exception.args, (field, reason))
+
     def test_handoff_stops_before_releasing_an_unreconciled_response(self):
         import handoff_check as h
         from workspace_check import offline

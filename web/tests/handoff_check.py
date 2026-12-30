@@ -16,7 +16,7 @@ from functional_meter import COMPLETION, Meter, RESERVE, exchange, parse
 from reopen import usage
 from workspace_check import receive, reserve, run_case, start
 
-FIRST = '0d3b43509376d42b034cda787203e7a5f8f958171cbe8617f24aee0d48112cba'
+FIRST = 'd60f5cea76ef5ff87ee493915dc0213089a14a0eac131b4713c43fd007ca0cab'
 # Full request except messages after the system instruction.
 CHILD = '7f1bcdedff4da231228bb1d50361a107ecfe39af8618c93eb3d07e6f8850c249'
 RETURNED = '6d8aa2f8601bea2c226d78bf6cdfd1b0dca13983c6b28a4861b6a45cb8effd1c'
@@ -66,6 +66,33 @@ def admit(body, first, calls, read):
     return first
 
 
+BRIEF_FIELDS = ('objective', 'relevantContext', 'priorDecisions', 'constraints', 'expectedResult')
+
+
+class BriefError(ValueError):
+    """Only fixed field names and reasons may reach the controller output."""
+
+
+def validate_brief(args):
+    if 'brief' not in args:
+        raise BriefError('brief', 'missing')
+    brief = args['brief']
+    if not isinstance(brief, dict):
+        raise BriefError('brief', 'null' if brief is None else 'non-object')
+    for field in BRIEF_FIELDS:
+        if field not in brief:
+            raise BriefError(field, 'missing')
+        value = brief[field]
+        if value is None:
+            raise BriefError(field, 'null')
+        if not isinstance(value, str):
+            raise BriefError(field, 'non-string')
+        if not value.strip():
+            raise BriefError(field, 'blank')
+    if set(brief).difference(BRIEF_FIELDS):
+        raise BriefError('brief', 'unexpected-field')
+
+
 def proposal(raw, index):
     events = [parse(s[5:]) for s in raw.decode().splitlines() if s.startswith('data:') and s[5:].strip() != '[DONE]']
     choices = [c for e in events for c in e['choices']]
@@ -86,15 +113,14 @@ def proposal(raw, index):
         offset, limit = args.get('offset', 1), args.get('limit', 4)
         require(type(offset) is int and offset == 1 and type(limit) is int and 4 <= limit <= 200)
     else:
+        require(isinstance(args, dict))
+        validate_brief(args)
         if index == 0:
             require(set(args) <= {'targetId','brief','historyExchanges'} and args['targetId']=='Analyst')
             count = args.get('historyExchanges', 0)
             require(type(count) is int and count == 0)
         else:
             require(set(args) == {'brief'})
-        brief = args['brief']
-        require(set(brief) == {'objective','relevantContext','priorDecisions','constraints','expectedResult'})
-        require(all(isinstance(v, str) and v.strip() for v in brief.values()))
     return cid, name, args
 
 
@@ -285,6 +311,9 @@ if __name__ == '__main__':
         mode, directory, *rest = sys.argv[1:]
         require(len(rest) == int(mode=='--live-once'))
         run_case(mode,directory,rest[0] if rest else None,FIRST,FILES,HandoffMeter,exercise)
+    except BriefError as exc:
+        print('Stopped BriefError', *exc.args)
+        sys.exit(1)
     except Exception as exc:
         import traceback
         print('Stopped', type(exc).__name__, [f.lineno for f in traceback.extract_tb(exc.__traceback__) if f.filename==__file__])

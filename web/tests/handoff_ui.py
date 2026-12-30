@@ -7,7 +7,11 @@ import sys
 from browser import button, expect, state, sync_playwright
 
 PROMPT = ('Pass this review to Analyst with zero history. Have Analyst read README.md once in full '
-          'and return the staging requirement. Summarize it citing README.md. No changes.')
+          'and return the staging requirement. Summarize it citing README.md. No changes. '
+          'On transfer and return, use a nested brief with five nonblank strings. Describe the '
+          'task in objective, the source or findings in relevantContext, the decision to review '
+          'staging in priorDecisions, the read-only scope in constraints and the cited summary '
+          'needed in expectedResult. Relay these brief rules to Analyst.')
 
 
 def run(origin, thread=None):
