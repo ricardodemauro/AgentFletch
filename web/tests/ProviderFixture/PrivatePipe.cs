@@ -6,16 +6,16 @@ internal sealed class PrivatePipe(string output, string input, int limit, string
 {
     private readonly AnonymousPipeClientStream send = new(PipeDirection.Out, output);
     private readonly AnonymousPipeClientStream receive = new(PipeDirection.In, input);
-    private readonly int maximum = limit;
+    private readonly ExchangeGate gate = new(limit);
     private readonly string? offline = capture;
-    private int count;
+
 
     internal sealed class Handler(PrivatePipe pipe) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            if (Interlocked.Increment(ref pipe.count) > pipe.maximum ||
-                request.RequestUri?.OriginalString != "https://ollama.com/v1/chat/completions" ||
+            pipe.gate.Begin();
+            if (request.RequestUri?.OriginalString != "https://ollama.com/v1/chat/completions" ||
                 request.Method != HttpMethod.Post || request.Headers.Authorization?.Parameter != "fixture-ollama-secret" ||
                 request.Content?.Headers.ContentLength is not (> 0 and <= 8192))
                 throw new InvalidDataException();
@@ -38,10 +38,43 @@ internal sealed class PrivatePipe(string output, string input, int limit, string
             if (size is <= 0 or > 1048576) throw new InvalidDataException();
             byte[] reply = new byte[size];
             await pipe.receive.ReadExactlyAsync(reply, token);
+            pipe.gate.Finish();
             return new(HttpStatusCode.OK)
             {
                 Content = new ByteArrayContent(reply) { Headers = { ContentType = new("text/event-stream") } }
             };
+        }
+    }
+}
+
+// One request and one settled response per pipe. A collision poisons the
+// session. A failed or cancelled exchange never releases its reservation.
+internal sealed class ExchangeGate(int limit)
+{
+    private readonly object sync = new();
+    private bool busy;
+    private int remaining = limit;
+
+    internal void Begin()
+    {
+        lock (sync)
+        {
+            if (busy || remaining <= 0)
+            {
+                remaining = -1;
+                throw new InvalidDataException();
+            }
+            remaining--;
+            busy = true;
+        }
+    }
+
+    internal void Finish()
+    {
+        lock (sync)
+        {
+            if (!busy || remaining < 0) throw new InvalidDataException();
+            busy = false;
         }
     }
 }
