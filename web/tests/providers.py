@@ -926,7 +926,12 @@ def verify(site, fixture, browser):
             {method:'POST',headers:{'Content-Type':'application/json','X-XSRF-TOKEN':document.cookie.split('__Host-XSRF-TOKEN=')[1].split(';')[0]},
             body:JSON.stringify(body)})).status""", dict(snapshot=other["snapshot"], taskId=result["taskId"])) == 409
         assert projection(tab, "/background")["snapshot"] == other["snapshot"]
-        button(tab, "Cancel Analyst").click()
+        # Load the claimed snapshot into Angular too, independently of its poll interval.
+        tab.reload()
+        expect(button(tab, "Cancel Analyst")).to_be_visible(timeout=TIMEOUT)
+        with tab.expect_response(lambda r: r.url.endswith("/background/cancel")) as cancelled_request:
+            button(tab, "Cancel Analyst").click()
+        assert cancelled_request.value.status == 202
         expect(tab.locator(".supply")).to_contain_text("Cancelled", timeout=TIMEOUT)
         expect(tab.locator(".supply")).to_contain_text("Delivered", timeout=TIMEOUT)
         assert not projection(tab, "/background")["canSave"]
