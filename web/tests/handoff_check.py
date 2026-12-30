@@ -164,8 +164,13 @@ def proposal(raw, index):
             parts.extend(calls)
         finish = reason
 
-    # Match the web adapter even when a preamble arrives several frames before a call.
-    check(not (parts and text), 'mixed-text-tool' if any(t.strip() for t in text) else 'mixed-space-tool')
+    # Match the web adapter's aggregate UTF-16 limit. Only the call goes into history.
+    if parts:
+        try:
+            size = len(''.join(text).encode('utf-16-le')) // 2
+        except UnicodeError:
+            raise ResponseError('tool-text-encoding') from None
+        check(size <= 1024, 'tool-text-limit')
     check(finish is not None, 'finish-missing')
     check(finish != '', 'finish-empty')
     check(finish != 'length', 'finish-length')

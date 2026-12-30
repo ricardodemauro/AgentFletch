@@ -11,6 +11,7 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
     Func<HttpMessageHandler> transport, Action<DirectoryUsage>? observe = null, Func<bool>? granted = null, int number = 0, AgentFletch.ThreadSnapshot? checklist = null, bool inspecting = false, ReviewStage? stage = null) : IChatClient
 {
     private const int MaxBytes = 1024 * 1024;
+    private const int MaxToolText = 1024;
     private bool Router => target.Provider switch
     {
         "OpenRouter" => true,
@@ -105,7 +106,9 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
             string? id = null;
             var finished = false;
             var textSeen = false;
-            var contentSeen = false;
+            // A later fragment may turn apparent prose into a tool preamble. Never
+            // publish that prose as a Pi delta, history, or authority for the call.
+            var held = turn?.HasOffers == true && number <= (inspecting ? 4 : 1) ? new StringBuilder() : null;
             var pending = "";
             await foreach (var frame in parser.EnumerateAsync(cancellationToken))
             {
@@ -113,6 +116,12 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
                     throw new InvalidDataException();
                 if (frame.Data == "[DONE]" && finished && (textSeen || turn?.Proposed == true))
                 {
+                    if (held != null)
+                    {
+                        pending = held.ToString();
+                        if (pending.Contains(key, StringComparison.Ordinal))
+                            throw new InvalidDataException();
+                    }
                     // A proposal can immediately incur another request. Do not
                     // release it before its usage has been validated and saved.
                     if (turn?.Proposed == true && usage == null) throw new InvalidDataException();
@@ -155,7 +164,7 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
                     throw new InvalidDataException();
                 if (delta.TryGetProperty("tool_calls", out var calls))
                 {
-                    if (turn == null || number > (inspecting ? 4 : 1) || contentSeen) throw new InvalidDataException();
+                    if (turn == null || held == null || held.Length > MaxToolText) throw new InvalidDataException();
                     turn.Append(calls, key);
                 }
                 if (choice.TryGetProperty("finish_reason", out var reason) && reason.ValueKind != JsonValueKind.Null)
@@ -166,9 +175,14 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
                 }
                 if (!delta.TryGetProperty("content", out var content) || content.GetString() is not { Length: > 0 } text)
                     continue;
-                if (turn?.Proposed == true) throw new InvalidDataException();
-                contentSeen = true;
                 textSeen |= !string.IsNullOrWhiteSpace(text);
+                if (held != null)
+                {
+                    var limit = turn!.Proposed ? MaxToolText : 16384;
+                    if (text.Length > limit - held.Length) throw new InvalidDataException();
+                    held.Append(text);
+                    continue;
+                }
                 // Withhold a possible fragmented reflection of the Authorization credential.
                 pending += text;
                 if (pending.Contains(key, StringComparison.Ordinal))

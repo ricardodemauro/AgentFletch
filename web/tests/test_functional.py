@@ -181,10 +181,13 @@ class Workspace(unittest.TestCase):
         text = frame(dict(content='private'))
         stop = frame(dict(content='private'), 'stop')
         self.assertIsNone(h.proposal(stream(stop),3))
+        boundary = frame(dict(content='📋'*512))
+        for events in ([text,start,end], [start,text,end], [boundary,start,end],
+                       [frame(dict(content=' ',tool_calls=[first])),end]):
+            self.assertEqual(h.proposal(stream(*events),1), h.proposal(good,1))
         for events, code in [
-            ([text,start,end], 'mixed-text-tool'),
-            ([start,text,end], 'mixed-text-tool'),
-            ([frame(dict(content=' ',tool_calls=[first]),'tool_calls')], 'mixed-space-tool'),
+            ([boundary,start,text,end], 'tool-text-limit'),
+            ([text,start,frame({},'stop')], 'call-finish-stop'),
             ([stop], 'no-call-stop'),
             ([start,frame({},'stop')], 'call-finish-stop'),
             ([start], 'finish-missing'),
