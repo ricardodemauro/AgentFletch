@@ -9,13 +9,14 @@ internal enum ReviewMode { Linked, Detached, Handoff }
 // Never reuse this marker for a different set of capabilities.
 internal sealed record ReviewEdge(string Parent, string Child, string Workspace)
 {
+    internal CompletionBudget Budget { get; init; } = CompletionBudget.Standard;
     internal ReviewMode Mode { get; init; }
     internal bool Detached => Mode == ReviewMode.Detached;
     internal bool Handoff => Mode == ReviewMode.Handoff;
     internal string AssignmentTool => Handoff ? "transfer_to_agent" : Detached ? "detach_task" : "delegate_task";
     internal static bool Consent(Run run) => run.DeliveryId == null && run.ContinuationOf == null &&
         run.Input.StartsWith("[plan] ", StringComparison.Ordinal);
-    internal string Marker => $"{(Handoff ? "qa-ho1" : Detached ? "qa-bg1" : "qa1")}:{Workspace}:{Parent}:{Child}";
+    internal string Marker => Budget.Prefix + $"{(Handoff ? "qa-ho1" : Detached ? "qa-bg1" : "qa1")}:{Workspace}:{Parent}:{Child}";
     internal string Label => $"{(Handoff ? "Handoff" : Detached ? "Background" : "Linked")} · {Parent} → {Child} · {Workspace}";
 
     internal static bool Reported(ThreadSnapshot state) =>

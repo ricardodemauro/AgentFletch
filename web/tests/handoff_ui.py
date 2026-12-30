@@ -15,7 +15,7 @@ PROMPT = ('Pass this review to Analyst with zero history. Have Analyst read READ
           'needed in expectedResult. Relay these brief rules to Analyst.')
 
 
-def run(origin, thread=None):
+def run(origin, thread=None, denial=None):
     assert __debug__ and not {'OLLAMA_API_KEY', 'OPENROUTER_API_KEY'}.intersection(os.environ)
     edge = os.environ.get('TEST_REVIEW','handoff')
     detached = edge == 'detached'
@@ -36,6 +36,15 @@ def run(origin, thread=None):
         page.goto(origin + ('/t/'+thread if reopening else ''))
         field = page.get_by_label('Pairing code')
         field.fill(Path('pairing.txt').read_text().strip())
+        if denial:
+            assert denial == 'denied' and reopening
+            with page.expect_response(origin+'/api/threads') as loaded:
+                field.press('Enter')
+            catalog = loaded.value
+            assert catalog.ok and catalog.json() == []
+            assert page.request.get(origin+'/api/threads/'+thread+panel).status == 404
+            browser.close()
+            return
         field.press('Enter')
         if not reopening:
             state(page, 'Ready')

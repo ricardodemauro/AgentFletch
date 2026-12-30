@@ -29,8 +29,26 @@ if (args is [_, _, "--detached-offline", _, _])
     {
         try { attempt(); }
         catch (InvalidDataException) { return; }
-        throw new InvalidOperationException("Pipe admission was not exclusive");
+        throw new InvalidOperationException("Invalid admission accepted");
     }
+    const string profile = "deepseek-1214-3072-v1";
+    var target = new ModelOption("v1/ollama/deepseek-v4.1-flash:1214", "Ollama", "deepseek-v4.1-flash:1214", "Test", true);
+    foreach (var (name, route) in new[] { ("3072", target), (profile, target with { Model = "gpt-oss:120b" }),
+        (profile, target with { Id = "v1/ollama/gpt-oss:120b" }), (profile, target with { Provider = "OpenRouter" }) })
+    {
+        try { CompletionBudget.ForReviews(name, route); }
+        catch (InvalidOperationException) { continue; }
+        throw new InvalidOperationException("Invalid budget binding accepted");
+    }
+    var budget = CompletionBudget.ForReviews(profile, target);
+    static JsonElement Counts(int output) => JsonSerializer.SerializeToElement(new
+    {
+        prompt_tokens = 10,
+        completion_tokens = output,
+        total_tokens = output + 10
+    });
+    Reject(() => DirectoryUsage.Parse(Counts(1537), 100, CompletionBudget.ForReviews(null, target)));
+    Reject(() => DirectoryUsage.Parse(Counts(3073), 100, budget));
     var overlap = new ExchangeGate(6);
     overlap.Begin();
     Reject(overlap.Begin);
@@ -74,11 +92,12 @@ internal sealed class Offline(string log) : HttpMessageHandler
         var messages = root.GetProperty("messages");
         var prompt = messages.EnumerateArray().Last().GetProperty("content").GetString();
         var model = router ? "openai/gpt-oss-120b" : prompt == "Code" ? "kimi-k2.7-code" : "gpt-oss:120b";
+        var extended = Environment.GetEnvironmentVariable("AGENTFLETCH_REVIEW_BUDGET") == "deepseek-1214-3072-v1";
         if (messages.ToString().Contains("private-preamble", StringComparison.Ordinal) ||
             request.Method != HttpMethod.Post || request.RequestUri.OriginalString != endpoint ||
             request.Headers.Authorization?.ToString() != "Bearer " + key ||
             !root.GetProperty("model").ValueEquals(model) || !root.GetProperty("stream").GetBoolean() ||
-            root.GetProperty("max_completion_tokens").GetInt32() != 1536 ||
+            root.GetProperty("max_completion_tokens").GetInt32() != (extended ? 3072 : 1536) ||
             Encoding.UTF8.GetString(bytes).Contains("-secret", StringComparison.Ordinal))
             throw new InvalidDataException();
         if (router)
@@ -291,7 +310,7 @@ internal sealed class Offline(string log) : HttpMessageHandler
                 model,
                 choices = Array.Empty<object>(),
                 usage = prompt == "Null usage" ? null : new
-                { prompt_tokens = 120, completion_tokens = 15, total_tokens = 135, prompt_tokens_details = new { cached_tokens = 20 } }
+                { prompt_tokens = 120, completion_tokens = extended ? 3072 : 15, total_tokens = extended ? 3192 : 135, prompt_tokens_details = new { cached_tokens = 20 } }
             };
             if (prompt != "Missing usage") body += $"data: {JsonSerializer.Serialize(stats)}\n\n";
         }

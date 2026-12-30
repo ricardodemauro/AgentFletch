@@ -8,9 +8,9 @@ using Microsoft.Extensions.AI;
 
 // Text by default. Only host-granted profiles admit fixed tools. No client-supplied URL, headers, routing parameters or tools.
 internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSlim slots,
-    Func<HttpMessageHandler> transport, Action<DirectoryUsage>? observe = null, Func<bool>? granted = null, int number = 0, AgentFletch.ThreadSnapshot? checklist = null, bool inspecting = false, ReviewStage? stage = null, Action? onLength = null) : IChatClient
+    Func<HttpMessageHandler> transport, Action<DirectoryUsage>? observe = null, Func<bool>? granted = null, int number = 0, AgentFletch.ThreadSnapshot? checklist = null, bool inspecting = false, ReviewStage? stage = null, Action? onLength = null, CompletionBudget? budget = null) : IChatClient
 {
-    internal const int CompletionTokens = 1536;
+    private readonly CompletionBudget _budget = budget ?? CompletionBudget.Standard;
     private const int MaxBytes = 1024 * 1024;
     private const int MaxToolText = 1024;
     private bool Router => target.Provider switch
@@ -49,7 +49,7 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
         {
             ["model"] = target.Model,
             ["stream"] = true,
-            ["max_completion_tokens"] = CompletionTokens,
+            ["max_completion_tokens"] = _budget.Tokens,
             ["messages"] = messages.Select(message =>
             {
                 if (message.Role.Value is not ("user" or "assistant" or "system") ||
@@ -163,7 +163,7 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
                 {
                     if (usage != null || (!finished && (!choices.EnumerateArray().Single().TryGetProperty("finish_reason", out var end) || end.ValueKind == JsonValueKind.Null)))
                         throw new InvalidDataException();
-                    usage = DirectoryUsage.Parse(counts, checked((int)request.Content!.Headers.ContentLength!.Value));
+                    usage = DirectoryUsage.Parse(counts, checked((int)request.Content!.Headers.ContentLength!.Value), _budget);
                 }
                 if (finished && choices.GetArrayLength() == 0 && chunk.TryGetProperty("usage", out _))
                     continue;
