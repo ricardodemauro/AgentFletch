@@ -73,7 +73,7 @@ internal sealed class Models
                         if (client == null) break;
                         ReviewsByRoute.Add(edge, edge.Registry(store, directory, Workspace.Readers, client,
                             (usage, granted, number, state, stage) => new ProviderClient(option, key!, slots,
-                                transport, usage, granted, number, state, true, stage)));
+                                transport, usage, granted, number, state, true, stage), workspaceFixtureTimeout));
                         Agents = [.. Agents, edge.Label];
                     }
                 }

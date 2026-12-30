@@ -123,6 +123,26 @@ class Workspace(unittest.TestCase):
         with self.assertRaises(ValueError):
             proposal(offline(4),4,set(FILES),False,analyst=True)
 
+    def test_handoff_stops_before_releasing_an_unreconciled_response(self):
+        import handoff_check as h
+        from workspace_check import offline
+        meter = h.HandoffMeter()
+        meter.before = BEFORE
+        # Matched ledger/debit but outside the strict single-call rate check.
+        bad = state([(400,64,30)],'.00016')
+        now = h.time.monotonic()
+        with TemporaryDirectory() as tmp, patch.object(meter,'read',return_value=bad), \
+                patch.object(h.signal,'setitimer',return_value=(500,0)), \
+                patch.object(h.time,'gmtime',return_value=h.time.struct_time((2026,1,1,1,1,1,1,1,0))), \
+                patch.dict(h.os.environ,OLLAMA_API_KEY='not-a-real-key'), \
+                patch.object(h,'exchange',return_value=offline(1)) as post:
+            for deadline in (now+300,now+360,now+360):
+                with self.assertRaises((ValueError, FileExistsError)):
+                    h.paid(Path(tmp),meter,0,b'body',now,deadline,lambda:True)
+            post.assert_called_once_with(None,COMPLETION,b'body')
+            self.assertEqual(meter.before,BEFORE)
+            self.assertEqual(meter.limit,D('.10'))
+
     def test_workspace_admission_limits_and_history(self):
         from workspace_check import WorkspaceMeter, admit, offline, proposal, extend, reserve, FILES
         from functional_meter import RESERVE

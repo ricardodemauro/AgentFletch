@@ -1,0 +1,55 @@
+"""Paired HTTP review panel. No browser/model credentials shared."""
+import json
+import os
+from pathlib import Path
+import sys
+
+from browser import button, expect, state, sync_playwright
+
+PROMPT = ('Pass this review to Analyst with zero history. Have Analyst read README.md once in full '
+          'and return the staging requirement. Summarize it citing README.md. No changes.')
+
+
+def run(origin, thread=None):
+    assert __debug__ and not {'OLLAMA_API_KEY', 'OPENROUTER_API_KEY'}.intersection(os.environ)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path='/usr/bin/chromium')
+        page = browser.new_page(ignore_https_errors=True, viewport={'width': 390, 'height': 844})
+        page.route('**/*', lambda r: r.continue_() if r.request.url.startswith(origin+'/') else r.abort())
+        reopening = thread is not None
+        page.goto(origin + ('/t/'+thread if reopening else ''))
+        field = page.get_by_label('Pairing code')
+        field.fill(Path('pairing.txt').read_text().strip())
+        field.press('Enter')
+        if not reopening:
+            state(page, 'Ready')
+            page.get_by_label('Agent', exact=True).select_option('Handoff · QA Lead → Analyst · handbook')
+            button(page, 'New project review').click()
+            page.get_by_label('Review request').fill(PROMPT)
+            with page.expect_response(lambda r: r.url.endswith('/review/prompt')) as admitted:
+                button(page, 'Pass review').click()
+            assert admitted.value.status == 202
+            thread = page.url.split('/')[-1]
+        report = page.locator('.report')
+        expect(report).to_be_visible(timeout=365000 if not reopening else 15000)
+        state(page, 'QA Lead · Ready')
+        assert page.url == origin+'/t/'+thread
+        response = page.request.get(origin+'/api/threads/'+thread+'/review')
+        assert response.ok
+        view = response.json()
+        del view['snapshot']  # New host epoch on restart.
+        assert view['owner'] == 'QA Lead' and view['canSave'] and not view['queued']
+        assert view['checklist'] == dict(version=0, items=[])
+        assert [s['owner'] for s in view['steps']] == ['QA Lead', 'Analyst', 'QA Lead']
+        answer = view['steps'][-1]['result']
+        assert answer and 'README.md' in answer and 'README.md' in report.inner_text()
+        result = json.dumps([thread, view], sort_keys=True)
+        if reopening:
+            assert Path('ui.json').read_text() == result
+        else:
+            Path('ui.json').write_text(result)
+        browser.close()
+
+
+if __name__ == '__main__':
+    run(*sys.argv[1:])
