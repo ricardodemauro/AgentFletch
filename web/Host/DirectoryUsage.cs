@@ -5,7 +5,7 @@ using AgentFletch;
 // authorized journal runs, never a filename or ID supplied by the browser.
 internal sealed record DirectoryUsage(int Input, int Output, int? Cached, int Bytes)
 {
-    private bool Valid => Input is > 0 and <= 131072 && Output is > 0 and <= 1536 &&
+    private bool Valid => Input is > 0 and <= 131072 && Output is > 0 and <= ProviderClient.CompletionTokens &&
         (Cached == null || Cached >= 0 && Cached <= Input) && Bytes is > 0 and <= 65536;
 
     public static DirectoryUsage Parse(JsonElement value, int bytes)

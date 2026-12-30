@@ -14,6 +14,7 @@ internal sealed class Models
     public const string Personal = "Personal assistant", PersonalBinding = Personal + "/" + DirectoryProfile.Route;
     public const string CloudList = "Cloud checklist", ListBinding = CloudList + "/" + DirectoryProfile.Route;
     private static readonly string[] Standard = ["Outline", "Echo", Reviews.Label, Plans.Label, Plans.BackgroundLabel, Assistant, Editor, ChecklistClient.Agent];
+    public CompletionStops Stops { get; } = new();
     public WorkspaceProfile? Workspace { get; }
     public Dictionary<ReviewEdge, AgentRegistry> ReviewsByRoute { get; } = new();
     public string[] Agents { get; private set; } = [
@@ -73,7 +74,8 @@ internal sealed class Models
                         if (client == null) break;
                         ReviewsByRoute.Add(edge, edge.Registry(store, directory, Workspace.Readers, client,
                             (usage, granted, number, state, stage) => new ProviderClient(option, key!, slots,
-                                transport, usage, granted, number, state, true, stage), workspaceFixtureTimeout));
+                                transport, usage, granted, number, state, true, stage,
+                                () => Stops.Record(state.Thread.ActiveRunId!.Value, number)), workspaceFixtureTimeout));
                         Agents = [.. Agents, edge.Label];
                     }
                 }
@@ -100,18 +102,24 @@ internal sealed class Models
                         allowTool: (context, call) => Granted(context.ThreadId) &&
                             (inspecting && WorkspaceProfile.Reader(call.Name) || (todo ? call.Name == TodoTool.ToolName : lookup &&
                                 call.Name == DirectoryProfile.Lookup && DirectoryProfile.Valid(call.Arguments))),
-                        middleware: !lookup && !todo ? null : new AgentMiddleware(tool: inspecting ? [WorkspaceProfile.Guard(store)] : null, model: [async (context, next, token) =>
+                        middleware: new AgentMiddleware(tool: inspecting ? [WorkspaceProfile.Guard(store)] : null, model: [async (context, next, token) =>
                         {
                             var run = context.Run.RunId;
                             var number = context.CallNumber;
                             var thread = context.Run.ThreadId;
                             if (!Granted(thread)) return;
+                            if (!lookup && !todo)
+                            {
+                                next(new ProviderClient(option, key!, slots, transport, onLength: () => Stops.Record(run, number)));
+                                return;
+                            }
                             var state = todo ? await store.ReadAsync(thread, token) : null;
                             if (state != null && (state.Thread.Id != thread || state.Thread.AgentId != id ||
                                 state.Thread.ActiveRunId != run)) return;
                             if (Granted(thread))
                                 next(new ProviderClient(option, key!, slots, transport,
-                                    usage => usage.Save(directory, run, number), () => Granted(thread), number, state, inspecting));
+                                    usage => usage.Save(directory, run, number), () => Granted(thread), number, state, inspecting,
+                                    onLength: () => Stops.Record(run, number)));
                         }]));
                     if (inspecting && Workspace!.Choices[agent] is { Length: > 0 } skills)
                         profile = WorkspaceAgents.Resolve(profile, skills);

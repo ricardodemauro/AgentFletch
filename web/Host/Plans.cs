@@ -15,6 +15,7 @@ internal sealed class Plans
     private readonly AgentRunner _runner;
     private readonly AgentDefinition _parent;
     private readonly ReviewEdge? _edge;
+    private readonly CompletionStops? _stops;
 
     private sealed class Session
     {
@@ -31,7 +32,7 @@ internal sealed class Plans
     private readonly ConcurrentDictionary<Guid, Session> _sessions = new();
 
     public Plans(SqliteAgentStore store, string directory, Func<Guid, bool> allowed, CancellationToken stopping, bool detached = false,
-        ReviewEdge? edge = null, AgentRegistry? namedRegistry = null)
+        ReviewEdge? edge = null, AgentRegistry? namedRegistry = null, CompletionStops? stops = null)
     {
         _directory = directory;
         _store = store;
@@ -40,6 +41,7 @@ internal sealed class Plans
         if (edge != null)
         {
             _edge = edge;
+            _stops = stops;
             _parent = namedRegistry!.Get(edge.Marker).Definition;
             if (edge.Detached) _background = new BackgroundWork(store, namedRegistry, edge.Marker, edge.Child);
             _runner = _background?.Runner ?? AgentRunner.CreateLinked(store, namedRegistry, [new(edge.Marker, edge.Child)], new(1, 1, 1, 1));
@@ -99,7 +101,7 @@ internal sealed class Plans
                     return null;
             }
             if ((await _store.ReadTasksAsync(id, token)).Version == state.Version)
-                return _allowed(id) ? new(root, state, child, _background != null, _edge) : null;
+                return _allowed(id) ? new(root, state, child, _background != null, _edge, _stops) : null;
         }
     }
 

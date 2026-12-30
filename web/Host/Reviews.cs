@@ -9,11 +9,14 @@ internal record ReviewRequest(string Snapshot, string? Message, Guid? TaskId = n
     [System.Text.Json.Serialization.JsonExtensionData]
     public Dictionary<string, System.Text.Json.JsonElement>? Extra { get; init; }
 }
-internal record ReviewStep(string Owner, string Status, string? Request, string? Result);
+internal record ReviewStep(string Owner, string Status, string? Request, string? Result,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool CompletionLimited = false);
 
 internal sealed class Reviews
 {
     public const string Label = "Task review", Marker = "handoff:Lead", Lead = "Lead", Reviewer = "Reviewer";
+    private readonly CompletionStops? _stops;
     public ReviewEdge? Edge { get; }
     private string Recipient => Edge?.Child ?? Reviewer;
     private string Display(string actor) => actor == _lead.Id ? Edge?.Parent ?? Lead : Recipient;
@@ -35,7 +38,7 @@ internal sealed class Reviews
     private readonly ConcurrentDictionary<Guid, Session> _sessions = new();
 
     public Reviews(SqliteAgentStore store, Func<Guid, bool> allowed, CancellationToken stopping,
-        ReviewEdge? edge = null, AgentRegistry? named = null)
+        ReviewEdge? edge = null, AgentRegistry? named = null, CompletionStops? stops = null)
     {
         _store = store;
         _allowed = allowed;
@@ -44,6 +47,7 @@ internal sealed class Reviews
         {
             if (edge is not { Handoff: true } || named == null) throw new ArgumentException("Expected a configured handoff.");
             Edge = edge;
+            _stops = stops;
             _lead = named.Get(edge.Marker).Definition;
             _runner = new(store, named, [new(edge.Marker, edge.Child, 0, 0)], maxSwitchesPerEpisode: 2);
             return;
@@ -150,7 +154,7 @@ internal sealed class Reviews
                     status = "No transfer";
                 phase = 0;
             }
-            steps.Add(new(Display(owner), status, initial ? request : null, result));
+            steps.Add(new(Display(owner), status, initial ? request : null, result, _stops?.Matches(run) == true));
         }
         if (previous != state.Handoffs.Pending?.RunId ||
             (state.Handoffs.Changes.LastOrDefault()?.ToId ?? _lead.Id) != state.Thread.AgentId ||

@@ -192,6 +192,20 @@ def verify(site, fixture, browser):
         expect(tab.get_by_text("Ollama Editor ready", exact=True)).to_be_visible(timeout=TIMEOUT)
         expect(tab.locator(".remote")).to_contain_text("Kimi K2.7 Code")
         assert count() == ["Ollama"] + ["Router"] * 7 + ["Ollama"] * 4
+        before = len(count())
+        button(tab, "＋ New chat").click()
+        choose("Assistant", "Ollama")
+        send(tab, "Truncated")
+        state(tab, "Ready")
+        expect(tab.get_by_role("alert")).to_contain_text("output limit", timeout=TIMEOUT)
+        tab.reload()
+        state(tab, "Ready")
+        expect(tab.get_by_role("alert")).to_contain_text("smaller request", timeout=TIMEOUT)
+        assert snapshot(tab)["status"] == "Failed" and len(count()) == before + 1
+        send(tab, "Unterminated")
+        state(tab, "Ready")
+        expect(tab.get_by_role("alert")).to_contain_text("No fallback", timeout=TIMEOUT)
+        assert not snapshot(tab)["completionLimited"] and len(count()) == before + 2
         clean()
     # Ordinary Pi turn_end records include an empty toolResults collection.
     # Check the stricter Directory projection from the first frame of this profile.
@@ -860,6 +874,13 @@ def verify(site, fixture, browser):
         pair(tab, site)
         state(tab, "Ready")
         denied(tab, agentId=linked, modelId=None)
+        before = len(count())
+        assignment(tab, "Truncated", background)
+        expect(tab.get_by_text("The model reached its output limit.", exact=False)).to_be_visible(timeout=TIMEOUT)
+        limited = projection(tab, "/background")
+        assert limited["steps"][-1]["status"] == "Failed" and limited["steps"][-1]["completionLimited"]
+        assert not limited["taskId"] and not limited["checklist"]["version"]
+        assert len(count()) == before + 1 and "private-preamble" not in json.dumps(limited)
         url = assignment(tab, "Stage pending result", background)
         parent = url.split("/")[-1].upper()
         deadline = time.monotonic() + TIMEOUT / 1000

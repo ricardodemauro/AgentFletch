@@ -221,7 +221,11 @@
       @if (error()) { <p role="alert">{{error()}}</p> }
       @if (state() === 'Disconnected') { <button class="primary" (click)="reconnect()">Reconnect</button> }
       @if (state() === 'Ready' && ['Failed','Cancelled'].includes(queue().status || '')) {
-        <p role="alert">Last run ended without a complete reply.{{remote() && queue().status === 'Failed' ? ' Check model access, limits and the connection. No fallback was used.' : ''}}</p>
+        @if (queue().completionLimited) {
+          <p role="alert">The model reached its output limit. Check saved results before sending a smaller request. Nothing will retry automatically.</p>
+        } @else {
+          <p role="alert">Last run ended without a complete reply.{{remote() && queue().status === 'Failed' ? ' Check model access, limits and the connection. No fallback was used.' : ''}}</p>
+        }
       }
       @if (!recovery) {
         <div class="composer">

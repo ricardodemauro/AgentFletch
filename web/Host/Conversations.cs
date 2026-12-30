@@ -19,10 +19,10 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
 {
     private readonly Dictionary<ReviewEdge, Plans> _named = models.ReviewsByRoute.Where(pair => !pair.Key.Handoff).ToDictionary(
         pair => pair.Key, pair => new Plans(store, directory, id => CatalogAgent(directory, id) == pair.Key.Marker,
-            stopping, edge: pair.Key, namedRegistry: pair.Value));
+            stopping, edge: pair.Key, namedRegistry: pair.Value, stops: models.Stops));
 
     private readonly Reviews? _handoff = models.ReviewsByRoute.Keys.SingleOrDefault(e => e.Handoff) is { } route
-        ? new(store, id => CatalogAgent(directory, id) == route.Marker, stopping, route, models.ReviewsByRoute[route]) : null;
+        ? new(store, id => CatalogAgent(directory, id) == route.Marker, stopping, route, models.ReviewsByRoute[route], models.Stops) : null;
 
     public Reviews ReviewPanel(Guid id) => _handoff != null && CatalogAgent(directory, id) == _handoff.Edge!.Marker
         ? _handoff : Coordinator;
@@ -226,6 +226,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             directoryUsage = inspecting || state.Thread.AgentId is DirectoryProfile.Binding or Models.ListBinding or Models.PersonalBinding ? DirectoryUsage.Summary(directory, state) : null,
             runId = latest?.Id,
             status = latest?.Status.ToString(),
+            completionLimited = models.Stops.Matches(latest),
             needsRecovery = _atStartup.GetValueOrDefault(id) == snapshot,
             steering = state.PendingInputs.Where(i => i.Kind == QueuedInputKind.Steering).Select(i => i.Text),
             followUp = state.PendingInputs.Where(i => i.Kind == QueuedInputKind.FollowUp).Select(i => i.Text)
