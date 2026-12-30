@@ -459,3 +459,36 @@ the rendered answer against both files and line numbers manually. A separately
 approved `--analyst-live-once "$build" "$manifest"` uses the same controls
 and a fresh manifest with `ANALYST_FIRST` as its request digest. The original
 checklist plan cannot authorize this variant or vice versa.
+
+### Configured handoff acceptance (optional)
+
+With the same two publish folders and local browser setup, run
+`python3 web/tests/handoff_check.py --offline "$build"`. A paired Chromium
+session submits one review through the HTTP panel. It polls the filtered
+timeline. No ordinary Pi chat socket or incremental token display is involved.
+The test pipe buffers each SSE response before release.
+
+| Exchange | Run position / local call | Owner | Accepted response |
+| --- | --- | --- | --- |
+| 1 | 0 / 1 | QA Lead | Transfer to Analyst, zero history |
+| 2 | 1 / 1 | Analyst | Read the complete synthetic README.md |
+| 3 | 1 / 2 | Analyst | Return findings to QA Lead |
+| 4 | 2 / 1 | QA Lead | Cited text, no tool |
+
+The mock intentionally repeats the transfer call ID on return. Verify both
+run IDs, continuation links, exact role histories, successful receipts and
+unchanged empty checklist. Reopen with the offline fixture and compare the
+authorized view, usage and journal without another dispatch.
+
+Live acceptance needs separate approval. Use the single-use workspace manifest
+procedure above with handoff_check.FIRST and handoff_check.FILES, reviewed
+build and proxy hashes and `handoff_check.py --live-once "$build" "$manifest"`.
+Reserve $0.100 operationally for four GPT-OSS 120B requests, each at most
+8,192 request bytes and 1,536 completion tokens. Require stable account
+preflight and strict individual settlement before each response reaches
+the host. Allow 80 seconds per paid exchange within a 360-second controller
+window. Only the test executable supplies the 450-second fixture run limit
+to accommodate settlement. The application retains 90 seconds per run.
+Stop on any discrepancy, including a different legal tool sequence. Inspect
+the final report manually against the synthetic requirement before claiming
+semantic acceptance. An allowance cannot guarantee a provider billing cap.

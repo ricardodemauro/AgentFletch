@@ -290,6 +290,11 @@ def main(mode, directory, manifest=None):
     analyst = mode in ('--analyst-offline','--analyst-live-once')
     if analyst:
         mode = mode.replace('--analyst-', '--')
+    run_case(mode, directory, manifest, ANALYST_FIRST if analyst else FIRST, FILES, WorkspaceMeter,
+             lambda data, build, root, meter: exercise(data, build, root, meter, analyst))
+
+
+def run_case(mode, directory, manifest, first, files, meter_type, scenario):
     require(__debug__ and mode in ('--offline','--live-once'))
     build = Path(directory).resolve()
     hashes = fingerprint(build)
@@ -297,9 +302,9 @@ def main(mode, directory, manifest=None):
     if mode=='--live-once':
         plan = parse(Path(manifest).read_bytes())
         root = Path(manifest).resolve().parent
-        require(root.stat().st_mode & 0o077 == 0 and plan['build']==hashes and plan['request']==(ANALYST_FIRST if analyst else FIRST))
-        require(plan['files']=={k:digest(v.encode()) for k,v in FILES.items()})
-        meter = WorkspaceMeter(plan['proxy'])
+        require(root.stat().st_mode & 0o077 == 0 and plan['build']==hashes and plan['request']==first)
+        require(plan['files']=={k:digest(v.encode()) for k,v in files.items()})
+        meter = meter_type(plan['proxy'])
         with (root/'consumed').open('x') as f:
             f.write(digest(Path(manifest).read_bytes()))
             f.flush()
@@ -314,28 +319,28 @@ def main(mode, directory, manifest=None):
         signal.signal(signal.SIGALRM, expired)
         signal.alarm(570)
     try:
-        disposable(build,root,meter,analyst)
+        disposable(build,root,meter,files,scenario)
     finally:
         if meter:
             signal.alarm(0)
 
 
-def disposable(build,root,meter, analyst=False):
+def disposable(build,root,meter,files,scenario):
     with tempfile.TemporaryDirectory() as tmp:
         data = Path(tmp)
         folder = data/'workspaces/handbook'
         folder.mkdir(mode=0o700,parents=True)
-        for name,text in FILES.items():
+        for name,text in files.items():
             (folder/name).write_text(text)
             (folder/name).chmod(0o400)
         folder.chmod(0o500)
         try:
-            exercise(data,build,root,meter,analyst)
+            scenario(data,build,root,meter)
         finally:
             if (data/'browser-stop').exists():
                 print('Browser stopped at', (data/'browser-stop').read_text())
             folder.chmod(0o700)
-            require({p.name:p.read_text() for p in folder.iterdir()}==FILES)
+            require({p.name:p.read_text() for p in folder.iterdir()}==files)
     require(not data.exists())
 
 

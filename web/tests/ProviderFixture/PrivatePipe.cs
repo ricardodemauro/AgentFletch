@@ -2,11 +2,12 @@ using System.IO.Pipes;
 using System.Net;
 
 // Test controller owns two inherited anonymous pipes. No listener, URL override or real key.
-internal sealed class PrivatePipe(string output, string input, bool workspace)
+internal sealed class PrivatePipe(string output, string input, int limit, string? capture)
 {
     private readonly AnonymousPipeClientStream send = new(PipeDirection.Out, output);
     private readonly AnonymousPipeClientStream receive = new(PipeDirection.In, input);
-    private readonly int maximum = workspace ? 5 : 2;
+    private readonly int maximum = limit;
+    private readonly string? offline = capture;
     private int count;
 
     internal sealed class Handler(PrivatePipe pipe) : HttpMessageHandler
@@ -21,6 +22,16 @@ internal sealed class PrivatePipe(string output, string input, bool workspace)
             var body = await request.Content.ReadAsByteArrayAsync(token);
             await pipe.send.WriteAsync(BitConverter.GetBytes(IPAddress.HostToNetworkOrder(body.Length)), token);
             await pipe.send.WriteAsync(body, token);
+            if (pipe.offline != null)
+            {
+                // Feed the actual handoff fixture's SSE through the same admission checks.
+                using var mock = new HttpMessageInvoker(new Offline(pipe.offline));
+                using var response = await mock.SendAsync(request, token);
+                response.EnsureSuccessStatusCode();
+                var sample = await response.Content.ReadAsByteArrayAsync(token);
+                await pipe.send.WriteAsync(BitConverter.GetBytes(IPAddress.HostToNetworkOrder(sample.Length)), token);
+                await pipe.send.WriteAsync(sample, token);
+            }
             byte[] header = new byte[4];
             await pipe.receive.ReadExactlyAsync(header, token);
             var size = IPAddress.NetworkToHostOrder(BitConverter.ToInt32(header));

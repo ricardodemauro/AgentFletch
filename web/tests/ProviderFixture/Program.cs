@@ -24,11 +24,11 @@ try
 catch (InvalidDataException) { }
 
 // Only this test executable supplies a handler. The published app accepts no override.
-if (args is [_, _, "--private-pipe" or "--workspace-pipe", var output, var input])
+if (args is [_, _, "--private-pipe" or "--workspace-pipe" or "--handoff-pipe" or "--handoff-offline", var output, var input])
 {
-    var workspace = args[2] == "--workspace-pipe";
-    var pipe = new PrivatePipe(output, input, workspace);
-    await WebEntry.Run(args[..2], () => new PrivatePipe.Handler(pipe), workspace ? TimeSpan.FromSeconds(450) : null);
+    var maximum = args[2] switch { "--private-pipe" => 2, "--workspace-pipe" => 5, _ => 4 };
+    var pipe = new PrivatePipe(output, input, maximum, args[2] == "--handoff-offline" ? Path.Combine(args[0], "dispatches") : null);
+    await WebEntry.Run(args[..2], () => new PrivatePipe.Handler(pipe), maximum > 2 ? TimeSpan.FromSeconds(450) : null);
     return;
 }
 
