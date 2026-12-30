@@ -363,11 +363,26 @@ class LinkedPanel(unittest.TestCase):
             linked.validate('ask_parent',dict(text='Ask the user'),saved)
         assign = dict(targetId='Analyst',brief=dict(objective='Check README.md',relevantContext='Ask environment',
                       priorDecisions='None',constraints='Read only',expectedResult='One cited line'))
-        linked.validate('delegate_task',assign,saved)
-        for change in [dict(historyExchanges=True),dict(continue_parent=True),dict(targetId='Other'),
-                       dict(brief=assign['brief']|dict(relevantContext='The environment is staging'))]:
-            with self.assertRaises(ValueError):
-                linked.validate('delegate_task',assign|change,saved)
+        for wording in ('Ask environment','Confirm deployment target','Ask parent for the release tier','Which env?'):
+            linked.validate('delegate_task',assign|dict(brief=assign['brief']|dict(relevantContext=wording)),saved)
+
+        def brief(**overrides):
+            return dict(brief=assign['brief']|overrides)
+
+        for change,code in [
+            (dict(historyExchanges=True),'assignment-history-type'),(dict(historyExchanges=1),'assignment-history'),
+            (dict(continue_parent=True),'assignment-continue'),(dict(targetId='Other'),'assignment-target'),
+            (dict(secret='private'),'assignment-fields'),(brief(constraints='x'*1200),'brief-length'),
+            (brief(relevantContext='Private: STAGING'),'brief-environment-disclosure'),
+            (brief(priorDecisions='PreView'),'brief-environment-disclosure'),
+            (brief(expectedResult='Dashboard  opens'),'brief-finding-disclosure'),
+            (brief(constraints='[PLAN] private'),'brief-plan-marker'),
+            (brief(objective='Check ../README.md'),'brief-source'),
+            (brief(relevantContext='private'),'brief-environment-scope')]:
+            with self.subTest(code=code), self.assertRaises(linked.ResponseError) as error:
+                with linked.h.gate(0,'offline-response'):
+                    linked.validate('delegate_task',assign|change,saved)
+            self.assertEqual(error.exception.args, ('exchange',1,'offline-response',code))
         for i in (4,5):
             raw = mock('lookup').replace(b'HARBOR-47',linked.REPORT.encode())
             self.assertIsNone(linked.proposal(raw,i,saved))

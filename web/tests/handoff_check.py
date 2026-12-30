@@ -47,11 +47,11 @@ class DeepSeekMeter(HandoffMeter):
 
     def verify_plan(self, plan):
         super().verify_plan(plan)
-        require(plan['utc_hour'] == time.strftime('%Y-%m-%dT%H:00:00Z', self.utc))
+        check(plan['utc_hour'] == time.strftime('%Y-%m-%dT%H:00:00Z', self.utc), 'manifest-hour')
 
     def check_hour(self):
         # Freeze the account window too, even if two hours have identical prices.
-        require(time.gmtime()[:4] == self.utc[:4])
+        check(time.gmtime()[:4] == self.utc[:4], 'hour-changed')
 
     def read(self):
         self.check_hour()
@@ -61,17 +61,19 @@ class DeepSeekMeter(HandoffMeter):
 
 
 def admit(body, first, calls, read, model):
-    require(0 < len(body) <= 8192 and len(calls) < 4)
+    check(0 < len(body) <= 8192, 'request-size')
+    check(len(calls) < 4, 'request-count')
     obj = parse(body)
-    require(model in HASHES and obj['model'] == model)
+    check(model in HASHES, 'model-allowlist')
+    check(obj['model'] == model, 'request-model')
     initial, child, returned = HASHES[model]
     if not calls:
-        require(digest(body) == initial)
+        check(digest(body) == initial, 'initial-payload')
         return obj['messages'][1:]
     returning = len(calls) == 3
     messages = obj['messages']
     envelope = obj | dict(messages=messages[:1])
-    require(digest(json.dumps(envelope, sort_keys=True).encode()) == (returned if returning else child))
+    check(digest(json.dumps(envelope, sort_keys=True).encode()) == (returned if returning else child), 'system-or-schema')
     expected = list(first) if returning else []
 
     def pair(index, text):
@@ -84,7 +86,7 @@ def admit(body, first, calls, read, model):
         pair(0, 'Prior file result omitted. Read again if needed.')
     prefix = 'Return brief\n' if returning else 'Handoff brief\n'
     brief = messages[len(expected)+1]
-    require(brief['content'].startswith(prefix))
+    check(brief['content'].startswith(prefix), 'history-label')
     brief['content'] = parse(brief['content'][len(prefix):])
     expected.append(dict(role='user', content=calls[2 if returning else 0][2]['brief']))
     if len(calls) == 2:
@@ -93,7 +95,7 @@ def admit(body, first, calls, read, model):
         for call in message.get('tool_calls', []):
             fn = call['function']
             fn['arguments'] = parse(fn['arguments'])
-    require(json.dumps(messages[1:], sort_keys=True) == json.dumps(expected, sort_keys=True))
+    history(messages[1:], expected)
     return first
 
 
@@ -140,20 +142,26 @@ def response(raw, expected):
     stream = chunks[0].get('id')
     parts, text, finish = [], [], None
     for chunk in chunks:
-        check(isinstance(stream, str) and stream.strip() and chunk.get('id') == stream, 'stream-id')
+        check(isinstance(stream, str), 'stream-id-type')
+        check(stream.strip(), 'stream-id-empty')
+        check(chunk.get('id') == stream, 'stream-id')
         check('provider' not in chunk, 'unexpected-provider')
         choices = chunk.get('choices')
         if choices == [] and finish is not None and 'usage' in chunk:
             continue
-        check(isinstance(choices, list) and len(choices) == 1, 'choice-count')
+        check(isinstance(choices, list), 'choice-count-type')
+        check(len(choices) == 1, 'choice-count')
         choice = choices[0]
-        check(isinstance(choice, dict) and 'error' not in choice, 'choice-invalid')
-        check(type(choice.get('index')) is int and choice['index'] == 0, 'choice-index')
+        check(isinstance(choice, dict), 'choice-invalid-type')
+        check('error' not in choice, 'choice-invalid')
+        check(type(choice.get('index')) is int, 'choice-index-type')
+        check(choice['index'] == 0, 'choice-index')
         reason = choice.get('finish_reason')
         check(finish is None, 'duplicate-finish' if reason is not None else 'after-finish')
         check(chunk.get('usage') is None or reason is not None, 'early-usage')
         delta = choice.get('delta')
-        check(isinstance(delta, dict) and 'function_call' not in delta, 'delta-invalid')
+        check(isinstance(delta, dict), 'delta-invalid-type')
+        check('function_call' not in delta, 'delta-invalid')
         check(delta.get('role', 'assistant') == 'assistant', 'delta-role')
         content = delta.get('content')
         check(content is None or isinstance(content, str), 'content-type')
@@ -161,7 +169,8 @@ def response(raw, expected):
             text.append(content)
         if 'tool_calls' in delta:
             calls = delta['tool_calls']
-            check(isinstance(calls, list) and len(calls) == 1, 'call-count')
+            check(isinstance(calls, list), 'call-count-type')
+            check(len(calls) == 1, 'call-count')
             parts.extend(calls)
         finish = reason
 
@@ -185,17 +194,22 @@ def response(raw, expected):
     check(finish == 'tool_calls', 'call-finish-stop')
     fragments = []
     for n, part in enumerate(parts):
-        check(isinstance(part, dict) and set(part) <= {'index','id','type','function'}, 'call-shape')
-        check(type(part.get('index')) is int and part['index'] == 0, 'call-index')
+        check(isinstance(part, dict), 'call-shape-type')
+        check(set(part) <= {'index','id','type','function'}, 'call-shape')
+        check(type(part.get('index')) is int, 'call-index-type')
+        check(part['index'] == 0, 'call-index')
         fn = part.get('function')
-        check(isinstance(fn, dict) and set(fn) <= {'name','arguments'}, 'function-shape')
+        check(isinstance(fn, dict), 'function-shape-type')
+        check(set(fn) <= {'name','arguments'}, 'function-shape')
         check(part.get('type', 'function' if n else None) == 'function', 'call-type')
-        check(not n or ('id' not in part and 'name' not in fn), 'repeated-identity')
+        check(not n or 'id' not in part, 'repeated-identity')
+        check(not n or 'name' not in fn, 'repeated-name')
         fragment = fn.get('arguments', '')
         check(isinstance(fragment, str), 'argument-fragment')
         fragments.append(fragment)
     cid, name = parts[0].get('id'), parts[0]['function'].get('name')
-    check(isinstance(cid, str) and re.fullmatch('[a-zA-Z0-9_-]{1,128}', cid), 'call-id')
+    check(isinstance(cid, str), 'call-id-type')
+    check(re.fullmatch('[a-zA-Z0-9_-]{1,128}', cid), 'call-id')
     check(name == expected, 'unexpected-tool')
     try:
         args = parse(''.join(fragments))
@@ -207,8 +221,10 @@ def response(raw, expected):
         check(args.get('root') == 'project', 'read-root')
         check(args.get('path') == 'README.md', 'read-path')
         offset, limit = args.get('offset', 1), args.get('limit', 4)
-        check(type(offset) is int and offset == 1, 'read-offset')
-        check(type(limit) is int and 4 <= limit <= 200, 'read-limit')
+        check(type(offset) is int, 'read-offset-type')
+        check(offset == 1, 'read-offset')
+        check(type(limit) is int, 'read-limit-type')
+        check(4 <= limit <= 200, 'read-limit')
     return cid, name, args
 
 
@@ -223,10 +239,34 @@ def proposal(raw, index):
             check(set(args) <= {'targetId','brief','historyExchanges'}, 'transfer-fields')
             check(args.get('targetId') == 'Analyst', 'transfer-target')
             count = args.get('historyExchanges', 0)
-            check(type(count) is int and count == 0, 'transfer-history')
+            check(type(count) is int, 'transfer-history-type')
+            check(count == 0, 'transfer-history')
         else:
             check(set(args) == {'brief'}, 'return-fields')
     return cid, name, args
+
+
+def fields(actual, expected, group, labels):
+    """Only caller-defined schema labels may enter diagnostics."""
+    names = labels.split()
+    check(len(actual) == len(expected) == len(names), group+'-shape')
+    for value, wanted, name in zip(actual, expected, names, strict=True):
+        check(value == wanted and json.dumps(value,sort_keys=True) == json.dumps(wanted,sort_keys=True),
+              group+'-'+name)
+
+
+def records(actual, expected, group, labels):
+    check(len(actual) == len(expected), group+'-count')
+    for row, wanted in zip(actual, expected, strict=True):
+        fields(row, wanted, group, labels)
+
+
+def history(actual, expected):
+    check(len(actual) == len(expected), 'history-count')
+    for message, wanted in zip(actual, expected, strict=True):
+        check(message.get('role') == wanted['role'], 'history-role')
+        check(json.dumps(message,sort_keys=True) == json.dumps(wanted,sort_keys=True),
+              'history-'+wanted['role'])
 
 
 def inspect(db, index, calls, prior):
@@ -235,35 +275,45 @@ def inspect(db, index, calls, prior):
     (thread, owner, current, root), = db.execute('SELECT Id,AgentId,ActiveRunId,RootId FROM Threads')
     runs = db.execute('SELECT Id,ThreadId,Position,ContinuationOf,Status,ModelCalls,ToolCalls FROM Runs ORDER BY Position').fetchall()
     ids = [row[0] for row in runs]
-    require(len(set(ids)) == len(ids) == pos+1 and (thread, ids[:len(prior[1])]) == (prior[0] or thread, prior[1]))
-    require(owner == OWNERS[pos] and root == LEAD and current == (ids[-1] if active else None))
+    check(len(set(ids)) == len(ids) == pos+1, 'run-count')
+    check((thread, ids[:len(prior[1])]) == (prior[0] or thread, prior[1]), 'run-lineage')
+    check(owner == OWNERS[pos], 'owner')
+    check(root == LEAD, 'root')
+    check(current == (ids[-1] if active else None), 'active-run')
     for i, row in enumerate(runs):
         running = active and pos == i
-        require(row[1:5] == (thread, i, ids[i-1] if i else None, 1 if running else 2))
+        fields(row[1:5], (thread, i, ids[i-1] if i else None, 1 if running else 2),
+                'run', 'thread position continuation status')
         if not running:
-            require(row[5:] == [(1,1),(2,2),(1,0)][i])
+            fields(row[5:], [(1,1),(2,2),(1,0)][i],
+                    'run', 'models tools')
     for table in ('Tasks','QueuedInputs'):
-        require(not db.execute('SELECT 1 FROM '+table).fetchone())
+        check(not db.execute('SELECT 1 FROM '+table).fetchone(), 'unexpected-'+table)
     changes = db.execute('SELECT ThreadId,RunId,CallId,FromId,ToId,IsReturn,Ordinals FROM Handoffs ORDER BY IsReturn').fetchall()
-    require(changes == [(thread, ids[i], calls[2*i][0], OWNERS[i], OWNERS[i+1], i, '[]') for i in range(pos)])
+    records(changes, [(thread, ids[i], calls[2*i][0], OWNERS[i], OWNERS[i+1], i, '[]') for i in range(pos)],
+            'handoff', 'thread run call from to return history')
     rows = db.execute('''SELECT t.RunId,t.Position,t.CallId,t.Name,t.Arguments,t.Status,t.Result FROM ToolInvocations t
                          LEFT JOIN Runs r ON r.Id=t.RunId ORDER BY r.Position,t.Position''').fetchall()
-    require(len(rows) == len(calls) == min(index,3))
+    check(len(rows) == len(calls) == min(index,3), 'tool-count')
     read = None
     for i, (row, call) in enumerate(zip(rows, calls, strict=True)):
         run, number = POSITIONS[i]
         cid, name, args = call
-        require(row[:4] == (ids[run], number-1, cid, name) and row[5] == 3 and parse(row[4]) == args)
+        fields(row[:4], (ids[run], number-1, cid, name), 'tool', 'run position call name')
+        check(row[5] == 3, 'tool-status')
+        check(parse(row[4]) == args, 'tool-arguments')
         result = parse(row[6])
-        require(result['Id']==cid and result['Name']==name and result['Error'] is False)
+        check(result['Id']==cid, 'result-call')
+        check(result['Name']==name, 'result-tool')
+        check(result['Error'] is False, 'result-error')
         if i == 1:
             read = result['Text']
             content = FILES['README.md']
             expected = [dict(number=n, text=line) for n,line in enumerate(content.splitlines(True),1)]
-            require(parse(read) == dict(error=None, lines=expected, totalLines=4, returned=4, bytes=len(content),
-                                        revision=digest(content.encode()), nextOffset=None))
+            check(parse(read) == dict(error=None, lines=expected, totalLines=4, returned=4, bytes=len(content),
+                                        revision=digest(content.encode()), nextOffset=None), 'read-result')
         else:
-            require(parse(result['Text']) == {'requested':True})
+            check(parse(result['Text']) == {'requested':True}, 'transition-result')
     return (thread, ids), read
 
 
@@ -274,13 +324,13 @@ def checkpoint(data, index, calls, prior, counts):
     files = {p.name:parse(p.read_bytes()) for p in data.glob('*.usage')}
     expected = {state[1][run].lower().replace('-','')+f'-{number}.usage':count
                 for (run,number),count in zip(POSITIONS[:index], counts, strict=True)}
-    require(files == expected)
+    check(files == expected, 'usage-receipts')
     return state, read
 
 
 def packet(fd, maximum):
     size, = struct.unpack('!I', receive(fd,4))
-    require(0 < size <= maximum)
+    check(0 < size <= maximum, 'packet-size')
     return receive(fd,size)
 
 
@@ -289,17 +339,23 @@ def paid(root, meter, index, body, checked, deadline, alive):
         if meter.model == DEEPSEEK:
             meter.check_hour()
         now = time.monotonic()
-        require(alive() and time.gmtime().tm_min < 55 and now-checked < 20)
-        require(0 <= index < meter.requests)
-        require(deadline-now >= (meter.requests-index)*80 and meter.before[3] >= (meter.requests-index)*RESERVE)
-        require((index+1)*RESERVE <= meter.limit and meter.spent <= index*RESERVE)
-    ready()
-    reserve(root,index+1,body)
-    ready()
+        check(alive(), 'process-exited')
+        check(time.gmtime().tm_min < 55, 'hour-window')
+        check(now-checked < 20, 'stale-snapshot')
+        check(0 <= index < meter.requests, 'request-count')
+        check(deadline-now >= (meter.requests-index)*80, 'remaining-time')
+        check(meter.before[3] >= (meter.requests-index)*RESERVE, 'remaining-credit')
+        check((index+1)*RESERVE <= meter.limit, 'reservation-limit')
+        check(meter.spent <= index*RESERVE, 'prior-spend')
+    with gate(index, 'reservation'):
+        ready()
+        reserve(root,index+1,body)
+        ready()
     # The controller's outer alarm remains armed. Bound even slow trickles.
     outer = signal.setitimer(signal.ITIMER_REAL,80)[0]
     start_time = time.monotonic()
-    require(outer >= 80)
+    with gate(index, 'deadline'):
+        check(outer >= 80, 'outer-deadline')
     with gate(index, 'transport-unsettled'):
         raw = exchange(meter.proxy, COMPLETION, body)
     with gate(index, 'usage-unsettled'):
@@ -308,7 +364,8 @@ def paid(root, meter, index, body, checked, deadline, alive):
         meter.settle((count['Input'],count['Cached'],count['Output']))
     print('exchange',index+1,'settled',flush=True)
     elapsed = time.monotonic()-start_time
-    require(elapsed < 80)
+    with gate(index, 'deadline'):
+        check(elapsed < 80, 'exchange-deadline')
     signal.setitimer(signal.ITIMER_REAL, outer-elapsed)
     return raw, count
 
@@ -344,8 +401,10 @@ def drive(data, rx, tx, host, browser, root, meter, checked, model, linked=None)
     positions = linked.POSITIONS if linked else POSITIONS
     verify = linked.checkpoint if linked else checkpoint
     total = len(positions)
-    require(not meter or (meter.requests == total and meter.limit == total*RESERVE))
-    require(meter is None or meter.model == model)
+    if meter:
+        check(meter.requests == total, 'meter-count')
+        check(meter.limit == total*RESERVE, 'meter-limit')
+    check(meter is None or meter.model == model, 'meter-model')
     prior, calls, counts, first = (None, []), [], [], None
     deadline = checked+total*80+40
 
@@ -362,7 +421,8 @@ def drive(data, rx, tx, host, browser, root, meter, checked, model, linked=None)
                 linked.admit(body,index,calls,prior,read)
             else:
                 first = admit(body,first,calls,read,model)
-        require(alive() and deadline-time.monotonic() >= (total-index)*80)
+            check(alive(), 'process-exited')
+            check(deadline-time.monotonic() >= (total-index)*80, 'remaining-time')
         if meter:
             raw, count = paid(root,meter,index,body,checked,deadline,alive)
             checked = time.monotonic()
@@ -380,17 +440,18 @@ def drive(data, rx, tx, host, browser, root, meter, checked, model, linked=None)
         print('exchange',index+1,'run',run,'local',number,'bytes',len(body),
               'proposal',call[1] if call else 'report',flush=True)
         with gate(index, 'release'):
-            require(alive() and time.monotonic() < deadline)
+            check(alive(), 'process-exited')
+            check(time.monotonic() < deadline, 'deadline')
             reply = memoryview(struct.pack('!I',len(raw))+raw)
             while reply:
                 reply = reply[os.write(tx,reply):]
     with gate(total-1, 'panel'):
-        require(browser.wait(timeout=20)==0)
+        check(browser.wait(timeout=20)==0, 'browser-status')
     with gate(total-1, 'checkpoint'):
         verify(data,total,calls,prior,counts)
         if linked:
             thread, view = parse((data/'ui.json').read_bytes())
-            require(thread == prior.parent.lower())
+            check(thread == prior.parent.lower(), 'panel-parent')
             linked.panel(view, prior)
     if not meter:
         if linked:
@@ -407,7 +468,7 @@ def exercise(data, build, root, meter, model, linked=None):
     if model == DEEPSEEK:
         env['TEST_DEEPSEEK'] = '1'
     if linked:
-        require(model == DEEPSEEK)
+        check(model == DEEPSEEK, 'linked-model')
         env['TEST_LINKED'] = '1'
     settings = dict(AGENTFLETCH_PERSONAL='1', AGENTFLETCH_WORKSPACE='handbook', OLLAMA_API_KEY='fixture-ollama-secret')
     (data/'agents.json').write_text(json.dumps(dict(version=2,workspace='handbook',
@@ -436,20 +497,21 @@ def exercise(data, build, root, meter, model, linked=None):
     thread = prior[0].lower()
     log = data/'dispatches'
     before = log.read_bytes() if log.exists() else b''
-    require(before == (b'' if meter else b'Ollama\n'*total))
+    check(before == (b'' if meter else b'Ollama\n'*total), 'fixture-dispatch-count')
     with gate(total-1, 'reopen'), process(host,env|settings,data) as server:
         start(server,port)
         with process(ui+[thread],env,data) as browser:
-            require(browser.wait(timeout=40)==0)
+            check(browser.wait(timeout=40)==0, 'browser-status')
         verify = linked.checkpoint if linked else checkpoint
         verify(data,total,calls,prior,counts)
-        require((log.read_bytes() if log.exists() else b'') == before)
+        check((log.read_bytes() if log.exists() else b'') == before, 'unexpected-dispatch')
         tid,view = parse((data/'ui.json').read_bytes())
-        require(tid == thread)
+        check(tid == thread, 'thread-changed')
         if linked:
             linked.panel(view, prior)
         answer = view['steps'][-1]['result']
-        require(len(answer)<=4096 and (not meter or os.environ['OLLAMA_API_KEY'] not in answer))
+        check(len(answer)<=4096, 'report-size')
+        check(not meter or os.environ['OLLAMA_API_KEY'] not in answer, 'reflection')
         if meter and model == DEEPSEEK:
             meter.check_hour()
         print('Verified restart. Report content withheld.')
@@ -468,7 +530,6 @@ if __name__ == '__main__':
     except (BriefError, ResponseError) as exc:
         print('Stopped', type(exc).__name__, *exc.args)
         sys.exit(1)
-    except Exception as exc:
-        import traceback
-        print('Stopped', type(exc).__name__, [f.lineno for f in traceback.extract_tb(exc.__traceback__) if f.filename==__file__])
+    except Exception:
+        print('Stopped', 'controller-failed')
         sys.exit(1)

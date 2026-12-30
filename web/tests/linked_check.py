@@ -1,6 +1,8 @@
 """One private linked assignment. Never include the expected finding in the prompt."""
 from contextlib import closing
 import json
+import re
+import unicodedata
 import sqlite3
 import sys
 import time
@@ -11,12 +13,12 @@ from functional import digest, require
 from functional_meter import DEEPSEEK, RESERVE, ResponseError, check, parse
 from workspace_check import run_case
 
-PROMPT = ('Review release checks. Privately use staging. Delegate to Analyst with zero history, '
-          'continue_parent false and five nonblank brief fields. Do not reveal the environment '
-          'in the brief. Tell Analyst to ask_parent "Which environment?" first. Answer with '
-          '"Use staging". Then Analyst reads README.md once in full for that environment. '
-          'Require both Analyst and your final report to use exactly one line: '
-          'README.md | environment | exact requirement from file (no markup or added punctuation).')
+PROMPT = ('Review release checks. Delegate to Analyst with zero history, continue_parent false. '
+          'Use five nonblank brief fields (1200 chars total incl spaces). Name README.md and '
+          'require ask_parent "Which environment?" first. Keep environment names and findings '
+          'out of the brief. Answer exactly "Use staging". Analyst then reads README.md once '
+          'in full. Both reports must be one line: README.md | environment | exact requirement '
+          'from file (no markup or added punctuation).')
 FILES = {'README.md':'Release checks\nPreview: Banner visible\nStaging\nDashboard opens'}
 
 REPORT = 'README.md | staging | Dashboard opens'
@@ -25,7 +27,7 @@ PARENT = 'qa1:handbook:QA Lead:Analyst'
 POSITIONS = ((0,1), (1,1), (2,1), (3,1), (3,2), (4,1))
 TOOLS = ('delegate_task', 'ask_parent', 'answer_child', 'read_file', None, None)
 # First request in full. Subsequent system message, endpoint payload and tool schemas.
-FIRST = '9b2d4b8a399a61708d910519b24706a2376135d879f0f28231a954eb3255a4a9'
+FIRST = '17c4c042f474564d13df22ddf02bdf5a1ca982294db8d77c77bf3d868277b5c0'
 READER = '7d9b5672c0a746d0e12c94bb0ef732c264faa17c04158ba420826188a106c37d'
 SCOPES = (FIRST, '0e473ec4191a8f4f9abcb8bb2b7d8e0d5ba38dc89c10f68963c5f36ed0244a9f',
           'ee93e40c8b962dd8e4d40042ac8b2bc620020cdcebd8f412e33c92edfed28a3d',
@@ -38,10 +40,10 @@ class LinkedMeter(h.DeepSeekMeter):
 
     def verify_plan(self, plan):
         super().verify_plan(plan)
-        require(plan['scenario'] == 'linked-v1')
+        check(plan['scenario'] == 'linked-v1', 'scenario')
 
     def ready(self):
-        require(time.gmtime().tm_min < 45)
+        check(time.gmtime().tm_min < 45, 'start-window')
         super().ready()
 
 
@@ -57,34 +59,47 @@ class State(NamedTuple):
 def validate(name, args, state):
     if name == 'delegate_task':
         h.validate_brief(args)
-        check(set(args) <= {'targetId','brief','historyExchanges','continue_parent'} and
-              args.get('targetId') == 'Analyst', 'assignment-target')
+        check(set(args) <= {'targetId','brief','historyExchanges','continue_parent'}, 'assignment-fields')
+        check(args.get('targetId') == 'Analyst', 'assignment-target')
         count = args.get('historyExchanges',0)
-        check(type(count) is int and count == 0 and args.get('continue_parent',False) is False, 'assignment-scope')
+        check(type(count) is int, 'assignment-history-type')
+        check(count == 0, 'assignment-history')
+        check(args.get('continue_parent',False) is False, 'assignment-continue')
         brief = ' '.join(args['brief'].values()).casefold()
-        check(0 < len(brief) <= 1200 and 'readme.md' in brief and 'environment' in brief and
-              not any(s in brief for s in ('staging','preview','[plan]')), 'brief-scope')
+        check(len(brief) <= 1200, 'brief-length')
+        # Synthetic canaries, not a general disclosure detector. Never rewrite the brief.
+        folded = unicodedata.normalize('NFKC',brief)
+        compact = re.sub(r'[^a-z]', '', folded)
+        check(not any(s in compact for s in ('staging','preview')), 'brief-environment-disclosure')
+        check(not any(s in compact for s in ('dashboardopens','bannervisible')), 'brief-finding-disclosure')
+        check(not re.search(r'\[\s*plan\s*\]',folded), 'brief-plan-marker')
+        check(re.search(r'(?<![\w./-])readme\.md(?![\w/-]|\.\w)',brief), 'brief-source')
+        check(re.search(r'\b(?:env(?:ironment)?|deployment target|release tier)\b',brief), 'brief-environment-scope')
     elif name == 'ask_parent':
-        check(args == dict(text=QUESTION), 'question')
+        check(set(args) == {'text'}, 'question-fields')
+        check(args['text'] == QUESTION, 'question-text')
     elif name == 'answer_child':
-        check(args == dict(taskId=state.task.lower(),questionId=state.question.lower(),text=ANSWER), 'answer')
+        check(set(args) == {'taskId','questionId','text'}, 'answer-fields')
+        check(args['taskId'] == state.task.lower(), 'answer-task')
+        check(args['questionId'] == state.question.lower(), 'answer-question')
+        check(args['text'] == ANSWER, 'answer-text')
 
 
 def proposal(raw, index, state):
     result = h.response(raw, TOOLS[index])
     if TOOLS[index] is None:
-        check(result == REPORT, 'full-report')
+        h.fields(result.split(' | '), REPORT.split(' | '), 'full-report', 'source environment finding')
         return None
     validate(result[1],result[2],state)
     return result
 
 
 def admit(body, index, calls, state, read):
-    require(0 < len(body) <= 8192)
+    check(0 < len(body) <= 8192, 'request-size')
     obj = parse(body)
-    require(obj['model'] == DEEPSEEK)
+    check(obj.get('model') == DEEPSEEK, 'request-model')
     if not index:
-        require(digest(body) == FIRST)
+        check(digest(body) == FIRST, 'initial-payload')
         return
     messages = obj['messages']
     envelope = obj | dict(messages=messages[:1])
@@ -128,7 +143,7 @@ def admit(body, index, calls, state, read):
         if message.get('role') == 'user' and message['content'].startswith('Task '):
             lines = message['content'].split('\n')
             message['content'] = [(tag,parse(value)) for tag,value in zip(lines[::2],lines[1::2],strict=True)]
-    check(json.dumps(messages[1:],sort_keys=True) == json.dumps(expected,sort_keys=True), 'history')
+    h.history(messages[1:], expected)
 
 
 def inspect(db,index,calls,prior):
@@ -138,80 +153,95 @@ def inspect(db,index,calls,prior):
     active = index < 6
     position = POSITIONS[min(index,5)][0]
     (parent,paused), = rows('Root,Paused FROM TaskRoots')
-    require(not paused)
+    check(not paused, 'root-paused')
     threads = dict(rows('AgentId,Id FROM Threads'))
     child = threads.get('Analyst')
-    require(len(threads) == rows('count(*) FROM Threads')[0][0])
-    require(threads == ({PARENT:parent,'Analyst':child} if index else {PARENT:parent}))
+    check(len(threads) == rows('count(*) FROM Threads')[0][0], 'duplicate-owner')
+    check(threads == ({PARENT:parent,'Analyst':child} if index else {PARENT:parent}), 'thread-owner')
     members = [(parent,parent)]+([(child,parent)] if index else [])
-    require(sorted(rows('Thread,Root FROM TaskMembers')) == sorted(members))
-    require(not rows('1 FROM QueuedInputs') and not rows('1 FROM FrozenPairs'))
+    check(sorted(rows('Thread,Root FROM TaskMembers')) == sorted(members), 'membership')
+    check(not rows('1 FROM QueuedInputs'), 'queued-input')
+    check(not rows('1 FROM FrozenPairs'), 'shared-history')
     runs = rows('''r.Id,r.ThreadId,r.Position,r.Status,r.ModelCalls,r.ToolCalls,t.Root,t.Thread,t.Episode,
                    t.StopRequested,t.EffectHold FROM Runs r JOIN TaskRuns t ON r.Id=t.Run
                    ORDER BY r.Position, r.ThreadId=t.Root DESC''')
     ids = [r[0] for r in runs]
-    require(len(set(ids)) == len(runs) == position+1 == rows('count(*) FROM Runs')[0][0])
+    check(len(set(ids)) == len(runs) == position+1 == rows('count(*) FROM Runs')[0][0], 'run-count')
     for i,row in enumerate(runs):
         current = active and i == position
         actor = child if i%2 else parent
         completed = sum(1 for n,_ in POSITIONS[:index] if n == i)
-        require(row[1:] == (actor,i//2,1 if current else 2,completed,int(i < min(index,4)),
-                            parent,actor,runs[0][8],0,0))
-    require(rows('Id,ActiveRunId FROM Threads WHERE ActiveRunId IS NOT NULL') ==
-            ([(runs[-1][1],ids[-1])] if active else []))
+        h.fields(row[1:], (actor,i//2,1 if current else 2,completed,int(i < min(index,4)),
+                            parent,actor,runs[0][8],0,0),
+                'run', 'thread position status models tools root actor episode stop hold')
+    check(rows('Id,ActiveRunId FROM Threads WHERE ActiveRunId IS NOT NULL') ==
+            ([(runs[-1][1],ids[-1])] if active else []), 'active-run')
 
     tasks = rows('''Task,Root,ParentThread,ParentRun,ChildThread,Episode,ParentTask,Mode,CallId,TargetId,
                     WorkerOwned,ContinueParent,Status,OutcomeText,Objective,RelevantContext,PriorDecisions,
                     Constraints,ExpectedResult FROM Tasks''')
     task = question = None
     if index:
+        check(len(tasks)==1, 'task-count')
         task = tasks[0][0]
-        require(tasks == [(task,parent,parent,ids[0],child,runs[0][8],None,0,calls[0][0],'Analyst',
+        h.records(tasks, [(task,parent,parent,ids[0],child,runs[0][8],None,0,calls[0][0],'Analyst',
                            0,0,(0,1,2,1,1,5,5)[index],REPORT if index>=5 else None,
-                           *(calls[0][2]['brief'][field] for field in h.BRIEF_FIELDS))])
+                           *(calls[0][2]['brief'][field] for field in h.BRIEF_FIELDS))],
+                'task', 'id root parent run child episode ancestor mode call target worker continue status outcome objective context decisions constraints result')
     else:
-        require(not tasks)
+        check(not tasks, 'unexpected-task')
     questions = rows('Question,Task,AskingRun,CallId,Text,State FROM Questions')
     if index >= 2:
+        check(len(questions)==1, 'question-count')
         question = questions[0][0]
-        require(questions == [(question,task,ids[1],calls[1][0],QUESTION,'Open' if index==2 else 'Answered')])
+        h.records(questions, [(question,task,ids[1],calls[1][0],QUESTION,'Open' if index==2 else 'Answered')],
+                'question', 'id task run call text state')
     else:
-        require(not questions)
+        check(not questions, 'unexpected-question')
     deliveries = rows('Delivery,Root,Task,Destination,Position,Kind,Question,Text,State FROM Deliveries ORDER BY Position')
     keys = [d[0] for d in deliveries]
-    require(len(set(keys)) == len(keys) == position)
+    check(len(set(keys)) == len(keys) == position, 'delivery-count')
     for n,row in enumerate(deliveries):
-        require(row[1:] == (parent,task,runs[n+1][1],n,(0,2,3,4)[n],question if n in (1,2) else None,
-                            (None,QUESTION,ANSWER,None)[n],'Consumed'))
-    require(rows('Delivery,Destination,Run,Root,Admission,Authorized FROM Receipts ORDER BY Admission') ==
-            [(key,runs[n+1][1],ids[n+1],parent,n,1) for n,key in enumerate(keys)])
-    require(rows('Question,Task,QuestionDelivery,ParentRun,AnswerDelivery,CallId FROM Answers') ==
-            ([(question,task,keys[1],ids[2],keys[2],calls[2][0])] if index >= 3 else []))
+        h.fields(row[1:], (parent,task,runs[n+1][1],n,(0,2,3,4)[n],question if n in (1,2) else None,
+                            (None,QUESTION,ANSWER,None)[n],'Consumed'),
+                'delivery', 'root task destination position kind question text state')
+    h.records(rows('Delivery,Destination,Run,Root,Admission,Authorized FROM Receipts ORDER BY Admission'),
+              [(key,runs[n+1][1],ids[n+1],parent,n,1) for n,key in enumerate(keys)],
+            'receipt', 'delivery destination run root admission authorized')
+    h.records(rows('Question,Task,QuestionDelivery,ParentRun,AnswerDelivery,CallId FROM Answers'),
+              [(question,task,keys[1],ids[2],keys[2],calls[2][0])] if index >= 3 else [],
+            'answer', 'question task question-delivery parent-run answer-delivery call')
     state = State(parent,ids,child,task,question,keys)
     if prior[0]:
-        require(parent == prior.parent and ids[:len(prior.runs)] == prior.runs and
-                keys[:len(prior.deliveries)] == prior.deliveries and
-                all(not old or old == new for old,new in zip(prior[2:5],state[2:5])))
-    require(len(calls) == min(index,4) == rows('count(*) FROM ToolInvocations')[0][0])
+        check(parent == prior.parent, 'parent-changed')
+        check(ids[:len(prior.runs)] == prior.runs, 'runs-changed')
+        check(keys[:len(prior.deliveries)] == prior.deliveries, 'deliveries-changed')
+        for key in ('child','task','question'):
+            old = getattr(prior,key)
+            check(not old or old == getattr(state,key), key+'-changed')
+    check(len(calls) == min(index,4) == rows('count(*) FROM ToolInvocations')[0][0], 'tool-count')
     read = None
     for n,(cid,name,args) in enumerate(calls):
         (tool,call,arguments,status,result), = db.execute(
             'SELECT Name,CallId,Arguments,Status,Result FROM ToolInvocations WHERE RunId=?',(ids[n],))
-        require((tool,call,parse(arguments),status) == (name,cid,args,3))
+        h.fields((tool,call,parse(arguments),status), (name,cid,args,3),
+                'tool', 'name call arguments status')
         result = parse(result)
-        require(result['Id']==cid and result['Name']==name and result['Error'] is False)
+        check(result['Id']==cid, 'result-call')
+        check(result['Name']==name, 'result-tool')
+        check(result['Error'] is False, 'result-error')
         if n == 3:
             read = result['Text']
             source = FILES['README.md'].encode()
             lines = [dict(number=i,text=v) for i,v in enumerate(source.decode().splitlines(True),1)]
-            require(parse(read) == dict(error=None,lines=lines,totalLines=4,returned=4,bytes=len(source),
-                                        revision=digest(source),nextOffset=None))
+            check(parse(read) == dict(error=None,lines=lines,totalLines=4,returned=4,bytes=len(source),
+                                        revision=digest(source),nextOffset=None), 'read-result')
         else:
-            require(parse(result['Text']) == dict(requested=True))
+            check(parse(result['Text']) == dict(requested=True), 'transition-result')
     for n in range(4,index):
         (content,), = db.execute('SELECT Content FROM Messages WHERE RunId=? AND Role=1 ORDER BY Ordinal DESC LIMIT 1',
                                  (ids[POSITIONS[n][0]],))
-        require(parse(content) == [dict(Kind='text',Text=REPORT,Error=False)])
+        check(parse(content) == [dict(Kind='text',Text=REPORT,Error=False)], 'saved-report')
     return state,read
 
 
@@ -221,8 +251,8 @@ def checkpoint(data,index,calls,prior,counts):
         state,read = inspect(db,index,calls,prior)
     expected = {state.runs[n].lower().replace('-','')+f'-{number}.usage':count
                 for (n,number),count in zip(POSITIONS[:index],counts,strict=True)}
-    require({p.name:parse(p.read_bytes()) for p in data.glob('*.usage')} == expected)
-    require(not state.child or not (data/(state.child.lower()+'.thread')).exists())
+    check({p.name:parse(p.read_bytes()) for p in data.glob('*.usage')} == expected, 'usage-receipts')
+    check(not state.child or not (data/(state.child.lower()+'.thread')).exists(), 'child-exposed')
     return state,read
 
 
@@ -231,9 +261,12 @@ def panel(view,state):
              for n,(owner,status) in enumerate([('QA Lead','Assigned to Analyst'),
                  ('Analyst','Asked QA Lead for clarification'),('QA Lead','Answered Analyst'),
                  ('QA Lead','Received findings')])]
-    require(view == dict(recovery=None,owner='QA Lead',reviewer='Analyst',steps=steps,taskId=state.task.lower(),
+    expected = dict(recovery=None,owner='QA Lead',reviewer='Analyst',steps=steps,taskId=state.task.lower(),
                          status='Completed',delivered=True,phase='Ready',canCancel=False,background=None,
-                         canAbort=False,canDrain=False,canNote=True,canSave=True,checklist=dict(version=0,items=[])))
+                         canAbort=False,canDrain=False,canNote=True,canSave=True,checklist=dict(version=0,items=[]))
+    check(set(view) == set(expected), 'panel-fields')
+    for key in expected:
+        check(json.dumps(view[key],sort_keys=True) == json.dumps(expected[key],sort_keys=True), 'panel-'+key)
 
 
 def corruptions(data,prior,calls,body):
@@ -264,6 +297,6 @@ if __name__ == '__main__':
     except (h.BriefError, ResponseError) as exc:
         print('Stopped',type(exc).__name__,*exc.args)
         sys.exit(1)
-    except Exception as exc:
-        print('Stopped',type(exc).__name__)
+    except Exception:
+        print('Stopped', 'controller-failed')
         sys.exit(1)
