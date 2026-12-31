@@ -48,7 +48,7 @@ internal sealed class Models
         }
 
         var draft = Environment.GetEnvironmentVariable("AGENTFLETCH_SKILL_AUTHOR");
-        if (draft != null)
+        if (draft != null && draft != SkillProposal.Mode)
         {
             if (draft != "ddgs-docs") throw new InvalidOperationException("Unsupported draft name.");
             const string label = SkillAuthor.Label;
@@ -79,6 +79,16 @@ internal sealed class Models
 
             if (option.Id == DirectoryProfile.Route)
             {
+                if (draft == SkillProposal.Mode)
+                {
+                    if (client == null) throw new InvalidOperationException("Skill proposals require configured Ollama.");
+                    var author = SkillProposal.Profile(store, directory, (granted, run) =>
+                        new ProviderClient(option, key!, slots, transport, usage => usage.Save(directory, run, 1),
+                            granted, 1, onLength: () => Stops.Record(run, 1), meteredText: true));
+                    Agents = [.. Agents, author.Id];
+                    Bindings.Add(author.Id, new(author.Id, author.Id, null,
+                        new PiDispatcher(store, author, new PiModel("openai-completions", provider, model))));
+                }
                 Bind(DirectoryProfile.Agent, "Help with synthetic directory references. Use the lookup for new questions about an entry. Answer from its result. Do not invent codes or include internal tool messages.");
 
                 const string checklistRules =

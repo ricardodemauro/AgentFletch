@@ -7,6 +7,7 @@ using AgentFletch.Protocol;
 using AgentFletch.Tools.Todo;
 using AgentFletch.Storage.Sqlite;
 
+internal record DraftDecision(Guid Run, string Digest, string Action);
 internal record SnapshotRequest(string Snapshot);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal record CreateRequest(string AgentId, string? ModelId = null);
@@ -117,7 +118,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         bool known = agent switch
         {
             _ when models.Workspace?.HasBinding(agent) == true => WorkspaceProfile.Known(state),
-            SkillAuthor.Label => SkillAuthor.Known(state),
+            SkillAuthor.Label or SkillProposal.Label => SkillAuthor.Known(state),
             Researcher.Label => Researcher.Known(state),
             DirectoryProfile.Binding => DirectoryProfile.Known(state),
             ChecklistClient.Agent or Models.ListBinding or Models.PersonalBinding => state.Invocations.All(i => i.Call.Name == TodoTool.ToolName) &&
@@ -271,18 +272,61 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
 
     private readonly SemaphoreSlim _draftReview = new(1, 1);
 
+    private static bool Fresh(ThreadSnapshot state) => state.Runs.Length == 1 && state.Thread.ActiveRunId == null &&
+        state.PendingInputs.IsEmpty && state.Invocations.IsEmpty;
+
+    public async Task<IResult> DecideDraft(Guid id, DraftDecision request, CancellationToken token)
+    {
+        if (await Authorized(id, token) is not { Thread.AgentId: SkillProposal.Label } state)
+            return Results.NotFound();
+        if (!Fresh(state) || request.Action is not ("approve" or "reject") ||
+            SkillProposal.Read(state) is not { } proposal || proposal.Run != request.Run || proposal.Digest != request.Digest)
+            return Results.Conflict();
+        var approve = request.Action == "approve";
+        token.ThrowIfCancellationRequested();
+        if (CatalogAgent(directory, id) != SkillProposal.Label || !proposal.Decide(directory, id, approve))
+            return Results.Conflict();
+        if (approve)
+        {
+            // The socket definition never has a writer. Only this request receives
+            // the ephemeral capability, fenced again inside the native tool gate.
+            try
+            {
+                var writer = SkillAuthor.Profile(store, directory, proposal, id);
+                await new AgentRunner(store).RunAsync(writer, id, proposal.Command, token);
+            }
+            catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException)
+            {
+                return Results.Conflict();
+            }
+        }
+        return await ReviewDraft(id, token);
+    }
+
     public async Task<IResult> ReviewDraft(Guid id, CancellationToken token)
     {
-        if (await Authorized(id, token) is not { Thread.AgentId: SkillAuthor.Label } state)
+        if (await Authorized(id, token) is not { Thread.AgentId: SkillAuthor.Label or SkillProposal.Label } state)
             return Results.NotFound();
-        if (SkillAuthor.ConfirmedRun(state) is not Guid run)
+        SkillProposal? proposal = null;
+        if (state.Thread.AgentId == SkillProposal.Label)
+        {
+            proposal = SkillProposal.Read(state);
+            if (proposal == null) return Results.Ok(new { status = "unconfirmed" });
+            var decision = proposal.Decision(directory, id);
+            if (decision == "pending" && Fresh(state))
+                return Results.Ok(new { status = "pending", proposal.Run, proposal.Content, proposal.Digest });
+            if (decision != "approved")
+                return Results.Ok(new { status = decision == "pending" ? "stale" : decision });
+        }
+        if (SkillAuthor.ConfirmedRun(state, proposal) is not Guid run)
             return SkillAuthor.Proposed(state) ?? Results.Ok(new { status = "unconfirmed" });
         if (!await _draftReview.WaitAsync(0, token)) return Results.Conflict();
         try
         {
-            var result = await SkillAuthor.Review(directory, run, token);
-            if (await Authorized(id, token) is not { } current || SkillAuthor.ConfirmedRun(current) != run ||
-                CatalogAgent(directory, id) != SkillAuthor.Label) return Results.NotFound();
+            var result = await SkillAuthor.Review(directory, run, token, proposal);
+            if (await Authorized(id, token) is not { } current || SkillAuthor.ConfirmedRun(current, proposal) != run ||
+                CatalogAgent(directory, id) != state.Thread.AgentId || SkillProposal.Read(current) != proposal ||
+                proposal != null && proposal.Decision(directory, id) != "approved") return Results.NotFound();
             return result;
         }
         finally { _draftReview.Release(); }

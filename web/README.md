@@ -52,9 +52,7 @@ search challenges”. The offline client uses keywords to suggest a focus,
 name, description and body. Only an approved focus and the exact embedded
 template pass. **Review draft** then shows a proposal, without reading a
 file or consuming a grant. An incomplete or changed proposal is withheld.
-No provider generates prose here. A future provider must return bounded,
-tool-free structured fields for the same check. Different content would
-need a separate policy and explicit approval bound to its digest.
+This local mode does not call a provider.
 
 To write the template, open a fresh Skill Author chat and send exactly
 `Draft ddgs-docs` as the first message. The host allows one attempt across
@@ -77,6 +75,42 @@ Never remove the claim to force another attempt. Recheck manually with
 Keep the [review and registration steps](../samples/SkillCreator/README.md)
 separate. Never register the draft directory. Restart with the same setting to
 view the conversation or omit it to revoke access. The artifact remains on disk.
+
+### Optional Ollama proposal and owner decision
+
+Use the same private Linux setup and empty reserved folder above. Start the
+local app with the server secret `OLLAMA_API_KEY` already injected and
+`AGENTFLETCH_SKILL_AUTHOR=ddgs-docs-ollama-v1` **instead of** `ddgs-docs`.
+The grant is optional and requires the fixed Ollama GPT-OSS 120B route.
+Do not use hosted mode. Both author modes share the same single-use write
+reservation. Keep the private data directory, claim, decision records,
+database and draft together.
+
+1. Pair as owner and choose **Skill Author · Ollama GPT-OSS 120B**. For
+   example, ask “Help testers find public API examples.” Send only public
+   requests. Each fresh conversation can incur one paid request. The host
+   sends the first message and a fixed proposal brief, with no tools or
+   prior history. The standard 1,536 completion limit and 90-second timeout
+   apply. No automatic retry or fallback.
+2. Open **Review draft**. The model composes a description and a trigger
+   in a restricted vocabulary. Only two JSON strings in at most 1,024 UTF-8
+   bytes pass. The host fixes the name, destination, safeguards, pins,
+   instructions, examples and tests. Read the full proposed file as plain
+   text and check the SHA-256. A follow-up makes a pending decision stale.
+3. **Reject** ends the proposal without writing. **Approve this digest and
+   create** authorizes just the displayed bytes at `drafts/ddgs-docs/SKILL.md`.
+   Sending the same words by chat has no authority. The host records the
+   decision against this thread, proposal run and digest before starting
+   the local native write. Activation and registration remain separate.
+4. Reopen **Review draft** to check the durable receipt and current file.
+   Reload for updated conversation history. On an uncertain decision,
+   check again and reconcile offline before further action. A recorded
+   decision is never replayed, even if interrupted before writing. Never
+   remove a decision or claim to retry. Omitting the operator setting on
+   restart disables access.
+
+The offline `providers.py` browser suite uses the same adapter with scripted
+HTTP responses and disposable data. It does not verify live model quality.
 
 ## Offline documentation lookup
 

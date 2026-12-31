@@ -8,7 +8,7 @@ using Microsoft.Extensions.AI;
 
 // Text by default. Only host-granted profiles admit fixed tools. No client-supplied URL, headers, routing parameters or tools.
 internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSlim slots,
-    Func<HttpMessageHandler> transport, Action<DirectoryUsage>? observe = null, Func<bool>? granted = null, int number = 0, AgentFletch.ThreadSnapshot? checklist = null, bool inspecting = false, ReviewStage? stage = null, Action? onLength = null, CompletionBudget? budget = null) : IChatClient
+    Func<HttpMessageHandler> transport, Action<DirectoryUsage>? observe = null, Func<bool>? granted = null, int number = 0, AgentFletch.ThreadSnapshot? checklist = null, bool inspecting = false, ReviewStage? stage = null, Action? onLength = null, CompletionBudget? budget = null, bool meteredText = false) : IChatClient
 {
     private readonly CompletionBudget _budget = budget ?? CompletionBudget.Standard;
     private const int MaxBytes = 1024 * 1024;
@@ -58,6 +58,7 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
                 return new { role = message.Role.Value, content = message.Text };
             })
         };
+        if (meteredText) payload["stream_options"] = new { include_usage = true };
         if (turn != null)
             turn.Configure(payload, messages, options);
         if (Router)
@@ -86,13 +87,14 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
     public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
         ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        if (meteredText && (observe == null || options != null || granted == null || number != 1)) throw new InvalidOperationException();
         if (observe == null ? options != null : target.Id != DirectoryProfile.Route || number < 1 || number > (inspecting ? 5 : 2))
             throw new InvalidOperationException();
         await slots.WaitAsync(cancellationToken);
         try
         {
             using var client = new HttpMessageInvoker(transport());
-            var turn = observe == null ? null : new ToolTurn(checklist, inspecting, stage);
+            var turn = observe == null || meteredText ? null : new ToolTurn(checklist, inspecting, stage);
             using var request = Request(messages, options, turn);
             if (observe != null && granted?.Invoke() != true) throw new InvalidOperationException();
             DirectoryUsage? usage = null;
@@ -135,7 +137,7 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
                     }
                     // A proposal can immediately incur another request. Do not
                     // release it before its usage has been validated and saved.
-                    if (turn?.Proposed == true && usage == null) throw new InvalidDataException();
+                    if ((meteredText || turn?.Proposed == true) && usage == null) throw new InvalidDataException();
                     if (usage != null) observe!(usage);
                     var final = turn?.Proposed == true
                         ? new ChatResponseUpdate(ChatRole.Assistant, [turn.Complete(key)]) { FinishReason = ChatFinishReason.ToolCalls }
@@ -159,7 +161,7 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
                     (Router ? !chunk.GetProperty("provider").ValueEquals("CoreWeave") : chunk.TryGetProperty("provider", out _)))
                     throw new InvalidDataException();
                 var choices = chunk.GetProperty("choices");
-                if (turn != null && chunk.TryGetProperty("usage", out var counts) && counts.ValueKind != JsonValueKind.Null)
+                if ((meteredText || turn != null) && chunk.TryGetProperty("usage", out var counts) && counts.ValueKind != JsonValueKind.Null)
                 {
                     if (usage != null || (!finished && (!choices.EnumerateArray().Single().TryGetProperty("finish_reason", out var end) || end.ValueKind == JsonValueKind.Null)))
                         throw new InvalidDataException();

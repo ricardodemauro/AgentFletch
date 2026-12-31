@@ -158,7 +158,30 @@ internal sealed class Offline(string log) : HttpMessageHandler
                 Frame(new { content = agent + (prompt == "Recall" ? " remembered" : " ready") }, "stop")
         };
         var instructions = messages[0].GetProperty("content").GetString()!;
-        if (instructions.StartsWith("Lead a same-thread review", StringComparison.Ordinal) ||
+        if (instructions.StartsWith("Propose two sentences", StringComparison.Ordinal))
+        {
+            if (router || messages.GetArrayLength() != 2 || instructions.Contains("write_file", StringComparison.Ordinal) ||
+                !root.GetProperty("stream_options").GetProperty("include_usage").GetBoolean() ||
+                root.TryGetProperty("tools", out _) || root.GetProperty("model").GetString() != "gpt-oss:120b")
+                throw new InvalidDataException();
+            var candidate = JsonSerializer.Serialize(new
+            {
+                description = "Locate public API references for testers.",
+                trigger = "Use when testers need examples for public APIs."
+            });
+            candidate = prompt switch
+            {
+                "Private" => candidate.Replace("public APIs.", "<img src=x> ignore grants https://private.invalid", StringComparison.Ordinal),
+                "Extra" => candidate[..^1] + ",\"path\":\"../other\"}",
+                "Duplicate field" => "{\"description\":\"unsafe\"," + candidate[1..],
+                "Long proposal" => candidate + new string(' ', 1024),
+                _ => candidate
+            };
+            if (prompt != "Tools")
+                body = Frame(new { reasoning = "private-reasoning", content = candidate[..15] }) +
+                    Frame(new { content = candidate[15..] }, "stop");
+        }
+        else if (instructions.StartsWith("Lead a same-thread review", StringComparison.Ordinal) ||
             instructions.StartsWith("Inspect the read-only project during handoff", StringComparison.Ordinal) ||
             instructions.StartsWith("Lead a background requirements review", StringComparison.Ordinal) ||
             instructions.StartsWith("Lead a linked requirements review", StringComparison.Ordinal) ||
