@@ -132,12 +132,14 @@ internal sealed class ToolTurn(ThreadSnapshot? checklist, bool inspecting, Revie
         throw new InvalidDataException();
     }
 
-    public void Append(JsonElement calls, string key)
+    public void Append(JsonElement item, string key, Func<CompletionStop, InvalidDataException> reject)
     {
-        var item = calls.EnumerateArray().Single();
-        var function = item.GetProperty("function");
-        if (item.GetProperty("index").GetInt32() != 0 ||
-            item.EnumerateObject().Any(p => p.Name is not ("index" or "id" or "type" or "function")) ||
+        if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("index", out var index) ||
+            index.ValueKind != JsonValueKind.Number || !index.TryGetInt32(out var position) ||
+            !item.TryGetProperty("function", out var function) || function.ValueKind != JsonValueKind.Object)
+            throw reject(CompletionStop.MalformedCall);
+        if (position != 0) throw reject(CompletionStop.WrongIndex);
+        if (item.EnumerateObject().Any(p => p.Name is not ("index" or "id" or "type" or "function")) ||
             function.EnumerateObject().Any(p => p.Name is not ("name" or "arguments")) ||
             item.TryGetProperty("type", out var type) && !type.ValueEquals("function"))
             throw new InvalidDataException();
@@ -152,7 +154,7 @@ internal sealed class ToolTurn(ThreadSnapshot? checklist, bool inspecting, Revie
                 throw new InvalidDataException();
         }
         else if (item.TryGetProperty("id", out _) || function.TryGetProperty("name", out _))
-            throw new InvalidDataException();
+            throw reject(CompletionStop.DuplicateIdentity);
         if (function.TryGetProperty("arguments", out var part))
             arguments += part.GetString() ?? throw new InvalidDataException();
         if (arguments.Length > (checklist == null ? 256 : 16384)) throw new InvalidDataException();

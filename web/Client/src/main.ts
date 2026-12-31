@@ -17,7 +17,7 @@ interface Queue {
   checklist?: Checklist | null;
   directoryUsage?: {receipts: number; reported: number; complete: boolean; input: number; output: number; cached: number | null} | null;
   steering: string[]; followUp: string[]; snapshot?: string;
-  runId?: string | null; status?: string | null; needsRecovery?: boolean; completionLimited?: boolean;
+  runId?: string | null; status?: string | null; needsRecovery?: boolean; completionLimited?: boolean; toolAdvice?: string | null;
 }
 type Event =
   | ({ type: 'queue_update' } & Queue)

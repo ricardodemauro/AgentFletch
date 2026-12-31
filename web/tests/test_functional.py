@@ -175,12 +175,13 @@ class Workspace(unittest.TestCase):
         end = frame(dict(tool_calls=[dict(index=0, function=dict(arguments='"path":"README.md"}'))]), 'tool_calls')
         counts = dict(id='private', model=h.DEEPSEEK, choices=[], usage=dict(prompt_tokens=10,
                       prompt_tokens_details=dict(cached_tokens=0), completion_tokens=4, total_tokens=14))
-        good = stream(start, end, counts)
+        empty = frame(dict(tool_calls=[]))
+        good = stream(empty, start, empty, end, counts)
         self.assertEqual(usage(good, 100, 'fixture-key', model=h.DEEPSEEK)['Output'], 4)
         self.assertEqual(h.proposal(good,1)[2], dict(root='project',path='README.md'))
         text = frame(dict(content='private'))
         stop = frame(dict(content='private'), 'stop')
-        self.assertIsNone(h.proposal(stream(stop),3))
+        self.assertIsNone(h.proposal(stream(frame(dict(content='private',tool_calls=[]),'stop')),3))
         boundary = frame(dict(content='📋'*512))
         for events in ([text,start,end], [start,text,end], [boundary,start,end],
                        [frame(dict(content=' ',tool_calls=[first])),end]):
@@ -196,7 +197,11 @@ class Workspace(unittest.TestCase):
             ([start,frame({},'private')], 'finish-other'),
             ([start,end,end], 'duplicate-finish'),
             ([start,end,text], 'after-finish'),
-            ([frame(dict(tool_calls=[first,first]),'tool_calls')], 'call-count'),
+            ([frame(dict(tool_calls=[]),'tool_calls')], 'empty-call'),
+            ([frame(dict(tool_calls=[]),'stop')], 'empty-call'),
+            ([frame(dict(tool_calls=None),'stop')], 'call-count-type'),
+            ([frame(dict(tool_calls=[first,first]),'tool_calls')], 'multiple-calls'),
+            ([start,frame(dict(tool_calls=[dict(index=1,function=dict(arguments='}'))]),'tool_calls')], 'call-index'),
             ([start,start,end], 'repeated-identity'),
             ([start,frame({},'tool_calls')], 'argument-json'),
             ([frame(dict(tool_calls=[call('{"root":"project","path":"private"}')]),'tool_calls')], 'read-path'),

@@ -11,7 +11,7 @@ interface Review {
   canStart?: boolean;
   checklist?: {items: {title: string; status: string}[]};
   phase: 'Working' | 'Paused' | 'Ready' | 'Blocked';
-  steps: {owner: string; status: string; completionLimited?: boolean; request: string | null; result: string | null}[];
+  steps: {owner: string; status: string; completionLimited?: boolean; toolAdvice?: string | null; request: string | null; result: string | null}[];
   canQueue: boolean;
   taskId?: string;
   background?: {wake: 'question' | 'result' | null; requested: boolean; question: boolean; completion: boolean; held: boolean};

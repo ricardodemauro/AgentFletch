@@ -141,6 +141,7 @@ def response(raw, expected):
     chunks = frames(raw)
     stream = chunks[0].get('id')
     parts, text, finish = [], [], None
+    saw_empty = False
     for chunk in chunks:
         check(isinstance(stream, str), 'stream-id-type')
         check(stream.strip(), 'stream-id-empty')
@@ -170,7 +171,8 @@ def response(raw, expected):
         if 'tool_calls' in delta:
             calls = delta['tool_calls']
             check(isinstance(calls, list), 'call-count-type')
-            check(len(calls) == 1, 'call-count')
+            check(len(calls) <= 1, 'multiple-calls')
+            saw_empty |= not calls
             parts.extend(calls)
         finish = reason
 
@@ -185,6 +187,8 @@ def response(raw, expected):
     check(finish != '', 'finish-empty')
     check(finish != 'length', 'finish-length')
     check(finish in ('tool_calls', 'stop'), 'finish-other')
+    if not parts and (finish == 'tool_calls' or (saw_empty and not any(t.strip() for t in text))):
+        raise ResponseError('empty-call')
     if expected is None:
         check(not parts, 'report-tool')
         check(finish == 'stop', 'report-finish-tool-calls')

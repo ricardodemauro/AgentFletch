@@ -88,7 +88,7 @@ internal sealed class Models
             {
                 ProviderClient TextClient(Func<bool> granted, Guid run, int step) =>
                     new ProviderClient(option, key!, slots, transport, usage => usage.Save(directory, run, step),
-                        granted, 1, onLength: () => Stops.Record(run, step), meteredText: true);
+                        granted, 1, onStop: reason => Stops.Record(run, step, reason), meteredText: true);
                 if (Environment.GetEnvironmentVariable("AGENTFLETCH_EDITOR") is string alias)
                 {
                     if (client == null) throw new InvalidOperationException("Workspace Editor requires configured Ollama.");
@@ -127,7 +127,7 @@ internal sealed class Models
                         ReviewsByRoute.Add(edge, edge.Registry(store, directory, Workspace.Readers, client,
                             (usage, granted, number, state, stage) => new ProviderClient(option, key!, slots,
                                 transport, usage, granted, number, state, true, stage,
-                                () => Stops.Record(state.Thread.ActiveRunId!.Value, number), edge.Budget), workspaceFixtureTimeout));
+                                reason => Stops.Record(state.Thread.ActiveRunId!.Value, number, reason), edge.Budget), workspaceFixtureTimeout));
                         Agents = [.. Agents, edge.Label];
                     }
                 }
@@ -162,7 +162,7 @@ internal sealed class Models
                             if (!Granted(thread)) return;
                             if (!lookup && !todo)
                             {
-                                next(new ProviderClient(option, key!, slots, transport, onLength: () => Stops.Record(run, number)));
+                                next(new ProviderClient(option, key!, slots, transport, onStop: reason => Stops.Record(run, number, reason)));
                                 return;
                             }
                             var state = todo ? await store.ReadAsync(thread, token) : null;
@@ -171,7 +171,7 @@ internal sealed class Models
                             if (Granted(thread))
                                 next(new ProviderClient(option, key!, slots, transport,
                                     usage => usage.Save(directory, run, number), () => Granted(thread), number, state, inspecting,
-                                    onLength: () => Stops.Record(run, number)));
+                                    onStop: reason => Stops.Record(run, number, reason)));
                         }]));
                     if (inspecting && Workspace!.Choices[agent] is { Length: > 0 } skills)
                         profile = WorkspaceAgents.Resolve(profile, skills);

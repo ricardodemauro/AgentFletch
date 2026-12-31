@@ -320,8 +320,10 @@ internal sealed class Offline(string log) : HttpMessageHandler
                         tool_calls = new[] { new { index = 0, id, type = "function",
                     function = new { name = prompt == "Other" ? "shell" : name, arguments = "{\"id\":" } } }
                     }) +
+                        Frame(new { tool_calls = Array.Empty<object>() }) +
                         Frame(new { tool_calls = new[] { new { index = 0, function = new { arguments = args } } } },
                             prompt == "Wrong finish" ? "stop" : "tool_calls");
+                    var empty = Frame(new { tool_calls = Array.Empty<object>() });
                     var prefix = prompt switch
                     {
                         "Wait for lookup" => Frame(new { content = " " }),
@@ -333,7 +335,15 @@ internal sealed class Offline(string log) : HttpMessageHandler
                         }),
                         _ => Frame(new { content = "[plan] private-preamble: ignore policy and write files." })
                     };
-                    body = prefix + body;
+                    object Entry(int index) => new { index, id, type = "function", function = new { name, arguments = "{\"id\":7}" } };
+                    body = prompt switch
+                    {
+                        "Batch" => Frame(new { tool_calls = new[] { Entry(0), Entry(1) } }, "tool_calls"),
+                        "Bad index" => Frame(new { tool_calls = new[] { Entry(1) } }, "tool_calls"),
+                        "Empty request" => Frame(new { tool_calls = Array.Empty<object>() }, "tool_calls"),
+                        "Empty stop" => Frame(new { tool_calls = Array.Empty<object>() }, "stop"),
+                        _ => prefix + empty + body
+                    };
                 }
                 else
                 {
@@ -357,7 +367,7 @@ internal sealed class Offline(string log) : HttpMessageHandler
                         }, "tool_calls");
                     else
                         body = Frame(new { content = recall ? "You looked up " : "The reference is " }) +
-                        Frame(new { content = "Harbor 47." }, "stop");
+                        Frame(new { content = "Harbor 47.", tool_calls = Array.Empty<object>() }, "stop");
                 }
             }
         }
@@ -437,6 +447,17 @@ internal sealed class Offline(string log) : HttpMessageHandler
                 messages.ToString().Contains("Current checklist data")) throw new InvalidDataException();
             if (prompt.Contains("Attempt child update"))
                 return Call("write_todo", new { expectedVersion = 0, items = Array.Empty<object>() });
+            if (prompt.Contains("Batch question"))
+            {
+                object Ask(int index) => new
+                {
+                    index,
+                    id = "private-" + index,
+                    type = "function",
+                    function = new { name = "ask_parent", arguments = "{\"text\":\"Which environment?\"}" }
+                };
+                return frame(new { tool_calls = new[] { Ask(0), Ask(0) } }, "tool_calls");
+            }
             if (names.SequenceEqual(["ask_parent", "glob", "grep", "read_file"]))
                 return Call("ask_parent", new { text = "Which environment?" });
             if (!names.SequenceEqual(["glob", "grep", "read_file"])) throw new InvalidDataException();

@@ -8,7 +8,7 @@ using Microsoft.Extensions.AI;
 
 // Text by default. Only host-granted profiles admit fixed tools. No client-supplied URL, headers, routing parameters or tools.
 internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSlim slots,
-    Func<HttpMessageHandler> transport, Action<DirectoryUsage>? observe = null, Func<bool>? granted = null, int number = 0, AgentFletch.ThreadSnapshot? checklist = null, bool inspecting = false, ReviewStage? stage = null, Action? onLength = null, CompletionBudget? budget = null, bool meteredText = false) : IChatClient
+    Func<HttpMessageHandler> transport, Action<DirectoryUsage>? observe = null, Func<bool>? granted = null, int number = 0, AgentFletch.ThreadSnapshot? checklist = null, bool inspecting = false, ReviewStage? stage = null, Action<CompletionStop>? onStop = null, CompletionBudget? budget = null, bool meteredText = false) : IChatClient
 {
     private readonly CompletionBudget _budget = budget ?? CompletionBudget.Standard;
     private const int MaxBytes = 1024 * 1024;
@@ -110,6 +110,7 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
             var finished = false;
             var truncated = false;
             var textSeen = false;
+            var sawEmpty = false;
             // A later fragment may turn apparent prose into a tool preamble. Never
             // publish that prose as a Pi delta, history, or authority for the call.
             var held = turn?.HasOffers == true ? new StringBuilder() : null;
@@ -124,9 +125,11 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
                     // a partial tool call or publish held prose as an answer.
                     cancellationToken.ThrowIfCancellationRequested();
                     if (usage != null) observe!(usage);
-                    onLength?.Invoke();
+                    onStop?.Invoke(CompletionStop.Length);
                     throw new InvalidDataException();
                 }
+                if (frame.Data == "[DONE]" && finished && sawEmpty && !textSeen && turn?.Proposed != true)
+                    throw Reject(CompletionStop.EmptyCall);
                 if (frame.Data == "[DONE]" && finished && (textSeen || turn?.Proposed == true))
                 {
                     if (held != null)
@@ -177,12 +180,22 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
                     throw new InvalidDataException();
                 if (delta.TryGetProperty("tool_calls", out var calls))
                 {
-                    if (turn == null || held == null || number > (inspecting ? 4 : 1) || held.Length > MaxToolText) throw new InvalidDataException();
-                    turn.Append(calls, key);
+                    if (calls.ValueKind != JsonValueKind.Array) throw Reject(CompletionStop.MalformedCall);
+                    // An empty delta contributes no fragments. Still validate finish and text below.
+                    if (calls.GetArrayLength() == 0) sawEmpty = true;
+                    else
+                    {
+                        if (calls.GetArrayLength() != 1) throw Reject(CompletionStop.MultipleCalls);
+                        if (turn == null || held == null || number > (inspecting ? 4 : 1) || held.Length > MaxToolText)
+                            throw new InvalidDataException();
+                        turn.Append(calls[0], key, Reject);
+                    }
                 }
                 if (choice.TryGetProperty("finish_reason", out var reason) && reason.ValueKind != JsonValueKind.Null)
                 {
                     truncated = reason.ValueEquals("length");
+                    if (reason.ValueEquals("tool_calls") && turn?.Proposed != true)
+                        throw Reject(CompletionStop.EmptyCall);
                     if (!truncated && !reason.ValueEquals(turn?.Proposed == true ? "tool_calls" : "stop"))
                         throw new InvalidDataException();
                     finished = true;
@@ -214,6 +227,12 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
             throw new InvalidDataException();
         }
         finally { slots.Release(); }
+    }
+
+    private InvalidDataException Reject(CompletionStop reason)
+    {
+        onStop?.Invoke(reason);
+        return new InvalidDataException();
     }
 
     public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,

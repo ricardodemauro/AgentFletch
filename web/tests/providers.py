@@ -260,13 +260,18 @@ def verify(site, fixture, browser):
         partial = snapshot(phone)["directoryUsage"]
         assert not partial["complete"] and partial["reported"] == 2
         ledger.write_bytes(original)
-        negative = ("Extra", "Invalid", "Duplicate", "Scope", "Other", "Wrong finish", "Two calls", "Too long", "Split reflection", "Missing usage", "Null usage")
+        hints = {"Batch": "multiple tools", "Bad index": "index was inconsistent",
+                 "Empty request": "empty tool request", "Empty stop": "empty tool request",
+                 "Two calls": "repeated a tool call identity"}
+        negative = ("Extra", "Invalid", "Duplicate", "Scope", "Other", "Wrong finish", *hints, "Too long", "Split reflection", "Missing usage", "Null usage")
         for index, invalid in enumerate(negative, 1):
             button(tab, "＋ New chat").click()
             choose("Directory", "Ollama")
             send(tab, invalid)
             state(tab, "Ready")
             assert snapshot(tab)["status"] == "Failed"
+            if invalid in hints:
+                expect(tab.get_by_role("alert")).to_contain_text(hints[invalid])
             rejected = snapshot(tab)["directoryUsage"]
             assert rejected["receipts"] == 0 and not rejected["complete"]
             assert len(count()) == before + 3 + index
@@ -786,6 +791,11 @@ def verify(site, fixture, browser):
         expect(tab.locator(".supply")).to_contain_text("Failed", timeout=TIMEOUT)
         expect(tab.locator(".supply")).to_contain_text("Delivered", timeout=TIMEOUT)
         assert not projection(tab)["canNote"] and not projection(tab)["checklist"]["version"]
+        assignment(tab, "Batch question")
+        expect(tab.get_by_text("The model requested multiple tools", exact=False)).to_be_visible(timeout=TIMEOUT)
+        failed_child = projection(tab)
+        assert failed_child["steps"][-1]["owner"] == "Analyst" and failed_child["status"] == "Failed"
+        assert not any(s["status"].startswith("Asked") for s in failed_child["steps"])
         interrupted = assignment(tab, "Hold review")
         expect(tab.locator(".supply")).to_contain_text("Running", timeout=TIMEOUT)
         site.crash()
