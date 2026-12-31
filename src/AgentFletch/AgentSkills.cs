@@ -35,6 +35,9 @@ internal static class AgentSkills
                 text.Append(header).Append(Read(file, ref remaining));
             }
             effective = new AgentDefinition(original, text.ToString());
+            // An initially empty prompt gains a separator before the identity.
+            if (Utf8.GetByteCount(effective.SystemInstructions) > original.Limits.MaxContextBytes)
+                throw new InvalidDataException("Skill instructions exceed the context limit.");
         }
         return effective == agent.Definition ? agent : new AgentRegistration(effective,
             agent.AllowedTargets, agent.AllowedSkills, agent.SkillRoot, agent.Workspace);

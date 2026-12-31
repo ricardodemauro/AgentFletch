@@ -113,14 +113,16 @@ public class AgentRegistryTests : IDisposable
         Assert.EndsWith("changed", new AgentRegistry([lead], global).Get("lead").Definition.Instructions);
     }
 
-    [Fact]
-    public void InvalidRestrictedSelectionNeverFallsBackOrCallsModel()
+    [Theory]
+    [InlineData("")]
+    [InlineData("base")]
+    public void InvalidRestrictedSelectionNeverFallsBackOrCallsModel(string instructions)
     {
         var global = Root("global");
         var local = Root("local");
         Skill(global, "s", "public");
-        var budget = Encoding.UTF8.GetByteCount(new AgentIdentity("a", "a").Compose("base\n\n## Skill: s\né"));
-        var definition = new AgentDefinition("a", "base", _model, limits: new(maxContextBytes: budget));
+        var budget = Encoding.UTF8.GetByteCount(new AgentIdentity("a", "a").Compose(instructions + "\n\n## Skill: s\né"));
+        var definition = new AgentDefinition("a", instructions, _model, limits: new(maxContextBytes: budget));
         AgentRegistry Load(string id = "s") => new([new(definition, allowedSkills: [id], skillRoot: local)], global);
         Assert.Throws<InvalidDataException>(() => Load("S"));
         Directory.CreateDirectory(Path.Combine(local, "s"));
