@@ -1,0 +1,191 @@
+using System.ComponentModel.DataAnnotations;
+using System.Text.Json;
+using AgentFletch.Storage.Sqlite;
+using AgentFletch.UnitTests.TestSupport;
+using Microsoft.Extensions.AI;
+
+namespace AgentFletch.IntegrationTests;
+
+public sealed class DeferredToolTests : IDisposable
+{
+    private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory();
+    public void Dispose() => _root.Delete(true);
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+    private sealed record Query([Range(1, 3)] int Limit);
+    private sealed record Request(Query[] Queries);
+    private sealed record Result(bool Retrieved, string Reason);
+
+    private sealed class Probe(string name) : ITool<Request, Result>
+    {
+        public string Name => name;
+        public string Description => "Synthetic retrieval.";
+        public List<ToolContext> Calls { get; } = [];
+        public ValueTask<Result> ExecuteAsync(Request input, ToolContext context, CancellationToken cancellationToken)
+        {
+            Calls.Add(context);
+            if (context.CallId == "lost")
+                throw new IOException("secret-marker");
+            return ValueTask.FromResult(new Result(false, "route_denied"));
+        }
+    }
+
+    private static ChatScript Batch(params FunctionCallContent[] calls) =>
+        new([new ChatResponseUpdate(ChatRole.Assistant, [.. calls]) { FinishReason = ChatFinishReason.ToolCalls }]);
+
+    private static FunctionCallContent Load() =>
+        new("load", "load_skill", new Dictionary<string, object?> { ["skill_id"] = "review-v1" });
+
+    private bool _allowed = true;
+    private AgentRegistry Registry(Probe probe, ScriptedChatClient model, AgentMiddleware? middleware = null)
+    {
+        var path = _root.CreateSubdirectory("skills");
+        File.WriteAllText(Path.Combine(path.CreateSubdirectory("review-v1").FullName, "SKILL.md"), "Check one document.");
+        var registration = new AgentRegistration(new("lead", "", model, [probe], middleware: middleware),
+            allowedSkills: ["review-v1"], skillRoot: path.FullName)
+        {
+            OnDemand = new([new("review-v1", "Review") { DeferredTools = probe.Name == "read_file" ? [] : [probe.Name] }])
+            {
+                MayDisclose = (_, _) => _allowed
+            }
+        };
+        return new AgentRegistry([registration]);
+    }
+
+    private static FunctionCallContent Call(string id, object limit, bool proxy = true, string name = "fetch_page")
+    {
+        var args = new Dictionary<string, object?> { ["queries"] = new[] { new { limit } } };
+        return proxy ? new(id, "call_tool", new Dictionary<string, object?> { ["name"] = name, ["arguments"] = args })
+            : new(id, name, args);
+    }
+
+    [Fact]
+    public async Task ExplicitLinkedClearanceAllowsNewWorkButNeverRestoresTheEarlierLoad()
+    {
+        var probe = new Probe("fetch_page");
+        using var model = new ScriptedChatClient(Batch(Load()), Batch(Call("lost", 1)), Batch(Call("fresh", 1)),
+            new ChatScript([new(ChatRole.Assistant, "ok") { FinishReason = ChatFinishReason.Stop }]));
+        var state = Path.Join(_root.FullName, "db");
+        var registry = Registry(probe, model);
+        var agent = registry.Get("lead").Definition;
+        async Task<AgentRunner> Open() => AgentRunner.CreateLinked(await SqliteAgentStore.OpenAsync(state, Token), registry, []);
+        var runner = await Open();
+        var thread = await runner.CreateThreadAsync(agent.Id, Token);
+        Assert.Equal(RunStatus.Interrupted, (await runner.RunAsync(agent, thread.Id, "check", Token)).Run.Status);
+        var hold = Assert.Single(await runner.InspectTaskEffectHoldsAsync(thread.Id, Token));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => runner.RunAsync(agent, thread.Id, "blocked", Token));
+        Assert.True(await runner.ClearTaskEffectHoldAsync(hold, Guid.NewGuid(), Token));
+        runner = await Open();
+        await runner.AttachTaskRootAsync(thread.Id, Token);
+        await runner.DrainAsync(agent, thread.Id, Token).ToListAsync(Token);
+        var fresh = await runner.RunAsync(agent, thread.Id, "new work", Token);
+        Assert.Equal(RunStatus.Completed, fresh.Run.Status);
+        Assert.Contains("skill_not_loaded", Assert.Single(fresh.Messages.SelectMany(m => m.Content).OfType<ToolResultBlock>()).Text);
+        Assert.Equal("lost", Assert.Single(probe.Calls).CallId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CorrectThenRefuseThenLoseSettlementAndReopen(bool proxy)
+    {
+        var probe = new Probe(proxy ? "fetch_page" : "read_file");
+        FunctionCallContent Invoke(string id, object limit) => Call(id, limit, proxy, probe.Name);
+        using var model = new ScriptedChatClient(Batch(Load()), Batch(Invoke("wrong", 4)),
+            Batch(Invoke("refusal", proxy ? "2" : 2)), Batch(Invoke("lost", 1), Invoke("later", 1)));
+        var agent = Registry(probe, model).Get("lead").Definition;
+        var state = Path.Join(_root.FullName, "db");
+        Guid thread;
+        Guid run;
+        {
+            var db = await SqliteAgentStore.OpenAsync(state, Token);
+            var runner = new AgentRunner(db);
+            thread = (await runner.CreateThreadAsync(agent.Id, Token)).Id;
+            var outcome = await runner.RunAsync(agent, thread, "check", Token);
+            run = outcome.Run.Id;
+            Assert.Equal(RunStatus.Interrupted, outcome.Run.Status);
+        }
+        var calls = model.Requests[^1].Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>();
+        var reopened = await SqliteAgentStore.OpenAsync(state, Token);
+        var snapshot = await reopened.ReadAsync(thread, Token);
+        Assert.Equal(["refusal", "lost"], probe.Calls.Select(c => c.CallId));
+        Assert.All(probe.Calls, c => Assert.Equal(run, c.RunId));
+        var receipts = snapshot.Invocations.ToDictionary(i => i.Call.CallId);
+        var results = model.Requests[^1].Messages.SelectMany(m => m.Contents)
+            .OfType<FunctionResultContent>().ToDictionary(r => r.CallId);
+        foreach (var id in new[] { "wrong", "refusal" })
+        {
+            Assert.Equal(proxy ? "call_tool" : probe.Name, calls.Single(c => c.CallId == id).Name);
+            Assert.Equal(receipts[id].Result!.Text, results[id].Result);
+        }
+        Assert.Equal(InvocationStatus.Rejected, receipts["wrong"].Status);
+        var correction = JsonElement.Parse(receipts["wrong"].Result!.Text);
+        Assert.Equal("invalid_arguments", correction.GetProperty("code").GetString());
+        Assert.False(correction.GetProperty("executed").GetBoolean());
+        Assert.Contains("queries", correction.GetProperty("expected").GetRawText());
+        var refusal = receipts["refusal"];
+        Assert.Equal(InvocationStatus.Succeeded, refusal.Status);
+        Assert.False(refusal.Result!.IsError);
+        Assert.Equal(probe.Name, refusal.Call.Name);
+        Assert.Equal(2, refusal.Call.Arguments.GetProperty("queries")[0].GetProperty("limit").GetInt32());
+        Assert.Equal("""{"retrieved":false,"reason":"route_denied"}""", refusal.Result!.Text);
+        Assert.Equal(InvocationStatus.Uncertain, receipts["lost"].Status);
+        Assert.Equal(probe.Name, receipts["lost"].Call.Name);
+        Assert.DoesNotContain("secret-marker", receipts["lost"].Result!.Text);
+        Assert.Equal(InvocationStatus.Rejected, receipts["later"].Status);
+        Assert.Equal(RunFailure.Rejected, (await new AgentRunner(reopened).RunAsync(agent, thread, "again", Token)).Run.Failure);
+        Assert.Equal(4, model.Requests.Length);
+    }
+
+    [Fact]
+    public async Task HiddenAndUnregisteredNamesReturnTheSameError()
+    {
+        _allowed = false;
+        var probe = new Probe("fetch_page");
+        using var model = new ScriptedChatClient(Batch(Load()),
+            Batch(Call("hidden", 1), Call("unknown", 1, name: "guess")),
+            new ChatScript([new(ChatRole.Assistant, "stop") { FinishReason = ChatFinishReason.Stop }]));
+        var agent = Registry(probe, model).Get("lead").Definition;
+        var runner = new AgentRunner(new InMemoryAgentStore());
+        var thread = await runner.CreateThreadAsync(agent.Id, Token);
+        var result = await runner.RunAsync(agent, thread.Id, "review", Token);
+        var receipts = result.Messages.SelectMany(m => m.Content).OfType<ToolResultBlock>().ToArray();
+        Assert.DoesNotContain("fetch_page", receipts[0].Text);
+        Assert.Contains("unknown_tool", receipts[1].Text);
+        Assert.Equal(receipts[1].Text, receipts[2].Text);
+        Assert.Empty(probe.Calls);
+    }
+
+    [Fact]
+    public async Task ALoadMustSettleBeforeUseAndRevocationStopsDispatchAfterMiddleware()
+    {
+        var probe = new Probe("fetch_page");
+        using var model = new ScriptedChatClient(Batch(Load(), Call("same", 1)), Batch(
+            Call("locale", "1,0"), Call("truncate", "1.2"), Call("overflow", "4294967297"),
+            Call("recursive", 1, name: "call_tool"), Call("hidden", 1, false)), Batch(Call("invalidated", 5), Call("revoked", 1)),
+            new ChatScript([new(ChatRole.Assistant, "stop") { FinishReason = ChatFinishReason.Stop }]));
+        var agent = Registry(probe, model, new(tool: [(ctx, next, _) =>
+        {
+            if (ctx.Call.CallId == "revoked")
+            {
+                Assert.Equal("fetch_page", ctx.Call.Name);
+                _allowed = false;
+            }
+            next();
+            return default;
+        }])).Get("lead").Definition;
+        var store = new InMemoryAgentStore();
+        var runner = new AgentRunner(store);
+        var thread = await runner.CreateThreadAsync(agent.Id, Token);
+        var result = await runner.RunAsync(agent, thread.Id, "review", Token);
+        Assert.Equal(RunFailure.Rejected, result.Run.Failure);
+        Assert.Equal(3, model.Requests.Length);
+        var receipts = result.Messages.SelectMany(m => m.Content).OfType<ToolResultBlock>().ToArray();
+        Assert.Contains("queries", receipts[0].Text);
+        Assert.Equal(["skill_not_loaded", "invalid_arguments", "invalid_arguments", "invalid_arguments",
+            "unknown_tool", "permission_denied", "permission_denied", "permission_denied"],
+            receipts.Skip(1).Select(r => JsonElement.Parse(r.Text).GetProperty("code").GetString()));
+        Assert.DoesNotContain("queries", receipts[^2].Text);
+        Assert.False(_allowed);
+        Assert.Empty(probe.Calls);
+    }
+}

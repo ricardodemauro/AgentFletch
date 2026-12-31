@@ -40,6 +40,11 @@ internal static class ModelHistory
             return null;
 
         var history = snapshot.Messages;
+        // Only previously dispatched inner calls are known to have used the proxy.
+        // A rejected direct proposal must never look like a successful unwrap.
+        var dispatched = agent.Discovery == null ? null : snapshot.Invocations
+            .Where(i => i.Status == InvocationStatus.Succeeded && agent.Discovery.Mapped(i.Call.Name))
+            .Select(i => (i.RunId, i.Call.CallId)).ToHashSet();
         var end = history.Length;
         var selected = new Stack<ChatMessage>();
         for (var index = snapshot.Runs.Length - 1; index >= 0; index--)
@@ -82,11 +87,11 @@ internal static class ModelHistory
                 remaining -= Bytes(prior);
             }
             for (var i = start; i < end; i++)
-                remaining -= Size(history[i]);
+                remaining -= Size(Previous(history[i]));
             if (remaining < 0)
                 break;
             while (end > start)
-                selected.Push(Project(history[--end], true));
+                selected.Push(Project(Previous(history[--end]), true));
             if (prior != null)
                 selected.Push(new(ChatRole.User, prior));
         }
@@ -129,6 +134,16 @@ internal static class ModelHistory
         // message to the journal or promote host input to system instructions.
         static string HostLabel(string input) => "Host instruction\n" + input;
 
+        AgentMessage Previous(AgentMessage message)
+        {
+            if (dispatched == null || !message.Content.OfType<ToolCallBlock>().Any(IsInner))
+                return message;
+            return new(message.ThreadId, message.RunId, message.Ordinal, message.CreatedUtc, message.Role,
+                message.Content.Select(b => b is ToolCallBlock c && IsInner(c) ? DeferredCalls.Wrap(c) : b));
+
+            bool IsInner(ToolCallBlock call) => dispatched.Contains((message.RunId, call.CallId));
+        }
+
         ChatMessage Project(AgentMessage message, bool historical = false)
         {
             var role = message.Role switch
@@ -144,7 +159,7 @@ internal static class ModelHistory
                     TextBlock text => new TextContent(text.Text),
                     ToolCallBlock call => new FunctionCallContent(call.CallId, call.Name,
                         call.Arguments.Deserialize<Dictionary<string, object?>>()),
-                    ToolResultBlock result when historical && agent.Discovery != null && SkillDiscovery.IsDiscovery(result.Name) =>
+                    ToolResultBlock result when historical && agent.Discovery != null && (SkillDiscovery.IsDiscovery(result.Name) || result.IsError) =>
                         new FunctionResultContent(result.CallId, "{}"),
                     ToolResultBlock result => new FunctionResultContent(result.CallId, result.Text),
                     _ => throw new InvalidDataException()
