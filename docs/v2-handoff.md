@@ -4,7 +4,7 @@
 
 ## Run one private conversation
 
-From a trusted Linux checkout with .NET 10, Node 24.22.3 and npm, use a fresh directory on a private local disk. The build needs the locked dependencies. Start without cloud credentials or optional grants.
+From a trusted Linux checkout with .NET SDK 10.0.405, Node 24.22.3 and npm, use a fresh directory on a private local disk. Use the checked-in npm lockfile. The published app needs the ASP.NET Core 10 runtime. The optional Skill Author validator also requires /usr/bin/python3. Start without cloud credentials or optional grants.
 
 ```sh
 set -eu
@@ -37,7 +37,9 @@ Keep provider keys server-side. Send only public material to cloud profiles, inc
 
 ## Evidence and limits
 
-Baseline [71aa9689](https://github.com/ricardodemauro/AgentFletch/commit/71aa9689c7d61976c40190e28edeb4cb04061564) passed [CI](https://github.com/ricardodemauro/AgentFletch/actions/runs/52902959763). The audit used an isolated Release publish. Chromium showed all three newer profile guides and the composer at 1280×820 and 390×844 without page-width overflow. This was viewport evidence only. [#151](https://github.com/ricardodemauro/AgentFletch/pull/151) closes the delayed thread-creation admission gap identified in that baseline.
+The verified runtime baseline is [2382774a](https://github.com/ricardodemauro/AgentFletch/commit/2382774a69ff399e3960a20c873483e4ce799993). [#151](https://github.com/ricardodemauro/AgentFletch/pull/151) rechecks the owner session after binding a new conversation request. [PR CI](https://github.com/ricardodemauro/AgentFletch/actions/runs/52904582047) and [main CI](https://github.com/ricardodemauro/AgentFletch/actions/runs/52905696908) passed on identical trees. The published-host regression holds the body until sign-out and requires HTTP 401 with no additional SQLite thread or catalog marker.
+
+The earlier audit baseline [71aa9689](https://github.com/ricardodemauro/AgentFletch/commit/71aa9689c7d61976c40190e28edeb4cb04061564) passed [CI](https://github.com/ricardodemauro/AgentFletch/actions/runs/52902959763). The audit used an isolated Release publish. Chromium showed all three newer profile guides and the composer at 1280×820 and 390×844 without page-width overflow. This was viewport evidence only.
 
 | Path | Verified | Limit |
 | --- | --- | --- |
