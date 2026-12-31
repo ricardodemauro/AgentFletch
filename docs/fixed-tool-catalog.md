@@ -23,3 +23,5 @@ Design references include LangChain's [built-in middleware](https://docs.langcha
 ### H1 application boundary
 
 Set `AgentRegistration.OnDemand` to a `SkillMenu` with exactly one short `SkillSummary` per allowed skill ID. Use a versioned ID such as `review-v1`. Register the stable skill root as usual. The optional live menu predicate can narrow selection using the trusted thread and run. Existing AllowTool policies must explicitly permit discovery where applicable. Use the resolved definition from AgentRegistry. Cap the menu at 32 entries, IDs at 64 characters, descriptions at 200 characters, and each encoded recipe at 32 KiB. The existing context and tool-call budgets still apply. Give hybrid agents a distinct binding and history from eager profiles. H1 is a library opt-in for instruction discovery, with deferred execution reserved until H2.
+
+Keep the whole registration when rebuilding the registry. Re-registering a resolved definition without OnDemand returns to its original eager profile, including the original native tools.

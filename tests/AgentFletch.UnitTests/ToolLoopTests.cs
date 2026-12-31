@@ -12,9 +12,9 @@ public partial class ToolLoopTests
     private readonly InMemoryAgentStore _store = new();
     private readonly Probe _tool = new();
 
-    private sealed class Probe : ITool<string, string>
+    private sealed class Probe(string name = "echo") : ITool<string, string>
     {
-        public string Name => "echo";
+        public string Name => name;
         public string Description => "Echo text.";
         public List<ToolContext> Calls { get; } = [];
         public Func<string, CancellationToken, Task<string>> Action { get; set; } = (text, _) => Task.FromResult(text);
