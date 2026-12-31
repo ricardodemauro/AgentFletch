@@ -228,7 +228,7 @@ internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnaps
             {
                 steps.Add(new(route.Child, $"Asked {route.Parent} for clarification", null, null));
                 steps.Add(new(route.Parent, answer != null ? $"Answered {route.Child}" : run.Status.ToString(), null, null,
-                    stops?.Matches(run) == true));
+                    stops?.Matches(run) == true, stops?.ToolAdvice(run)));
                 continue;
             }
             if (delivery != null && (delivery.Kind != DeliveryKind.Result || delivery.Outcome != Assignment?.Outcome))
@@ -243,8 +243,12 @@ internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnaps
             }
             steps.Add(new(route.Parent, run.Id == Assignment?.Link.ParentRunId ? $"Assigned to {route.Child}" :
                 report != null ? note ? "Replied" : "Received findings" : run.Status.ToString(), delivery == null ? run.Input : null, report,
-                stops?.Matches(run) == true));
+                stops?.Matches(run) == true, stops?.ToolAdvice(run)));
         }
+        // Receipts have already been bound to this assignment, destination and run.
+        if (child?.Runs.LastOrDefault() is { } failed && stops?.ToolAdvice(failed) is { } advice &&
+            Tree.Receipts.Any(r => r.RunId == failed.Id && r.Delivery.ToThreadId == child.Thread.Id))
+            steps.Add(new(route.Child, "Failed", null, null, ToolAdvice: advice));
         blocked |= Interrupted || !detached && Tree.Paused;
         return new
         {

@@ -11,7 +11,9 @@ internal record ReviewRequest(string Snapshot, string? Message, Guid? TaskId = n
 }
 internal record ReviewStep(string Owner, string Status, string? Request, string? Result,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-    bool CompletionLimited = false);
+    bool CompletionLimited = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? ToolAdvice = null);
 
 internal sealed class Reviews
 {
@@ -154,7 +156,7 @@ internal sealed class Reviews
                     status = "No transfer";
                 phase = 0;
             }
-            steps.Add(new(Display(owner), status, initial ? request : null, result, _stops?.Matches(run) == true));
+            steps.Add(new(Display(owner), status, initial ? request : null, result, _stops?.Matches(run) == true, _stops?.ToolAdvice(run)));
         }
         if (previous != state.Handoffs.Pending?.RunId ||
             (state.Handoffs.Changes.LastOrDefault()?.ToId ?? _lead.Id) != state.Thread.AgentId ||

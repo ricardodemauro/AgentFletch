@@ -15,7 +15,9 @@
       @for (step of view.steps; track $index) {
         @if (step.request) { <article class="user"><div>{{step.request}}</div></article> }
         <div class="stage"><b>{{step.owner}}</b>{{step.status}}</div>
-        @if (step.completionLimited) {
+        @if (step.toolAdvice) {
+          <p class="hint" role="alert">{{step.toolAdvice}}</p>
+        } @else if (step.completionLimited) {
           <p class="hint" role="status">The model reached its output limit. Check saved steps and the checklist before asking for a smaller review.</p>
         }
         @if (step.result) { <p class="report">{{step.result}}</p> }

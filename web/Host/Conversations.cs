@@ -233,6 +233,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             runId = latest?.Id,
             status = latest?.Status.ToString(),
             completionLimited = models.Stops.Matches(latest),
+            toolAdvice = models.Stops.ToolAdvice(latest),
             needsRecovery = _atStartup.GetValueOrDefault(id) == snapshot,
             steering = state.PendingInputs.Where(i => i.Kind == QueuedInputKind.Steering).Select(i => i.Text),
             followUp = state.PendingInputs.Where(i => i.Kind == QueuedInputKind.FollowUp).Select(i => i.Text)
