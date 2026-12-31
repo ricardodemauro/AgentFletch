@@ -63,3 +63,17 @@ The host may explicitly give an ordinary planner some or all of [DraftTools.Tool
 - Keep an operation UUID and payload stable for the same intent. Successful repeats return current state. For `invalid_check_plan` correct the inputs. For `unavailable_check_access` ask the owner. For `conflict_refresh_before_acting` inspect the latest draft before deciding. If interrupted, inspect the ledger and reconcile pending provisioning with the owner before any further action. Never retry uncertain effects blindly.
 
 These drafts use the planning-only binding. Open Schedules in the ordinary planning app to inspect them. They cannot become executable by switching on local scripts. The owner must separately create and authorize any executable plan.
+
+### Enable the scheduling recipe
+
+The web build includes [scheduling-v1](../web/Host/Skills/scheduling-v1/SKILL.md) outside the browser assets. A consuming application can copy the directory under a trusted skill root or use the published directory directly. Register it for just the planner, then run the resolved definition.
+
+```csharp
+var root = Path.Combine(AppContext.BaseDirectory, "Skills");
+var registry = new AgentRegistry([
+    new AgentRegistration(planner, allowedSkills: ["scheduling-v1"], skillRoot: root)
+]);
+var effective = registry.Get(planner.Id).Definition;
+```
+
+A shared root may instead be supplied as globalSkillRoot. Each registration still needs the explicit skill name. Configure any permitted native tools separately on the original planner definition. The recipe itself can explain scheduling even with no tools.
