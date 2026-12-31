@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <Compile Include="../../samples/Todo/*.cs" Link="Todo/%(Filename)%(Extension)" />
+    <ProjectReference Include="../../src/AgentFletch.Scheduling/AgentFletch.Scheduling.csproj" />
     <ProjectReference Include="../../src/AgentFletch.Tools.FileSystem/AgentFletch.Tools.FileSystem.csproj" />
     <ProjectReference Include="../../src/AgentFletch/AgentFletch.csproj" />
   </ItemGroup>
