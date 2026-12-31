@@ -1,3 +1,6 @@
+using System.Data.Common;
+using AgentFletch.Storage.Sqlite;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using AgentFletch.Scheduling;
 using AgentFletch.Scheduling.Sqlite;
 using AgentFletch.Scheduling.Timers;
@@ -89,6 +92,41 @@ public sealed partial class ScheduleLedgerTests
         Assert.True(current.Next!.Resolved > clock.Now);
         Assert.Null(await fresh.Scheduler.GetTrigger(key, Token));
         Assert.NotNull(await fresh.Scheduler.GetTrigger(Projection.Key(current), Token));
+    }
+
+    private sealed class StopAfterAdvance(CancellationTokenSource stop) : DbTransactionInterceptor
+    {
+        public override Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData,
+            CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context is ConversationDb db && db.ScheduleChanges.Local.Any(c => c.TimerGeneration != null))
+                stop.Cancel();
+            return Task.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task CancelAfterLedgerCommitRepairsExactlyOneSuccessor()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var store = await Open();
+        var ledger = new SqliteScheduleLedger(store);
+        var plan = await Plan(ledger, Daily);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        var interrupted = new SqliteScheduleLedger(new SqliteAgentStore(store, new StopAfterAdvance(stop)));
+        var clock = new TimerClock();
+        var projection = new Projection(interrupted, [_address], clock);
+        await using var timers = await TimerStore.OpenAsync(_folder.FullName, true, projection, clock, Token);
+        var job = new JobKey(_address.Schedule.ToString("N"));
+        clock.Now = plan.Next!.Resolved;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => projection.SignalAsync(job, Projection.Key(plan), stop.Token));
+        var committed = await ledger.ReadAsync(_address, Token);
+        Assert.Equal(plan.Next.Id, committed.Waiting!.Id);
+        Assert.NotNull(await timers.Scheduler.GetTrigger(Projection.Key(plan), Token));
+        await projection.ReconcileAsync(_address, false, Token);
+        await projection.SignalAsync(job, Projection.Key(plan), Token);
+        Assert.Equal(Projection.Key(committed), Assert.Single(await timers.Scheduler.GetTriggersOfJob(job, Token)).Key);
+        Assert.Equal(committed.Version, (await ledger.ReadAsync(_address, Token)).Version);
     }
 
     [Theory]
