@@ -406,7 +406,9 @@ public class ToolPreflightTests : IDisposable
             .Where(i => i.Status == InvocationStatus.Rejected && i.Result!.IsError).Select(i => i.Result!.CallId));
         Assert.Equal(InvocationStatus.Succeeded, snapshot.Invocations[^1].Status);
 
-        var limited = new AgentDefinition("limited", "", model, [probe], limits: new(maxContextBytes: 100));
+        var system = new AgentIdentity("limited", "limited").Compose("\n\n## Skill: review\n" + skill);
+        var limited = new AgentDefinition("limited", "", model, [probe],
+            limits: new(maxContextBytes: System.Text.Encoding.UTF8.GetByteCount(system)));
         var bounded = new AgentRegistry([new(limited, allowedSkills: ["review"])], root.FullName).Get("limited");
         var other = await runner.CreateThreadAsync(limited.Id, Token);
         Assert.Equal(RunFailure.ContextLimit, (await runner.RunAsync(bounded.Definition, other.Id, "review", Token)).Run.Failure);
