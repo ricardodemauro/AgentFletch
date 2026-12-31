@@ -27,7 +27,7 @@ internal sealed class OwnerGateway
 
         // Offline admission slice. Never inherit provider access from the local profile.
         foreach (var name in new[] { "OLLAMA_API_KEY", "OPENROUTER_API_KEY",
-                                     "AGENTFLETCH_DIRECTORY", "AGENTFLETCH_CHECKLIST", "AGENTFLETCH_PERSONAL" })
+                                     "AGENTFLETCH_SKILL_AUTHOR", "AGENTFLETCH_DIRECTORY", "AGENTFLETCH_CHECKLIST", "AGENTFLETCH_PERSONAL" })
             if (Environment.GetEnvironmentVariable(name) != null)
                 throw new InvalidOperationException("Hosted provider configuration is disabled.");
         return new OwnerGateway(uri.IdnHost, proof);

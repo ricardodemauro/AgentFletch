@@ -117,6 +117,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         bool known = agent switch
         {
             _ when models.Workspace?.HasBinding(agent) == true => WorkspaceProfile.Known(state),
+            SkillAuthor.Label => SkillAuthor.Known(state),
             Researcher.Label => Researcher.Known(state),
             DirectoryProfile.Binding => DirectoryProfile.Known(state),
             ChecklistClient.Agent or Models.ListBinding or Models.PersonalBinding => state.Invocations.All(i => i.Call.Name == TodoTool.ToolName) &&
