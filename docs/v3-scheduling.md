@@ -317,6 +317,33 @@ a preview as proof an operation was authorized or missed.
 
 Use provider-neutral contracts and EF Core SQLite revisions, planning cursor, history, outbox and ownership markers. Crash between provisioning steps leaves the root inactive. Verify restart, revision conflicts, duplicate requests, out-of-order coalescing, paused intervals, skipped history and stale generations with real SQLite.
 
+The optional [SQLite adapter](../src/AgentFletch.Scheduling.Sqlite/SqliteScheduleLedger.cs)
+implements the [ledger contract](../src/AgentFletch.Scheduling/Ledger.cs).
+Only a trusted host may supply the authenticated owner, exact binding
+fingerprint, operation ID and current instant. Do not store credentials.
+Stop old writers and back up the entire private directory before upgrading.
+The additive migration is forward-only. Never reopen a migrated database
+with an old writer unaware of schedule ownership.
+
+1. Provision allocates a fresh dedicated thread with its permanent ownership
+   row in the same transaction. Publish the private catalog binding separately.
+   Reopen pending roots by owner and schedule ID after interruption. Confirm
+   only after verifying the exact published tuple. Confirmation leaves it paused.
+   Ordinary prompt, queue and handoff starts cannot adopt that root.
+2. BeginPlanning exercises planning state only. No host invokes it automatically.
+   A trusted simulator can advance the persisted next slot by ID and generation.
+   Recovery checks an explicit 0–1440 minute window. Offline selection is
+   latest-only with half-open skipped ranges. A paused interval generates no
+   work. Resume from the new cursor. Revisions record the entire definition
+   (including 1–1440 minute execution limit) and retain old forecasts in history.
+3. Read history in ascending version pages. Replay an operation with its
+   original expected version and intent to recover its immutable receipt.
+   Timer generations in that same append-only log form the desired-state
+   outbox. A null generation has no projection work. A generation without a
+   next slot requests removal. Acknowledgment and projection belong to S05.
+   The manual operation ID also identifies the request within that schedule.
+   No S02 state authorizes execution or changes unattended grants.
+
 ### [S03 · Atomic host admission and run correlation](https://github.com/ricardodemauro/AgentFletch/issues/155)
 
 Extend the existing runner and transaction boundary. Resolve an occurrence by key and intent before leasing. Prove one admission across two claimants, ambiguous commit, restart, revoked grants and a human race. Two dates share one thread with distinct runs. No synthetic User input, new Pi events or replay.

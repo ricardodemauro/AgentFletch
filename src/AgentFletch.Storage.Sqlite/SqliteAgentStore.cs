@@ -202,6 +202,7 @@ public sealed partial class SqliteAgentStore : IHandoffStore
     {
         using var db = new ConversationDb(_options);
         using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await RequireInteractiveAsync(db, threadId, cancellationToken);
         var thread = await FindAsync(db, threadId, cancellationToken);
         if (await db.TaskMembers.AnyAsync(m => m.Thread == threadId, cancellationToken))
             throw new InvalidOperationException("Delegation admission required.");
@@ -302,6 +303,7 @@ public sealed partial class SqliteAgentStore : IHandoffStore
     {
         using var db = new ConversationDb(_options);
         using var transaction = await db.Database.BeginTransactionAsync(token);
+        await RequireInteractiveAsync(db, threadId, token);
         var thread = await FindAsync(db, threadId, token);
         if (thread.AgentId != agentId || thread.ActiveRunId == null)
             throw new InvalidOperationException("Expected an active thread for this agent.");
@@ -334,6 +336,7 @@ public sealed partial class SqliteAgentStore : IHandoffStore
     {
         using var db = new ConversationDb(_options);
         using var transaction = await db.Database.BeginTransactionAsync(token);
+        await RequireInteractiveAsync(db, threadId, token);
         var thread = await FindAsync(db, threadId, token);
         var rows = await Pending(db, threadId).ToListAsync(token);
         ImmutableArray<QueuedInput> snapshot = [.. rows.Select(i => i.Snapshot())];

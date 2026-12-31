@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AgentFletch.Scheduling/AgentFletch.Scheduling.csproj" />
+    <ProjectReference Include="../AgentFletch.Storage.Sqlite/AgentFletch.Storage.Sqlite.csproj" />
+  </ItemGroup>
+</Project>
