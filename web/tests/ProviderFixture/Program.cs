@@ -448,8 +448,11 @@ internal sealed class Offline(string log) : HttpMessageHandler
             var lines = JsonSerializer.Deserialize<JsonElement>(prompt).GetProperty("lines");
             if (lines[0].GetProperty("text").GetString()!.StartsWith("Release checks", StringComparison.Ordinal) &&
                 lines[3].GetProperty("text").ValueEquals("component=dashboard required_state=open"))
-                return frame(new { content = JsonSerializer.Serialize(new
-                { source = "README.md", environment = "staging", component = "dashboard", required_state = "open" }) }, "stop");
+                return frame(new
+                {
+                    content = JsonSerializer.Serialize(new
+                    { source = "README.md", environment = "staging", component = "dashboard", required_state = "open" })
+                }, "stop");
             return frame(new
             {
                 content = lines[1].GetProperty("text").GetString() + " → " +
@@ -489,9 +492,12 @@ internal sealed class Offline(string log) : HttpMessageHandler
             return frame(new { content = "Saved." }, "stop");
         if (prompt == "What is 7 plus 5?") return frame(new { content = "The answer is twelve." }, "stop");
         if (prompt.Contains("required_state") && prompt.Contains("dashboard"))
-            return frame(new { content = JsonSerializer.Serialize(new
-            { component = "dashboard", required_state = "open", environment = "staging", source = "README.md" },
-                new JsonSerializerOptions { WriteIndented = true }) }, "stop");
+            return frame(new
+            {
+                content = JsonSerializer.Serialize(new
+                { component = "dashboard", required_state = "open", environment = "staging", source = "README.md" },
+                new JsonSerializerOptions { WriteIndented = true })
+            }, "stop");
         if (prompt.Contains("Dashboard opens") && prompt.Contains("Check the staging build"))
             return frame(new { content = "README.md requires the staging dashboard to open." }, "stop");
         return frame(new { content = "No findings." }, "stop");
