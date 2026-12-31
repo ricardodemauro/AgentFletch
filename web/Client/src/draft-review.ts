@@ -2,7 +2,7 @@ import { Component, inject, input, output, signal } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 
-interface Snapshot { status: string; run?: string; model?: boolean; digest?: string; content?: string }
+interface Snapshot { status: string; reason?: string; message?: string; run?: string; model?: boolean; digest?: string; content?: string }
 
 @Component({
   selector: 'af-draft-review',
@@ -27,6 +27,10 @@ interface Snapshot { status: string; run?: string; model?: boolean; digest?: str
             <p>Only the description and first trigger sentence can vary. Check both before approving.
               Approval creates drafts/ddgs-docs/SKILL.md once. It cannot activate the skill.</p>
             <p>SHA-256 <code>{{result().digest}}</code></p>
+          }
+          @case ('refused') {
+            <p>{{result().message}}</p>
+            <p>Reason <code>{{result().reason}}</code></p>
           }
           @case ('rejected') { <p>Rejected. No file created by this proposal.</p> }
           @case ('stale') { <p>The conversation or decision changed. Check again before taking any action.</p> }
@@ -56,6 +60,7 @@ interface Snapshot { status: string; run?: string; model?: boolean; digest?: str
 export class DraftReview {
   id = input.required<string>();
   locked = output<void>();
+  written = output<string>();
   result = signal<Snapshot>({status: 'checking'});
   private http = inject(HttpClient);
   private ticket = 0;
@@ -76,6 +81,7 @@ export class DraftReview {
         '/api/threads/' + this.id() + (action ? '/draft-decision' : '/draft-review'),
         action ? {run, digest, action} : null, {timeout: action ? 40000 : 10000}));
       if (ticket === this.ticket && panel.open) this.result.set(snapshot);
+      if (snapshot.status === 'validated' && snapshot.model) this.written.emit(this.id());
     } catch (e) {
       if (ticket !== this.ticket || !panel.open) return;
       if (e instanceof HttpErrorResponse && e.status === 401) return this.locked.emit();

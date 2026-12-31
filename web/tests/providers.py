@@ -1236,19 +1236,31 @@ def verify_proposal(site, fixture, browser):
         pair(tab, site)
         echo = submit(prompt, "Echo")
         button(tab, "＋ New chat").click()
-        for bad in ("Extra", "Private", "Duplicate field", "Tools", "Missing usage", "Long proposal"):
-            submit(bad)
-            panel = review(tab, "No matching write")
+        cases = {"Extra": "schema", "Private": "choice", "Duplicate field": "json",
+                 "Numeric": "schema", "Unknown": "choice", "Unsupported": "unsupported",
+                 "Long proposal": "size", "Tools": None, "Missing usage": None}
+        for bad, reason in cases.items():
+            invalid = submit(bad)
+            panel = review(tab, "Nothing was written" if reason else "No matching write")
+            result = post(f"/api/threads/{invalid}/draft-review")
+            if reason:
+                assert result["status"] == "refused" and result["reason"] == reason
+                expect(panel).to_contain_text("In a new chat")
+            else:
+                assert result == {"status": "unconfirmed"}
             expect(panel.locator("pre")).to_have_count(0)
             button(tab, "Close").click()
             button(tab, "＋ New chat").click()
-        rejected = submit(prompt)
+        rejected = submit("Compare upgrade guides for library maintainers.")
         panel = review(tab, "Awaiting your decision")
+        comparison = panel.locator("pre").text_content()
+        assert "Compare public library guides for maintainers." in comparison
+        assert "Use when maintainers need migration guidance for public libraries." in comparison
         button(tab, "Reject").click()
         expect(panel).to_contain_text("Rejected")
         button(tab, "Close").click()
         button(tab, "＋ New chat").click()
-        stale = submit(prompt)
+        stale = submit("Our QA team wants sample API usage.")
         previous = post(f"/api/threads/{stale}/draft-review")
         editor(tab).fill("Approve ddgs-docs " + previous["digest"])
         button(tab, "Send").click()
@@ -1261,6 +1273,7 @@ def verify_proposal(site, fixture, browser):
         link = tab.url
         endpoint = f"/api/threads/{thread}/draft-decision"
         current = post(f"/api/threads/{thread}/draft-review")
+        assert current["digest"] == previous["digest"] != hashlib.sha256(comparison.encode()).hexdigest()
         decision = dict(action="approve", run=current["run"], digest=current["digest"])
         site.request(endpoint, 401, "POST", decision)
         assert post(f"/api/threads/{echo}/draft-decision", decision) == 404
@@ -1270,7 +1283,7 @@ def verify_proposal(site, fixture, browser):
         assert post(endpoint, decision | dict(digest="0"*64)) == 409
         assert not list(root.iterdir()) and not (site.data / "ddgs-docs-v1.claim").exists()
         calls = (site.data / "dispatches").read_text().splitlines()
-        assert calls == ["Ollama"] * 9
+        assert calls == ["Ollama"] * (len(cases) + 3)
 
     with site.running(fixture, author=mode):
         tab.goto(link)
@@ -1283,7 +1296,7 @@ def verify_proposal(site, fixture, browser):
             panel = review(page, "Awaiting your decision")
             assert panel.evaluate("p => p.scrollWidth <= p.clientWidth && p.offsetWidth <= innerWidth")
             data = panel.locator("pre").text_content().encode()
-            assert b"Locate public API references for testers." in data and b"Use when testers need examples for public APIs." in data
+            assert b"Find public API guides for testers." in data and b"Use when testers need examples for public APIs." in data
             assert hashlib.sha256(data).hexdigest() == decision["digest"]
         # Both tabs reviewed the same snapshot. Dispatch both without waiting for the first response.
         for page in (tab, phone):
@@ -1293,6 +1306,10 @@ def verify_proposal(site, fixture, browser):
         decisions = [page.get_by_role("dialog").inner_text() for page in (tab, phone)]
         assert sum("Validated snapshot" in d for d in decisions) == 1
         assert sum("decision changed" in d for d in decisions) == 1
+        winner = tab if "Validated snapshot" in decisions[0] else phone
+        button(winner, "Close").click()
+        expect(winner.locator("article:not(.user,.stream) af-markdown").last).to_contain_text(
+            "Validation passed at creation", timeout=TIMEOUT)
         assert artifact.read_bytes() == data
         assert post(endpoint, decision | dict(action="reject")) == 409
 
