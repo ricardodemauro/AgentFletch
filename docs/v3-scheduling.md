@@ -1,9 +1,9 @@
 # AgentFletch V3 scheduling · implementation plan
 
 Based on the [V2 handoff](v2-handoff.md) at [e405730](https://github.com/ricardodemauro/AgentFletch/tree/e405730bf51bb53379e064e7319def9384a42d14).
-No implementation or dependency approval. The requirements are Quartz timing,
+S01–S05 are isolated from application startup. Quartz 4.10.1 is approved for the optional adapter only. The requirements are Quartz timing,
 one registered agent and persistent conversation per schedule, a new run per
-admitted awakening, and visible execution history. The contracts below are proposals.
+admitted awakening, and visible execution history. Unimplemented contracts remain proposals.
 
 ## Confirmed scheduling decisions
 
@@ -255,12 +255,8 @@ The rolling [Quartz 4.x clock guide](https://www.quartz-scheduler.net/docs/4.x/t
 describes missing 02:30 becoming 03:00 for fixed Cron and 03:30 for Recurrence.
 This is a reason to test the exact candidate, not a selected policy.
 Review [v4.10.1 occurrence handling](https://github.com/quartznet/quartznet/blob/v4.10.1/src/Quartz/JobExecutionContextOccurrenceExtensions.cs)
-for recovery and manual firings. Before adding packages verify the exact
-Quartz 4.10.1 artifact against the [tagged project](https://github.com/quartznet/quartznet/blob/v4.10.1/src/Quartz/Quartz.csproj),
-which targets .NET 10 and 11. Check SQLite provider, serializer and host
-needs. Inventory exact direct and transitive versions, licenses, notices,
-vulnerabilities, footprint and alternatives for explicit owner approval.
-No package selection or compatibility claim is made here.
+for recovery and manual firings. The optional adapter projects one-shots
+from the ledger so Quartz never selects a wall-clock policy.
 
 ## Owner API and Angular
 
@@ -395,7 +391,35 @@ cannot yet own child tasks. The descendant policy above is a future gate.
 
 ### [S05 · Quartz timer projection and reconciliation](https://github.com/ricardodemauro/AgentFletch/issues/157)
 
-Blocked until explicit dependency approval. One-shot ID-only jobs mirror durable plans to a private SQLite ADO store. Verify duplicate/lost callbacks, stale trigger generations, outbox crash, host outage and cancellation races. No credentials, prompts, model calls or business history in Quartz.
+The [optional adapter](../src/AgentFletch.Scheduling.Quartz) is internal.
+Only the synthetic integration fixture starts its scheduler. One private
+Linux host owns the complete trusted schedule catalog and directory (0700).
+Create a new 0600 timers.sqlite with exclusive bootstrap and the embedded
+create-only schema. Reopen with Validate after checking the exact schema
+fingerprint and job type. Never apply the manual reset script. A rejected
+store needs operator review. Back up both files with the host stopped.
+
+On startup, reconcile each latest ledger generation in standby with the
+revision's offline policy before permitting callbacks. An ID-only trigger
+matches the occurrence, generation and revision. Re-read the owner's
+current ledger version for CAS. Round submillisecond timer targets up,
+leaving exact eligibility to the ledger. The read-back of the matching
+one-shot and generation confirms projection. No outbox rows are deleted
+or marked sent. Recheck after edits, on startup, and on host reconciliation
+even if callbacks are lost. A failed projection needs another reconciliation.
+No background poller, application wiring, grants or run dispatch are enabled.
+Shutdown waits for the scheduler's jobs.
+
+The [lock file](../src/AgentFletch.Scheduling.Quartz/packages.lock.json)
+pins [Quartz 4.10.1](https://github.com/quartznet/quartznet/tree/v4.10.1)
+and the existing SQLite provider. The repository-signed nupkg matched the
+catalog SHA-512 in #157. Six approved Microsoft.Extensions packages resolve
+through the existing 10.0.16 graph. Eight additional MIT packages at 10.0.0
+and Quartz add 4,701,328 DLL bytes in a framework-dependent net10.0 adapter
+publish. The package analyzer and runtime feature targets run at build time.
+The analyzer was absent from publish. Preserve TimerNotices alongside the
+consuming application's existing notices. The adapter stays out of the
+five published library contracts and the current web host.
 
 ### [S06 · Schedules and History in the local app](https://github.com/ricardodemauro/AgentFletch/issues/158)
 
