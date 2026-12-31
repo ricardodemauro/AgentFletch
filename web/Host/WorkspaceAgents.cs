@@ -22,6 +22,9 @@ internal sealed record WorkspaceAgents(int Version, string Workspace, WorkspaceA
         MaxDepth = 4
     };
 
+    internal static string PublicName(string choice) =>
+        choice.Split(Separator) is [_, var name, _, _] ? name : "Workspace";
+
     private static bool ValidName(string name) => name.Length is > 0 and <= 24 &&
         char.IsAsciiLetterOrDigit(name[0]) && name[^1] != ' ' && !name.Contains("  ", StringComparison.Ordinal) &&
         name.All(c => char.IsAsciiLetterOrDigit(c) || c is ' ' or '-' or '_');

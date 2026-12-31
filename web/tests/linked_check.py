@@ -30,13 +30,13 @@ PARENT = 'qa1:handbook:QA Lead:Analyst'
 POSITIONS = ((0,1), (1,1), (2,1), (3,1), (3,2), (4,1))
 TOOLS = ('delegate_task', 'ask_parent', 'answer_child', 'read_file', None, None)
 # First request in full. Subsequent system message, endpoint payload and tool schemas.
-FIRST = 'f58a2caa70e39edbd9ff4f3a06ae90a697203f7d5b95ace301f4872cdad4e92d'
-READER = '9ff6b7e639de173cb4ed01ea392f69855d69786b5be8f2d4f4ebc63060e3f5ee'
+FIRST = '5ce524a8617e8c367904759ab427344a3e58e86ec9b59bc5b8ebc33f7da754bd'
+READER = '7cc3b86fbf5eb41d119d0147de58110c583508d4039e64885638ceb19396fa7c'
 if POLICY == EXTENDED:
-    FIRST = '67607924f3e128c710debe44d9c433da3effc772fc805a608ee02531e45edace'
-SCOPES = (FIRST, 'cb97d6e6dae939dec9115659037569b191bb8841de582a79cd86010ccdf24514',
-          'e03c440f22c164c2a76d3f9aaf45d0d1307c00b71d0157fa7795fe0bdeece2e0',
-          READER, READER, 'a93d57086d1281d093d798a826784654871bdaf553c4e04a730422e5e6e78dc9')
+    FIRST = 'c8f464ed401e72ff517ea82ee506bddf5ec0bb28ad8abc164598459815c362bd'
+SCOPES = (FIRST, '4c9a6942d70eea4c1c3089df3ba6a7b8514cfcd0bc9c045c7171c5abe29f8929',
+          '4889a89acb3de014cd3f390676dec2231d5d6b640c275969c99ec6adb1a96795',
+          READER, READER, '7ef1d20532564b016b6c95db01d903efe8b9aa15a26318d4d7ecb400277255a6')
 
 
 class LinkedMeter(h.DeepSeekMeter):

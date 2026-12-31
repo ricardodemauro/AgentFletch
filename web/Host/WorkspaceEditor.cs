@@ -13,6 +13,7 @@ internal sealed class WorkspaceEditor
     private readonly Func<string, bool> containsKey;
     private readonly SemaphoreSlim gate = new(1, 1);
     internal EditorGrant Grant { get; }
+    private static readonly AgentIdentity Editor = new("workspace-editor", "Workspace Editor");
     internal string Label => $"Workspace Editor · {alias} · v1";
     private const string Refused = "No proposal. Check the file, request and text limits. Start a new chat for another change.";
     private const string Help = "Start a new chat with Create or Edit, then an authorized filename and your instructions. Use List to inspect filenames.";
@@ -113,7 +114,8 @@ internal sealed class WorkspaceEditor
             new(maxModelCalls: 2, maxToolCalls: 1, timeout: TimeSpan.FromSeconds(change == null ? 90 : 30), maxInputChars: 4000),
             (context, call) => Granted(context.ThreadId) && (change == null ? call.Name is "read_file" or "glob" :
                 context.ThreadId == change.Thread && Allowed(change.Request) && change.Write.Matches(call)),
-            new AgentMiddleware(model: [Select], tool: [Check]));
+            new AgentMiddleware(model: [Select], tool: [Check]))
+        { Identity = Editor };
         return new AgentRegistry([new(agent, workspace: workspace)]).Get(Label).Definition;
     }
 
@@ -199,7 +201,7 @@ internal sealed class WorkspaceEditor
             var input = JsonSerializer.Serialize(new { brief = request!.Brief, original });
             var output = new StringBuilder();
             bool stopped = false;
-            await foreach (var part in client!.GetStreamingResponseAsync([new(ChatRole.System, Instructions),
+            await foreach (var part in client!.GetStreamingResponseAsync([new(ChatRole.System, Editor.Compose(Instructions)),
                 new(ChatRole.User, input)], null, token))
             {
                 if (stopped || part.Text.Length > 8192 - output.Length) throw new InvalidDataException();

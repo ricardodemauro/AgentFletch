@@ -157,7 +157,7 @@ internal sealed record SkillProposal(Guid Run, string Content, string Digest)
             if (client != null)
             {
                 if (options != null || messages.ToArray() is not [var system, var user] || system.Role != ChatRole.System ||
-                    user.Role != ChatRole.User || system.Text != Instructions)
+                    user.Role != ChatRole.User || system.Text != new AgentIdentity(Label, Label).Compose(Instructions))
                     throw new InvalidDataException();
                 var buffer = new StringBuilder();
                 bool stopped = false, oversized = false;

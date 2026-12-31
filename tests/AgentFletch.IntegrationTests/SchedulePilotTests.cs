@@ -27,7 +27,10 @@ public sealed partial class ScheduleLedgerTests
         public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
             ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
-            var input = messages.Single();
+            var system = messages.First();
+            var input = messages.Skip(1).Single();
+            if (system.Role != ChatRole.System || system.Text != new AgentIdentity("Pilot", "Pilot").Compose(""))
+                throw new InvalidOperationException();
             if (Interlocked.Increment(ref Calls) != 1 || !valid() || options?.Tools?.Count > 0 ||
                 input.Role != ChatRole.User || input.Text != "Host instruction\n" + Assignment ||
                 input.Contents.Single() is not TextContent) throw new InvalidOperationException();

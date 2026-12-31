@@ -22,7 +22,7 @@ internal static class ModelHistory
 
     internal static long Available(AgentDefinition agent, string? brief)
     {
-        long remaining = agent.Limits.MaxContextBytes - Bytes(agent.Instructions) - (brief == null ? 0 : Bytes(brief));
+        long remaining = agent.Limits.MaxContextBytes - Bytes(agent.SystemInstructions) - (brief == null ? 0 : Bytes(brief));
         foreach (var descriptor in agent.ToolRegistry.Values)
         {
             var tool = descriptor.Declaration;
@@ -119,8 +119,7 @@ internal static class ModelHistory
         }
 
         List<ChatMessage> messages = [];
-        if (agent.Instructions.Length != 0)
-            messages.Add(new(ChatRole.System, agent.Instructions));
+        messages.Add(new(ChatRole.System, agent.SystemInstructions));
         messages.AddRange(selected);
         if (brief != null)
             messages.Add(new(ChatRole.User, brief));

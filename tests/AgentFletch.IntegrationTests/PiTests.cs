@@ -373,7 +373,7 @@ public class PiTests : IDisposable
         var after = await Until(b);
         Match(after[0], """{"type":"queue_update","steering":[],"followUp":[]}""");
         Assert.Single(after, n => n["type"]!.ToString() == "agent_end");
-        Assert.Equal([input, "first", "s", "s2", "second", "f", "f2"], model.Requests[2].Messages.Select(m => m.Text));
+        Assert.Equal([new AgentIdentity("id", "id").Compose(""), input, "first", "s", "s2", "second", "f", "f2"], model.Requests[2].Messages.Select(m => m.Text));
         await Send(b, """{"type":"new_session"}""");
         Match(await Read(b), """{"type":"response","command":"new_session","success":true,"data":{"cancelled":false}}""");
         Assert.NotEqual(id, b.SessionId);

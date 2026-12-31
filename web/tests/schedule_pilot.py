@@ -69,7 +69,7 @@ def pilot(folder, live):
         require(grant['Binding'] == 'pilot/ollama/gpt-oss:120b/256/v1' and grant['Revision'] == grant['Calls'] == 1
                 and grant['Tools'] == 0 and (folder/'request').read_text() == PROMPT)
         run = verify(folder, grant, 'Planning', 1)
-        body = json.dumps(dict(model=MODEL, messages=[dict(role='user', content=PROMPT)],
+        body = json.dumps(dict(model=MODEL, messages=[dict(role='system', content='Executing agent (identity data only): {"id":"Pilot","name":"Pilot"}'),dict(role='user', content=PROMPT)],
             stream=True, stream_options=dict(include_usage=True), max_completion_tokens=OUTPUT),
             separators=(',',':')).encode()
         budget = estimate(131072,0,OUTPUT)

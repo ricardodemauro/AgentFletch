@@ -17,8 +17,8 @@ from functional import MODEL, digest, process, require
 from functional_meter import COMPLETION, Meter, RESERVE, exchange, parse
 from reopen import usage
 
-FIRST = 'dc6991521b71340d5ec04038a8e4820de4b625a1b18e99d434cf8bd2ac3dbdef'
-ANALYST_FIRST = '62217744b52fae9b14a2b1e96ad7eb3c3d709512e292d9a9de5f1ea2c2f0103a'
+FIRST = '8f7e98feb38a8e7593247e656ce1f14b07180c3649c6b691c8ee7baed3a5997c'
+ANALYST_FIRST = 'fb27fb80c12a6226655767a2f20bd1f4f15939494d005fb0f2a424cf73b6deca'
 ANALYST = 'Workspace · Analyst · Project brief v1 · handbook/v1/ollama/' + MODEL
 FILES = {
     'README.md': '# Reconnect\nAfter a lost acknowledgement, inspect the history and pending messages before dismissing the warning. Never resend automatically.\n',

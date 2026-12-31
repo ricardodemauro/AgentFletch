@@ -565,7 +565,7 @@ public partial class WebSocketTests
             await viewer.Socket.SendAsync(bytes.AsMemory(i, 1), WebSocketMessageType.Text, false, Token);
         await viewer.Socket.SendAsync(ReadOnlyMemory<byte>.Empty, WebSocketMessageType.Text, true, Token);
         await viewer.Until("agent_settled");
-        Assert.Equal(text, Assert.Single(server.Requests).GetProperty("messages")[0].GetProperty("content").GetString());
+        Assert.Equal(text, Assert.Single(server.Requests).GetProperty("messages")[1].GetProperty("content").GetString());
         await viewer.Socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "", Token);
     }
 

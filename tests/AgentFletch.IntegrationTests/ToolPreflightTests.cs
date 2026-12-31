@@ -397,7 +397,7 @@ public class ToolPreflightTests : IDisposable
         Assert.All(model.Requests, request =>
         {
             Assert.Equal("probe", Assert.Single(request.Options!.Tools!).Name);
-            Assert.Equal("base\n\n## Skill: review\n" + skill, Assert.Single(request.Messages, m => m.Role == ChatRole.System).Text);
+            Assert.Equal(new AgentIdentity("target", "target").Compose("base\n\n## Skill: review\n" + skill), Assert.Single(request.Messages, m => m.Role == ChatRole.System).Text);
         });
         Assert.Empty(callerTool.Calls);
         Assert.Equal(["valid"], probe.Calls);
@@ -489,8 +489,8 @@ public class ToolPreflightTests : IDisposable
         Assert.Equal(RunStatus.Completed, completed.Run.Status);
         Assert.NotEqual(completed.Run.Id, independent.Run.Id);
         await runner.RunAsync(agent, first.Id, "three", Token);
-        Assert.Equal(["base", "two"], model.Requests[1].Messages.Select(m => m.Text));
-        Assert.Equal(["base", "one", "ok", "three"], model.Requests[2].Messages.Select(m => m.Text));
+        Assert.Equal([agent.SystemInstructions, "two"], model.Requests[1].Messages.Select(m => m.Text));
+        Assert.Equal([agent.SystemInstructions, "one", "ok", "three"], model.Requests[2].Messages.Select(m => m.Text));
         Assert.Equal(["one", "three"], (await store.ReadAsync(first.Id, Token)).Runs.Select(r => r.Input));
         Assert.Equal("two", Assert.Single((await store.ReadAsync(second.Id, Token)).Runs).Input);
     }
