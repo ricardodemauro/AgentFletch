@@ -64,7 +64,7 @@ public sealed class DeferredToolTests : IDisposable
         var probe = new Probe("fetch_page");
         using var model = new ScriptedChatClient(Batch(Load()), Batch(Call("lost", 1)), Batch(Call("fresh", 1)),
             new ChatScript([new(ChatRole.Assistant, "ok") { FinishReason = ChatFinishReason.Stop }]));
-        var state = _root.CreateSubdirectory("db").FullName;
+        var state = Path.Join(_root.FullName, "db");
         var registry = Registry(probe, model);
         var agent = registry.Get("lead").Definition;
         async Task<AgentRunner> Open() => AgentRunner.CreateLinked(await SqliteAgentStore.OpenAsync(state, Token), registry, []);
@@ -93,7 +93,7 @@ public sealed class DeferredToolTests : IDisposable
         using var model = new ScriptedChatClient(Batch(Load()), Batch(Invoke("wrong", 4)),
             Batch(Invoke("refusal", proxy ? "2" : 2)), Batch(Invoke("lost", 1), Invoke("later", 1)));
         var agent = Registry(probe, model).Get("lead").Definition;
-        var state = _root.CreateSubdirectory("db").FullName;
+        var state = Path.Join(_root.FullName, "db");
         Guid thread;
         Guid run;
         {
