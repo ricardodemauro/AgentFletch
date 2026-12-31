@@ -9,7 +9,7 @@ dotnet run --project samples/SearchWeb
 This mode requires no Python or provider account. After .NET restore it runs
 offline. The mock IChatClient checks the fixed declarations on each turn.
 AgentRegistry snapshots [search-web](skills/search-web/SKILL.md) at registration.
-The researcher loads it in this run, verifies the disclosed search schema
+The researcher loads it in this run, verifies the disclosed search tool name
 and calls search_web through call_tool. The guest receives neither
 discovery nor search and cannot invoke the proxy. A 161-character query
 and a limit of four return pre-dispatch corrections. Two tool slots allow
