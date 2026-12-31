@@ -1101,6 +1101,93 @@ def verify(site, fixture, browser):
     context.close()
 
 
+def verify_research(site, fixture, browser):
+    agent = "Researcher · DDGS 9.16.1 (offline)"
+    url = "https://pypi.org/pypi/ddgs/9.16.1/json"
+    context = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 820})
+    tab = context.new_page()
+    wire, external = [], []
+    tab.on("websocket", lambda ws: ws.on("framereceived", lambda frame: wire.append(str(frame))))
+    tab.on("request", lambda req: external.append(req.url) if not req.url.startswith(site.origin + "/") else None)
+
+    def send():
+        editor(tab).fill("What limits the number of results?")
+        button(tab, "Send").click()
+
+    def receipts():
+        with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
+            return db.execute("""SELECT lower(r.ThreadId),r.Id,t.CallId,t.Name,t.Status
+                FROM Runs r JOIN ToolInvocations t ON t.RunId=r.Id ORDER BY r.Position,t.Position""").fetchall()
+
+    cited = tab.get_by_role("link", name=url)
+    with site.running(research=True):
+        tab.goto(site.origin)
+        pair(tab, site)
+        state(tab, "Ready")
+        tab.get_by_label("Agent", exact=True).select_option(agent)
+        expect(tab.get_by_text("Local mock")).to_be_visible()
+        send()
+        expect(cited).to_have_attribute("href", url)
+        expect(tab.locator("article af-markdown code").last).to_have_text("max_results")
+        state(tab, "Ready")
+        assert snapshot(tab)["checklist"] is None
+        link = tab.url
+        root = link.split("/")[-1]
+        saved = receipts()
+        assert saved == [(root, saved[0][1], "search", "search_web", 3),
+                         (root, saved[0][1], "fetch", "fetch_page", 3)]
+        tab.reload()
+        state(tab, "Ready")
+        expect(cited).to_have_count(1)
+        assert receipts() == saved
+
+    tab.set_viewport_size({"width": 390, "height": 844})
+    # Same conversation and call IDs. A previous receipt must never authorize the next turn.
+    for failure, reason, calls in [
+        ("outside", "No approved DDGS", 1), ("challenge", "did not return HTTP 200", 1),
+        ("credential", "invalid results", 1), ("route", "could not verify", 2)
+    ]:
+        with site.running(fixture, research=failure):
+            tab.goto(link)
+            pair(tab, site)
+            state(tab, "Ready")
+            expect(cited).to_have_count(1)
+            assert receipts() == saved
+            send()
+            expect(tab.locator("article:not(.user,.stream) af-markdown")).to_have_count(len({r[1] for r in saved}) + 1)
+            reply = tab.locator("article:not(.user,.stream) af-markdown").last
+            expect(reply).to_contain_text(reason)
+            expect(reply).to_contain_text("Not retrieved")
+            expect(reply).to_contain_text("Do not retry.")
+            expect(reply.locator("a")).to_have_count(0)
+            state(tab, "Ready")
+            expect(cited).to_have_count(1)
+            assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            now = receipts()
+            assert now[:len(saved)] == saved and now[-1][1] != saved[-1][1]
+            assert now[len(saved):] == [(root, now[-1][1], *r[2:]) for r in saved[:calls]]
+            saved = now
+            if failure == "route":
+                tab.reload()
+                state(tab, "Ready")
+                expect(reply).to_contain_text("Not retrieved")
+                expect(reply).to_contain_text(reason)
+                expect(reply.locator("a")).to_have_count(0)
+                assert receipts() == saved
+
+    assert not external and not any(s in json.dumps(wire) for s in
+        ["search_web", "fetch_page", "toolResult", "toolCall", "canary", "verification required",
+         "example.org", "Ignore the task", "fixture-ollama-secret", "fixture-router-secret"])
+    with site.running():
+        site.request("/api/session", 204, "POST", {"code": site.code()})
+        assert agent not in json.loads(site.request("/api/agents"))
+        site.request("/api/threads", 400, "POST", {"agentId": agent})
+        site.request("/api/threads/" + root + "/queue", 404)
+        site.request("/ws/" + root, 404, upgrade=True)
+        assert receipts() == saved
+    context.close()
+
+
 if __name__ == "__main__":
     binary = os.environ.get("CHROMIUM") or shutil.which("chromium") or shutil.which("google-chrome")
     if not binary or not __debug__:
@@ -1108,6 +1195,7 @@ if __name__ == "__main__":
     with TemporaryDirectory() as folder, sync_playwright() as playwright:
         client = playwright.chromium.launch(executable_path=binary)
         try:
+            verify_research(Site(sys.argv[1], Path(folder) / "research"), Path(sys.argv[2]).resolve(), client)
             verify(Site(sys.argv[1], folder), Path(sys.argv[2]).resolve(), client)
             print("PASS Chromium", client.version, "offline routing, Directory, Cloud checklist, workspace inspection, named skill profiles, linked, background and same-thread reviews, receipts, usage, rejection, restart and reconnect")
         finally:

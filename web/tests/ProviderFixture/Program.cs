@@ -75,6 +75,20 @@ if (args is [_, _, var mode, var output, var input])
     return;
 }
 
+if (args is [_, _, "--research", var scenario])
+{
+    ResearchSample sample = scenario switch
+    {
+        "challenge" => new(Challenge: true),
+        "outside" => new("https://example.org/not-granted"),
+        "credential" => new("https://synthetic:canary@pypi.org/pypi/ddgs/9.16.1/json"),
+        "route" => new(RouteVerified: false),
+        _ => throw new InvalidDataException()
+    };
+    await WebEntry.Run(args[..2], () => throw new InvalidOperationException(), research: sample);
+    return;
+}
+
 await WebEntry.Run(args, () => new Offline(Path.Combine(args[0], "dispatches")));
 
 internal sealed class Offline(string log) : HttpMessageHandler

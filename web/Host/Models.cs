@@ -25,7 +25,7 @@ internal sealed class Models
     public List<ModelOption> Options { get; } = [];
     public Dictionary<string, Binding> Bindings { get; } = new();
 
-    public Models(SqliteAgentStore store, string directory, Func<HttpMessageHandler> transport, TimeSpan? workspaceFixtureTimeout)
+    public Models(SqliteAgentStore store, string directory, Func<HttpMessageHandler> transport, TimeSpan? workspaceFixtureTimeout, ResearchSample? research)
     {
         Workspace = WorkspaceProfile.Load(directory);
         var policy = Environment.GetEnvironmentVariable("AGENTFLETCH_REVIEW_BUDGET");
@@ -36,6 +36,16 @@ internal sealed class Models
             Bindings.Add(id, new(id, id, null, new PiDispatcher(store,
                 new AgentDefinition(id, "", id == "Echo" ? new EchoClient() : new OutlineClient()),
                 new PiModel("local", "mock", id))));
+
+        var mode = Environment.GetEnvironmentVariable("AGENTFLETCH_RESEARCH");
+        if (mode != null)
+        {
+            if (mode != "offline-ddgs-v1") throw new InvalidOperationException("Unsupported research profile.");
+            const string label = Researcher.Label;
+            Agents = [.. Agents, label];
+            var reader = Researcher.Profile(store, id => Conversations.CatalogAgent(directory, id) == label, research ?? new());
+            Bindings.Add(label, new(label, label, null, new PiDispatcher(store, reader, new PiModel("local", "mock", label))));
+        }
 
         const string checklist = ChecklistClient.Agent;
         var definition = ChecklistClient.Profile(store, id => Conversations.CatalogAgent(directory, id) == checklist);
