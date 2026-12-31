@@ -97,7 +97,8 @@ internal sealed class Offline(string log) : HttpMessageHandler
     {
         var router = request.RequestUri!.Host == "openrouter.ai";
         var endpoint = router ? "https://openrouter.ai/api/v1/chat/completions" : "https://ollama.com/v1/chat/completions";
-        var key = router ? "fixture-router-secret" : "fixture-ollama-secret";
+        var key = router ? "fixture-router-secret" :
+            Environment.GetEnvironmentVariable("AGENTFLETCH_EDITOR") != null ? "fixture-note-123" : "fixture-ollama-secret";
         var route = router ? "Router" : "Ollama";
         File.AppendAllText(log, route + Environment.NewLine);
         var bytes = await request.Content!.ReadAsByteArrayAsync(token);
@@ -158,7 +159,24 @@ internal sealed class Offline(string log) : HttpMessageHandler
                 Frame(new { content = agent + (prompt == "Recall" ? " remembered" : " ready") }, "stop")
         };
         var instructions = messages[0].GetProperty("content").GetString()!;
-        if (instructions.StartsWith("Select the scope of an inactive ddgs-docs skill", StringComparison.Ordinal))
+        if (instructions.StartsWith("Draft one public plain text note.", StringComparison.Ordinal))
+        {
+            if (router || messages.GetArrayLength() != 2 || root.TryGetProperty("tools", out _) ||
+                !root.GetProperty("stream_options").GetProperty("include_usage").GetBoolean() ||
+                root.GetProperty("model").GetString() != "gpt-oss:120b") throw new InvalidDataException();
+            using var input = JsonDocument.Parse(prompt!);
+            var original = input.RootElement.GetProperty("original").GetString();
+            var candidate = input.RootElement.GetProperty("brief").GetString() switch
+            {
+                "Summarize the release." when original == null => JsonSerializer.Serialize(new { text = "Offline release ready.\n" }),
+                "Add mobile coverage." when original != null => JsonSerializer.Serialize(new { text = original + "Test on mobile.\n" }),
+                "Reflect note" => """{"text":"fixture-note-\u003123"}""",
+                "Redirect" => """{"text":"Unapproved","path":"notes.txt"}""",
+                _ => throw new InvalidDataException()
+            };
+            body = Frame(new { content = candidate }, "stop");
+        }
+        else if (instructions.StartsWith("Select the scope of an inactive ddgs-docs skill", StringComparison.Ordinal))
         {
             if (router || messages.GetArrayLength() != 2 || instructions.Contains("write_file", StringComparison.Ordinal) ||
                 !root.GetProperty("stream_options").GetProperty("include_usage").GetBoolean() ||

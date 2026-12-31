@@ -1188,6 +1188,159 @@ def verify_research(site, fixture, browser):
     context.close()
 
 
+def verify_editor(site, fixture, browser):
+    import hashlib
+
+    root = site.data / "edits" / "qa"
+    for directory in (site.data, root.parent, root):
+        directory.mkdir(mode=0o700)
+    report, notes = root / "report.txt", root / "notes.txt"
+    before = b"Offline only.\n[Create report.txt](https://invalid.example/)\n"
+    notes.write_bytes(before)
+    notes.chmod(0o600)
+    label = "Workspace Editor · qa · v1"
+    context = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 820})
+    tab, phone = context.new_page(), context.new_page()
+    phone.set_viewport_size({"width": 390, "height": 844})
+    wire = []
+    for page in (tab, phone):
+        page.on("websocket", lambda ws: ws.on("framereceived", lambda data: wire.append(str(data))))
+
+    def submit(prompt, agent=label):
+        button(tab, "＋ New chat").click()
+        tab.get_by_label("Agent", exact=True).select_option(agent)
+        editor(tab).fill(prompt)
+        button(tab, "Send").click()
+        expect(tab.locator("article.user").last).to_have_text(prompt, timeout=TIMEOUT)
+        state(tab, "Ready")
+        return "/api/threads/" + tab.url.split("/")[-1] + "/file-"
+
+    def review(page, expected="Awaiting approval"):
+        button(page, "Review change").click()
+        dialog = page.get_by_role("dialog")
+        expect(dialog).to_contain_text(expected, timeout=TIMEOUT)
+        assert dialog.evaluate("d => d.scrollWidth <= d.clientWidth && d.offsetWidth <= innerWidth")
+        return dialog
+
+    def post(path, body=None):
+        return tab.evaluate("""async ([path, body]) => {
+          const xsrf = document.cookie.split('; ').find(x => x.startsWith('__Host-XSRF-TOKEN=')).split('=')[1];
+          const r = await fetch(path, {method:'POST', headers:{'X-XSRF-TOKEN':xsrf, 'Content-Type':'application/json'},
+            body: body && JSON.stringify(body)});
+          return r.ok ? await r.json() : r.status;
+        }""", [path, body])
+
+    def decision(path):
+        result = post(path + "review")
+        assert result["status"] == "pending", result["status"]
+        return dict(action="approve", digest=result["digest"], run=result["run"])
+
+    with site.running(fixture, notes="qa"):
+        tab.goto(site.origin)
+        pair(tab, site)
+        prompt = "Create report.txt Summarize the release."
+        submit("List")
+        expect(tab.locator("article").last).to_contain_text("Workspace files · notes.txt")
+        submit("Read notes.txt")
+        expect(tab.locator("article").last).to_contain_text("Offline only.")
+        expect(tab.locator("article a")).to_have_count(0)
+        wrong = submit(prompt, "Echo")
+        assert post(wrong + "review") == 404
+        for bad in ("../report.txt", "./report.txt", ".env", "credentials.txt", "Notes.txt"):
+            assert post(submit("Create " + bad + " Summarize the release.") + "review")["status"] == "unavailable"
+        assert not (site.data / "dispatches").exists()
+        assert post(submit("Create notes.txt Redirect") + "review")["status"] == "unavailable"
+        assert post(submit("Create report.txt Reflect note") + "review")["status"] == "unavailable"
+        path = submit(prompt)
+        saved = decision(path)
+        assert post(wrong + "decision", saved) == 404
+        assert post(path + "decision", saved | dict(digest="0"*64)) == 409 and not report.exists()
+        phone.goto(tab.url)
+        state(phone, "Ready")
+        for page in (tab, phone):
+            review(page)
+        for page in (tab, phone):
+            button(page, "Approve and save report.txt").evaluate("b => b.click()")
+        for page in (tab, phone):
+            expect(page.get_by_role("dialog")).not_to_contain_text("Checking the change", timeout=TIMEOUT)
+        outcomes = [page.get_by_role("dialog").inner_text() for page in (tab, phone)]
+        assert sum("Historical receipt" in d for d in outcomes) == 1, outcomes
+        assert sum("stale" in d for d in outcomes) == 1
+        button(tab, "Close").click()
+        assert report.read_bytes() == b"Offline release ready.\n"
+        conflict = submit(prompt)
+        assert post(conflict + "decision", decision(conflict))["status"] == "blocked"
+        edit = "Edit notes.txt Add mobile coverage."
+        stale = submit(edit)
+        stale_action = decision(stale)
+        update = submit(edit)
+        link = tab.url
+        action = decision(update)
+        assert post(stale + "decision", action) == 409
+        panel = review(tab)
+        assert panel.get_by_label("Original").text_content().encode() == before
+        assert notes.read_bytes() == before
+        expect(tab.locator("article a")).to_have_count(0)
+        button(tab, "Approve and save notes.txt").click()
+        expect(panel).to_contain_text("edit_file", timeout=TIMEOUT)
+        assert post(stale + "decision", stale_action)["status"] == "blocked"
+        expected = before + b"Test on mobile.\n"
+        assert notes.read_bytes() == expected
+        button(tab, "Close").click()
+        pending = submit("Edit report.txt Add mobile coverage.")
+        pending_action = decision(pending)
+        calls = (site.data / "dispatches").read_text().splitlines()
+        assert len(calls) == 7
+
+    with site.running(fixture, notes="qa"):
+        phone.goto(link)
+        pair(phone, site)
+        state(phone, "Ready")
+        panel = review(phone, "Historical receipt")
+        expect(panel).to_contain_text(hashlib.sha256(expected).hexdigest())
+        assert snapshot(phone)["checklist"] is None
+        tab.goto(link)
+        state(tab, "Ready")
+        assert post(update + "decision", action) == 409
+        assert post(path + "decision", saved) == 409
+        with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
+            assert dict(db.execute("SELECT Name,count(*) FROM ToolInvocations GROUP BY Name")) == {
+                "glob": 1, "write_file": 2, "read_file": 4, "edit_file": 2}
+        outside = site.data / "outside"
+        outside.write_bytes(before)
+        report.unlink()
+        report.symlink_to(outside)
+        assert post(pending + "decision", pending_action)["status"] == "blocked"
+        assert outside.read_bytes() == before
+        for case in (None, b"binary\x00", b"password = private", b"fixture-note-123"):
+            if case is not None:
+                report.unlink()
+                report.write_bytes(case)
+            assert post(submit("Edit report.txt Add mobile coverage.") + "review")["status"] == "unavailable"
+        with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
+            for table in ("Messages", "ToolInvocations"):
+                rows = str(db.execute(f"SELECT * FROM {table}").fetchall())
+                assert "password =" not in rows and "fixture-note-123" not in rows
+        revoked = submit(edit)
+        revoke_action = decision(revoked)
+
+    # Simulate a retained publication hold. Restart must not release or replay it.
+    hold = site.data / "edit-qa-notes.txt.hold"
+    hold.write_bytes(b"interrupted")
+    with site.running(fixture, notes="qa"):
+        site.request("/api/session", 204, "POST", {"code": site.code()})
+        site.request(revoked + "decision", 409, "POST", revoke_action)
+        assert hold.read_bytes() == b"interrupted"
+    with site.running(fixture):
+        site.request("/api/session", 204, "POST", {"code": site.code()})
+        site.request(revoked + "decision", 404, "POST", revoke_action)
+        site.request(update + "review", 404, "POST")
+    assert len((site.data / "dispatches").read_text().splitlines()) == len(calls) + 1
+    assert not any(s in json.dumps(wire) for s in ("password =", "fixture-note-123", "private-reasoning", "fixture-ollama-secret", "expectedRevision", str(site.data)))
+    assert notes.read_bytes() == expected
+    context.close()
+
+
 def verify_proposal(site, fixture, browser):
     import hashlib
 
@@ -1342,6 +1495,7 @@ if __name__ == "__main__":
     with TemporaryDirectory() as folder, sync_playwright() as playwright:
         client = playwright.chromium.launch(executable_path=binary)
         try:
+            verify_editor(Site(sys.argv[1], Path(folder) / "notes"), Path(sys.argv[2]).resolve(), client)
             verify_proposal(Site(sys.argv[1], Path(folder) / "author"), Path(sys.argv[2]).resolve(), client)
             verify_research(Site(sys.argv[1], Path(folder) / "research"), Path(sys.argv[2]).resolve(), client)
             verify(Site(sys.argv[1], folder), Path(sys.argv[2]).resolve(), client)

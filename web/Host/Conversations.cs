@@ -118,6 +118,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         bool known = agent switch
         {
             _ when models.Workspace?.HasBinding(agent) == true => WorkspaceProfile.Known(state),
+            _ when models.Notes?.Label == agent => WorkspaceEditor.Known(state),
             SkillAuthor.Label or SkillProposal.Label => SkillAuthor.Known(state),
             Researcher.Label => Researcher.Known(state),
             DirectoryProfile.Binding => DirectoryProfile.Known(state),
@@ -275,6 +276,13 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
     private static bool Fresh(ThreadSnapshot state) => state.Runs.Length == 1 && state.Thread.ActiveRunId == null &&
         state.PendingInputs.IsEmpty && state.Invocations.IsEmpty;
 
+    public async Task<IResult> FileReview(Guid id, DraftDecision? decision, CancellationToken token)
+    {
+        if (models.Notes is not { } notes || await Authorized(id, token) is not { } state ||
+            state.Thread.AgentId != notes.Label) return Results.NotFound();
+        return await notes.Review(state, decision, token);
+    }
+
     public async Task<IResult> DecideDraft(Guid id, DraftDecision request, CancellationToken token)
     {
         if (await Authorized(id, token) is not { Thread.AgentId: SkillProposal.Label } state)
@@ -284,7 +292,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             return Results.Conflict();
         var approve = request.Action == "approve";
         token.ThrowIfCancellationRequested();
-        if (CatalogAgent(directory, id) != SkillProposal.Label || !proposal.Decide(directory, id, approve))
+        if (CatalogAgent(directory, id) != SkillProposal.Label || !proposal.Claim.Decide(directory, id, approve))
             return Results.Conflict();
         if (approve)
         {
@@ -312,7 +320,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         {
             proposal = SkillProposal.Read(state);
             if (proposal == null) return SkillProposal.Refusal(state);
-            var decision = proposal.Decision(directory, id);
+            var decision = proposal.Claim.Decision(directory, id);
             if (decision == "pending" && Fresh(state))
                 return Results.Ok(new { status = "pending", proposal.Run, proposal.Content, proposal.Digest });
             if (decision != "approved")
@@ -326,7 +334,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             var result = await SkillAuthor.Review(directory, run, token, proposal);
             if (await Authorized(id, token) is not { } current || SkillAuthor.ConfirmedRun(current, proposal) != run ||
                 CatalogAgent(directory, id) != state.Thread.AgentId || SkillProposal.Read(current) != proposal ||
-                proposal != null && proposal.Decision(directory, id) != "approved") return Results.NotFound();
+                proposal != null && proposal.Claim.Decision(directory, id) != "approved") return Results.NotFound();
             return result;
         }
         finally { _draftReview.Release(); }

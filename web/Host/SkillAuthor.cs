@@ -61,7 +61,7 @@ internal sealed class SkillAuthor(string? answer = null, bool propose = false, s
         var label = approval == null ? Label : SkillProposal.Label;
         var content = approval?.Content ?? Template;
         bool Granted(Guid thread) => Conversations.CatalogAgent(directory, thread) == label &&
-            (approval == null || thread == ownerThread && approval.Decision(directory, thread) == "approved");
+            (approval == null || thread == ownerThread && approval.Claim.Decision(directory, thread) == "approved");
         bool Requested(ThreadSnapshot state, Guid run) =>
             state.Thread.AgentId == label && state.Thread.ActiveRunId == run &&
             (approval == null ? state.Runs is [{ Input: Command, ContinuationOf: null, DeliveryId: null }] :

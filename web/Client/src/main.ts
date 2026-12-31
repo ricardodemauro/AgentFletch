@@ -118,6 +118,7 @@ class Chat {
   models = signal<ModelOption[]>([]);
   modelId = signal('');
   completed(list: Checklist) { return list.items.filter(item => item.status === 'completed').length; }
+  editing() { return this.agent().startsWith("Workspace Editor · "); }
   workspace() { return this.agent().startsWith('Workspace · '); }
   hasSkill(name: string) { return this.workspace() && this.agent().split(' · ').at(-2)?.split(' + ').includes(name); }
   personal() { return this.workspace() || this.agent() === 'Personal assistant'; }
