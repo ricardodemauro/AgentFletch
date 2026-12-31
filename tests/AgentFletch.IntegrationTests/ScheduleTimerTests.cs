@@ -33,7 +33,10 @@ public sealed partial class ScheduleLedgerTests
             Assert.Equal(plan.Next!.Resolved, trigger!.NextFireTimeUtc);
             Assert.Empty(trigger.JobDataMap);
             Assert.Empty((await store.Scheduler.GetJobDetail(job, Token))!.JobDataMap);
-            await first.SignalAsync(job, key, Token); // early
+            // Quartz consumed the one-shot before the wall clock moved back.
+            Assert.True(await store.Scheduler.UnscheduleJob(key, Token));
+            await first.SignalAsync(job, key, Token);
+            Assert.Equal(plan.Next.Resolved, (await store.Scheduler.GetTrigger(key, Token))?.NextFireTimeUtc);
             Assert.Null((await ledger.ReadAsync(_address, Token)).Waiting);
         }
 

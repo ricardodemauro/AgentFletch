@@ -9,6 +9,7 @@ using AgentFletch.Storage.Sqlite;
 internal interface IScheduleSample : IAsyncDisposable
 {
     bool Scripts => false;
+    Guid? Interrupted(Guid schedule) => null;
     Guid Id { get; }
     TimeProvider Clock { get; }
     TimeProvider PreviewClock => Clock;
@@ -21,6 +22,14 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
 {
     private bool Scripts => sample?.Scripts == true;
     private TimeProvider Clock(Guid id) => sample != null && (Scripts || sample.Id == id) ? sample.Clock : TimeProvider.System;
+    private async Task<RunEvidence> Evidence(ScheduleAddress address, Guid run, CancellationToken token)
+    {
+        var evidence = await ledger.ReadRunAsync(address, run, Clock(address.Schedule), token);
+        return sample?.Interrupted(address.Schedule) == run && evidence.Status == WakeStatus.Running
+            ? evidence with { Status = WakeStatus.RecoveryRequired }
+            : evidence;
+    }
+
     private string Binding(string agent) => Scripts ? ScriptPermit.Profile : "local-mock-v1/" + agent;
     private bool Available(ScheduleRoot root) =>
         models.DraftAgents.ContainsKey(root.Agent) && root.Binding == Binding(root.Agent);
@@ -80,7 +89,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
         routes.MapGet("/{id:guid}/history/{end:long}", (Guid id, long end, HttpContext c) =>
             panel.Detail(new(identity, id), end, c.RequestAborted));
         routes.MapGet("/{id:guid}/runs/{run:guid}", (Guid id, Guid run, HttpContext c) =>
-            ledger.ReadRunAsync(new(identity, id), run, panel.Clock(id), c.RequestAborted));
+            panel.Evidence(new(identity, id), run, c.RequestAborted));
         routes.MapPost("/runs", (Search request, HttpContext c) => panel.Executions(request, c.RequestAborted));
         routes.MapPost("/preview", (Draft draft) => panel.Preview(draft)).WithMetadata(new ReviewBody());
         routes.MapPost("/save", (SaveDraft request, HttpContext c) => panel.Save(request, c.RequestAborted))
@@ -99,7 +108,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
         foreach (var item in page.Take(20))
         {
             var address = new ScheduleAddress(ownerId, item.Schedule);
-            var run = await ledger.ReadRunAsync(address, item.Run, Clock(item.Schedule), token);
+            var run = await Evidence(address, item.Run, token);
             var revision = await ledger.RevisionAsync(address, run.Revision, token);
             rows.Add(new { item.Schedule, item.Agent, revision.Title, item.Manual, item.Planned, run });
         }
@@ -113,7 +122,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
         foreach (var (id, lastRun) in ids.Take(20))
         {
             var state = await ledger.ReadAsync(new(ownerId, id), token);
-            var last = lastRun is Guid run ? await ledger.ReadRunAsync(state.Address, run, Clock(id), token) : null;
+            var last = lastRun is Guid run ? await Evidence(state.Address, run, token) : null;
             var d = Draft.From(state);
             rows.Add(new
             {
@@ -150,7 +159,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
         var history = new List<object>();
         foreach (var e in events.Reverse())
         {
-            var run = e.RunId is Guid runId ? await ledger.ReadRunAsync(address, runId, Clock(address.Schedule), token) : null;
+            var run = e.RunId is Guid runId ? await Evidence(address, runId, token) : null;
             history.Add(new
             {
                 e.Action,
@@ -173,6 +182,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
             rehearsal = sample?.Id == address.Schedule,
             script = scripted ? new
             {
+                blocked = sample?.Interrupted(address.Schedule) != null,
                 now = Clock(address.Schedule).GetUtcNow(),
                 permit = state.Permit?.Id,
                 expires = state.Permit?.Expires,

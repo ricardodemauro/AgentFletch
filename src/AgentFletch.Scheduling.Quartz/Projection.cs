@@ -57,7 +57,9 @@ internal sealed class Projection(IScheduleLedger ledger, IEnumerable<ScheduleAdd
         {
             var plan = await ledger.ReadAsync(address, token);
             var now = clock.GetUtcNow();
-            if (signal != null && (plan.Next == null || signal != Key(plan) || now < plan.Next.Resolved)) return false;
+            if (signal != null && (plan.Next == null || signal != Key(plan))) return false;
+            // A consumed one-shot still needs projecting if UTC moved backwards.
+            var early = signal != null && now < plan.Next!.Resolved;
             if (plan.Next is { } slot && slot.Resolved <= now)
             {
                 await ledger.ApplyAsync(address, plan.Version, Guid.NewGuid(),
@@ -78,7 +80,7 @@ internal sealed class Projection(IScheduleLedger ledger, IEnumerable<ScheduleAdd
             if (!await MatchesAsync(plan, job, token) ||
                 (await ledger.ReadAsync(address, token)).Generation != plan.Generation)
                 throw new InvalidOperationException("Projection not confirmed. Reconcile again.");
-            return plan.Waiting != null;
+            return !early && plan.Waiting != null;
         }
         finally { _gate.Release(); }
     }

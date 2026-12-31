@@ -93,6 +93,9 @@
       </div>
       @if (s?.script; as policy) {
         <section class="outcome" aria-label="Script authorization">
+          @if (policy.blocked) {
+            <p role="alert">A previous process stopped before settlement. This schedule is blocked. Review history and revoke any remaining grant. No work will replay automatically.</p>
+          }
           <strong>Local simulation · {{s?.draft?.agent}} · Revision {{s?.revision}}</strong>
           <small>Server time {{policy.now | date:'medium':'UTC'}} UTC</small>
           <p>Manual and scheduled runs · One scripted call per run · No tools or network.
@@ -101,14 +104,14 @@
             @if (policy.permit) {
               <strong>{{policy.valid ? 'Granted until' : 'Expired'}} {{policy.expires | date:'medium':'UTC'}} UTC</strong>
               <button [disabled]="busy()" (click)="script('revoke')">Revoke grant</button>
-              @if (s?.state === 'Paused' && policy.valid) {
+              @if (!policy.blocked && s?.state === 'Paused' && policy.valid) {
                 <button [disabled]="busy() || dirty()" (click)="script('resume')">Enable schedule</button>
               }
               @if (s?.state === 'Planning') {
                 <button [disabled]="busy()" (click)="script('pause')">Pause schedule</button>
                 <button [disabled]="busy() || !policy.valid" (click)="script('run')">Run now</button>
               }
-            } @else if (s?.state === 'Paused') {
+            } @else if (!policy.blocked && s?.state === 'Paused') {
               <label>Grant minutes<input type="number" min="1" max="1440" [value]="grantMinutes" (input)="grantMinutes=+$any($event.target).value"></label>
               <button [disabled]="busy() || dirty() || grantMinutes<1 || grantMinutes>1440" (click)="script('approve')">Grant scripted access</button>
             }
