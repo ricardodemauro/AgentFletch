@@ -26,7 +26,11 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
     private async Task<RunEvidence> Evidence(ScheduleAddress address, Guid run, CancellationToken token)
     {
         var evidence = await ledger.ReadRunAsync(address, run, Clock(address.Schedule), token);
-        return sample?.Interrupted(address.Schedule) == run && evidence.Status == WakeStatus.Running
+        if (evidence.Status != WakeStatus.Running) return evidence;
+        if (sample?.Interrupted(address.Schedule) == run) return evidence with { Status = WakeStatus.RecoveryRequired };
+        // A disabled local agent has no execution owner in this exclusive host.
+        var root = (await ledger.ReadAsync(address, token)).Root;
+        return root.Binding == ScriptPermit.Profile && !Available(root)
             ? evidence with { Status = WakeStatus.RecoveryRequired }
             : evidence;
     }

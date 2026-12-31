@@ -140,6 +140,14 @@ def interrupted(site, browser):
         expect(tab.get_by_text("Recovery review required", exact=True)).to_be_visible()
         with sqlite3.connect(site.data / "agentfletch.db") as db:
             assert db.execute("SELECT count(*), count(EndedUtc) FROM Runs").fetchone() == (1, 0)
+    with site.running(schedules="Echo"):
+        tab.goto(link)
+        pair(tab, site)
+        expect(tab.get_by_text("Recovery review required", exact=False).first).to_be_visible()
+        button(tab, "← All schedules").click()
+        button(tab, "＋ New schedule").click()
+        expect(tab.get_by_label("Assigned agent")).to_have_value("Echo")
+        expect(tab.get_by_label("Assigned agent").locator("option")).to_have_count(1)
     context.close()
 
 
