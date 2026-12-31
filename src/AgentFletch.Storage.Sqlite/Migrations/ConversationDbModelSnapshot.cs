@@ -395,6 +395,53 @@ namespace AgentFletch.Storage.Sqlite.Migrations
                     b.ToTable("Messages");
                 });
 
+            modelBuilder.Entity("AgentFletch.Storage.Sqlite.OccurrenceRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Adjustment")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("Intended")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("Resolved")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("Schedule")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Slot")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Schedule", "Revision");
+
+                    b.HasIndex("Schedule", "Slot")
+                        .IsUnique();
+
+                    b.HasIndex("Schedule", "State")
+                        .IsUnique()
+                        .HasFilter("State IN ('Planned','Waiting')");
+
+                    b.ToTable("Occurrences", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Occurrence", "State IN ('Planned','Waiting','Manual','Skipped','Superseded')");
+                        });
+                });
+
             modelBuilder.Entity("AgentFletch.Storage.Sqlite.PairRow", b =>
                 {
                     b.Property<Guid>("Task")
@@ -557,6 +604,117 @@ namespace AgentFletch.Storage.Sqlite.Migrations
                         .IsUnique();
 
                     b.ToTable("Runs");
+                });
+
+            modelBuilder.Entity("AgentFletch.Storage.Sqlite.ScheduleChangeRow", b =>
+                {
+                    b.Property<Guid>("Schedule")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Version")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Digest")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("Operation")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Receipt")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("Recorded")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("TimerGeneration")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Schedule", "Version");
+
+                    b.HasIndex("Schedule", "Operation")
+                        .IsUnique();
+
+                    b.HasIndex("Schedule", "Revision");
+
+                    b.HasIndex("Schedule", "TimerGeneration")
+                        .IsUnique();
+
+                    b.ToTable("ScheduleChanges");
+                });
+
+            modelBuilder.Entity("AgentFletch.Storage.Sqlite.ScheduleRevisionRow", b =>
+                {
+                    b.Property<Guid>("Schedule")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Number")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Definition")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("Effective")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Schedule", "Number");
+
+                    b.ToTable("ScheduleRevisions");
+                });
+
+            modelBuilder.Entity("AgentFletch.Storage.Sqlite.ScheduleRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Agent")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Binding")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("Cursor")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Generation")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("Owner")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Revision")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ThreadId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ThreadId")
+                        .IsUnique();
+
+                    b.HasIndex("Owner", "Id");
+
+                    b.ToTable("Schedules", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Schedule", "Version >= Revision AND Revision > 0 AND Generation >= 0 AND Generation <= Version AND State IN ('Pending','Paused','Planning','Archived')");
+                        });
                 });
 
             modelBuilder.Entity("AgentFletch.Storage.Sqlite.StampRow", b =>
@@ -877,6 +1035,15 @@ namespace AgentFletch.Storage.Sqlite.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("AgentFletch.Storage.Sqlite.OccurrenceRow", b =>
+                {
+                    b.HasOne("AgentFletch.Storage.Sqlite.ScheduleRevisionRow", null)
+                        .WithMany()
+                        .HasForeignKey("Schedule", "Revision")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("AgentFletch.Storage.Sqlite.PairRow", b =>
                 {
                     b.HasOne("AgentFletch.Storage.Sqlite.LedgerRow", null)
@@ -941,6 +1108,33 @@ namespace AgentFletch.Storage.Sqlite.Migrations
                     b.HasOne("AgentFletch.Storage.Sqlite.HandoffRow", null)
                         .WithMany()
                         .HasForeignKey("ThreadId", "ContinuationOf");
+                });
+
+            modelBuilder.Entity("AgentFletch.Storage.Sqlite.ScheduleChangeRow", b =>
+                {
+                    b.HasOne("AgentFletch.Storage.Sqlite.ScheduleRevisionRow", null)
+                        .WithMany()
+                        .HasForeignKey("Schedule", "Revision")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AgentFletch.Storage.Sqlite.ScheduleRevisionRow", b =>
+                {
+                    b.HasOne("AgentFletch.Storage.Sqlite.ScheduleRow", null)
+                        .WithMany()
+                        .HasForeignKey("Schedule")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AgentFletch.Storage.Sqlite.ScheduleRow", b =>
+                {
+                    b.HasOne("AgentFletch.Storage.Sqlite.ThreadRow", null)
+                        .WithOne()
+                        .HasForeignKey("AgentFletch.Storage.Sqlite.ScheduleRow", "ThreadId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("AgentFletch.Storage.Sqlite.StampRow", b =>
