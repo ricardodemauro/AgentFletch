@@ -523,7 +523,7 @@ internal sealed class PhaseFixture
                         model = Selected,
                         stream = true,
                         stream_options = new { include_usage = true },
-                        messages = new[] { new { role = "user", content = phase.Reference + new string('x', 4096) } }
+                        messages = new[] { new { role = "system", content = SystemText("chat") }, new { role = "user", content = phase.Reference + new string('x', 4096) } }
                     });
                     try { wire.Prepare(oversized); throw new Exception("Oversize request"); }
                     catch (InvalidDataException) { }
@@ -561,7 +561,7 @@ internal sealed class PhaseFixture
                 {
                     Check(wire.Settled.IsCompletedSuccessfully);
                     var calls = new[] { new { type = "function", id = phase.CallId, function = new { name = Tool, arguments = "{\"id\":7}" } } };
-                    List<object> messages = [];
+                    List<object> messages = [new { role = "system", content = SystemText("directory") }];
                     messages.Add(new { role = "user", content = "lookup" });
                     messages.Add(new { role = "assistant", tool_calls = calls });
                     messages.Add(new { role = "tool", tool_call_id = phase.CallId, content = JsonSerializer.Serialize(phase.Code) });
@@ -576,11 +576,11 @@ internal sealed class PhaseFixture
                     wire.Prepare(JsonSerializer.SerializeToUtf8Bytes(continuation));
                     if (Ollama)
                     {
-                        var original = messages[0];
-                        messages[0] = new { role = "user", content = "lookup", tool_calls = calls };
+                        var original = messages[1];
+                        messages[1] = new { role = "user", content = "lookup", tool_calls = calls };
                         try { wire.Prepare(JsonSerializer.SerializeToUtf8Bytes(continuation)); throw new Exception("Extra historical call"); }
                         catch (InvalidDataException) { }
-                        messages[0] = original;
+                        messages[1] = original;
                     }
                     messages[^1] = new { role = "tool", tool_call_id = phase.CallId, content = "wrong" };
                     try { wire.Prepare(JsonSerializer.SerializeToUtf8Bytes(continuation)); throw new Exception("Mismatched result"); }
@@ -626,7 +626,7 @@ internal sealed class PhaseFixture
                 model = Selected,
                 stream = true,
                 stream_options = new { include_usage = true },
-                messages = new[] { new { role = "user", content = phase.Reference } }
+                messages = new[] { new { role = "system", content = SystemText("chat") }, new { role = "user", content = phase.Reference } }
             }))
         };
         using (var response = await invoker.SendAsync(request, CancellationToken.None))
@@ -953,7 +953,7 @@ internal sealed class PhaseFixture
         }
         else if (files)
         {
-            if (!lookup && wide) Check(request.ContentLength == 6860);
+            if (!lookup && wide) Check(request.ContentLength == 6941);
             string command = $"build-{phase.Reference[^6..]}";
             if (lookup)
             {
@@ -1016,7 +1016,7 @@ internal sealed class PhaseFixture
                 var args = JsonSerializer.Serialize(proposal);
                 string toolName = step > 5 || browse && step == 2 ? "read_file" : PhaseD.Names[step - 1];
                 // With the full integrated brief, this makes request two 5,448 bytes.
-                if (fault == "ollama-d-integrated-size") await Frame(new { content = new string('a', 2117) });
+                if (fault == "ollama-d-integrated-size") await Frame(new { content = new string('a', 2133) });
                 if (createFirst && posts == 1) await Frame(new { content = "Creating the note." });
                 var first = new { index = 0, id = $"call_{posts}".PadRight(wide || fileTask == PhaseD.Integrated ? 40 : 6, 'a'), type = "function", function = new { name = toolName, arguments = args[..8] } };
                 if (fault == "ollama-d-integrated-batch" && posts == 3)

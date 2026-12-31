@@ -22,3 +22,12 @@ Supply chatClient and a cancellation token. Inspect terminal status before using
 the answer. Cancellation cannot reverse tool effects. Keep secrets out of history.
 See the [repository](https://github.com/ricardodemauro/AgentFletch) for runnable
 examples, storage recovery and transport limits. For local validation only.
+
+Every model request carries one system message with the executing agent's
+instructions, selected skills and a JSON identity label. By default both the
+model-facing ID and display name are the definition ID. If it is a private
+storage key, set a stable public identity on the definition, for example
+`new AgentDefinition(binding, rules, chatClient) { Identity = new("qa", "QA Lead") }`.
+Use only trusted public labels. The label counts toward the context budget,
+does not grant permissions and is rebuilt on every agent switch. The store
+continues to use the original binding.

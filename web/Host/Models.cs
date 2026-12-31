@@ -153,6 +153,7 @@ internal sealed class Models
                 PiDispatcher? dispatcher = null;
                 if (enabled && client != null)
                 {
+                    var publicName = inspecting ? WorkspaceAgents.PublicName(agent) : agent;
                     var profile = new AgentDefinition(id, instructions, client, limits: limits,
                         tools: inspecting ? [.. Workspace!.Readers, new TodoTool(store)] : lookup ? [new DirectoryProfile()] : todo ? [new TodoTool(store)] : null,
                         allowTool: (context, call) => Granted(context.ThreadId) &&
@@ -176,7 +177,8 @@ internal sealed class Models
                                 next(new ProviderClient(option, key!, slots, transport,
                                     usage => usage.Save(directory, run, number), () => Granted(thread), number, state, inspecting,
                                     onStop: reason => Stops.Record(run, number, reason)));
-                        }]));
+                        }]))
+                    { Identity = new AgentIdentity(publicName, publicName) };
                     if (inspecting && Workspace!.Choices[agent] is { Length: > 0 } skills)
                         profile = WorkspaceAgents.Resolve(profile, skills);
                     dispatcher = new PiDispatcher(store, profile, new PiModel("openai-completions", provider, model));

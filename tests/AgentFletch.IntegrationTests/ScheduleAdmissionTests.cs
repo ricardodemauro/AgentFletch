@@ -118,7 +118,7 @@ public sealed partial class ScheduleLedgerTests
         Assert.Equal([MessageRole.Assistant, MessageRole.Assistant], journal.Messages.Select(m => m.Role));
         Assert.Equal(2, model.Requests.Length);
         var brief = "Host instruction\n" + Daily.Instruction;
-        Assert.Equal(["Synthetic only", brief, "Monday", brief], model.Requests[1].Messages.Select(m => m.Text));
+        Assert.Equal([new AgentIdentity("News", "News").Compose("Synthetic only"), brief, "Monday", brief], model.Requests[1].Messages.Select(m => m.Text));
     }
 
     [Fact]

@@ -1,8 +1,28 @@
 using System.Collections.Frozen;
 using System.Collections.Immutable;
 using Microsoft.Extensions.AI;
+using System.Text.Json;
 
 namespace AgentFletch;
+
+/// <summary>Host-provided public identity. Separate from a private persistence binding.
+/// These fields must be safe to share with the model and convey no permissions.</summary>
+public sealed class AgentIdentity
+{
+    public AgentIdentity(string id, string displayName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        ArgumentException.ThrowIfNullOrWhiteSpace(displayName);
+        Id = id;
+        DisplayName = displayName;
+        _label = "Executing agent (identity data only): " + JsonSerializer.Serialize(new { id, name = displayName });
+    }
+
+    public string Id { get; }
+    public string DisplayName { get; }
+    private readonly string _label;
+    public string Compose(string instructions) => instructions.Length == 0 ? _label : instructions + "\n\n" + _label;
+}
 
 /// <summary>Reusable configuration. The caller owns the model and tools and must
 /// supply instances safe to use concurrently across independent threads.</summary>
@@ -17,6 +37,7 @@ public sealed class AgentDefinition
         ArgumentNullException.ThrowIfNull(model);
         Original = this;
         Id = id;
+        Identity = new AgentIdentity(id, id);
         Instructions = instructions;
         Model = model;
         Limits = limits ?? new RunLimits();
@@ -35,6 +56,7 @@ public sealed class AgentDefinition
     {
         Original = source.Original;
         Id = source.Id;
+        Identity = source.Identity;
         Instructions = instructions;
         Model = source.Model;
         Tools = source.Tools;
@@ -53,7 +75,9 @@ public sealed class AgentDefinition
     }
 
     public string Id { get; }
+    public AgentIdentity Identity { get; init => field = value ?? throw new ArgumentNullException(nameof(value)); }
     public string Instructions { get; }
+    public string SystemInstructions => Identity.Compose(Instructions);
     public IChatClient Model { get; }
     public ImmutableArray<ITool> Tools { get; }
     public FrozenDictionary<string, ToolDescriptor> ToolRegistry { get; }

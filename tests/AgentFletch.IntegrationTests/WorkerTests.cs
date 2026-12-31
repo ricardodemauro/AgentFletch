@@ -1,3 +1,4 @@
+using Microsoft.Extensions.AI;
 using AgentFletch.UnitTests.TestSupport;
 using AgentFletch.Workers;
 using static AgentFletch.DeliveryKind;
@@ -59,6 +60,7 @@ public sealed partial class LinkedTests
         var second = Assert.IsType<RunEnded>(stream[^1]).Result.DetachedTaskId!.Value;
         await two.Entered.WaitAsync(Deadline, Token);
         Assert.NotEqual(first, second);
+        Assert.All(b.Requests, r => Assert.Equal(new AgentIdentity("b", "b").Compose(""), Assert.Single(r.Messages, m => m.Role == ChatRole.System).Text));
         var busy = Prompt("independent");
         await lead.Entered.WaitAsync(Deadline, Token);
         await _runner.EnqueueAsync(_parent, _root, QueuedInputKind.FollowUp, "follow", cancellationToken: Token);

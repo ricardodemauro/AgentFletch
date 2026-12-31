@@ -28,8 +28,8 @@ if (ollamaFixture)
 var fixture = ollamaFixture ? new OllamaFixture(query) : null;
 using var ollama = fixture == null ? null : new OllamaSearchTool(query, fixture);
 SearchTool tool = ollama is null ? new DdgsSearchTool(query, transport) : ollama;
-using var researcher = new MockChat($"Research\n\n## Skill: search-web\n{skill}", true);
-using var guest = new MockChat("Research", false);
+using var researcher = new MockChat(new AgentIdentity("researcher", "researcher").Compose($"Research\n\n## Skill: search-web\n{skill}"), true);
+using var guest = new MockChat(new AgentIdentity("guest", "guest").Compose("Research"), false);
 var registry = new AgentRegistry([
     new(new("researcher", "Research", researcher, [tool], limits: new(maxToolCalls: 1)), allowedSkills: ["search-web"]),
     new(new("guest", "Research", guest))

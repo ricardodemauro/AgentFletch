@@ -99,7 +99,7 @@ public partial class ToolLoopTests
         });
         foreach (var request in model.Requests.Skip(1))
         {
-            Assert.Equal(["rules", "ask"], request.Messages.Take(2).Select(m => m.Text));
+            Assert.Equal([agent.SystemInstructions, "ask"], request.Messages.Take(2).Select(m => m.Text));
             Assert.Collection(request.Messages[2].Contents,
                 c => Assert.Equal("first", Assert.IsType<TextContent>(c).Text),
                 c => Assert.Equal("A", Assert.IsType<FunctionCallContent>(c).CallId),
@@ -361,7 +361,7 @@ public partial class ToolLoopTests
         Assert.Equal(RunStatus.Completed, result.Run.Status);
         Assert.Equal(3, result.Run.ModelCalls);
         Assert.Equal(["one", "two"], _tool.Calls.Select(c => c.CallId));
-        Assert.Equal([1, 3, 5], model.Requests.Select(r => r.Messages.Length));
+        Assert.Equal([2, 4, 6], model.Requests.Select(r => r.Messages.Length));
         Assert.Equal(["one", "two"], model.Requests[^1].Messages.SelectMany(m => m.Contents)
             .OfType<FunctionResultContent>().Select(r => r.CallId));
         Assert.Equal(5, result.Messages.Length);

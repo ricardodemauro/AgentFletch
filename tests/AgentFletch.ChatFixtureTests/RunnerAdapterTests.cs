@@ -110,12 +110,13 @@ public class RunnerAdapterTests
             Assert.Equal("lookup", request.GetProperty("tools")[0].GetProperty("function").GetProperty("name").GetString());
         });
         var history = server.Requests[1].GetProperty("messages");
-        Assert.Equal(3, history.GetArrayLength());
-        var call = Assert.Single(history[1].GetProperty("tool_calls").EnumerateArray());
+        Assert.Equal(4, history.GetArrayLength());
+        Assert.Equal(agent.SystemInstructions, history[0].GetProperty("content").GetString());
+        var call = Assert.Single(history[2].GetProperty("tool_calls").EnumerateArray());
         Assert.Equal("call_fixture", call.GetProperty("id").GetString());
-        Assert.Equal("tool", history[2].GetProperty("role").GetString());
-        Assert.Equal("call_fixture", history[2].GetProperty("tool_call_id").GetString());
-        Assert.Equal("\"Peru\"", history[2].GetProperty("content").GetString());
+        Assert.Equal("tool", history[3].GetProperty("role").GetString());
+        Assert.Equal("call_fixture", history[3].GetProperty("tool_call_id").GetString());
+        Assert.Equal("\"Peru\"", history[3].GetProperty("content").GetString());
     }
 
     [Fact(Timeout = 15000)]
@@ -140,7 +141,7 @@ public class RunnerAdapterTests
         Assert.Empty(unused.Requests);
         Assert.Equal(2, selected.Requests.Length);
         Assert.Empty(lookup.Calls);
-        var reply = selected.Requests[1].GetProperty("messages")[2];
+        var reply = selected.Requests[1].GetProperty("messages")[3];
         Assert.Equal("call_fixture", reply.GetProperty("tool_call_id").GetString());
         Assert.Equal("Tool request rejected.", reply.GetProperty("content").GetString());
     }
@@ -186,9 +187,9 @@ public class RunnerAdapterTests
         Assert.Equal(["run denied", "model denied", "alternate", "primary"],
             snapshot.Messages.Where(m => m.Role == MessageRole.User)
                 .Select(m => Assert.IsType<TextBlock>(Assert.Single(m.Content)).Text));
-        Assert.Equal(["alternate"], Assert.Single(alternate.Requests).GetProperty("messages")
+        Assert.Equal([agent.SystemInstructions, "alternate"], Assert.Single(alternate.Requests).GetProperty("messages")
             .EnumerateArray().Select(m => m.GetProperty("content").GetString()));
-        Assert.Equal(["alternate", "Hello world", "primary"], Assert.Single(primary.Requests).GetProperty("messages")
+        Assert.Equal([agent.SystemInstructions, "alternate", "Hello world", "primary"], Assert.Single(primary.Requests).GetProperty("messages")
             .EnumerateArray().Select(m => m.GetProperty("content").GetString()));
     }
 
@@ -220,7 +221,7 @@ public class RunnerAdapterTests
         finally { gate.Release(); }
         Assert.Equal(RunStatus.Completed, (await pending).Run.Status);
         Assert.Single(primary.Requests);
-        Assert.Equal(["rules", "start", "Hello world", "one", "alternate"],
+        Assert.Equal([agent.SystemInstructions, "start", "Hello world", "one", "alternate"],
             Assert.Single(alternate.Requests).GetProperty("messages").EnumerateArray()
                 .Select(m => m.GetProperty("content").GetString()));
     }
