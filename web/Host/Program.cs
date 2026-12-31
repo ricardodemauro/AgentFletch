@@ -99,6 +99,7 @@ internal static class WebEntry
         app.MapPost("/api/session", owner.Pair);
         app.MapDelete("/api/session", owner.Logout);
         app.MapGet("/api/agents", () => models.Agents);
+        app.MapGet("/api/editor/files", () => models.Notes?.Grant.Files ?? []);
         app.MapGet("/api/models", () => models.Options);
         app.MapGet("/api/threads/{id:guid}/history", threads.History);
         app.MapGet("/api/threads", threads.List);
@@ -161,7 +162,7 @@ internal static class WebEntry
             if (!context.WebSockets.IsWebSocketRequest || !owner.Authorized(context, out var expiry))
                 return Results.BadRequest();
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(stopping, context.RequestAborted, expiry);
-            if (await threads.Find(id, stop.Token) is not { Kind: "chat" } thread || thread.Model is { Configured: false })
+            if (await threads.Find(id, stop.Token) is not { Kind: "chat", Archived: false } thread || thread.Model is { Configured: false })
                 return Results.NotFound();
             await using var connection = await threads.Attach(thread, stop.Token);
             using var socket = await context.WebSockets.AcceptWebSocketAsync();

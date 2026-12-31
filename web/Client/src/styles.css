@@ -160,3 +160,8 @@ af-draft-review dialog::backdrop { background:#142e2766 }
 .draft-controls h2 { font-size:18px; font-weight:550 }
 af-draft-review .recheck { color:#126556; background:#ecf7f2; margin-block:12px }
 af-draft-review pre { padding:14px; border-radius:10px; background:#f4f7f6; white-space:pre-wrap; font:14px/1.6 monospace; margin:0 }
+af-draft-review .changes { list-style:none; padding:0; font-size:14px; line-height:1.5 }
+.changes li { display:grid; grid-template-columns:7rem minmax(0,1fr); gap:4px; padding:4px 8px; color:#125339; background:#e7f7ef }
+.changes li.removed { color:#842729; background:#fff0ee }
+.changes code { white-space:break-spaces; overflow-wrap:anywhere }
+.changes small { grid-column:2; font-style:italic }

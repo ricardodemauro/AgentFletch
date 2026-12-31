@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 using AgentFletch;
 using Microsoft.Extensions.AI;
 
-// The only two slots are public notes curated by the operator. Never parse a
+// Parse historical requests independently of the current operator grant. Never parse a
 // target, operation or approval from a model response or previous message.
 internal sealed record NoteRequest(string Operation, string Path, string Brief)
 {
@@ -14,7 +14,7 @@ internal sealed record NoteRequest(string Operation, string Path, string Brief)
         if (state.Runs.FirstOrDefault() is not { ContinuationOf: null, DeliveryId: null } run) return null;
         if (run.Input == "List") return new("List", "", "");
         var parts = run.Input.Split(' ', 3);
-        if (parts is not [_, "notes.txt" or "report.txt", ..]) return null;
+        if (parts.Length < 2 || !EditorGrant.Canonical(parts[1])) return null;
         if (parts is ["Read", _]) return new("Read", parts[1], "");
         return parts is ["Create" or "Edit", _, var brief] && Safe(brief) ? new(parts[0], parts[1], brief) : null;
     }

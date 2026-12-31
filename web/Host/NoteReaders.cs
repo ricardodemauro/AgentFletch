@@ -3,7 +3,7 @@ using AgentFletch;
 
 // Filter before AgentRunner journals the result. Both adapters invoke the existing
 // native descriptor once, with the original tool context and cancellation token.
-internal sealed class NoteReader(ToolDescriptor native, Func<string, bool> containsKey) : ITool<NoteReader.Input, NoteReader.Page>
+internal sealed class NoteReader(ToolDescriptor native, EditorGrant grant, Func<string, bool> containsKey) : ITool<NoteReader.Input, NoteReader.Page>
 {
     public sealed record Input(string Root, string Path, int Limit);
     public sealed record Page(string? Text, string? Revision, string? Error);
@@ -12,7 +12,7 @@ internal sealed class NoteReader(ToolDescriptor native, Func<string, bool> conta
 
     public async ValueTask<Page> ExecuteAsync(Input input, ToolContext context, CancellationToken token)
     {
-        if (input is not { Root: "notes", Path: "notes.txt" or "report.txt", Limit: 200 }) return new(null, null, "denied");
+        if (input is not { Root: "notes", Limit: 200 } || !grant.Allows(input.Path)) return new(null, null, "denied");
         var args = JsonSerializer.Serialize(new { root = input.Root, path = input.Path, limit = input.Limit });
         var page = await native.InvokeAsync(args, context, token);
         if (page.GetProperty("error").ValueKind != JsonValueKind.Null || page.GetProperty("nextOffset").ValueKind != JsonValueKind.Null)
@@ -24,7 +24,7 @@ internal sealed class NoteReader(ToolDescriptor native, Func<string, bool> conta
     }
 }
 
-internal sealed class NoteList(ToolDescriptor native) : ITool<NoteList.Input, NoteList.Listing>
+internal sealed class NoteList(ToolDescriptor native, EditorGrant grant) : ITool<NoteList.Input, NoteList.Listing>
 {
     public sealed record Input(string Root, string Pattern);
     public sealed record Listing(string[]? Files);
@@ -38,6 +38,6 @@ internal sealed class NoteList(ToolDescriptor native) : ITool<NoteList.Input, No
         if (matches.GetProperty("error").ValueKind != JsonValueKind.Null || matches.GetProperty("truncated").GetBoolean())
             return new(null);
         return new([.. matches.GetProperty("items").EnumerateArray().Where(i => i.GetProperty("kind").ValueEquals("file"))
-            .Select(i => i.GetProperty("path").GetString()!).Where(name => name is "notes.txt" or "report.txt")]);
+            .Select(i => i.GetProperty("path").GetString()!).Where(grant.Allows)]);
     }
 }

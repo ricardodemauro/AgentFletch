@@ -8,7 +8,7 @@ import { bootstrapApplication } from '@angular/platform-browser';
 import { firstValueFrom } from 'rxjs';
 
 interface ModelOption {id: string; provider: string; model: string; label: string; configured: boolean}
-interface Thread { model: ModelOption | null; kind: "chat" | "handoff" | "linked" | "detached"; id: string; agentId: string; title: string; updated: string; status: string | null }
+interface Thread { archived?: boolean; model: ModelOption | null; kind: "chat" | "handoff" | "linked" | "detached"; id: string; agentId: string; title: string; updated: string; status: string | null }
 interface Message { role: 'user' | 'assistant'; stopReason?: string; content: {type: string; text: string}[] }
 type Mutation = 'prompt' | 'steer' | 'follow_up' | 'abort' | 'clear_queue' | 'drain' | 'recover';
 interface Checklist { version: number; items: {id: string; title: string; status: 'pending' | 'in_progress' | 'completed'}[] }
@@ -113,6 +113,7 @@ class Chat {
   }
 
   session = signal<'loading' | 'locked' | 'open'>('loading');
+  files = signal<string[]>([]);
   agents = signal<string[]>([]);
   agent = signal('');
   models = signal<ModelOption[]>([]);
@@ -192,6 +193,7 @@ class Chat {
     this.clear();
     this.drafts.clear();
     this.threads.set([]);
+    this.files.set([]);
     this.draft.set('');
     this.session.set('locked');
   }
@@ -206,6 +208,10 @@ class Chat {
       if (gen !== this.generation) return;
       const models = await firstValueFrom(this.http.get<ModelOption[]>('/api/models'));
       if (gen !== this.generation) return;
+      const files = agents.some(a => a.startsWith('Workspace Editor · '))
+        ? await firstValueFrom(this.http.get<string[]>('/api/editor/files')) : [];
+      if (gen !== this.generation) return;
+      this.files.set(files);
       this.models.set(models);
       this.agents.set(agents);
       this.session.set('open');
@@ -406,7 +412,7 @@ class Chat {
       return;
     }
     this.state.set('Connecting');
-    if (thread.model && !thread.model.configured) {
+    if (thread.archived || thread.model && !thread.model.configured) {
       void this.history(thread, this.generation);
       return;
     }
