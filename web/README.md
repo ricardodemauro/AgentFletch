@@ -1014,7 +1014,8 @@ dotnet /absolute/fixture/ProviderFixture.dll "$state" 7246 --script-init
 dotnet /absolute/fixture/ProviderFixture.dll "$state" 7246 --script-reopen
 ```
 
-The simulated UTC clock runs seven days ahead at normal speed. Save an
+Quartz and the execution journal use the same system UTC clock. Fixed fake
+clocks exercise preview, expiry and recovery separately. Save an
 Echo or Outline draft, grant minutes and explicitly enable it. **Run now**
 requests one manual occurrence. **Refresh status** reads durable evidence.
 Only one scripted call and zero tools are permitted per run. The owner

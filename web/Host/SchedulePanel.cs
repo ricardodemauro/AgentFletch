@@ -11,6 +11,7 @@ internal interface IScheduleSample : IAsyncDisposable
     bool Scripts => false;
     Guid Id { get; }
     TimeProvider Clock { get; }
+    TimeProvider PreviewClock => Clock;
     Task MapAsync(RouteGroupBuilder group, SqliteScheduleLedger ledger, SqliteAgentStore store, Guid owner);
     Task<string?> ResultAsync(RunEvidence evidence, CancellationToken token);
 }
@@ -188,7 +189,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
     {
         if (!models.DraftAgents.TryGetValue(draft.Agent, out var agent)) return Results.BadRequest();
         var definition = draft.Definition();
-        var slots = definition.Cadence.Rule(Guid.NewGuid()).Preview((sample?.Clock ?? TimeProvider.System).GetUtcNow());
+        var slots = definition.Cadence.Rule(Guid.NewGuid()).Preview((sample?.PreviewClock ?? TimeProvider.System).GetUtcNow());
         return Results.Ok(new
         {
             effective = Math.Min(agent.Limits.Timeout.TotalMinutes, definition.TimeoutMinutes),

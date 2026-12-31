@@ -104,6 +104,7 @@ def exercise(site, fixture, browser):
         expect(button(tab, "Grant scripted access")).to_be_visible()
         with sqlite3.connect(site.data / "agentfletch.db") as db:
             assert db.execute("SELECT count(*) FROM Runs").fetchone() == (initial + 3,)
+            assert db.execute("SELECT count(*) FROM Runs WHERE EndedUtc IS NULL OR EndedUtc < StartedUtc").fetchone() == (0,)
             assert db.execute("SELECT count(*) FROM ToolInvocations").fetchone() == (0,)
     context.close()
 

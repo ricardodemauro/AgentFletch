@@ -94,7 +94,7 @@
       @if (s?.script; as policy) {
         <section class="outcome" aria-label="Script authorization">
           <strong>Local simulation · {{s?.draft?.agent}} · Revision {{s?.revision}}</strong>
-          <small>Simulated clock {{policy.now | date:'medium':'UTC'}} UTC · 7 days ahead</small>
+          <small>Server time {{policy.now | date:'medium':'UTC'}} UTC</small>
           <p>Manual and scheduled runs · One scripted call per run · No tools or network.
             Signing out leaves the grant in place. Revocation stops new work. Pause leaves active runs alone.</p>
           <div class="actions">

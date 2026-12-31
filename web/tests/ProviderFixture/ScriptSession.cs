@@ -5,18 +5,12 @@ using AgentFletch.Scheduling.Sqlite;
 using AgentFletch.Scheduling.Timers;
 using AgentFletch.Storage.Sqlite;
 
-// Local browser acceptance only. Advance a synthetic calendar at real speed
-// so Quartz and runner alarms can share the platform's monotonic timers.
+// Local browser acceptance only. Use the same UTC clock as the run journal.
 internal sealed class ScriptSession(string directory, bool create) : IScheduleSample
 {
-    private sealed class FutureClock : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow.AddDays(7);
-    }
-
     public Guid Id => Guid.Empty;
     public bool Scripts => true;
-    public TimeProvider Clock { get; } = new FutureClock();
+    public TimeProvider Clock { get; } = TimeProvider.System;
     private DateTimeOffset Now => Clock.GetUtcNow();
     private readonly SemaphoreSlim gate = new(1);
     private readonly Dictionary<Guid, Active> active = [];
