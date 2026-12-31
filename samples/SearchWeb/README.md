@@ -7,14 +7,22 @@ dotnet run --project samples/SearchWeb
 ```
 
 This mode requires no Python or provider account. After .NET restore it runs
-offline. The mock IChatClient checks the exact system message and tool list on
-each turn. AgentRegistry loads [search-web](skills/search-web/SKILL.md) at
-registration. The host grants the researcher a separate native search_web
-tool. The guest gets neither. Both attempt the same call through AgentRunner.
-A 161-character query and a limit of four also fail before dispatch.
-The researcher has a one-call budget per run. A separate offline run tries
-again with a new call ID after the first result. The runner must stop it with
-RunFailure.Limit before a second dispatch.
+offline. The mock IChatClient checks the fixed declarations on each turn.
+AgentRegistry snapshots [search-web](skills/search-web/SKILL.md) at registration.
+The researcher loads it in this run, verifies the disclosed search tool name
+and calls search_web through call_tool. The guest receives neither
+discovery nor search and cannot invoke the proxy. A 161-character query
+and a limit of four return pre-dispatch corrections. Two tool slots allow
+one load and one search. The repeated-call test exhausts that budget
+before another search can start.
+
+The package retrieval consumer and offline web app use the dedicated
+[ddgs-docs](skills/ddgs-docs/SKILL.md) recipe for independently granted
+search and fetch operations. This is a curated hybrid adaptation of the
+[original draft](../SkillCreator/example.md). The approved Skill Author
+artifact is still a separate inactive draft with an immutable digest.
+The host never discovers or registers generated drafts from disk. Neither
+recipe grants internet access.
 
 The mock reads the returned JSON and cites its titles and URLs. The offline
 answer `Offline example https://example.org/docs` is synthetic. This exercises

@@ -8,6 +8,8 @@
     <Compile Include="../../samples/SkillCreator/Authoring.cs" Link="Authoring.cs" />
     <EmbeddedResource Include="../../samples/SkillCreator/search-contract.json" LogicalName="search-contract.json" />
     <EmbeddedResource Include="../../samples/SkillCreator/example.md" LogicalName="ddgs-docs.md" />
+    <None Include="../../samples/SearchWeb/skills/ddgs-docs/SKILL.md" Link="ResearchSkills/ddgs-docs/SKILL.md"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="../../samples/SkillCreator/skills/skill-creator/SKILL.md" Link="Creator/skill-creator/SKILL.md"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="../../samples/SkillCreator/draft.py;../../samples/SkillCreator/search-contract.json"
