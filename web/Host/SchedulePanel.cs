@@ -194,7 +194,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
 
     private async Task<IResult> Save(SaveDraft request, CancellationToken token)
     {
-        if (request.Draft == null || request.Operation == Guid.Empty ||
+        if (request.Draft == null || request.Id != null && request.Draft.CatchUp == null || request.Operation == Guid.Empty ||
             !models.DraftAgents.ContainsKey(request.Draft.Agent)) return Results.BadRequest();
         var definition = request.Draft.Definition();
         var now = DateTimeOffset.UtcNow;
@@ -242,7 +242,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal record Draft(string Title, string Instruction, string Agent, int Timeout, string Zone,
-        string Time, DayOfWeek[] Days, string Gap, string Repeat, int Interval, string Anchor, int CatchUp = 60)
+        string Time, DayOfWeek[] Days, string Gap, string Repeat, int Interval, string Anchor, int? CatchUp = null)
     {
         public ScheduleDefinition Definition()
         {
@@ -254,7 +254,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
                     Repeat switch { "earlier" => RepeatPolicy.Earlier, "later" => RepeatPolicy.Later, _ => throw new ArgumentException() })
                 : new Elapsed(DateTimeOffset.ParseExact(Anchor, "yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture,
                     DateTimeStyles.AssumeUniversal), Interval);
-            return new(Title, Instruction, cadence, CatchUp, Timeout);
+            return new(Title, Instruction, cadence, CatchUp ?? 60, Timeout);
         }
 
         public static Draft From(ScheduleSnapshot state)

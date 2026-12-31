@@ -102,6 +102,10 @@ def verify(site, fixture, browser):
         site.request("/api/session", 204, "POST", {"code": site.code()})
         assert json.loads(site.request(api + "/save", 200, "POST", request))["id"] == draft_link.split("/")[-1]
         endpoint = api + "/" + draft_link.split("/")[-1]
+        # An old editor omitting the catch-up field must never replace a saved zero.
+        legacy = {k: v for k, v in request["draft"].items() if k != "catchUp"}
+        site.request(api + "/save", 400, "POST", {**request, "draft": legacy, "version": 3, "id": draft_link.split("/")[-1]})
+        assert json.loads(site.request(endpoint + "/history/0"))["draft"]["catchUp"] == 0
         for action in ("run", "resume", "activate"):
             site.request(endpoint + "/" + action, 400, "POST", {"operation": request["operation"], "version": 3})
         site.request(endpoint + "/sample/run", 404, "POST", {})
