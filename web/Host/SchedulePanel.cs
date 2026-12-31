@@ -78,11 +78,29 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
             panel.Detail(new(identity, id), end, c.RequestAborted));
         routes.MapGet("/{id:guid}/runs/{run:guid}", (Guid id, Guid run, HttpContext c) =>
             ledger.ReadRunAsync(new(identity, id), run, panel.Clock(id), c.RequestAborted));
+        routes.MapPost("/runs", (Search request, HttpContext c) => panel.Executions(request, c.RequestAborted));
         routes.MapPost("/preview", (Draft draft) => panel.Preview(draft)).WithMetadata(new ReviewBody());
         routes.MapPost("/save", (SaveDraft request, HttpContext c) => panel.Save(request, c.RequestAborted))
             .WithMetadata(new ReviewBody());
         routes.MapPost("/{id:guid}/{action}", (Guid id, string action, Change request, HttpContext c) =>
             panel.ChangeState(new(identity, id), action, request, c.RequestAborted));
+    }
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record Search(Guid? Schedule, string? Agent, DateOnly? Day, bool? Manual, Guid? Before);
+
+    private async Task<IResult> Executions(Search query, CancellationToken token)
+    {
+        var page = await ledger.RunsAsync(ownerId, query.Schedule, query.Agent, query.Day, query.Manual, query.Before, 21, token);
+        var rows = new List<object>();
+        foreach (var item in page.Take(20))
+        {
+            var address = new ScheduleAddress(ownerId, item.Schedule);
+            var run = await ledger.ReadRunAsync(address, item.Run, Clock(item.Schedule), token);
+            var revision = await ledger.RevisionAsync(address, run.Revision, token);
+            rows.Add(new { item.Schedule, item.Agent, revision.Title, item.Manual, item.Planned, run });
+        }
+        return Results.Ok(new { rows, before = page.Count > 20 ? page[19].Run : (Guid?)null });
     }
 
     private async Task<IResult> List(int offset, CancellationToken token)

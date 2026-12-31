@@ -25,6 +25,11 @@ interface Run {
   deadline: string | null; effectiveDeadline: string | null; status: string; toolPending: boolean;
   effectHold: boolean; modelCalls: number; toolCalls: number;
 }
+interface Criteria {agent:string|null; day:string|null; manual:boolean|null}
+interface RunPage {
+  rows: {schedule:string; agent:string; title:string; manual:boolean; planned:string; run:Run}[];
+  before:string|null;
+}
 interface Preview {effective: number; slots: {resolved: string; adjustment: string}[]}
 
 @Component({selector: 'af-schedules', imports: [DatePipe], templateUrl: './schedules.html'})
@@ -130,6 +135,25 @@ export class Schedules {
   change(action: string, run?: string) {
     void this.request(this.http.post(this.api + '/' + this.id + '/' + action,
       {operation:crypto.randomUUID(), version:this.detail()!.version, run}), () => queueMicrotask(() => this.history()), true);
+  }
+  executions = signal<RunPage | null>(null);
+  outcome = signal('');
+  outcomes = [['Completed','Completed'], ['Failed','Failed'], ['Cancelled','Cancelled'], ['TimedOut','Timed out'],
+    ['TimeoutPending','Timeout requested'], ['RecoveryRequired','Recovery required'], ['Running','Running']];
+  criteria: Criteria = {agent:null, day:null, manual:null};
+  older = false;
+  visibleRuns() {
+    return this.executions()?.rows.filter(item => !this.outcome() || this.outcome() === item.run.status);
+  }
+  search(agent = '', day = '', cause = '') {
+    this.browse(null, {agent:agent.trim() || null, day:day || null, manual:cause ? cause==='manual' : null});
+  }
+  browse(before: string | null = null, criteria = this.criteria) {
+    void this.request(this.http.post<RunPage>(this.api + '/runs', {...criteria, schedule:this.id || null, before}), page => {
+      this.criteria = criteria;
+      this.older = !!before;
+      this.executions.set(page);
+    });
   }
   minutes(run: Run, end: string | null) {
     return end ? (Date.parse(end) - Date.parse(run.admitted)) / 60000 + ' min' : 'Unknown';

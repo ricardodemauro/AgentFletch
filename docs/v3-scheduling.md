@@ -442,8 +442,11 @@ The Angular surface cannot submit a grant, actor, root or arbitrary command.
 Read-only run links match owner, schedule, admission, occurrence and thread.
 The web host references the ledger without referencing Quartz.
 
-Activation, Run now, manual cancellation, unattended grants, cross-schedule
-filters and a fully executing host remain open. The current history shows
+Owner-wide run history supports exact agent, UTC admission date and cause
+filters, with per-page outcomes. Schedule-specific history retains the
+non-admission events. Only the isolated browser fixture offers rehearsal
+controls for a fixed scripted run. Application activation, Run now, manual
+cancellation, unattended grants and a fully executing host remain open. The current history shows
 ledger times and measured counters only. Exact settlement timestamps and
 token totals unavailable in the journal are not estimated. Synthetic
 timeout evidence is separate from any future live scheduling claim.
