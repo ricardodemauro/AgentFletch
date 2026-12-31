@@ -5,9 +5,9 @@ using System.Text.Json;
 
 using AgentFletch;
 
-if (args is [_, _, "--schedule-lab"])
+if (args is [_, _, "--schedule-lab" or "--schedule-fold"])
 {
-    await WebEntry.Run(args[..2], () => throw new InvalidOperationException(), sample: new ScheduleLab());
+    await WebEntry.Run(args[..2], () => throw new InvalidOperationException(), sample: new ScheduleLab(args[2] == "--schedule-fold"));
     return;
 }
 

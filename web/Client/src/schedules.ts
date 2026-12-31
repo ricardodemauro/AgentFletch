@@ -4,7 +4,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom, Observable } from 'rxjs';
 
 interface Draft {
-  title: string; instruction: string; agent: string; timeout: number; zone: string; time: string;
+  title: string; instruction: string; agent: string; timeout: number; catchUp: number; zone: string; time: string;
   days: number[]; gap: string; repeat: string; interval: number; anchor: string;
 }
 interface Catalog {
@@ -30,7 +30,7 @@ interface RunPage {
   rows: {schedule:string; agent:string; title:string; manual:boolean; planned:string; run:Run}[];
   before:string|null;
 }
-interface Preview {effective: number; slots: {resolved: string; adjustment: string}[]}
+interface Preview {effective: number; slots: {intended:string|null; local:string; utc:string; adjustment:string}[]}
 
 @Component({selector: 'af-schedules', imports: [DatePipe], templateUrl: './schedules.html'})
 export class Schedules {
@@ -62,8 +62,8 @@ export class Schedules {
     EditSchedule: 'Draft edited', PausePlanning: 'Planning paused', ArchiveSchedule: 'Archived',
     BeginPlanning: 'Planning started', ManualWake: 'Manual request recorded'
   };
-  draft: Draft = {title:'', instruction:'', agent:'Outline', timeout:20, zone:'UTC', time:'09:00',
-    days:[0,1,2,3,4,5,6], gap:'skip', repeat:'earlier', interval:0,
+  draft: Draft = {title:'', instruction:'', agent:'Outline', timeout:20, catchUp:60, zone:'UTC', time:'09:00',
+    days:[0,1,2,3,4,5,6], gap:'shift', repeat:'earlier', interval:0,
     anchor:new Date(Date.now()+3600000).toISOString().slice(0,16)};
 
   ngOnInit() {

@@ -953,6 +953,12 @@ is fixed. To change agents, make another draft. Edits add revisions, and
 archive retains history. If confirmation stopped midway, **Finish saving draft**
 uses the same root. After an unconfirmed save check the list before resubmitting.
 
+New drafts default to the first valid minute after a clock gap and the
+earlier occurrence of a repeated time. Preview shows the requested shift,
+resolved local time, offset and UTC. The offline window defaults to 60
+minutes (0–1440, zero disables). Only the latest eligible missed slot can
+qualify. Existing drafts retain their saved choices.
+
 Automatic scheduling, Run now, catch-up, resume, and real agents are disabled.
 A preview makes no reservation. Pause planning stops future planning only.
 The app cannot start Quartz, cancel a worker or clear an uncertain tool effect.

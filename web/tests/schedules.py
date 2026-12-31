@@ -64,6 +64,8 @@ def verify(site, fixture, browser):
         expect(tab.get_by_role("link", name="View run")).to_have_attribute("href", run_link[len(site.origin):])
         button(tab, "Back to list").click()
         button(tab, "＋ New schedule").click()
+        expect(tab.get_by_label("Offline catch-up")).to_have_value("60")
+        tab.get_by_label("Offline catch-up").fill("0")
         tab.get_by_label("Title", exact=True).fill("Monday briefing")
         tab.get_by_label("Assigned agent").select_option("Echo")
         tab.get_by_label("Instructions").fill("Summarize the synthetic test results.")
@@ -83,6 +85,7 @@ def verify(site, fixture, browser):
         peer = context.new_page()
         peer.goto(draft_link)
         expect(peer.locator(".times div")).to_have_count(5)
+        expect(peer.get_by_label("Offline catch-up")).to_have_value("0")
         tab.get_by_label("Title", exact=True).fill("Monday recap")
         button(tab, "Preview times").click()
         button(tab, "Save draft").click()
@@ -99,11 +102,16 @@ def verify(site, fixture, browser):
         site.request("/api/session", 204, "POST", {"code": site.code()})
         assert json.loads(site.request(api + "/save", 200, "POST", request))["id"] == draft_link.split("/")[-1]
         endpoint = api + "/" + draft_link.split("/")[-1]
+        # An old editor omitting the catch-up field must never replace a saved zero.
+        legacy = {k: v for k, v in request["draft"].items() if k != "catchUp"}
+        site.request(api + "/save", 400, "POST", {**request, "draft": legacy, "version": 3, "id": draft_link.split("/")[-1]})
+        assert json.loads(site.request(endpoint + "/history/0"))["draft"]["catchUp"] == 0
         for action in ("run", "resume", "activate"):
             site.request(endpoint + "/" + action, 400, "POST", {"operation": request["operation"], "version": 3})
         site.request(endpoint + "/sample/run", 404, "POST", {})
         site.request(api + "/runs", 403, "POST", {}, xsrf=False)
         site.request(api + "/runs", 400, "POST", {"owner": "foreign"})
+        site.request(api + "/preview", 400, "POST", {**request["draft"], "catchUp": 1441})
         site.request(api + "/save", 403, "POST", request, xsrf=False)
         site.request(api + "/save", 400, "POST", {**request, "owner": "wrong"})
         site.request(api + "/save", 400, "POST", {**request, "draft": {**request["draft"], "agent": "Assistant"}})
@@ -153,14 +161,28 @@ def verify(site, fixture, browser):
     context.close()
 
 
+def transition(tab, time, local, utc, change):
+    button(tab, "＋ New schedule").click()
+    tab.get_by_label("Time zone").select_option("America/New_York")
+    tab.get_by_label("Local time").fill(time)
+    button(tab, "Preview times").click()
+    rows = tab.locator(".times div")
+    expect(rows).to_have_count(5)
+    for part in (local, utc, change):
+        expect(rows.first).to_contain_text(part)
+    assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    button(tab, "← All schedules").click()
+
+
 def rehearse(site, fixture, browser):
-    context = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 850}, has_touch=True)
+    context = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 850}, has_touch=True, timezone_id="Asia/Tokyo")
     tab = context.new_page()
     result = "Sample briefing · Library opens at 9 am."
     with site.running(fixture, lab=True):
         tab.goto(site.origin)
         pair(tab, site)
         button(tab, "Schedules").click()
+        transition(tab, "02:30", "2027-03-14 03:00 -04:00", "07:00 UTC", "Clock change · Requested 2027-03-14 02:30")
         tab.get_by_text("Synthetic briefing").first.click()
         button(tab, "Resume rehearsal").click()
         link = tab.url
@@ -190,12 +212,15 @@ def rehearse(site, fixture, browser):
         button(tab, "Cancel sample").tap()
         expect(tab.get_by_text("Run admitted · Cancelled", exact=False)).to_be_visible()
         assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    with site.running(fixture, lab=True):
+    with site.running(fixture, lab="fold"):
         tab.goto(link)
         pair(tab, site)
         expect(tab.get_by_text(result)).to_be_visible()
         expect(tab.get_by_text("Run admitted · Cancelled", exact=False)).to_be_visible()
         expect(tab.get_by_role("link", name="View run")).to_have_count(2)
+        button(tab, "← All schedules").tap()
+        transition(tab, "01:30", "2027-11-07 01:30 -04:00", "05:30 UTC", "Earlier occurrence only")
+        tab.get_by_text("Synthetic briefing").first.tap()
         button(tab, "Find runs").tap()
         expect(tab.get_by_text("Run history", exact=True)).to_be_visible()
         tab.get_by_label("Outcome on this page").select_option("Completed")

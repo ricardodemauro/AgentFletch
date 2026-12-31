@@ -224,7 +224,19 @@ minutes for eligible work. Neither a restart nor a schedule edit resets it.
   If settlement cannot be proved, show blocked recovery and keep the hold.
   A previously completed run retains its own outcome even if a child times out.
 
-## Proposed settings for owner confirmation
+### Remaining #158 implementation order
+
+1. Save bounded catch-up and clock choices. Check New York spring and autumn
+   previews in a browser in another zone and round-trip an existing zero.
+2. Persist an owner grant for the exact root, revision, scripted registration,
+   causes and budget. Prove stale operations, expiry, revocation, pause,
+   restart and ambiguous operations cannot authorize another model call.
+3. Connect the paired controls to an isolated scripted application using
+   Quartz one-shot projections. Prove logout independence, explicit cancel,
+   recovery without duplicate admissions and clean shutdown in the browser.
+   No live registration or external effects are approved.
+
+## Owner-approved operating policy · 31 December 2026
 
 Use one backend recurrence function for the next five previews, planned rows,
 reconciliation and history. Elapsed intervals use anchor UTC + N × duration,
@@ -232,12 +244,12 @@ independent of completion. Daily or weekly recurrence uses local time, selected
 weekdays and an explicit named zone. Persist resolved instants and offsets.
 Show zone-rule changes before revising future slots. Never reinterpret history.
 
-| Open decision | Recommendation and trade-off |
+| Policy | Approved behavior |
 |---|---|
-| Missed while active but offline | At reconciliation consider only the latest due slot within a configurable lookback (suggest 60 minutes inclusive, zero disables catch-up). Record older misses as skipped, using bounded range records for long outages. Never include slots before activation, from a paused interval or already accounted by the cursor. Busy-thread coalescing still applies separately. |
-| Pause and manual work | Pause fences new claims and admissions. Audit outstanding unclaimed slots as skipped. Hold claimed work for explicit resolution. Resume from a new boundary without catch-up for the pause. No implicit cancel or resume. Propose owner-only Run now on active schedules with independent idempotency and the same safety gates. |
-| Time zones and DST | Use installed IANA zone IDs. Propose first valid wall minute after a gap and earlier UTC instant once on repeat. Also preview skipping gaps or choosing the later repeat explicitly. Reject unknown rules and unresolved collisions. |
-| Permissions | Start with no unattended authority. Require a separately issued, expiring owner grant per binding with explicit operations, time and spend limits. Recheck at claim, admission and each effect. Never reuse a browser session, interactive [plan], Workspace Editor decision or Skill Author reservation. Decide whether sign-out also revokes unattended work before enabling it. |
+| Missed while active but offline | At reconciliation consider only the latest due slot within a configurable lookback (0–1440 minutes, default 60 inclusive, zero disables catch-up). Record older misses as skipped, using bounded range records for long outages. Never include slots before activation, from a paused interval or already accounted by the cursor. Busy-thread coalescing still applies separately. |
+| Pause and manual work | Pause fences new claims and admissions. Audit outstanding unclaimed slots as skipped. Hold claimed work for explicit resolution. Resume from a new boundary without catch-up for the pause. No implicit cancel or resume. Allow owner-only Run now on active schedules with independent idempotency and the same safety gates. |
+| Time zones and DST | Use installed IANA zone IDs. Default to the first valid wall minute after a gap and earlier UTC instant once on repeat. Also preview skipping gaps or choosing the later repeat explicitly. Reject unknown rules and unresolved collisions. |
+| Permissions | Start with no unattended authority. Require a separately issued, expiring owner grant per binding with explicit operations, time and spend limits. Recheck at claim, admission and each effect. Never reuse a browser session, interactive [plan], Workspace Editor decision or Skill Author reservation. Sign-out ends the session only. Revocation and expiry fence new effects. An edit or new grant must never inherit earlier authority. |
 
 S01 is pure calculation. Pass explicit rules, policy and instants. No defaults
 become active by previewing. Return five slots strictly after the supplied
@@ -300,7 +312,7 @@ var preview = rule.Preview(now);
 var candidate = rule.LatestMissed(activeCursor, now, TimeSpan.FromMinutes(60));
 ```
 
-The example supplies proposed choices explicitly. Use installed IANA IDs
+The example supplies policy choices explicitly. Use installed IANA IDs
 from the system zone list (Linux with tzdata). Calendar lookup checks at
 most 56 dates and shifts only within the intended date. Unsupported dates
 or transitions can throw. Keep such revisions inactive. Use `Resolved.UtcDateTime`
@@ -437,7 +449,8 @@ detached task receives cancellation. Keep previous receipts after archive.
 The paired session resolves a private persistent owner. The local catalog
 allows the existing Outline and Echo mock bindings. A save provisions a
 dedicated root and confirms it as paused. No schedule is activated. The
-server fixes catch-up to zero and previews explicit clock choices only.
+server keeps existing saved choices, including zero catch-up, and returns
+requested wall times, resolved local times and UTC instants.
 The Angular surface cannot submit a grant, actor, root or arbitrary command.
 Read-only run links match owner, schedule, admission, occurrence and thread.
 The web host references the ledger without referencing Quartz.

@@ -8,7 +8,7 @@ using AgentFletch.UnitTests.TestSupport;
 using Microsoft.Extensions.AI;
 
 // One synthetic schedule in a disposable test directory. No ticking timer or outbound transport.
-internal sealed class ScheduleLab : IScheduleSample
+internal sealed class ScheduleLab(bool autumn) : IScheduleSample
 {
     private const string Briefing = "Sample briefing · Library opens at 9 am.";
     private readonly SemaphoreSlim gate = new(1);
@@ -16,7 +16,7 @@ internal sealed class ScheduleLab : IScheduleSample
     private SqliteAgentStore store = null!;
     private ScheduleRoot root = null!;
     public Guid Id { get; } = Guid.Parse("b9a4a195-e892-4dd6-8f16-72721da65934");
-    public TimeProvider Clock { get; } = new ManualClock(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+    public TimeProvider Clock { get; } = new ManualClock(new DateTimeOffset(2027, autumn ? 11 : 3, autumn ? 7 : 14, 5, 0, 0, TimeSpan.Zero));
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record Command(Guid Operation, long Version, Guid? Run);
@@ -26,7 +26,7 @@ internal sealed class ScheduleLab : IScheduleSample
         store = database;
         var address = new ScheduleAddress(owner, Id);
         var now = Clock.GetUtcNow();
-        var definition = new ScheduleDefinition("Synthetic briefing", "Summarize sample library hours.", new Elapsed(now, 60), 0);
+        var definition = new ScheduleDefinition("Synthetic briefing", "Summarize sample library hours.", new Elapsed(DateTimeOffset.UnixEpoch, 60), 0);
         if (!await ledger.HasSchedulesAsync())
         {
             await ledger.ApplyAsync(address, 0, Guid.NewGuid(), new Provision("News", "lab-v1", definition), now);
