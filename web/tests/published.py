@@ -273,6 +273,15 @@ def verify(site):
         get('/api/session', 403, 'POST', code, origin=False)
         get('/api/session', 204, 'POST', code)
         get('/api/session', 401, 'POST', code)
+        # The local planner may preview but cannot execute or enable schedules.
+        draft = dict(title="Quarter hour", instruction="Synthetic only", agent="Echo", timeout=20,
+                     zone="UTC", time="09:00", days=[], gap="skip", repeat="earlier",
+                     interval=15, anchor="2026-01-01T00:00")
+        preview = json.loads(get("/api/schedules/preview", 200, "POST", draft))
+        assert len(preview["slots"]) == 5 and preview["effective"] == 2
+        get("/api/schedules/preview", 400, "POST", {**draft, "interval": -1})
+        get("/api/schedules/preview", 400, "POST", {**draft, "anchor": "invalid"})
+        assert not (site.output / "Quartz.dll").exists()
         owner = site.cookies['__Host-Fletch']
         assert owner['secure'] and owner['httponly'] and owner['samesite'].lower() == 'strict'
         assert json.loads(get('/api/agents')) == ['Outline', 'Echo', 'Task review', 'Workshop planner', 'Background workshop', 'Assistant', 'Editor', 'Checklist']

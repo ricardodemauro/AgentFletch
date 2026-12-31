@@ -3,7 +3,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AgentFletch.Scheduling.Sqlite;
 
-internal enum WakeStatus { Running, TimeoutPending, TimedOut, Completed, Cancelled, Failed, RecoveryRequired, EffectHold }
+[System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<WakeStatus>))]
+public enum WakeStatus { Running, TimeoutPending, TimedOut, Completed, Cancelled, Failed, RecoveryRequired }
+public sealed record RunEvidence(Guid Thread, Guid Occurrence, Guid Run, long Revision,
+    DateTimeOffset Admitted, DateTimeOffset? Deadline, DateTimeOffset? EffectiveDeadline, WakeStatus Status,
+    bool ToolPending, bool EffectHold, int ModelCalls, int ToolCalls);
 
 public sealed partial class SqliteScheduleLedger
 {
@@ -49,35 +53,37 @@ public sealed partial class SqliteScheduleLedger
 
     // Observation cannot start, resume, recover or cancel work. An overdue
     // running row without a signal may reflect a crash or clock change.
-    internal async Task<WakeStatus> StatusAsync(ScheduleAddress address, Guid occurrence,
-        TimeProvider clock, CancellationToken token)
+    public async Task<RunEvidence> ReadRunAsync(ScheduleAddress address, Guid runId,
+        TimeProvider clock, CancellationToken token = default)
     {
         using var db = store.OpenContext();
         using var tx = await db.Database.BeginTransactionAsync(token);
         var root = await Owned(db, address, token);
-        var change = await db.ScheduleChanges.SingleAsync(c => c.Schedule == root.Id &&
-            c.AdmittedOccurrence == occurrence, token);
+        var change = await db.ScheduleChanges.SingleOrDefaultAsync(c => c.Schedule == root.Id &&
+            c.RunId == runId && c.AdmittedOccurrence != null, token) ?? throw new KeyNotFoundException();
         var receipt = Receipt(change);
-        var run = await db.Runs.SingleAsync(r => r.ThreadId == root.ThreadId && r.Id == change.RunId, token);
-        if (receipt.RunId != run.Id) throw new InvalidDataException();
-        if (run.Status == RunStatus.Running)
+        var run = await db.Runs.SingleAsync(r => r.ThreadId == root.ThreadId && r.Id == runId, token);
+        if (receipt.RunId != run.Id || receipt.Changes.Single().Id != change.AdmittedOccurrence)
+            throw new InvalidDataException();
+        var running = run.Status == RunStatus.Running;
+        var pending = running && await db.ScheduleTimeouts.AnyAsync(t => t.RunId == run.Id, token);
+        var executing = await db.ToolInvocations.AnyAsync(i => i.RunId == run.Id &&
+            i.Status == InvocationStatus.Executing, token);
+        var hold = await db.ToolInvocations.AnyAsync(i => i.RunId == run.Id &&
+            (i.Status == InvocationStatus.Uncertain || !running &&
+             (i.Status == InvocationStatus.Pending || i.Status == InvocationStatus.Executing)), token);
+        var now = clock.GetUtcNow();
+        var status = run.Status switch
         {
-            if (await db.ScheduleTimeouts.AnyAsync(t => t.RunId == run.Id, token))
-                return WakeStatus.TimeoutPending;
-            var now = clock.GetUtcNow();
-            return now >= receipt.Recorded && now < receipt.EffectiveDeadline
-                ? WakeStatus.Running : WakeStatus.RecoveryRequired;
-        }
-        if (await db.ToolInvocations.AnyAsync(i => i.RunId == run.Id &&
-            i.Status != InvocationStatus.Succeeded && i.Status != InvocationStatus.Rejected, token))
-            return WakeStatus.EffectHold;
-        return run.Status switch
-        {
+            RunStatus.Running when pending => WakeStatus.TimeoutPending,
+            RunStatus.Running when now >= receipt.Recorded && now < receipt.EffectiveDeadline => WakeStatus.Running,
             RunStatus.Failed when run.Failure == RunFailure.Timeout => WakeStatus.TimedOut,
             RunStatus.Failed => WakeStatus.Failed,
             RunStatus.Completed => WakeStatus.Completed,
             RunStatus.Cancelled => WakeStatus.Cancelled,
             _ => WakeStatus.RecoveryRequired
         };
+        return new(root.ThreadId, change.AdmittedOccurrence.Value, run.Id, change.Revision, receipt.Recorded,
+            receipt.Deadline, receipt.EffectiveDeadline, status, running && executing, hold, run.ModelCalls, run.ToolCalls);
     }
 }

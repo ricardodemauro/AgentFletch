@@ -47,7 +47,7 @@ internal static class WebEntry
             ? await SqliteAgentStore.OpenExistingAsync(directory)
             : await SqliteAgentStore.OpenAsync(directory);
         if (initialize) return;
-        var owner = new Owner(directory);
+        var owner = new Owner(directory, !hosted);
         owner.Reset();
 
 
@@ -89,12 +89,19 @@ internal static class WebEntry
                 response.StatusCode = 401;
                 return;
             }
-            if (mutation && request.Path.StartsWithSegments("/api/threads") &&
+            if (mutation &&
                 context.GetEndpoint()?.Metadata.GetMetadata<ReviewBody>() != null)
                 context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>()!.MaxRequestBodySize = 32 * 1024;
             await next(context);
         });
 
+        if (!hosted)
+        {
+            await SchedulePanel.MapAsync(app, directory, owner, store, models);
+            app.MapGet("/schedules", Index);
+            app.MapGet("/schedules/{id:guid}", Index);
+            app.MapGet("/schedules/{id:guid}/runs/{run:guid}", Index);
+        }
         app.MapGet("/api/session", owner.Bootstrap);
         app.MapPost("/api/session", owner.Pair);
         app.MapDelete("/api/session", owner.Logout);

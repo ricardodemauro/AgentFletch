@@ -1,0 +1,142 @@
+"""Published local browser + separate scripted scheduling process, no timers or providers."""
+from pathlib import Path
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+from playwright.sync_api import expect, sync_playwright
+from browser import button, pair
+from published import Site
+
+
+def verify(site, fixture, browser):
+    context = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 850}, has_touch=True)
+    tab = context.new_page()
+    errors = []
+    tab.on("pageerror", lambda error: errors.append(error.name))
+    api = "/api/schedules"
+    with site.running():
+        site.request(api + "/page/0", 401)
+        tab.goto(site.origin)
+        pair(tab, site)
+        button(tab, "Schedules").click()
+        expect(tab.get_by_text("Your schedules")).to_be_visible()
+        # The synthetic process alone uses the internal admission seam.
+        with subprocess.Popen(["dotnet", fixture / "ProviderFixture.dll", "--schedule-fixture", site.data],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                              env={k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")}) as process:
+            try:
+                assert process.stdout.readline().strip() == "pending"
+                tab.reload()
+                tab.get_by_text("Synthetic timeout").first.click()
+                tab.get_by_role("link", name="View run").click()
+                run_link = tab.url
+                pending = "Timeout requested · Waiting for tool to stop"
+                expect(tab.get_by_text(pending)).to_be_visible()
+                expect(tab.get_by_text("20 min", exact=True)).to_be_visible()
+                expect(tab.get_by_text("2 min", exact=True)).to_be_visible()
+                tab.reload()
+                expect(tab.get_by_text(pending)).to_be_visible()
+            finally:
+                if process.poll() is None:
+                    process.stdin.write("settle\n")
+                    process.stdin.flush()
+            assert process.wait(15) == 0
+        button(tab, "Refresh").click()
+        expect(tab.get_by_text("Timed out", exact=True)).to_be_visible()
+        hold = "Tool effect unresolved · Later runs blocked"
+        expect(tab.get_by_text(hold)).to_be_visible()
+        button(tab, "← All schedules").click()
+        expect(tab.get_by_text("Foreign fixture")).to_have_count(0)
+        button(tab, "＋ New schedule").click()
+        tab.get_by_label("Title", exact=True).fill("Monday briefing")
+        tab.get_by_label("Assigned agent").select_option("Echo")
+        tab.get_by_label("Instructions").fill("Summarize the synthetic test results.")
+        tab.get_by_label("Time zone").select_option("America/New_York")
+        for day in ["Sun", "Tue", "Wed", "Thu", "Fri", "Sat"]:
+            button(tab, day).click()
+        button(tab, "Preview times").click()
+        expect(tab.locator(".times div")).to_have_count(5)
+        with tab.expect_response("**/api/schedules/save") as response:
+            button(tab, "Save draft").click()
+        assert response.value.ok
+        request = response.value.request.post_data_json
+        expect(tab.get_by_text("Paused · Revision 1")).to_be_visible()
+        draft_link = tab.url
+        expect(tab.get_by_label("Assigned agent")).to_be_disabled()
+        assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        peer = context.new_page()
+        peer.goto(draft_link)
+        expect(peer.locator(".times div")).to_have_count(5)
+        tab.get_by_label("Title", exact=True).fill("Monday recap")
+        button(tab, "Preview times").click()
+        button(tab, "Save draft").click()
+        expect(tab.get_by_text("Paused · Revision 2")).to_be_visible()
+        peer.get_by_label("Title", exact=True).fill("Stale")
+        button(peer, "Preview times").click()
+        button(peer, "Save draft").click()
+        expect(peer.get_by_role("alert")).to_contain_text("another tab")
+        button(tab, "Sign out").click()
+        expect(peer.get_by_label("Pairing code")).to_be_visible()
+        peer.close()
+
+        site.request("/api/session")
+        site.request("/api/session", 204, "POST", {"code": site.code()})
+        assert json.loads(site.request(api + "/save", 200, "POST", request))["id"] == draft_link.split("/")[-1]
+        endpoint = api + "/" + draft_link.split("/")[-1]
+        for action in ("run", "resume", "activate"):
+            site.request(endpoint + "/" + action, 400, "POST", {"operation": request["operation"], "version": 3})
+        site.request(api + "/save", 403, "POST", request, xsrf=False)
+        site.request(api + "/save", 400, "POST", {**request, "owner": "wrong"})
+        site.request(api + "/save", 400, "POST", {**request, "draft": {**request["draft"], "agent": "Assistant"}})
+        site.request(api + "/" + draft_link.split("/")[-1] + "/runs/" + run_link.split("/")[-1], 404)
+        proof = json.loads(site.request("/api" + run_link[len(site.origin):]))
+        assert proof["effectHold"] and proof["status"] == "TimedOut"
+        assert "sample" not in json.dumps(proof) and "input" not in proof
+        site.request("/ws/" + proof["thread"], 404, upgrade=True)
+        assert not json.loads(site.request("/api/threads"))
+        site.request(api + "/save", 401, "POST", request,
+                     before_body=lambda: site.request("/api/session", 204, "DELETE"))
+    with site.running():
+        tab.set_viewport_size({"width": 390, "height": 844})
+        tab.clock.install()
+        tab.goto(run_link)
+        pair(tab, site)
+        expect(tab.get_by_text(hold)).to_be_visible()
+        assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        button(tab, "Conversations").tap()
+        button(tab, "Schedules").tap()
+        tab.get_by_text("Monday recap").first.tap()
+        expect(tab.get_by_label("Title", exact=True)).to_have_value("Monday recap")
+        expect(tab.locator(".times div")).to_have_count(5)
+        assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        button(tab, "Archive").tap()
+        button(tab, "Confirm archive").tap()
+        expect(tab.get_by_text("Archived · Revision 2")).to_be_visible()
+        expect(tab.get_by_text("Draft edited", exact=False).first).to_be_visible()
+        # Advance the local privacy timer without waiting eight hours. Server
+        # revocation while binding a request is covered independently above.
+        await_expiry = tab.get_by_label("Pairing code")
+        tab.clock.fast_forward(8 * 60 * 60 * 1000 + 1000)
+        expect(await_expiry).to_be_visible()
+        expect(tab.locator("af-schedules")).to_have_count(0)
+        with sqlite3.connect(site.data / "agentfletch.db") as db:
+            assert db.execute("SELECT count(*) FROM Runs").fetchone() == (1,)
+            assert db.execute("SELECT count(*) FROM ToolInvocations").fetchone() == (1,)
+            assert db.execute("SELECT count(*) FROM Schedules").fetchone() == (3,)
+    assert not errors
+    context.close()
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Assertions required")
+    with TemporaryDirectory() as folder, sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM") or shutil.which("chromium"))
+        verify(Site(Path(sys.argv[1]), folder), Path(sys.argv[2]).resolve(), browser)
+        print("PASS schedules", browser.version)
+        browser.close()

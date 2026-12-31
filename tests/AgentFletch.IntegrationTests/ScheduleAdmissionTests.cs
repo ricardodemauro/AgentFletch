@@ -199,7 +199,7 @@ public sealed partial class ScheduleLedgerTests
         var live = await reopened.ReadAsync(plan.Root.ThreadId, Token);
         Assert.Equal(proof.Receipt.RunId, live.Thread.ActiveRunId);
         var overdue = new Clock(Start.AddMinutes(3));
-        Assert.Equal(WakeStatus.RecoveryRequired, await ledger.StatusAsync(_address, wake.Occurrence, overdue, Token));
+        Assert.Equal(WakeStatus.RecoveryRequired, (await ledger.ReadRunAsync(_address, proof.Receipt.RunId!.Value, overdue, Token)).Status);
         await reopened.RecoverInterruptedRunAsync(plan.Root.ThreadId, proof.Receipt.RunId!.Value, live.Thread.Revision, Token);
         Assert.Null((await ledger.AdmitAsync(wake, registry, Grant(wake, registry), clock, Token)).Execution);
         Assert.Equal(RunStatus.Interrupted, Assert.Single((await store.ReadAsync(plan.Root.ThreadId, Token)).Runs).Status);

@@ -7,6 +7,25 @@ namespace AgentFletch.Scheduling.Sqlite;
 
 public sealed partial class SqliteScheduleLedger(SqliteAgentStore store) : IScheduleLedger
 {
+    public async Task<bool> HasSchedulesAsync(CancellationToken token = default)
+    {
+        using var db = store.OpenContext();
+        return await db.Schedules.AnyAsync(token);
+    }
+
+    public sealed record ScheduleIndex(Guid Id, Guid? LastRun);
+    public async Task<IReadOnlyList<ScheduleIndex>> ListAsync(Guid owner, int offset, int limit, CancellationToken token = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(offset);
+        if (limit is < 1 or > 100) throw new ArgumentOutOfRangeException(nameof(limit));
+        using var db = store.OpenContext();
+        return await db.Schedules.AsNoTracking().Where(s => s.Owner == owner)
+            .OrderBy(s => s.Id).Skip(offset).Take(limit)
+            .Select(s => new ScheduleIndex(s.Id, db.ScheduleChanges
+                .Where(c => c.Schedule == s.Id && c.RunId != null)
+                .OrderByDescending(c => c.Version).Select(c => c.RunId).FirstOrDefault())).ToListAsync(token);
+    }
+
     private static async Task<ScheduleRow> Owned(ConversationDb db, ScheduleAddress address, CancellationToken token) =>
         await db.Schedules.SingleOrDefaultAsync(x => x.Id == address.Schedule && x.Owner == address.Owner, token)
             ?? throw new KeyNotFoundException();
