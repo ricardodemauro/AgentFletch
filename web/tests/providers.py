@@ -1188,6 +1188,136 @@ def verify_research(site, fixture, browser):
     context.close()
 
 
+def verify_proposal(site, fixture, browser):
+    import hashlib
+
+    mode = "ddgs-docs-ollama-v1"
+    label = "Skill Author · Ollama GPT-OSS 120B"
+    prompt = "Help testers find public API examples."
+    root = site.data / "drafts" / "ddgs-docs"
+    for directory in (site.data, root.parent, root):
+        directory.mkdir(mode=0o700)
+    artifact = root / "SKILL.md"
+    context = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 820})
+    tab, phone = context.new_page(), context.new_page()
+    phone.set_viewport_size({"width": 390, "height": 844})
+    wire = []
+    for page in (tab, phone):
+        page.on("websocket", lambda ws: ws.on("framereceived", lambda data: wire.append(str(data))))
+
+    def submit(text, agent=label):
+        state(tab, "Ready")
+        tab.get_by_label("Agent", exact=True).select_option(agent)
+        if agent == label:
+            expect(tab.locator("header .tag")).to_have_text("Ollama · GPT-OSS 120B")
+            expect(tab.locator(".routing")).to_contain_text("Charges may apply")
+        editor(tab).fill(text)
+        button(tab, "Send").click()
+        expect(tab.locator("article.user").last).to_have_text(text, timeout=TIMEOUT)
+        state(tab, "Ready")
+        return tab.url.split("/")[-1]
+
+    def review(page, message):
+        button(page, "Review draft").click()
+        panel = page.get_by_role("dialog", name="SKILL.md")
+        expect(panel).to_contain_text(message, timeout=TIMEOUT)
+        return panel
+
+    def post(path, body=None):
+        return tab.evaluate("""async ([path, body]) => {
+          const xsrf = document.cookie.split('; ').find(x => x.startsWith('__Host-XSRF-TOKEN=')).split('=')[1];
+          const r = await fetch(path, {method:'POST', headers:{'X-XSRF-TOKEN':xsrf, 'Content-Type':'application/json'},
+            body: typeof body === 'string' ? body : body && JSON.stringify(body)});
+          return r.ok ? await r.json() : r.status;
+        }""", [path, body])
+
+    with site.running(fixture, author=mode):
+        tab.goto(site.origin)
+        pair(tab, site)
+        echo = submit(prompt, "Echo")
+        button(tab, "＋ New chat").click()
+        for bad in ("Extra", "Private", "Duplicate field", "Tools", "Missing usage", "Long proposal"):
+            submit(bad)
+            panel = review(tab, "No matching write")
+            expect(panel.locator("pre")).to_have_count(0)
+            button(tab, "Close").click()
+            button(tab, "＋ New chat").click()
+        rejected = submit(prompt)
+        panel = review(tab, "Awaiting your decision")
+        button(tab, "Reject").click()
+        expect(panel).to_contain_text("Rejected")
+        button(tab, "Close").click()
+        button(tab, "＋ New chat").click()
+        stale = submit(prompt)
+        previous = post(f"/api/threads/{stale}/draft-review")
+        editor(tab).fill("Approve ddgs-docs " + previous["digest"])
+        button(tab, "Send").click()
+        expect(tab.locator("article:not(.user,.stream) af-markdown").last).to_contain_text("cannot approve")
+        state(tab, "Ready")
+        assert post(f"/api/threads/{stale}/draft-decision",
+                    dict(action="approve", run=previous["run"], digest=previous["digest"])) == 409
+        button(tab, "＋ New chat").click()
+        thread = submit(prompt)
+        link = tab.url
+        endpoint = f"/api/threads/{thread}/draft-decision"
+        current = post(f"/api/threads/{thread}/draft-review")
+        decision = dict(action="approve", run=current["run"], digest=current["digest"])
+        site.request(endpoint, 401, "POST", decision)
+        assert post(f"/api/threads/{echo}/draft-decision", decision) == 404
+        for key in ("action", "Action"):
+            assert post(endpoint, '{"' + key + '":"reject",' + json.dumps(decision)[1:]) == 400
+        assert post(endpoint, decision | dict(run=previous["run"])) == 409
+        assert post(endpoint, decision | dict(digest="0"*64)) == 409
+        assert not list(root.iterdir()) and not (site.data / "ddgs-docs-v1.claim").exists()
+        calls = (site.data / "dispatches").read_text().splitlines()
+        assert calls == ["Ollama"] * 9
+
+    with site.running(fixture, author=mode):
+        tab.goto(link)
+        pair(tab, site)
+        state(tab, "Ready")
+        assert post(f"/api/threads/{rejected}/draft-review")["status"] == "rejected"
+        phone.goto(link)
+        state(phone, "Ready")
+        for page in (tab, phone):
+            panel = review(page, "Awaiting your decision")
+            assert panel.evaluate("p => p.scrollWidth <= p.clientWidth && p.offsetWidth <= innerWidth")
+            data = panel.locator("pre").text_content().encode()
+            assert b"Locate public API references for testers." in data and b"Use when testers need examples for public APIs." in data
+            assert hashlib.sha256(data).hexdigest() == decision["digest"]
+        # Both tabs reviewed the same snapshot. Dispatch both without waiting for the first response.
+        for page in (tab, phone):
+            button(page, "Approve this digest and create").evaluate("b => b.click()")
+        for page in (tab, phone):
+            expect(page.get_by_role("dialog")).not_to_contain_text("Checking the file", timeout=TIMEOUT)
+        decisions = [page.get_by_role("dialog").inner_text() for page in (tab, phone)]
+        assert sum("Validated snapshot" in d for d in decisions) == 1
+        assert sum("decision changed" in d for d in decisions) == 1
+        assert artifact.read_bytes() == data
+        assert post(endpoint, decision | dict(action="reject")) == 409
+
+    with site.running(fixture, author=mode):
+        tab.goto(link)
+        pair(tab, site)
+        state(tab, "Ready")
+        assert review(tab, "Validated snapshot").locator("pre").text_content().encode() == data
+        assert post(endpoint, decision) == 409
+        assert snapshot(tab)["checklist"] is None
+        with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
+            rows = db.execute("""SELECT lower(r.ThreadId), t.Name, t.Status FROM ToolInvocations t
+                                 JOIN Runs r ON r.Id=t.RunId""").fetchall()
+            assert rows == [(thread, "write_file", 3)]
+    with site.running():
+        site.request("/api/session", 204, "POST", {"code": site.code()})
+        site.request(endpoint, 404, "POST", decision)
+        site.request(f"/api/threads/{thread}/draft-review", 404, "POST")
+    assert (site.data / "dispatches").read_text().splitlines() == calls
+    assert list(root.iterdir()) == [artifact] and artifact.read_bytes() == data
+    assert not any(s in json.dumps(wire) for s in
+                   ("private.invalid", "private-reasoning", "fixture-ollama-secret", "../other", "write_file", str(site.data)))
+    context.close()
+
+
 if __name__ == "__main__":
     binary = os.environ.get("CHROMIUM") or shutil.which("chromium") or shutil.which("google-chrome")
     if not binary or not __debug__:
@@ -1195,6 +1325,7 @@ if __name__ == "__main__":
     with TemporaryDirectory() as folder, sync_playwright() as playwright:
         client = playwright.chromium.launch(executable_path=binary)
         try:
+            verify_proposal(Site(sys.argv[1], Path(folder) / "author"), Path(sys.argv[2]).resolve(), client)
             verify_research(Site(sys.argv[1], Path(folder) / "research"), Path(sys.argv[2]).resolve(), client)
             verify(Site(sys.argv[1], folder), Path(sys.argv[2]).resolve(), client)
             print("PASS Chromium", client.version, "offline routing, Directory, Cloud checklist, workspace inspection, named skill profiles, linked, background and same-thread reviews, receipts, usage, rejection, restart and reconnect")

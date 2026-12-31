@@ -7,14 +7,14 @@ using AgentFletch.Tools.FileSystem;
 using Microsoft.Extensions.AI;
 
 // One reviewed scaffold. No model-controlled text, path or validator arguments.
-internal sealed class SkillAuthor(string? answer = null, bool propose = false) : IChatClient
+internal sealed class SkillAuthor(string? answer = null, bool propose = false, string? approvedContent = null) : IChatClient
 {
     internal const string Label = "Skill Author · ddgs-docs";
     private const string Command = "Draft ddgs-docs", Artifact = "drafts/ddgs-docs/SKILL.md";
     private const string Digest = "fd5db70751996b6a86224a443231132c90127b04879d7b3d5fa6e39c50a7926c";
     private const string Blocked = "No new draft confirmed. Have the operator inspect the reserved folder and receipt. Do not retry.";
     private static readonly string Creator = Path.Join(AppContext.BaseDirectory, "Creator");
-    private static readonly string Template = Load();
+    internal static readonly string Template = Load();
     private static readonly string Instructions = Authoring.Instructions + "\n" + Authoring.Evidence;
 
     private static string Load()
@@ -27,30 +27,46 @@ internal sealed class SkillAuthor(string? answer = null, bool propose = false) :
         return text;
     }
 
-    private static bool Approved(ToolCallBlock call) => call is { CallId: "draft", Name: "write_file" } &&
-        Authoring.Permitted(call.Arguments) && call.Arguments.GetProperty("content").ValueEquals(Template);
+    private static bool Approved(ToolCallBlock call, string content) => call is { CallId: "draft", Name: "write_file" } &&
+        Authoring.Permitted(call.Arguments) && call.Arguments.GetProperty("content").ValueEquals(content);
 
-    public static bool Known(ThreadSnapshot state) => state.Invocations.Length <= 1 &&
-        state.Invocations.All(i => Approved(i.Call)) && state.Messages.SelectMany(m => m.Content)
-            .All(b => b is TextBlock or ToolResultBlock { CallId: "draft", Name: "write_file" } ||
-                b is ToolCallBlock call && Approved(call));
+    public static bool Known(ThreadSnapshot state)
+    {
+        var content = state.Thread.AgentId == Label ? Template : SkillProposal.Read(state)?.Content;
+        return state.Invocations.Length <= 1 &&
+            state.Invocations.All(i => content != null && Approved(i.Call, content)) &&
+            state.Messages.SelectMany(m => m.Content).All(b => b is TextBlock ||
+                content != null && (b is ToolResultBlock { CallId: "draft", Name: "write_file" } ||
+                    b is ToolCallBlock call && Approved(call, content)));
+    }
 
-    public static AgentDefinition Profile(IAgentStore store, string directory)
+    internal static void CheckDirectories(string directory)
     {
         if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
+        var parent = Path.Join(directory, "drafts");
+        foreach (var path in new[] { directory, parent, Path.Join(parent, "ddgs-docs") })
+            if (new DirectoryInfo(path).LinkTarget != null ||
+                File.GetUnixFileMode(path) != (UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute))
+                throw new InvalidDataException("Expected private draft directories.");
+    }
+
+    public static AgentDefinition Profile(IAgentStore store, string directory, SkillProposal? approval = null, Guid? ownerThread = null)
+    {
+        CheckDirectories(directory);
         var parent = Path.Join(directory, "drafts");
         var root = Path.Join(parent, "ddgs-docs");
         var workspace = new AgentWorkspace(root);
         var write = FileSystemTools.Create(workspace, [new("draft", root, true)], new(FileBytes: 8192))
             .Single(t => t.Name == "write_file");
-        foreach (var path in new[] { directory, parent, root })
-            if (File.GetUnixFileMode(path) != (UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute))
-                throw new InvalidDataException("Expected private draft directories.");
-
-        bool Granted(Guid thread) => Conversations.CatalogAgent(directory, thread) == Label;
-        static bool Requested(ThreadSnapshot state, Guid run) =>
-            state.Thread.AgentId == Label && state.Thread.ActiveRunId == run &&
-            state.Runs is [{ Input: Command, ContinuationOf: null, DeliveryId: null }];
+        var label = approval == null ? Label : SkillProposal.Label;
+        var content = approval?.Content ?? Template;
+        bool Granted(Guid thread) => Conversations.CatalogAgent(directory, thread) == label &&
+            (approval == null || thread == ownerThread && approval.Decision(directory, thread) == "approved");
+        bool Requested(ThreadSnapshot state, Guid run) =>
+            state.Thread.AgentId == label && state.Thread.ActiveRunId == run &&
+            (approval == null ? state.Runs is [{ Input: Command, ContinuationOf: null, DeliveryId: null }] :
+                state.PendingInputs.IsEmpty && state.Runs is [_, { Input: var command, ContinuationOf: null, DeliveryId: null } second] &&
+                second.Id == run && command == approval.Command && SkillProposal.Read(state) == approval);
 
         // This host reservation is separate from the agent's workspace. Never clear it on
         // cancellation or failure, including a crash before the invocation checkpoint.
@@ -76,7 +92,7 @@ internal sealed class SkillAuthor(string? answer = null, bool propose = false) :
             var id = context.Run.ThreadId;
             var state = await store.ReadAsync(id, token);
             if (!Granted(id)) return;
-            if (context.CallNumber == 1 && state.Runs is [{ Input: string input, ContinuationOf: null, DeliveryId: null }] &&
+            if (approval == null && context.CallNumber == 1 && state.Runs is [{ Input: string input, ContinuationOf: null, DeliveryId: null }] &&
                 input.StartsWith("Propose ", StringComparison.OrdinalIgnoreCase))
             {
                 next(new SkillAuthor(propose: true));
@@ -84,32 +100,33 @@ internal sealed class SkillAuthor(string? answer = null, bool propose = false) :
             }
             if (!Requested(state, context.Run.RunId))
             {
+                if (approval != null) return;
                 next(new SkillAuthor("No write requested. Start a new Skill Author chat with exactly `Draft ddgs-docs`."));
                 return;
             }
             if (context.CallNumber == 1 && state.Invocations.IsEmpty)
             {
-                next(new SkillAuthor(Available() ? null : Blocked));
+                next(new SkillAuthor(Available() ? null : Blocked, approvedContent: content));
                 return;
             }
-            if (ConfirmedRun(state) != context.Run.RunId)
+            if (ConfirmedRun(state, approval) != context.Run.RunId)
             {
                 next(new SkillAuthor(Blocked));
                 return;
             }
-            var validated = await Validate(parent, token) == Digest;
+            var validated = await Validate(parent, token) == (approval?.Digest ?? Digest);
             if (Granted(id))
                 next(new SkillAuthor($"Created `{Artifact}`. **Draft only · not active.** " +
                     (validated ? "Validation passed at creation. Review before registration." :
                         "Validation unconfirmed. Ask the operator to inspect the draft. Do not retry.")));
         }
 
-        var author = new AgentDefinition(Label, Instructions, new SkillAuthor(Blocked), [write],
+        var author = new AgentDefinition(label, Instructions, new SkillAuthor(Blocked), [write],
             new(maxModelCalls: 2, maxToolCalls: 1, timeout: TimeSpan.FromSeconds(30), maxInputChars: 4000),
-            (context, call) => Granted(context.ThreadId) && Approved(call),
+            (context, call) => Granted(context.ThreadId) && Approved(call, content),
             new AgentMiddleware(model: [Select], tool: [Reserve]));
         return new AgentRegistry([new(author, allowedSkills: ["skill-creator"], skillRoot: Creator, workspace: workspace)])
-            .Get(Label).Definition;
+            .Get(label).Definition;
     }
 
     // A proposal is advice only. No tool call, claim or model-authored text goes
@@ -148,29 +165,30 @@ internal sealed class SkillAuthor(string? answer = null, bool propose = false) :
             m.Content is [TextBlock { Text: Docs or Tests }])
             ? Results.Ok(new { status = "proposed", digest = Digest, content = Template }) : null;
 
-    internal static Guid? ConfirmedRun(ThreadSnapshot state)
+    internal static Guid? ConfirmedRun(ThreadSnapshot state, SkillProposal? proposal = null)
     {
-        if (state.Thread.AgentId != Label || state.Runs.FirstOrDefault() is not
-            { Input: Command, ContinuationOf: null, DeliveryId: null } run ||
+        if (state.Thread.AgentId != (proposal == null ? Label : SkillProposal.Label) ||
+            state.Runs.ElementAtOrDefault(proposal == null ? 0 : 1) is not
+            { ContinuationOf: null, DeliveryId: null } run || run.Input != (proposal?.Command ?? Command) ||
             state.Invocations is not [
             {
                 Status: InvocationStatus.Succeeded,
                 Result: { CallId: "draft", Name: "write_file", IsError: false, Details: { } details }
             } item] ||
-            item.RunId != run.Id || !Approved(item.Call) || details.ValueKind != JsonValueKind.Object ||
+            item.RunId != run.Id || !Approved(item.Call, proposal?.Content ?? Template) || details.ValueKind != JsonValueKind.Object ||
             !details.TryGetProperty("error", out var error) || error.ValueKind != JsonValueKind.Null ||
             !details.TryGetProperty("path", out var path) || path.ValueKind != JsonValueKind.String || !path.ValueEquals("SKILL.md") ||
-            !details.TryGetProperty("revision", out var revision) || revision.ValueKind != JsonValueKind.String || !revision.ValueEquals(Digest))
+            !details.TryGetProperty("revision", out var revision) || revision.ValueKind != JsonValueKind.String || !revision.ValueEquals(proposal?.Digest ?? Digest))
             return null;
         return run.Id;
     }
 
     // Return the pinned snapshot only. Even structurally valid replacements are untrusted.
-    internal static async Task<IResult> Review(string directory, Guid run, CancellationToken token)
+    internal static async Task<IResult> Review(string directory, Guid run, CancellationToken token, SkillProposal? proposal = null)
     {
         var result = await Validate(Path.TrimEndingDirectorySeparator(directory), token, run);
-        if (result == Digest)
-            return Results.Ok(new { status = "validated", digest = Digest, content = Template });
+        if (result == (proposal?.Digest ?? Digest))
+            return Results.Ok(new { status = "validated", digest = result, content = proposal?.Content ?? Template, model = proposal != null });
         var status = result switch
         {
             "missing" or "invalid" or "unconfirmed" => result,
@@ -243,7 +261,7 @@ internal sealed class SkillAuthor(string? answer = null, bool propose = false) :
             ["root"] = "draft",
             ["path"] = "SKILL.md",
             ["mode"] = "create",
-            ["content"] = Template
+            ["content"] = approvedContent ?? Template
         };
         yield return new(ChatRole.Assistant, [new FunctionCallContent("draft", "write_file", args)])
         { FinishReason = ChatFinishReason.ToolCalls };

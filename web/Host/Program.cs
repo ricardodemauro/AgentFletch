@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using AgentFletch.Storage.Sqlite;
 using AgentFletch.WebSockets;
 
@@ -12,6 +13,8 @@ internal static class WebEntry
     {
         var initialize = args is ["--init-host", _];
         var hosted = initialize || args is ["--hosted", _, _];
+        if (hosted && Environment.GetEnvironmentVariable("AGENTFLETCH_SKILL_AUTHOR") == SkillProposal.Mode)
+            throw new InvalidOperationException("Skill proposals require local mode.");
         var gateway = OwnerGateway.Configure(hosted);
         if (hosted) args = args[1..];
         if (args.Length is < 1 or > 2 || !Path.IsPathFullyQualified(args[0]))
@@ -106,6 +109,18 @@ internal static class WebEntry
             var result = await threads.ReviewDraft(id, admission.Token);
             return owner.Authorized(context, out _) ? result : Results.Unauthorized();
         });
+        app.MapPost("/api/threads/{id:guid}/draft-decision", async (Guid id, JsonElement body, HttpContext context) =>
+        {
+            if (!owner.Authorized(context, out var expiry)) return Results.Unauthorized();
+            using var admission = CancellationTokenSource.CreateLinkedTokenSource(stopping, context.RequestAborted, expiry);
+            if (body.ValueKind != JsonValueKind.Object || body.EnumerateObject().Count() != 3 ||
+                !body.TryGetProperty("run", out var run) || run.ValueKind != JsonValueKind.String || !run.TryGetGuid(out var proposal) ||
+                !body.TryGetProperty("digest", out var digest) || digest.ValueKind != JsonValueKind.String ||
+                !body.TryGetProperty("action", out var action) || action.ValueKind != JsonValueKind.String)
+                return Results.BadRequest();
+            var result = await threads.DecideDraft(id, new(proposal, digest.GetString()!, action.GetString()!), admission.Token);
+            return owner.Authorized(context, out _) ? result : Results.Unauthorized();
+        });
         MapPanel("review", (id, action, request, token) => threads.ReviewPanel(id).Handle(id, action, request, token));
         MapPanel("plan", (id, action, request, token) => threads.Panel(id, false).Handle(id, action, request, token));
         MapPanel("background", (id, action, request, token) => threads.Panel(id, true).Handle(id, action, request, token));
@@ -144,7 +159,7 @@ internal static class WebEntry
             using var socket = await context.WebSockets.AcceptWebSocketAsync();
             await SocketTransport.RunAsync(socket, connection, 32 * 1024, stop.Token, () => threads.StillAuthorized(thread),
                 models.Workspace?.HasBinding(thread.Binding) == true ? ChatProjection.Workspace :
-                thread.Binding is DirectoryProfile.Binding or Models.ListBinding or Models.PersonalBinding or ChecklistClient.Agent or Researcher.Label or SkillAuthor.Label ? ChatProjection.Project : null);
+                thread.Binding is DirectoryProfile.Binding or Models.ListBinding or Models.PersonalBinding or ChecklistClient.Agent or Researcher.Label or SkillAuthor.Label or SkillProposal.Label ? ChatProjection.Project : null);
             return Results.Empty;
         });
 

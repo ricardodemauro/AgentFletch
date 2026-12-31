@@ -2,7 +2,7 @@ import { Component, inject, input, output, signal } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 
-interface Snapshot { status: string; digest?: string; content?: string }
+interface Snapshot { status: string; run?: string; model?: boolean; digest?: string; content?: string }
 
 @Component({
   selector: 'af-draft-review',
@@ -22,9 +22,17 @@ interface Snapshot { status: string; digest?: string; content?: string }
             <p>Matches the reviewed DDGS 9.16.1 template. No file created or checked in this chat.</p>
             <p>SHA-256 <code>{{result().digest}}</code></p>
           }
+          @case ('pending') {
+            <p><strong>Awaiting your decision</strong> · Ollama GPT-OSS 120B</p>
+            <p>Only the description and first trigger sentence can vary. Check both before approving.
+              Approval creates drafts/ddgs-docs/SKILL.md once. It cannot activate the skill.</p>
+            <p>SHA-256 <code>{{result().digest}}</code></p>
+          }
+          @case ('rejected') { <p>Rejected. No file created by this proposal.</p> }
+          @case ('stale') { <p>The conversation or decision changed. Check again before taking any action.</p> }
           @case ('validated') {
-            <p><strong>Validated snapshot</strong> · Local Skill Author</p>
-            <p>Matches this conversation’s write and the reviewed DDGS 9.16.1 template. Examples are synthetic. Later edits require a new check.</p>
+            <p><strong>Validated snapshot</strong> · {{result().model ? "Ollama GPT-OSS 120B" : "Local Skill Author"}}</p>
+            <p>Matches this conversation’s write and the approved DDGS 9.16.1 policy. Examples are synthetic. Later edits require a new check.</p>
             <p>SHA-256 <code>{{result().digest}}</code></p>
           }
           @case ('missing') { <p>The reserved draft is missing. Check whether it was moved.</p> }
@@ -36,8 +44,12 @@ interface Snapshot { status: string; digest?: string; content?: string }
         }
       </div>
       <button class="recheck" [disabled]="result().status === 'checking'" (click)="check(panel)">Check again</button>
-      @if (result().status === 'validated' || result().status === 'proposed') {
+      @if (result().status === 'validated' || result().status === 'proposed' || result().status === 'pending') {
         <pre tabindex="0" aria-label="Draft source" [textContent]="result().content"></pre>
+      }
+      @if (result().status === 'pending') {
+        <button (click)="check(panel, 'reject')">Reject</button>
+        <button class="primary" (click)="check(panel, 'approve')">Approve this digest and create</button>
       }
     </dialog>`
 })
@@ -53,18 +65,22 @@ export class DraftReview {
     this.result.set({status: 'checking'});
   }
 
-  async check(panel: HTMLDialogElement) {
+  async check(panel: HTMLDialogElement, action?: 'approve' | 'reject') {
+    const {status, digest, run} = this.result();
+    if (action && (status !== 'pending' || !digest || !run)) return;
     this.clear();
     if (!panel.open) panel.showModal();
     const ticket = this.ticket;
     try {
       const snapshot = await firstValueFrom(this.http.post<Snapshot>(
-        '/api/threads/' + this.id() + '/draft-review', null, {timeout: 10000}));
+        '/api/threads/' + this.id() + (action ? '/draft-decision' : '/draft-review'),
+        action ? {run, digest, action} : null, {timeout: action ? 40000 : 10000}));
       if (ticket === this.ticket && panel.open) this.result.set(snapshot);
     } catch (e) {
       if (ticket !== this.ticket || !panel.open) return;
       if (e instanceof HttpErrorResponse && e.status === 401) return this.locked.emit();
-      this.result.set({status: e instanceof HttpErrorResponse && e.status === 404 ? 'denied' : 'unavailable'});
+      this.result.set({status: e instanceof HttpErrorResponse && e.status === 404 ? 'denied' :
+        e instanceof HttpErrorResponse && e.status === 409 ? 'stale' : 'unavailable'});
     }
   }
 }

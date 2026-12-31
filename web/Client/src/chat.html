@@ -40,7 +40,7 @@
       }
       @if (remote()) {
         <span class="tag remote">{{target()?.provider || 'Cloud'}}{{target() ? ' · ' + target()?.label : ''}}</span>
-      } @else if (projectReview()) { <span class="tag remote">Ollama · GPT-OSS 120B</span>
+      } @else if (projectReview() || agent() === 'Skill Author · Ollama GPT-OSS 120B') { <span class="tag remote">Ollama · GPT-OSS 120B</span>
       } @else { <span class="tag">Local mock</span> }
       @if (!active() || active()?.kind === 'chat') { <span class="status" [class.ready]="state() === 'Ready'" role="status">{{state()}}</span> }
     </header>
@@ -123,6 +123,11 @@
           } @else if (agent() === 'Researcher · DDGS 9.16.1 (offline)') {
             <h1>Check a documentation source</h1>
             <p>Try “What limits the number of results?” This local demo searches synthetic DDGS metadata and cites the approved PyPI link. No live lookup.</p>
+          } @else if (agent() === 'Skill Author · Ollama GPT-OSS 120B') {
+            <h1>Propose a documentation skill</h1>
+            <p>Describe the audience and documentation you need, such as “Find public API examples for testers”.
+              Your first message goes to Ollama Cloud. Use only public information.
+              Review the exact inactive draft before you decide. A follow-up makes a pending proposal stale.</p>
           } @else if (agent() === 'Skill Author · ddgs-docs') {
             <h1>Draft a documentation skill</h1>
             <p>Try “Propose a skill to find public documentation” or “Propose a test plan for search challenges”.
@@ -150,7 +155,7 @@
             }
           </article>
         }
-        @if (agent() === 'Skill Author · ddgs-docs' && state() === 'Ready' && active()) {
+        @if ((agent() === 'Skill Author · ddgs-docs' || agent() === 'Skill Author · Ollama GPT-OSS 120B') && state() === 'Ready' && active()) {
           @for (thread of [active()!]; track thread.id) {
             <af-draft-review [id]="thread.id" (locked)="lock()" />
           }
@@ -187,7 +192,9 @@
       @if (active()?.model?.configured === false) {
         <p class="notice">Saved history only. Restore the {{target()?.provider}} key{{workspace() ? ' and original workspace and skill grants' : agent() === 'Directory' ? ' and Directory grant' : personal() ? ' and Personal assistant grant' : cloudList() ? ' and checklist grant' : ''}} on the host and restart to continue this chat.</p>
       } @else {
-      @if (remote() && target()) {
+      @if (agent() === 'Skill Author · Ollama GPT-OSS 120B') {
+        <div class="routing">First message only · Ollama Cloud · Charges may apply. Approval stays local.</div>
+      } @else if (remote() && target()) {
         @if (workspace()) {
           <div class="routing">{{agent()}} · {{target()?.label}} · Find, search and read files only. Files, messages and checklist data may go to Ollama, appear in replies and be saved locally. Charges may apply. Use <code>[plan]</code> to allow a checklist replacement.</div>
         } @else {

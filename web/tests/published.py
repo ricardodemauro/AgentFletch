@@ -169,7 +169,8 @@ def reject_authoring(site):
 
     rejected('../outside', b'Unsupported draft name')
     rejected('.hidden', b'Unsupported draft name')
-    rejected('ddgs-docs', b'Unsafe or unavailable directory')
+    rejected('ddgs-docs', b'Expected private draft directories')
+    rejected('ddgs-docs-ollama-v1', b'Skill proposals require configured Ollama')
     assert not list(outside.iterdir())
     root.unlink()
     root.mkdir()
