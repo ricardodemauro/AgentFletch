@@ -3,7 +3,7 @@ using AgentFletch;
 
 // Filter before AgentRunner journals the result. Both adapters invoke the existing
 // native descriptor once, with the original tool context and cancellation token.
-internal sealed class NoteReader(ToolDescriptor native) : ITool<NoteReader.Input, NoteReader.Page>
+internal sealed class NoteReader(ToolDescriptor native, Func<string, bool> containsKey) : ITool<NoteReader.Input, NoteReader.Page>
 {
     public sealed record Input(string Root, string Path, int Limit);
     public sealed record Page(string? Text, string? Revision, string? Error);
@@ -19,7 +19,7 @@ internal sealed class NoteReader(ToolDescriptor native) : ITool<NoteReader.Input
             return new(null, null, "unavailable");
         var text = string.Concat(page.GetProperty("lines").EnumerateArray().Select(l => l.GetProperty("text").GetString()));
         var hash = NoteRequest.Hash(text);
-        return NoteRequest.Safe(text) && page.GetProperty("revision").ValueEquals(hash)
+        return NoteRequest.Safe(text) && !containsKey(text) && page.GetProperty("revision").ValueEquals(hash)
             ? new(text, hash, null) : new(null, null, "unsupported");
     }
 }

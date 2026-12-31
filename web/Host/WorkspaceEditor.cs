@@ -10,18 +10,21 @@ internal sealed class WorkspaceEditor
     private readonly string directory, root, alias;
     private readonly IAgentStore store;
     private readonly Func<Func<bool>, Guid, int, IChatClient> model;
+    private readonly Func<string, bool> containsKey;
     private readonly SemaphoreSlim gate = new(1, 1);
     internal string Label => $"Workspace Editor · {alias} · v1";
     private const string Refused = "No proposal. Check the file, request and text limits. Start a new chat for another change.";
     private const string Help = "Start a new chat with Create or Edit, then notes.txt or report.txt and your instructions. Use Read notes.txt to inspect a file.";
 
-    internal WorkspaceEditor(string directory, string alias, IAgentStore store, Func<Func<bool>, Guid, int, IChatClient> model)
+    internal WorkspaceEditor(string directory, string alias, IAgentStore store, Func<Func<bool>, Guid, int, IChatClient> model,
+        Func<string, bool> containsKey)
     {
         if (!Regex.IsMatch(alias, @"\A[a-z][a-z0-9-]{0,23}\z")) throw new InvalidDataException("Invalid editor name.");
         this.directory = directory;
         this.alias = alias;
         this.store = store;
         this.model = model;
+        this.containsKey = containsKey;
         root = Path.Join(directory, "edits", alias);
         if (!Private()) throw new InvalidDataException("Expected private editor directories.");
     }
@@ -50,7 +53,7 @@ internal sealed class WorkspaceEditor
         {
             var readers = new AgentDefinition(Label, "", new Turn(Help),
                 native.Where(t => t.Name is "read_file" or "glob")).ToolRegistry;
-            tools = [new NoteReader(readers["read_file"]), new NoteList(readers["glob"])];
+            tools = [new NoteReader(readers["read_file"], containsKey), new NoteList(readers["glob"])];
         }
         else tools = [native.Single(t => t.Name == change.Write.Tool)];
 
@@ -97,7 +100,8 @@ internal sealed class WorkspaceEditor
             if (request.Operation != "Create" && original == null) next(new Turn(Refused));
             else if (request.Operation == "List") next(new Turn("Workspace files · " + original));
             else if (request.Operation == "Read") next(new Turn("File snapshot · " + request.Path + "\n\n" + original));
-            else next(new Turn(client: model(() => Granted(id), context.Run.RunId, context.CallNumber), request: request, original: original));
+            else if (containsKey(request.Brief)) next(new Turn(Refused));
+            else next(new Turn(client: model(() => Granted(id), context.Run.RunId, context.CallNumber), request: request, original: original, containsKey: containsKey));
         }
 
         var agent = new AgentDefinition(Label, "Only the owner may approve a change.", new Turn(Help), tools,
@@ -178,7 +182,7 @@ internal sealed class WorkspaceEditor
     // Forward only a single public request and its validated input. No runtime
     // history, filesystem declarations, partial output or decision reaches the model.
     private sealed class Turn(string? text = null, NoteCall? call = null, IChatClient? client = null,
-        NoteRequest? request = null, string? original = null) : IChatClient
+        NoteRequest? request = null, string? original = null, Func<string, bool>? containsKey = null) : IChatClient
     {
         private const string Instructions = "Draft one public plain text note. Return only JSON with exactly one string field named text containing the complete revised file. " +
             "Use printable ASCII and LF only, up to 2048 characters and 199 lines. Preserve unrelated details. " +
@@ -203,7 +207,8 @@ internal sealed class WorkspaceEditor
                 var obj = doc.RootElement;
                 if (obj.ValueKind == JsonValueKind.Object && obj.EnumerateObject().Count() == 1 &&
                     obj.TryGetProperty("text", out var value) && value.ValueKind == JsonValueKind.String &&
-                    value.GetString() is string proposed && proposed != original && NoteRequest.Safe(proposed))
+                    value.GetString() is string proposed && proposed != original && NoteRequest.Safe(proposed) &&
+                    containsKey?.Invoke(proposed) == false)
                     return FileChange.Prefix + proposed;
             }
             catch (JsonException) { }

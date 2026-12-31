@@ -97,7 +97,8 @@ internal sealed class Offline(string log) : HttpMessageHandler
     {
         var router = request.RequestUri!.Host == "openrouter.ai";
         var endpoint = router ? "https://openrouter.ai/api/v1/chat/completions" : "https://ollama.com/v1/chat/completions";
-        var key = router ? "fixture-router-secret" : "fixture-ollama-secret";
+        var key = router ? "fixture-router-secret" :
+            Environment.GetEnvironmentVariable("AGENTFLETCH_EDITOR") != null ? "fixture-note-123" : "fixture-ollama-secret";
         var route = router ? "Router" : "Ollama";
         File.AppendAllText(log, route + Environment.NewLine);
         var bytes = await request.Content!.ReadAsByteArrayAsync(token);
@@ -169,6 +170,7 @@ internal sealed class Offline(string log) : HttpMessageHandler
             {
                 "Summarize the release." when original == null => JsonSerializer.Serialize(new { text = "Offline release ready.\n" }),
                 "Add mobile coverage." when original != null => JsonSerializer.Serialize(new { text = original + "Test on mobile.\n" }),
+                "Reflect note" => """{"text":"fixture-note-\u003123"}""",
                 "Redirect" => """{"text":"Unapproved","path":"notes.txt"}""",
                 _ => throw new InvalidDataException()
             };

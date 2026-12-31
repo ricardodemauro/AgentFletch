@@ -86,7 +86,7 @@ internal sealed class Models
                 if (Environment.GetEnvironmentVariable("AGENTFLETCH_EDITOR") is string alias)
                 {
                     if (client == null) throw new InvalidOperationException("Workspace Editor requires configured Ollama.");
-                    Notes = new(directory, alias, store, TextClient);
+                    Notes = new(directory, alias, store, TextClient, text => text.Contains(key!, StringComparison.Ordinal));
                     var reader = Notes.Reader();
                     Agents = [.. Agents, reader.Id];
                     Bindings.Add(reader.Id, new(reader.Id, reader.Id, null,

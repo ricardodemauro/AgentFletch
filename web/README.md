@@ -33,12 +33,15 @@ with the host stopped, prepare a **new** dedicated tree.
 
 ```sh
 umask 077
-data="$HOME/.agentfletch-chat"
+data="$HOME/agentfletch-editor"
 mkdir -p "$data/edits/qa"
 AGENTFLETCH_EDITOR=qa dotnet AgentFletch.Web.dll "$data"
 ```
 
 The data directory, `edits` and the chosen folder must be private (0700).
+Use a visible absolute path. The native grant rejects hidden, linked,
+reserved and sensitive components anywhere in the path, including the
+hidden local-chat directory from the general startup example.
 Use a stable alias (lowercase letter then up to 23 lowercase letters, digits
 or hyphens). Never repurpose an alias or bind this folder into another
 agent's workspace. Use only private local storage with Linux statx and renameat2.

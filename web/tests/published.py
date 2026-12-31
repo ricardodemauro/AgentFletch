@@ -53,6 +53,7 @@ class Site:
         if notes:
             assert fixture
             env['AGENTFLETCH_EDITOR'] = notes
+            env['OLLAMA_API_KEY'] = 'fixture-note-123'
         if author is not None:
             env['AGENTFLETCH_SKILL_AUTHOR'] = author
         if research:

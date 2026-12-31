@@ -1250,6 +1250,7 @@ def verify_editor(site, fixture, browser):
             assert post(submit("Create " + bad + " Summarize the release.") + "review")["status"] == "unavailable"
         assert not (site.data / "dispatches").exists()
         assert post(submit("Create notes.txt Redirect") + "review")["status"] == "unavailable"
+        assert post(submit("Create report.txt Reflect note") + "review")["status"] == "unavailable"
         path = submit(prompt)
         saved = decision(path)
         assert post(wrong + "decision", saved) == 404
@@ -1289,7 +1290,7 @@ def verify_editor(site, fixture, browser):
         pending = submit("Edit report.txt Add mobile coverage.")
         pending_action = decision(pending)
         calls = (site.data / "dispatches").read_text().splitlines()
-        assert len(calls) == 6
+        assert len(calls) == 7
 
     with site.running(fixture, notes="qa"):
         phone.goto(link)
@@ -1311,14 +1312,15 @@ def verify_editor(site, fixture, browser):
         report.symlink_to(outside)
         assert post(pending + "decision", pending_action)["status"] == "blocked"
         assert outside.read_bytes() == before
-        for case in (None, b"binary\x00", b"password = private"):
+        for case in (None, b"binary\x00", b"password = private", b"fixture-note-123"):
             if case is not None:
                 report.unlink()
                 report.write_bytes(case)
             assert post(submit("Edit report.txt Add mobile coverage.") + "review")["status"] == "unavailable"
         with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
             for table in ("Messages", "ToolInvocations"):
-                assert "password =" not in str(db.execute(f"SELECT * FROM {table}").fetchall())
+                rows = str(db.execute(f"SELECT * FROM {table}").fetchall())
+                assert "password =" not in rows and "fixture-note-123" not in rows
         revoked = submit(edit)
         revoke_action = decision(revoked)
 
@@ -1334,7 +1336,7 @@ def verify_editor(site, fixture, browser):
         site.request(revoked + "decision", 404, "POST", revoke_action)
         site.request(update + "review", 404, "POST")
     assert len((site.data / "dispatches").read_text().splitlines()) == len(calls) + 1
-    assert not any(s in json.dumps(wire) for s in ("password =", "private-reasoning", "fixture-ollama-secret", "expectedRevision", str(site.data)))
+    assert not any(s in json.dumps(wire) for s in ("password =", "fixture-note-123", "private-reasoning", "fixture-ollama-secret", "expectedRevision", str(site.data)))
     assert notes.read_bytes() == expected
     context.close()
 
