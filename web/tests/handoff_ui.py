@@ -87,10 +87,12 @@ def run(origin, thread=None, denial=None):
         answer = view['steps'][-1]['result']
         if case:
             assert report.text_content() == answer
+            from linked_check import verified_report
+            verified_report(answer)
         else:
             assert not view['queued']
             assert [s['owner'] for s in view['steps']] == ['QA Lead', 'Analyst', 'QA Lead']
-        assert answer and 'README.md' in answer and 'README.md' in report.inner_text()
+            assert answer and 'README.md' in answer and 'README.md' in report.inner_text()
         result = json.dumps([thread, view], sort_keys=True)
         if reopening:
             assert Path('ui.json').read_text() == result

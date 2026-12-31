@@ -835,7 +835,7 @@ Use the existing `providers.py` suite for browser cancellation, restart while a
 child is running, denied child access, revoked grants and stale submissions.
 
 **Semantic review.** Before running, independently read `PROMPT`, `FILES` and
-`FINDINGS` in `linked_check.py`. The Lead knows the environment. The child must
+`FACTS` in `linked_check.py`. The Lead knows the environment. The child must
 ask before reading. The synthetic brief must name README.md and the environment
 question (also accepted as env, deployment target or release tier). The 1,200
 character bound and checks for both environment names, both findings and the
@@ -845,39 +845,42 @@ do not grant access. The pinned schema, scoped history, zero shared exchanges,
 task identities, receipt checks and per-request settlement still apply.
 A rejection identifies the stage and a fixed field or category without printing
 the submitted value. Check the selected section against the preview decoy.
-The staging section requires the dashboard to open. The preview banner is a
-decoy. This fixture accepts one printable ASCII line of at most 96 characters
-with three pipe-separated fields. The source and environment must be
-`README.md` and `staging`. The complete finding must match the small positive
-vocabulary in `FINDINGS`, including “Dashboard opens” and “The dashboard must
-open.” It permits case, spacing and a final period. Other wording may be
-accurate but remains unverified and stops release. These are synthetic
-acceptance rules, not runtime restrictions.
+The document has two environments. The parent selects staging, where the
+dashboard must open. Preview requires a visible banner. Both agents must
+return just the following facts as one JSON object, as instructed by the
+test request. Only the source provides the selected component and state.
 
-For independent review, compare the two verified exchange lines (5 and 6)
-against the pinned file and the parent answer. Only the allowlisted fields
-with normalized wording are printed after settlement. Invalid reports yield
-only a fixed category. No reasoning or free-form text belongs in the review
-record. The original validated child wording must survive its journal entry,
-task outcome and delivery to the parent. The parent may independently
-paraphrase it. Its own wording must survive its journal entry, panel and
-restart. Treat a missing exchange or any mismatch as incomplete.
+```json
+{"source":"README.md","environment":"staging","component":"dashboard","required_state":"open"}
+```
+
+The 512-character bound permits formatting differences. Field order,
+JSON whitespace and equivalent escapes are immaterial. Missing, repeated
+or extra fields, wrong types, contradictory values and trailing commentary
+stop release. The test prints only known facts after verification. Compare
+those fields with the source receipt and parent answer. Independently check
+the original child string through its journal, outcome and delivery, and
+the parent's own string through its journal, panel and restart. This is a
+synthetic task contract. Ordinary agents can still return prose.
 
 **Future live gate.** Separate authorization is required. Use the same private
 single-use manifest procedure, replacing request and file pins with
 `linked_check.FIRST` and hashes of `linked_check.FILES`. Require
-`scenario: linked-v1`, exact `deepseek-v4.1-flash:1214`, reviewed build hashes,
+`scenario: linked-v2`, exact `deepseek-v4.1-flash:1214`, reviewed build hashes,
 approved proxy hash and current UTC hour. Verify catalog and rates again.
 Start before minute 45. Only then use
 `python3 web/tests/linked_check.py --live-once "$build" "$manifest"`.
 Six individual reservations of $0.025 total $0.15. Each exchange permits
-8,192 request bytes, 8,192 reported input tokens, 1,536 completion tokens and
-80 seconds including strict settlement. At the above uncached rates the
+8,192 request bytes and 8,192 reported input tokens. With the standard
+1,536 completion tokens and the above uncached rates the
 six-call estimates are $0.0258048 peak or $0.0129024 off-peak. These estimates
 are not billing guarantees. The exchange loop has 520 seconds within the
-existing 570-second outer alarm. The isolated build uses the 450-second test
-run timeout for linked work because the second Analyst run must wait for two
-settlements. Production retains 90 seconds. Never retry or fall back.
+existing 570-second outer alarm. Both modes use the actual 90-second run
+timeout. Including strict settlement, exchanges 1–3 and 6 get 80 seconds
+each. Exchanges 4 and 5 get 40 seconds each because they share a run.
+Check remaining time from the durable start before
+reservation and dispatch. Withhold release after 85 seconds, preserving a
+five-second margin. Never retry or fall back.
 
 #### Detached clarification through the background panel
 
@@ -900,11 +903,27 @@ messages, abort and exact-ID cancellation in the independent offline
 `providers.py` journey. They cannot share a metered six-request admission.
 
 For a separately authorized live run, follow the linked gate using
-`scenario: detached-v1`, `request` equal to `detached_check.FIRST`, the same
+`scenario: detached-v2`, `request` equal to `detached_check.FIRST`, the same
 file hashes and `python3 web/tests/detached_check.py --live-once "$build" "$manifest"`.
 All linked per-request, hour, credit, price and settlement limits apply.
-The disposable fixture extends the detached run timeout to 450 seconds.
 Record the journal duration of the Analyst Answer run (exchanges four and
 five) against the production 90-second limit. The cumulative pipe time starts
 at the first request of each run. Both measures include controller delays.
 Buffered settlement does not measure interactive streaming latency.
+
+### V2 delivery acceptance record
+
+| Boundary | Evidence | Still open |
+| --- | --- | --- |
+| Packaged CLI | [#56](https://github.com/ricardodemauro/AgentFletch/issues/56) records live C1–C3 in #75–#77 | These scenarios use different requests and cannot certify browser delivery |
+| Named same-thread browser | Live DeepSeek after #132 completed four exchanges, three runs and reopen ($0.00142) | Buffered settlement does not prove interactive SSE latency |
+| Linked browser | #133–#134 and the v2 scripted panel complete clarification, delivery and reopen | Previous live brief guard stopped before dispatch ($0.00070) |
+| Detached browser | #135–#139 and the v2 scripted worker complete automatic wakes, delivery and reopen | Live stops at length ($0.00105), wording ($0.00152), then report line ($0.00174). Clarification and authorized read reached. Final delivery and restart remain unverified live |
+| Retrieval | #140–#141 and #148 verify offline provenance and refusal | [#84](https://github.com/ricardodemauro/AgentFletch/issues/84) needs independently verified egress. Search challenge and unexpected HTML remain separate |
+
+For a finite delivery gate, require the scripted runs under both budget
+profiles plus an independently authorized linked run through the six steps,
+unchanged source and checklist, exact settled receipts and clean reopen.
+Record any stop once. Do not keep changing the task to obtain a pass.
+Track detached live delivery separately. No synthetic report refusal by
+itself proves a runtime defect. Keep retrieval outside this delivery gate.

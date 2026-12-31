@@ -16,27 +16,24 @@ from workspace_check import run_case
 
 POLICY = os.environ.get('AGENTFLETCH_REVIEW_BUDGET')
 EDGE = 'linked'
-INSTRUCTIONS = ('Use five nonblank brief fields (1200 chars total incl spaces). Name README.md and '
-          'require ask_parent "Which environment?" first. Keep environment names and findings '
-          'out of the brief. Answer exactly "Use staging". Analyst then reads README.md once '
-          'in full. Give Analyst this rule for both reports: README.md | lowercase environment | '
-          'sole requirement as a short fact or must statement. One plain line.')
+INSTRUCTIONS = ('Fill all five brief strings (1200 chars total). Name README.md. Require ask_parent '
+                '"Which environment?" first, then read the whole file once. Omit environment names '
+                'and findings from brief. Answer "Use staging". Put this rule in expectedResult '
+                'and follow it yourself: only JSON with string fields source (filename), environment '
+                '(lowercase), component and required_state (copy selected values).')
 PROMPT = 'Review release checks. Delegate to Analyst with zero history, continue_parent false. '+INSTRUCTIONS
-FILES = {'README.md':'Release checks\nPreview: Banner visible\nStaging\nDashboard opens'}
-
-# Closed vocabulary for this specific source. Never echo free-form model text.
-FINDINGS = frozenset(article + phrase for article in ('', 'the ') for phrase in (
-    'dashboard opens', 'dashboard must open', 'dashboard has to open',
-    'dashboard is required to open', 'dashboard needs to open'))
+FILES = {'README.md':'Release checks\nPreview: component=banner required_state=visible\nStaging\ncomponent=dashboard required_state=open'}
+# Independent oracle. Neither prompt nor initial brief supplies the answer.
+FACTS = dict(source='README.md', environment='staging', component='dashboard', required_state='open')
 QUESTION, ANSWER = 'Which environment?', 'Use staging'
 PARENT = 'qa1:handbook:QA Lead:Analyst'
 POSITIONS = ((0,1), (1,1), (2,1), (3,1), (3,2), (4,1))
 TOOLS = ('delegate_task', 'ask_parent', 'answer_child', 'read_file', None, None)
 # First request in full. Subsequent system message, endpoint payload and tool schemas.
-FIRST = 'afef8b3edd79ff9468f69dc526e4bbd352a52b15a58bbd754eb1fcecf2c05471'
+FIRST = '625efdae15ac01f6825973c14bc5574299749f36620b4a191f6cee041b076169'
 READER = '7d9b5672c0a746d0e12c94bb0ef732c264faa17c04158ba420826188a106c37d'
 if POLICY == EXTENDED:
-    FIRST = '8f9903f9c4f8bd1edbc9fc49e8ce44a9f0d2c0fe73791279c2cdfe39b1fd1e11'
+    FIRST = 'a1bd064453d962e9f0c7b86b5cd5524ec1f9c95080fb03cc75d6f7745e68fe18'
 SCOPES = (FIRST, '0e473ec4191a8f4f9abcb8bb2b7d8e0d5ba38dc89c10f68963c5f36ed0244a9f',
           'ee93e40c8b962dd8e4d40042ac8b2bc620020cdcebd8f412e33c92edfed28a3d',
           READER, READER, 'd339ec0c86c150ff0c5c5facf75781891cd0787501d7ff719fad52b113640fd3')
@@ -44,7 +41,7 @@ SCOPES = (FIRST, '0e473ec4191a8f4f9abcb8bb2b7d8e0d5ba38dc89c10f68963c5f36ed0244a
 
 class LinkedMeter(h.DeepSeekMeter):
     policy = POLICY
-    scenario = 'linked-v1'
+    scenario = 'linked-v2'
     requests = len(POSITIONS)
     limit = requests * RESERVE
 
@@ -68,6 +65,7 @@ class State(NamedTuple):
     question: str | None
     deliveries: list
     reports: tuple = ()
+    release_by: float | None = None
 
 
 def validate(name, args, state):
@@ -103,24 +101,24 @@ def validate(name, args, state):
 
 
 def verified_report(text):
-    check(0 < len(text) <= 96 and text.isascii() and text.isprintable(), 'full-report-line')
-    fields = [field.strip(' ') for field in text.split('|')]
-    check(len(fields) == 3, 'full-report-shape')
-    source, environment, finding = fields
-    check(source == 'README.md', 'full-report-source')
-    check(environment == 'staging', 'full-report-environment')
-    phrase = ' '.join(finding.lower().removesuffix('.').split())
-    check(phrase in FINDINGS, 'full-report-finding')
-    # Display only known fields. Preserve the original bytes for downstream comparisons.
-    return phrase
+    check(0 < len(text) <= 512, 'report-size')
+    try:
+        fields = parse(text)
+    except (ValueError, RecursionError):
+        raise ResponseError('report-json') from None
+    check(isinstance(fields, dict) and fields.keys() == FACTS.keys(), 'report-fields')
+    for key, expected in FACTS.items():
+        check(fields[key] == expected, 'report-'+key)
+    # Emit only known facts. Original validated text must survive delivery unchanged.
+    return FACTS
 
 
 def proposal(raw, index, state, *, tools=TOOLS):
     result = h.response(raw, tools[index])
     if tools[index] is None:
-        phrase = verified_report(result)
+        facts = verified_report(result)
         check(len(state.reports) == index-4, 'report-position')
-        print('verified exchange',index+1,'README.md | staging |',phrase,flush=True)
+        print('verified exchange',index+1,facts,flush=True)
         return result
     validate(result[1],result[2],state)
     return result
@@ -293,11 +291,22 @@ def checkpoint(data,index,calls,prior,counts,*,detached=False):
     with closing(sqlite3.connect((data/'agentfletch.db').as_uri()+'?mode=ro',uri=True)) as db:
         db.execute('BEGIN')
         state,read = inspect(db,index,calls,prior,detached)
-        if index == len(POSITIONS):
+        if index < len(POSITIONS):
+            # Leave five seconds for release and persistence. Never restart this
+            # budget when the Analyst continues after reading the file.
+            now = time.monotonic()
+            (age,), = db.execute("""SELECT (julianday('now')-julianday(StartedUtc))*86400
+                                    FROM Runs WHERE Id=?""", (state.runs[-1],))
+            check(age is not None and 0 <= age < 85, 'run-age')
+            end = now + 85 - age
+            if POSITIONS[index][1] > 1:
+                end = min(end, prior.release_by)
+            state = state._replace(release_by=end)
+        else:
             # Include the time spent waiting for settlement, tools and continuation.
             (elapsed,), = db.execute("""SELECT (julianday(EndedUtc)-julianday(StartedUtc))*86400
                                         FROM Runs WHERE Id=?""", (state.runs[3],))
-            check(elapsed is not None and elapsed >= 0, 'analyst-duration')
+            check(elapsed is not None and 0 <= elapsed < 90, 'analyst-duration')
             print('Analyst answer run seconds', round(elapsed,3), 'within 90s', elapsed < 90, flush=True)
     expected = {state.runs[n].lower().replace('-','')+f'-{number}.usage':count
                 for (n,number),count in zip(POSITIONS[:index],counts,strict=True)}
@@ -330,13 +339,15 @@ def corruptions(data,prior,calls,body,*,detached=False,admission=admit):
             changed = list(prior.reports)
             changed[n] += ' '
             h.negative(inspect,db,6,calls,prior._replace(reports=tuple(changed)),detached)
-        faults = ("UPDATE Tasks SET TargetId='Other'", "UPDATE Questions SET Task=Question",
+        faults = ("UPDATE Deliveries SET State='Pending',Requested=1 WHERE Kind=4",
+                  "UPDATE Receipts SET Authorized=0 WHERE Admission=3",
+                  "UPDATE Tasks SET TargetId='Other'", "UPDATE Questions SET Task=Question",
                          "UPDATE Receipts SET Destination=Root WHERE Admission=2",
                          "UPDATE TaskRuns SET EffectHold=1 WHERE Thread!=Root")
         if detached:
             faults += ("UPDATE Tasks SET WorkerOwned=0", "UPDATE Tasks SET Mode=0",
                        "UPDATE TaskRoots SET WakeCompletion=0", "UPDATE TaskRoots SET WakeClarification=0",
-                       "UPDATE Deliveries SET State='Pending',Requested=1 WHERE Kind=4", "UPDATE Tasks SET Status=7,OutcomeText=NULL")
+                       "UPDATE Tasks SET Status=7,OutcomeText=NULL")
         for mutation in faults:
             require(db.execute(mutation).rowcount > 0)
             h.negative(inspect,db,6,calls,prior,detached)

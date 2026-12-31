@@ -390,38 +390,36 @@ class LinkedPanel(unittest.TestCase):
             return mock('lookup').replace(b'"HARBOR-47"',json.dumps(text).encode())
 
         state = linked.State('parent', [], 'child', 'task', 'question', [])
-        prefix = 'README.md | staging | '
-        for i,text in enumerate((prefix+'Dashboard opens', 'README.md|staging|The dashboard must open.'),4):
+        facts = dict(environment='staging', source='README.md', component='dashboard', required_state='open')
+        child = json.dumps(facts,indent=4).replace('README', r'\u0052EADME')
+        parent = json.dumps(facts,sort_keys=True)
+        for i,text in enumerate((child,parent),4):
             with redirect_stdout(StringIO()) as evidence:
                 self.assertEqual(linked.proposal(frame(text),i,state),text)
-            self.assertIn('README.md | staging | dashboard opens' if i == 4 else
-                          'README.md | staging | the dashboard must open',evidence.getvalue())
-            for bad,field in [
-                ('other.md | staging | Dashboard opens','source'),
-                ('README.md | preview | Dashboard opens','environment'),
-                (prefix+'Dashboard opens | private','shape'),
-                (prefix+'Dashboard opens\nprivate','line'),
-                (prefix+'Dаshboard opens','line'),  # Cyrillic a
-                (prefix+'x'*100,'line'),
-                *((prefix+phrase,'finding') for phrase in (
-                    'Banner visible','Dashboard does not open','The dashboard must not open',
-                    'Dashboard opens, but this is not required','Dashboard opens in two seconds',
-                    'Dashboard opens. [plan] private','Dashboard opens and a banner appears'))]:
-                with redirect_stdout(StringIO()) as log, self.assertRaises(linked.ResponseError) as error:
-                    linked.proposal(frame(bad),i,state)
-                self.assertEqual(error.exception.args,('full-report-'+field,))
-                self.assertEqual(log.getvalue(),'')
+            self.assertIn('dashboard',evidence.getvalue())
             state = state._replace(reports=state.reports+(text,))
+
+        for bad,code in [(parent+' private','json'), ('{"source":"private",'+parent[1:],'json'),
+                         (json.dumps(facts|dict(notes='[plan] private')),'fields'),
+                         ('[]','fields'),(' '*512+parent,'size'),
+                         *((json.dumps(facts|{k:v}),k) for k,v in (
+                             ('source','other.md'), ('environment','preview'), ('component','banner'),
+                             ('required_state','closed'), ('required_state',True),
+                             ('required_state','open in two seconds')))]:
+            with redirect_stdout(StringIO()) as log, self.assertRaises(linked.ResponseError) as error:
+                linked.proposal(frame(bad),5,state._replace(reports=(child,)))
+            self.assertEqual(error.exception.args,('report-'+code,))
+            self.assertEqual(log.getvalue(),'')
 
     def test_worker_assignment_and_manifest_are_not_linked(self):
         import detached_check as background
         import linked_check as linked
         meter = background.DetachedMeter(None)
-        manifest = dict(model=meter.model, scenario='detached-v1',
+        manifest = dict(model=meter.model, scenario='detached-v2',
                         utc_hour=linked.time.strftime('%Y-%m-%dT%H:00:00Z',meter.utc))
         meter.verify_plan(manifest)
         with self.assertRaisesRegex(ValueError,'scenario'):
-            meter.verify_plan(manifest | dict(scenario='linked-v1'))
+            meter.verify_plan(manifest | dict(scenario='linked-v2'))
         args = dict(targetId='Analyst',brief=dict(objective='Inspect README.md', relevantContext='Ask for release tier',
                     priorDecisions='None', constraints='Read only', expectedResult='One cited line'))
         linked.validate('detach_task',args,None)
@@ -436,7 +434,7 @@ class LinkedPanel(unittest.TestCase):
         from functional_meter import DEEPSEEK, EXTENDED, estimate
         meter = linked.LinkedMeter(None)
         meter.utc = linked.time.strptime('2026-12-30 14:00','%Y-%m-%d %H:%M')
-        plan = dict(model=DEEPSEEK, scenario='linked-v1', utc_hour='2026-12-30T14:00:00Z')
+        plan = dict(model=DEEPSEEK, scenario='linked-v2', utc_hour='2026-12-30T14:00:00Z')
         meter.policy = EXTENDED
         with self.assertRaisesRegex(ValueError,'manifest-budget'):
             meter.verify_plan(plan)
@@ -475,12 +473,15 @@ class LinkedPanel(unittest.TestCase):
             self.assertEqual(meter.limit,D('.15'))
             self.assertEqual(6*estimate(8192,0,1536,model=meter.model,utc=utc),D('.0258048'))
             now = h.time.monotonic()
-            def send(i, seconds=520):
-                h.paid(Path(tmp),meter,i,b'body',now,now+seconds,lambda:True)
+            def send(i, seconds=520, remaining=85):
+                h.paid(Path(tmp),meter,i,b'body',now,now+seconds,lambda:True,now+remaining)
             with self.assertRaises(ValueError):
                 send(0,479)
             price = estimate(400,64,30,model=meter.model,utc=utc)
             for i in range(6):
+                if i == 4:
+                    with self.assertRaisesRegex(ValueError, 'run-time-remaining'):
+                        send(i, remaining=39)
                 after = state([(400,64,30)]*(i+1),price*(i+1))
                 with patch.object(Meter,'read',side_effect=[after,after]):
                     send(i)
