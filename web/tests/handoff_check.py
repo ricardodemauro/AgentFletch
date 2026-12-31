@@ -436,6 +436,9 @@ def drive(data, rx, tx, host, browser, root, meter, checked, model, linked=None)
             if meter and model == DEEPSEEK:
                 meter.check_hour()
             call = linked.proposal(raw,index,prior) if linked else proposal(raw,index)
+            if linked and isinstance(call,str):
+                prior = prior._replace(reports=prior.reports+(call,))
+                call = None
         if call:
             calls.append(call)
         counts.append(count)
@@ -527,7 +530,7 @@ def exercise(data, build, root, meter, model, linked=None):
         check(not meter or os.environ['OLLAMA_API_KEY'] not in answer, 'reflection')
         if meter and model == DEEPSEEK:
             meter.check_hour()
-        print('Verified restart. Report content withheld.')
+        print('Verified restart. Raw report withheld.')
 
 
 if __name__ == '__main__':

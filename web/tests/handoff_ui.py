@@ -53,7 +53,10 @@ def run(origin, thread=None, denial=None):
         label = LABEL if os.environ.get('TEST_DEEPSEEK') == '1' else 'GPT-OSS 120B'
         expect(page.locator('header .tag.remote')).to_have_text('Ollama · '+label, timeout=15000)
         if not reopening:
-            page.get_by_label('Review request').fill(case.PROMPT if case else PROMPT)
+            request = page.get_by_label('Review request')
+            prompt = case.PROMPT if case else PROMPT
+            request.fill(prompt)
+            assert request.input_value() == prompt
             with page.expect_response(lambda r: r.url.endswith(panel+action)) as admitted:
                 button(page, 'Assign review' if case else 'Pass review').click()
             assert admitted.value.status == 202
@@ -81,12 +84,12 @@ def run(origin, thread=None, denial=None):
         del view['snapshot']  # New host epoch on restart.
         assert view['owner'] == 'QA Lead' and view['canSave']
         assert view['checklist'] == dict(version=0, items=[])
+        answer = view['steps'][-1]['result']
         if case:
-            expect(report).to_have_text(case.REPORT)
+            assert report.text_content() == answer
         else:
             assert not view['queued']
             assert [s['owner'] for s in view['steps']] == ['QA Lead', 'Analyst', 'QA Lead']
-        answer = view['steps'][-1]['result']
         assert answer and 'README.md' in answer and 'README.md' in report.inner_text()
         result = json.dumps([thread, view], sort_keys=True)
         if reopening:

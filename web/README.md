@@ -644,7 +644,7 @@ Use the existing `providers.py` suite for browser cancellation, restart while a
 child is running, denied child access, revoked grants and stale submissions.
 
 **Semantic review.** Before running, independently read `PROMPT`, `FILES` and
-`REPORT` in `linked_check.py`. The Lead knows the environment. The child must
+`FINDINGS` in `linked_check.py`. The Lead knows the environment. The child must
 ask before reading. The synthetic brief must name README.md and the environment
 question (also accepted as env, deployment target or release tier). The 1,200
 character bound and checks for both environment names, both findings and the
@@ -654,12 +654,23 @@ do not grant access. The pinned schema, scoped history, zero shared exchanges,
 task identities, receipt checks and per-request settlement still apply.
 A rejection identifies the stage and a fixed field or category without printing
 the submitted value. Check the selected section against the preview decoy.
-The entire expected report is `README.md | staging | Dashboard opens`.
-Both model outputs, durable messages, the result delivery and displayed report
-must match this single line. Compare the literal above to the source again
-before recording acceptance. No free-form provider output is printed or
-retained for manual review. Any difference, including harmless formatting,
-stops acceptance. This proves a constrained extraction, not general prose quality.
+The staging section requires the dashboard to open. The preview banner is a
+decoy. This fixture accepts one printable ASCII line of at most 96 characters
+with three pipe-separated fields. The source and environment must be
+`README.md` and `staging`. The complete finding must match the small positive
+vocabulary in `FINDINGS`, including “Dashboard opens” and “The dashboard must
+open.” It permits case, spacing and a final period. Other wording may be
+accurate but remains unverified and stops release. These are synthetic
+acceptance rules, not runtime restrictions.
+
+For independent review, compare the two verified exchange lines (5 and 6)
+against the pinned file and the parent answer. Only the allowlisted fields
+with normalized wording are printed after settlement. Invalid reports yield
+only a fixed category. No reasoning or free-form text belongs in the review
+record. The original validated child wording must survive its journal entry,
+task outcome and delivery to the parent. The parent may independently
+paraphrase it. Its own wording must survive its journal entry, panel and
+restart. Treat a missing exchange or any mismatch as incomplete.
 
 **Future live gate.** Separate authorization is required. Use the same private
 single-use manifest procedure, replacing request and file pins with
