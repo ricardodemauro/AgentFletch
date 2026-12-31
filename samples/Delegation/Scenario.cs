@@ -84,7 +84,9 @@ internal sealed class Scenario(bool audit)
                 return Call("answer_child", new { taskId = data.TaskId, questionId = data.QuestionId, text });
         }
 
-        if (text.StartsWith("Handoff brief\n", StringComparison.Ordinal) && messages.GetArrayLength() == 1)
+        if (text.StartsWith("Handoff brief\n", StringComparison.Ordinal) && messages.GetArrayLength() == 2 &&
+            messages[0].GetProperty("role").ValueEquals("system") &&
+            messages[0].GetProperty("content").ValueEquals(PhaseA.SystemText("reviewer")))
             return Call("return_to_agent", new { brief = Brief("Returned") });
         if (text.StartsWith("Return brief\n", StringComparison.Ordinal))
             return Say("Lead regained ownership");
