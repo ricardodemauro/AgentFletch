@@ -5,6 +5,12 @@ using System.Text.Json;
 
 using AgentFletch;
 
+if (args is [_, _, "--schedule-lab"])
+{
+    await WebEntry.Run(args[..2], () => throw new InvalidOperationException(), sample: new ScheduleLab());
+    return;
+}
+
 if (args is ["--schedule-fixture", var directory])
 {
     await ScheduleSeed.Run(directory);

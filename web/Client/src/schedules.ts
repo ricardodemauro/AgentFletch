@@ -13,12 +13,12 @@ interface Catalog {
     zone:string; time:string; next:string|null; last:Run|null}[];
 }
 interface Entry {
-  action: string; recorded: string; version: number; revision: number; runId: string | null; run: Run | null;
+  briefing: string | null; action: string; recorded: string; version: number; revision: number; runId: string | null; run: Run | null;
   slots: {state: string; resolved: string}[]; misses: {from: string; until: string} | null;
 }
 interface Detail {
   draft: Draft; threadId: string; version: number; revision: number; state: string;
-  available: boolean; history: Entry[]; earlier: number;
+  rehearsal: boolean; available: boolean; history: Entry[]; earlier: number;
 }
 interface Run {
   thread: string; occurrence: string; run: string; revision: number; admitted: string;
@@ -127,9 +127,9 @@ export class Schedules {
       else queueMicrotask(() => this.history());
     }, true);
   }
-  change(action: string) {
+  change(action: string, run?: string) {
     void this.request(this.http.post(this.api + '/' + this.id + '/' + action,
-      {operation:crypto.randomUUID(), version:this.detail()!.version}), () => queueMicrotask(() => this.history()), true);
+      {operation:crypto.randomUUID(), version:this.detail()!.version, run}), () => queueMicrotask(() => this.history()), true);
   }
   minutes(run: Run, end: string | null) {
     return end ? (Date.parse(end) - Date.parse(run.admitted)) / 60000 + ' min' : 'Unknown';

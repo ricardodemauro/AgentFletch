@@ -972,3 +972,12 @@ After the normal client build and host and ProviderFixture publishes, run
 same opt-in Chromium tooling as browser.py. It uses disposable state and
 the same scripted clock and held tool as the SQLite deadline tests. Only
 the separate fixture process can generate synthetic run history.
+
+The second disposable session uses ProviderFixture's local `--schedule-lab`
+entry point. The paired owner can resume a fixed synthetic briefing, run it
+once or hold it open, pause planning and cancel the specific held run.
+The displayed sample comes from a matching completed run on that thread.
+This is a fixed-clock UI rehearsal with a tool-free scripted client. There
+is no automatic dispatch or crash recovery in the lab. Discard its temporary
+directory after a forced interruption. The normal executable exposes none
+of these rehearsal endpoints.

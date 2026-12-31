@@ -5,9 +5,19 @@ using AgentFletch.Scheduling;
 using AgentFletch.Scheduling.Sqlite;
 using AgentFletch.Storage.Sqlite;
 
-// Local-only planning surface. No scheduler, runner, provider or execution grant.
-internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, Models models)
+// The executable never supplies this seam. Only the browser fixture can admit scripted runs.
+internal interface IScheduleSample : IAsyncDisposable
 {
+    Guid Id { get; }
+    TimeProvider Clock { get; }
+    Task MapAsync(RouteGroupBuilder group, SqliteScheduleLedger ledger, SqliteAgentStore store, Guid owner);
+    Task<string?> ResultAsync(RunEvidence evidence, CancellationToken token);
+}
+
+// Local-only planning surface. No scheduler, runner, provider or execution grant.
+internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, Models models, IScheduleSample? sample)
+{
+    private TimeProvider Clock(Guid id) => sample?.Id == id ? sample.Clock : TimeProvider.System;
     private static string Binding(string agent) => "local-mock-v1/" + agent;
     private bool Available(ScheduleRoot root) =>
         models.DraftAgents.ContainsKey(root.Agent) && root.Binding == Binding(root.Agent);
@@ -37,11 +47,11 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
         return existing;
     }
 
-    internal static async Task MapAsync(WebApplication app, string directory, Owner owner, SqliteAgentStore store, Models models)
+    internal static async Task MapAsync(WebApplication app, string directory, Owner owner, SqliteAgentStore store, Models models, IScheduleSample? sample)
     {
         var ledger = new SqliteScheduleLedger(store);
         var identity = await IdentityAsync(directory, ledger);
-        var panel = new SchedulePanel(ledger, identity, models);
+        var panel = new SchedulePanel(ledger, identity, models, sample);
         var routes = app.MapGroup("/api/schedules");
         routes.AddEndpointFilter(async (invocation, next) =>
         {
@@ -62,11 +72,12 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
             catch (InvalidOperationException) { return Results.Conflict(); }
             finally { http.RequestAborted = caller; }
         });
+        if (sample != null) await sample.MapAsync(routes, ledger, store, identity);
         routes.MapGet("/page/{offset:int}", (int offset, HttpContext c) => panel.List(offset, c.RequestAborted));
         routes.MapGet("/{id:guid}/history/{end:long}", (Guid id, long end, HttpContext c) =>
             panel.Detail(new(identity, id), end, c.RequestAborted));
         routes.MapGet("/{id:guid}/runs/{run:guid}", (Guid id, Guid run, HttpContext c) =>
-            ledger.ReadRunAsync(new(identity, id), run, TimeProvider.System, c.RequestAborted));
+            ledger.ReadRunAsync(new(identity, id), run, panel.Clock(id), c.RequestAborted));
         routes.MapPost("/preview", (Draft draft) => panel.Preview(draft)).WithMetadata(new ReviewBody());
         routes.MapPost("/save", (SaveDraft request, HttpContext c) => panel.Save(request, c.RequestAborted))
             .WithMetadata(new ReviewBody());
@@ -81,7 +92,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
         foreach (var (id, lastRun) in ids.Take(20))
         {
             var state = await ledger.ReadAsync(new(ownerId, id), token);
-            var last = lastRun is Guid run ? await ledger.ReadRunAsync(state.Address, run, TimeProvider.System, token) : null;
+            var last = lastRun is Guid run ? await ledger.ReadRunAsync(state.Address, run, Clock(id), token) : null;
             var d = Draft.From(state);
             rows.Add(new
             {
@@ -116,7 +127,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
         var history = new List<object>();
         foreach (var e in events.Reverse())
         {
-            var run = e.RunId is Guid runId ? await ledger.ReadRunAsync(address, runId, TimeProvider.System, token) : null;
+            var run = e.RunId is Guid runId ? await ledger.ReadRunAsync(address, runId, Clock(address.Schedule), token) : null;
             history.Add(new
             {
                 e.Action,
@@ -125,6 +136,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
                 e.RunId,
                 e.Version,
                 run,
+                briefing = sample?.Id == address.Schedule && run?.Status == WakeStatus.Completed ? await sample.ResultAsync(run, token) : null,
                 slots = e.Changes.Select(s => new { state = s.State.ToString(), s.Resolved }),
                 e.Misses
             });
@@ -135,6 +147,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
             state.Revision,
             state = state.State.ToString(),
             state.Root.ThreadId,
+            rehearsal = sample?.Id == address.Schedule,
             available = Available(state.Root),
             draft = Draft.From(state),
             earlier = start,
