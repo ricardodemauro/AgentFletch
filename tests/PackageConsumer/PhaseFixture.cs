@@ -953,7 +953,7 @@ internal sealed class PhaseFixture
         }
         else if (files)
         {
-            if (!lookup && wide) Check(request.ContentLength == 6860);
+            if (!lookup && wide) Check(request.ContentLength == 6941);
             string command = $"build-{phase.Reference[^6..]}";
             if (lookup)
             {
@@ -1016,7 +1016,7 @@ internal sealed class PhaseFixture
                 var args = JsonSerializer.Serialize(proposal);
                 string toolName = step > 5 || browse && step == 2 ? "read_file" : PhaseD.Names[step - 1];
                 // With the full integrated brief, this makes request two 5,448 bytes.
-                if (fault == "ollama-d-integrated-size") await Frame(new { content = new string('a', 2300) });
+                if (fault == "ollama-d-integrated-size") await Frame(new { content = new string('a', 2133) });
                 if (createFirst && posts == 1) await Frame(new { content = "Creating the note." });
                 var first = new { index = 0, id = $"call_{posts}".PadRight(wide || fileTask == PhaseD.Integrated ? 40 : 6, 'a'), type = "function", function = new { name = toolName, arguments = args[..8] } };
                 if (fault == "ollama-d-integrated-batch" && posts == 3)

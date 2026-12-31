@@ -391,7 +391,7 @@ or files. A staged pass alone does not establish workflow acceptance.
 Reserve $0.025 per POST. Start before minute 40 UTC.
 The completion ceiling is 1536 tokens including reasoning. Keep the five
 complete declarations and all prior calls and results. The eight-request
-fixture reaches 6860 bytes with 40-byte call IDs and two verification reads.
+fixture reaches 6941 bytes with 40-byte call IDs and two verification reads.
 Outside the integrated test, bound each D request to 16 KiB to allow different result sets and argument
 lengths. Reject larger bodies before sending without truncation or fallback.
 
