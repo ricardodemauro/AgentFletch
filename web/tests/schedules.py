@@ -13,6 +13,29 @@ from browser import button, pair
 from published import Site
 
 
+def drafts(site, fixture, browser):
+    subprocess.run(["dotnet", fixture / "ProviderFixture.dll", "--draft-fixture", site.data], check=True,
+                   env={k: v for k, v in os.environ.items() if not k.endswith("_API_KEY")})
+    with site.running():
+        tab = browser.new_page(ignore_https_errors=True)
+        tab.goto(site.origin)
+        pair(tab, site)
+        button(tab, "Schedules").click()
+        tab.get_by_role("button", name="Monday outline").click()
+        expect(tab.get_by_text("Paused · Revision 2")).to_be_visible()
+        expect(tab.get_by_label("Assigned agent")).to_have_value("Outline")
+        link = tab.url
+        tab.close()
+    with site.running(schedules="Outline"):
+        tab = browser.new_page(ignore_https_errors=True)
+        tab.goto(link)
+        pair(tab, site)
+        expect(tab.get_by_text("Paused · Revision 2")).to_be_visible()
+        detail = tab.request.get(site.origin + "/api/schedules/" + link.split("/")[-1] + "/history/0").json()
+        assert not detail["available"] and detail["script"] is None
+        tab.close()
+
+
 def verify(site, fixture, browser):
     context = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 850}, has_touch=True)
     tab = context.new_page()
@@ -241,6 +264,8 @@ if __name__ == "__main__":
     with TemporaryDirectory() as folder, sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM") or shutil.which("chromium"))
         verify(Site(Path(sys.argv[1]), folder), Path(sys.argv[2]).resolve(), browser)
+        with TemporaryDirectory() as data:
+            drafts(Site(Path(sys.argv[1]), data), Path(sys.argv[2]).resolve(), browser)
         with TemporaryDirectory() as lab:
             rehearse(Site(Path(sys.argv[1]), lab), Path(sys.argv[2]).resolve(), browser)
         print("PASS schedules", browser.version)

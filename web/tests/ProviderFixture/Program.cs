@@ -12,6 +12,12 @@ if (args is [_, _, "--schedule-lab" or "--schedule-fold"])
     return;
 }
 
+if (args is ["--draft-fixture", var draftDirectory])
+{
+    await DraftFixture.Run(draftDirectory);
+    return;
+}
+
 if (args is ["--schedule-fixture", var directory])
 {
     await ScheduleSeed.Run(directory);

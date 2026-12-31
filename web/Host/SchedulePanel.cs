@@ -35,7 +35,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
             : evidence;
     }
 
-    private string Binding(string agent) => Scripts ? ScriptPermit.Profile : "local-mock-v1/" + agent;
+    private string Binding(string agent) => Scripts ? ScriptPermit.Profile : SqliteScheduleLedger.PlanningBinding(agent);
     private bool Eligible(string agent) => sample?.Allows(agent) ?? true;
     private bool Available(ScheduleRoot root) =>
         Eligible(root.Agent) &&
@@ -233,9 +233,9 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
             !Eligible(request.Draft.Agent) || !models.DraftAgents.ContainsKey(request.Draft.Agent)) return Results.BadRequest();
         var definition = request.Draft.Definition();
         var now = Clock(Guid.Empty).GetUtcNow();
-        _ = definition.Cadence.Rule(Guid.NewGuid()).Preview(now);
         if (request.Id is Guid id)
         {
+            _ = definition.Cadence.Rule(id).Preview(now);
             var address = new ScheduleAddress(ownerId, id);
             var existing = await ledger.ReadAsync(address, token);
             if (!Available(existing.Root) || existing.Root.Agent != request.Draft.Agent || existing.State != ScheduleState.Paused)
@@ -248,10 +248,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
         var key = new Guid(SHA256.HashData([.. ownerId.ToByteArray(), .. request.Operation.ToByteArray()]).AsSpan(0, 16));
         var target = new ScheduleAddress(ownerId, key);
         var agent = request.Draft.Agent;
-        await ledger.ApplyAsync(target, 0, request.Operation, new Provision(agent, Binding(agent), definition), now, token);
-        var pending = await ledger.ReadAsync(target, token);
-        if (pending.State == ScheduleState.Pending)
-            await ledger.ApplyAsync(target, pending.Version, Guid.NewGuid(), new ConfirmRoot(pending.Root), now, token);
+        await ledger.CreateDraftAsync(target, request.Operation, new(agent, Binding(agent), definition), now, token);
         return Results.Ok(new { id = key });
     }
 
@@ -285,7 +282,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
             if (string.IsNullOrWhiteSpace(Agent) || Timeout is < 1 or > 1440 || Interval is < 0 or > 525600 || Days == null || CatchUp is < 0 or > 1440)
                 throw new ArgumentException();
             Cadence cadence = Interval == 0
-                ? new Weekly(Zone, TimeOnly.ParseExact(Time, "HH:mm", CultureInfo.InvariantCulture), [.. Days],
+                ? SqliteScheduleLedger.LocalWeek(Zone, Time, Days,
                     Gap switch { "skip" => GapPolicy.Skip, "shift" => GapPolicy.FirstValidMinute, _ => throw new ArgumentException() },
                     Repeat switch { "earlier" => RepeatPolicy.Earlier, "later" => RepeatPolicy.Later, _ => throw new ArgumentException() })
                 : new Elapsed(DateTimeOffset.ParseExact(Anchor, "yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture,

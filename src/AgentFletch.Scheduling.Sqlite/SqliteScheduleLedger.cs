@@ -92,8 +92,12 @@ public sealed partial class SqliteScheduleLedger(SqliteAgentStore store) : ISche
         return changes.Select(Receipt).ToArray();
     }
 
-    public async Task<ScheduleReceipt> ApplyAsync(ScheduleAddress address, long expectedVersion, Guid operation,
-        ScheduleCommand command, DateTimeOffset now, CancellationToken token = default)
+    public Task<ScheduleReceipt> ApplyAsync(ScheduleAddress address, long expectedVersion, Guid operation,
+        ScheduleCommand command, DateTimeOffset now, CancellationToken token = default) =>
+        ApplyCheckedAsync(address, expectedVersion, operation, command, now, token, null);
+
+    internal async Task<ScheduleReceipt> ApplyCheckedAsync(ScheduleAddress address, long expectedVersion, Guid operation,
+        ScheduleCommand command, DateTimeOffset now, CancellationToken token, Action? check)
     {
         if (address.Owner == Guid.Empty || address.Schedule == Guid.Empty || operation == Guid.Empty)
             throw new ArgumentException("Owner, schedule and operation IDs required.");
@@ -120,6 +124,7 @@ public sealed partial class SqliteScheduleLedger(SqliteAgentStore store) : ISche
         now = now.ToUniversalTime();
         using var db = store.OpenContext();
         using var tx = await db.Database.BeginTransactionAsync(token);
+        check?.Invoke();
         var row = await db.Schedules.SingleOrDefaultAsync(x => x.Id == address.Schedule, token);
         ScriptPermit? permit = null;
         if (row != null)
@@ -165,6 +170,7 @@ public sealed partial class SqliteScheduleLedger(SqliteAgentStore store) : ISche
             Receipt = JsonSerializer.Serialize(receipt)
         });
         await db.SaveChangesAsync(token);
+        check?.Invoke();
         await tx.CommitAsync(token);
         return receipt;
     }
