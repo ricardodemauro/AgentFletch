@@ -290,7 +290,28 @@ green CI per slice. The package gate can delay S05 without blocking S01–S04.
 
 ### [S01 · Time, identity and preview](https://github.com/ricardodemauro/AgentFletch/issues/153)
 
-Pure .NET next-five preview and bounded offline selection. No packages, timers, persistence or startup. Verify independent UTC vectors for anchor cadence, weekly filters, skipped and repeated wall times, edits, stable keys, manual request separation and long downtime. Explicit policy inputs only.
+The [standalone planning library](../src/AgentFletch.Scheduling/Recurrence.cs)
+is a non-packable .NET 10 project referenced only by tests. Run
+`dotnet test --project tests/AgentFletch.UnitTests -- --filter-class AgentFletch.UnitTests.RecurrenceTests`
+from the repository root. No scheduler or browser runs in this check.
+
+```csharp
+using AgentFletch.Scheduling;
+
+var rule = Recurrence.Weekly(scheduleId, "America/New_York", new TimeOnly(8, 0),
+    Enum.GetValues<DayOfWeek>(), GapPolicy.FirstValidMinute, RepeatPolicy.Earlier);
+var preview = rule.Preview(now);
+var candidate = rule.LatestMissed(activeCursor, now, TimeSpan.FromMinutes(60));
+```
+
+The example supplies proposed choices explicitly. Use installed IANA IDs
+from the system zone list (Linux with tzdata). Calendar lookup checks at
+most 56 dates and shifts only within the intended date. Unsupported dates
+or transitions can throw. Keep such revisions inactive. Use `Resolved.UtcDateTime`
+for ordering, retain its offset and the original `Intended` label for display.
+Persist the pair `(Key.ScheduleId, Key.Slot)` as a unique business key.
+It does not replace the ledger's occurrence ID, claim or receipt. Never use
+a preview as proof an operation was authorized or missed.
 
 ### [S02 · Durable schedule definitions and occurrence ledger](https://github.com/ricardodemauro/AgentFletch/issues/154)
 
