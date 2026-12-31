@@ -6,7 +6,7 @@ A lightweight, C#-first framework for building AI agents. The [streaming runner 
 
 ## Try the local candidate
 
-Try [private browser chat](web/README.md) with SQLite, local demos or opt-in Ollama and OpenRouter text chat.
+See the [V2 local handoff and acceptance limits](docs/v2-handoff.md). Try [private browser chat](web/README.md) with SQLite, local demos or opt-in Ollama and OpenRouter text chat.
 
 Run `python3 scripts/terminal.py` for the [interactive terminal and restart walkthrough](samples/Terminal/README.md). Use `python3 scripts/terminal.py --test` for the automated stdio and WebSocket comparison.
 
@@ -17,7 +17,7 @@ dotnet restore AgentFletch.slnx -warnaserror -p:NuGetAuditMode=all
 python3 scripts/verify-packages.py
 ```
 
-This builds a temporary NuGet feed and runs five new console projects.
+This builds a temporary NuGet feed and runs eight isolated consumer projects before checking the delegation CLI.
 The [search-web sample](samples/SearchWeb/README.md) checks skill selection and typed tool access offline. It also offers separate opt-in Ollama retrieval and DDGS checks.
 Use `python3 scripts/delegation.py` after restore for the interactive
 [delegation console](samples/Delegation/README.md) with handoff, linked review,
