@@ -105,12 +105,18 @@ public sealed class DeferredToolTests : IDisposable
             Assert.Equal(RunStatus.Interrupted, outcome.Run.Status);
         }
         var calls = model.Requests[^1].Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>();
-        Assert.Equal(proxy ? "call_tool" : probe.Name, calls.Single(c => c.CallId == "refusal").Name);
         var reopened = await SqliteAgentStore.OpenAsync(state, Token);
         var snapshot = await reopened.ReadAsync(thread, Token);
         Assert.Equal(["refusal", "lost"], probe.Calls.Select(c => c.CallId));
         Assert.All(probe.Calls, c => Assert.Equal(run, c.RunId));
         var receipts = snapshot.Invocations.ToDictionary(i => i.Call.CallId);
+        var results = model.Requests[^1].Messages.SelectMany(m => m.Contents)
+            .OfType<FunctionResultContent>().ToDictionary(r => r.CallId);
+        foreach (var id in new[] { "wrong", "refusal" })
+        {
+            Assert.Equal(proxy ? "call_tool" : probe.Name, calls.Single(c => c.CallId == id).Name);
+            Assert.Equal(receipts[id].Result!.Text, results[id].Result);
+        }
         Assert.Equal(InvocationStatus.Rejected, receipts["wrong"].Status);
         var correction = JsonElement.Parse(receipts["wrong"].Result!.Text);
         Assert.Equal("invalid_arguments", correction.GetProperty("code").GetString());
@@ -118,10 +124,12 @@ public sealed class DeferredToolTests : IDisposable
         Assert.Contains("queries", correction.GetProperty("expected").GetRawText());
         var refusal = receipts["refusal"];
         Assert.Equal(InvocationStatus.Succeeded, refusal.Status);
+        Assert.False(refusal.Result!.IsError);
         Assert.Equal(probe.Name, refusal.Call.Name);
         Assert.Equal(2, refusal.Call.Arguments.GetProperty("queries")[0].GetProperty("limit").GetInt32());
         Assert.Equal("""{"retrieved":false,"reason":"route_denied"}""", refusal.Result!.Text);
         Assert.Equal(InvocationStatus.Uncertain, receipts["lost"].Status);
+        Assert.Equal(probe.Name, receipts["lost"].Call.Name);
         Assert.DoesNotContain("secret-marker", receipts["lost"].Result!.Text);
         Assert.Equal(InvocationStatus.Rejected, receipts["later"].Status);
         Assert.Equal(RunFailure.Rejected, (await new AgentRunner(reopened).RunAsync(agent, thread, "again", Token)).Run.Failure);
