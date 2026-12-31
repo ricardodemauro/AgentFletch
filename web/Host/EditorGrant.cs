@@ -6,7 +6,7 @@ internal sealed class EditorGrant
 {
     private static readonly Regex Name = new(@"\A[a-z][a-z0-9-]{0,31}\.txt\z");
     private static readonly Regex Reserved = new(
-        @"\A(?:aux|con|prn|nul|com[0-9]|lpt[0-9]|config|git|ssh)\.|credential|secret|password|passwd|token|settings\.|api-?key|private-?key|netrc|npmrc|keystore|keyring");
+        @"\A(?:aux|con|prn|nul|com[0-9]|lpt[0-9]|git|ssh)\.|kubeconfig|config\.|credential|secret|password|passwd|token|settings\.|api-?key|private-?key|netrc|npmrc|keystore|keyring");
 
     internal static bool Canonical(string name) => Name.IsMatch(name) && !Reserved.IsMatch(name);
 

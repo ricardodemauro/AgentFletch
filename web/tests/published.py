@@ -164,7 +164,8 @@ def reject_editor(site):
     for directory in (site.data / "edits", site.data / "edits" / "qa"):
         directory.mkdir(mode=0o700)
     for files in ("", "a.txt,a.txt", "../a.txt", "A.txt", "a.txt,", ".hidden.txt", "api-key.txt", "con.txt",
-                  "a.md", "a.txt,b.txt,c.txt,d.txt,e.txt,f.txt,g.txt,h.txt,i.txt"):
+                  "kubeconfig.txt", "app-config.txt", "kubeconfig-backup.txt", "a.md",
+                  "a.txt,b.txt,c.txt,d.txt,e.txt,f.txt,g.txt,h.txt,i.txt"):
         result = subprocess.run(["dotnet", site.output / "AgentFletch.Web.dll", site.data, str(site.port)],
                                 cwd=site.data, env=env | {"AGENTFLETCH_EDITOR": "qa", "OLLAMA_API_KEY": "synthetic",
                                 "AGENTFLETCH_EDITOR_FILES": files}, capture_output=True, timeout=15)
