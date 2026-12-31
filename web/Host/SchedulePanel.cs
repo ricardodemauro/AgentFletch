@@ -185,9 +185,10 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
     private async Task<IResult> ChangeState(ScheduleAddress address, string action, Change request, CancellationToken token)
     {
         var current = await ledger.ReadAsync(address, token);
+        if (!Available(current.Root)) return Results.Conflict();
         ScheduleCommand command = action switch
         {
-            "confirm" when Available(current.Root) => new ConfirmRoot(current.Root),
+            "confirm" => new ConfirmRoot(current.Root),
             "pause" => new PausePlanning(),
             "archive" => new ArchiveSchedule(),
             _ => throw new ArgumentException()

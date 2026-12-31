@@ -94,6 +94,13 @@ def verify(site, fixture, browser):
         site.request(api + "/save", 400, "POST", {**request, "owner": "wrong"})
         site.request(api + "/save", 400, "POST", {**request, "draft": {**request["draft"], "agent": "Assistant"}})
         site.request(api + "/" + draft_link.split("/")[-1] + "/runs/" + run_link.split("/")[-1], 404)
+        readonly = "/api" + run_link[len(site.origin):].split("/runs/")[0]
+        before = json.loads(site.request(readonly + "/history/0"))
+        assert not before["available"] and before["state"] == "Planning"
+        for action in ("pause", "archive"):
+            site.request(readonly + "/" + action, 409, "POST",
+                         {"operation": request["operation"], "version": before["version"]})
+        assert json.loads(site.request(readonly + "/history/0")) == before
         proof = json.loads(site.request("/api" + run_link[len(site.origin):]))
         assert proof["effectHold"] and proof["status"] == "TimedOut"
         assert "sample" not in json.dumps(proof) and "input" not in proof
