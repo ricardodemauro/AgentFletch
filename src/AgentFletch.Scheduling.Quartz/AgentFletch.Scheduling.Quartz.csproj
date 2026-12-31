@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RestoreLockedMode>true</RestoreLockedMode>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AgentFletch.Scheduling.Sqlite/AgentFletch.Scheduling.Sqlite.csproj" />
+    <PackageReference Include="Quartz" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="../../LICENSES/Apache-2.0.txt;../../web/Notices/Runtime-MIT.txt;Timer-notices.txt"
+          Link="TimerNotices/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(NuGetPackageRoot)/microsoft.extensions.configuration/10.0.0/THIRD-PARTY-NOTICES.TXT"
+          Link="TimerNotices/Runtime-Notices.txt" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(NuGetPackageRoot)/microsoft.extensions.diagnostics.healthchecks/10.0.0/THIRD-PARTY-NOTICES.TXT"
+          Link="TimerNotices/HealthChecks-Notices.txt" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

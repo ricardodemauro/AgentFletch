@@ -8,5 +8,6 @@
     <ProjectReference Include="../AgentFletch.TaskFixture/AgentFletch.TaskFixture.csproj" />
     <ProjectReference Include="../../src/AgentFletch.Storage.Sqlite/AgentFletch.Storage.Sqlite.csproj" />
     <ProjectReference Include="../../src/AgentFletch.Scheduling.Sqlite/AgentFletch.Scheduling.Sqlite.csproj" />
+    <ProjectReference Include="../../src/AgentFletch.Scheduling.Quartz/AgentFletch.Scheduling.Quartz.csproj" />
   </ItemGroup>
 </Project>
