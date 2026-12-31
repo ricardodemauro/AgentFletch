@@ -438,7 +438,7 @@ namespace AgentFletch.Storage.Sqlite.Migrations
 
                     b.ToTable("Occurrences", null, t =>
                         {
-                            t.HasCheckConstraint("CK_Occurrence", "State IN ('Planned','Waiting','Manual','Skipped','Superseded')");
+                            t.HasCheckConstraint("CK_Occurrence", "State IN ('Planned','Waiting','Manual','Skipped','Superseded','Admitted')");
                         });
                 });
 
@@ -614,6 +614,9 @@ namespace AgentFletch.Storage.Sqlite.Migrations
                     b.Property<long>("Version")
                         .HasColumnType("INTEGER");
 
+                    b.Property<Guid?>("AdmittedOccurrence")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Digest")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -631,10 +634,19 @@ namespace AgentFletch.Storage.Sqlite.Migrations
                     b.Property<long>("Revision")
                         .HasColumnType("INTEGER");
 
+                    b.Property<Guid?>("RunId")
+                        .HasColumnType("TEXT");
+
                     b.Property<long?>("TimerGeneration")
                         .HasColumnType("INTEGER");
 
                     b.HasKey("Schedule", "Version");
+
+                    b.HasIndex("AdmittedOccurrence")
+                        .IsUnique();
+
+                    b.HasIndex("RunId")
+                        .IsUnique();
 
                     b.HasIndex("Schedule", "Operation")
                         .IsUnique();
@@ -644,7 +656,10 @@ namespace AgentFletch.Storage.Sqlite.Migrations
                     b.HasIndex("Schedule", "TimerGeneration")
                         .IsUnique();
 
-                    b.ToTable("ScheduleChanges");
+                    b.ToTable("ScheduleChanges", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Admission", "(AdmittedOccurrence IS NULL) = (RunId IS NULL)");
+                        });
                 });
 
             modelBuilder.Entity("AgentFletch.Storage.Sqlite.ScheduleRevisionRow", b =>
@@ -1112,6 +1127,16 @@ namespace AgentFletch.Storage.Sqlite.Migrations
 
             modelBuilder.Entity("AgentFletch.Storage.Sqlite.ScheduleChangeRow", b =>
                 {
+                    b.HasOne("AgentFletch.Storage.Sqlite.OccurrenceRow", null)
+                        .WithOne()
+                        .HasForeignKey("AgentFletch.Storage.Sqlite.ScheduleChangeRow", "AdmittedOccurrence")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("AgentFletch.Storage.Sqlite.RunRow", null)
+                        .WithOne()
+                        .HasForeignKey("AgentFletch.Storage.Sqlite.ScheduleChangeRow", "RunId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("AgentFletch.Storage.Sqlite.ScheduleRevisionRow", null)
                         .WithMany()
                         .HasForeignKey("Schedule", "Revision")

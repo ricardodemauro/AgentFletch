@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace AgentFletch.Storage.Sqlite;
 
@@ -242,9 +243,20 @@ public sealed partial class SqliteAgentStore : IHandoffStore
             inputs = [new(thread.Id, run.Id, ordinal, DateTimeOffset.UtcNow,
                 MessageRole.User, [new TextBlock(run.Input)])];
         }
-        thread.ActiveRunId = run!.Id;
-        thread.Revision = checked(expectedRevision + 1);
-        thread.UpdatedUtc = inputs.IsEmpty ? DateTimeOffset.UtcNow : inputs[0].CreatedUtc;
+        return await CommitStartAsync(db, transaction, thread, run!, inputs, remaining,
+            inputs.IsEmpty ? DateTimeOffset.UtcNow : inputs[0].CreatedUtc, cancellationToken);
+    }
+
+    // The caller holds the write transaction and has checked ownership, revision
+    // and eligibility. Any staged admission receipt shares this lease commit.
+    internal async ValueTask<InputClaim> CommitStartAsync(ConversationDb db, IDbContextTransaction transaction,
+        ThreadRow thread, Run run, ImmutableArray<AgentMessage> inputs, ImmutableArray<QueuedInput> remaining,
+        DateTimeOffset started, CancellationToken cancellationToken)
+    {
+        var threadId = thread.Id;
+        thread.ActiveRunId = run.Id;
+        thread.Revision = checked(thread.Revision + 1);
+        thread.UpdatedUtc = started;
         db.Runs.Add(new RunRow
         {
             Id = run.Id,

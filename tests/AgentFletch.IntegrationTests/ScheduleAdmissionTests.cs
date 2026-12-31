@@ -1,0 +1,177 @@
+using System.Data.Common;
+using AgentFletch.Scheduling;
+using AgentFletch.Scheduling.Sqlite;
+using AgentFletch.Storage.Sqlite;
+using AgentFletch.UnitTests.TestSupport;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.AI;
+
+namespace AgentFletch.IntegrationTests;
+
+public sealed partial class ScheduleLedgerTests
+{
+    private sealed class Clock(DateTimeOffset instant) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => instant;
+    }
+
+    private static AgentRegistry Registry(ScriptedChatClient model, AgentMiddleware? middleware = null) =>
+        new([new AgentRegistration(new AgentDefinition("News", "Synthetic only", model, middleware: middleware,
+            limits: new RunLimits(maxModelCalls: 1, maxToolCalls: 0)))]);
+
+    private static ChatScript Reply(string text, ChatBarrier? barrier = null) =>
+        new([new ChatResponseUpdate(ChatRole.Assistant, text) { FinishReason = ChatFinishReason.Stop }], barrier);
+
+    private async Task<Wake> Due(SqliteScheduleLedger ledger, ScheduleSnapshot plan, long threadRevision)
+    {
+        var next = plan.Next!;
+        var signal = await Apply(ledger, plan.Version, new AdvancePlan(plan.Generation, next.Id, false), next.Resolved);
+        return new(_address, plan.Root, next.Id, next.Revision, signal.Version, threadRevision);
+    }
+
+    [Fact]
+    public async Task OneWinningLeaseAndBoundedContextOnTheNextDate()
+    {
+        var store = await Open();
+        var a = new SqliteScheduleLedger(store);
+        var b = new SqliteScheduleLedger(await Open());
+        var gate = new ChatBarrier();
+        using var model = new ScriptedChatClient(Reply("Monday", gate), Reply("Tuesday"));
+        var registry = Registry(model);
+        var plan = await Plan(a, Daily);
+        var wake = await Due(a, plan, 0);
+        var clock = new Clock(plan.Next!.Resolved);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        limit.CancelAfter(TimeSpan.FromSeconds(20));
+        Task<Admission> Compete(SqliteScheduleLedger ledger) => Task.Run(() =>
+            ledger.AdmitAsync(wake, registry, (_, _) => true, clock, limit.Token), limit.Token);
+        var one = Compete(a);
+        var two = Compete(b);
+        try
+        {
+            await gate.Entered.WaitAsync(limit.Token);
+            var observed = await await Task.WhenAny(one, two).WaitAsync(limit.Token);
+            Assert.Null(observed.Execution);
+            Assert.Equal(clock.GetUtcNow().AddMinutes(20), observed.Receipt.Deadline);
+            var live = await store.ReadAsync(plan.Root.ThreadId, Token);
+            Assert.Equal(observed.Receipt.RunId, live.Thread.ActiveRunId);
+            Assert.Empty(live.Messages);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => store.EnqueueAsync(plan.Root.ThreadId,
+                "News", QueuedInputKind.Steering, "human", null, new(), Token).AsTask());
+            await Assert.ThrowsAsync<InvalidOperationException>(() => store.RecoverInterruptedRunAsync(
+                plan.Root.ThreadId, observed.Receipt.RunId!.Value, live.Thread.Revision, Token).AsTask());
+        }
+        finally { gate.Release(); }
+        var winner = Assert.Single(await Task.WhenAll(one, two), x => x.Execution != null);
+        Assert.Equal(RunStatus.Completed, winner.Execution!.Run.Status);
+        Assert.Equal(winner.Receipt.RunId, winner.Execution.Run.Id);
+        Assert.Single(model.Requests);
+        var later = await b.ReadAsync(_address, Token);
+        Assert.Null(later.Waiting);
+        Assert.Equal(plan.Generation + 1, later.Generation);
+        var snapshot = await store.ReadAsync(plan.Root.ThreadId, Token);
+        var wake2 = await Due(b, later, snapshot.Thread.Revision);
+        var second = await b.AdmitAsync(wake2, registry, (_, _) => true, new Clock(later.Next!.Resolved), Token);
+        Assert.NotEqual(winner.Receipt.RunId, second.Receipt.RunId);
+        var reopened = await SqliteAgentStore.OpenExistingAsync(_folder.FullName, Token);
+        var replay = await new SqliteScheduleLedger(reopened).AdmitAsync(wake, registry, (_, _) => false, clock, Token);
+        Assert.Null(replay.Execution);
+        Assert.Equal(winner.Receipt.RunId, replay.Receipt.RunId);
+        var journal = await reopened.ReadAsync(wake.Root.ThreadId, Token);
+        Assert.Equal([winner.Execution.Run.Id, second.Execution!.Run.Id], journal.Runs.Select(r => r.Id));
+        Assert.Equal([MessageRole.Assistant, MessageRole.Assistant], journal.Messages.Select(m => m.Role));
+        Assert.Equal(2, model.Requests.Length);
+        var brief = "Host instruction\n" + Daily.Instruction;
+        Assert.Equal(["Synthetic only", brief, "Monday", brief], model.Requests[1].Messages.Select(m => m.Text));
+    }
+
+    [Fact]
+    public async Task RevocationAndStaleClaimsWriteNothingAndRunMiddlewareStillAuthorizes()
+    {
+        var store = await Open();
+        var ledger = new SqliteScheduleLedger(store);
+        var plan = await Plan(ledger, Daily);
+        var wake = await Due(ledger, plan, 0);
+        var clock = new Clock(plan.Next!.Resolved);
+        using var model = new ScriptedChatClient();
+        RunContext? seen = null;
+        var registry = Registry(model, new AgentMiddleware(run: [(context, _, _) =>
+        {
+            seen = context;
+            return ValueTask.CompletedTask;
+        }]));
+        foreach (var invalid in new[] { wake with { ExpectedVersion = 0 }, wake with { ExpectedThreadRevision = 1 },
+            wake with { Root = wake.Root with { Binding = "other" } } })
+            await Assert.ThrowsAsync<InvalidOperationException>(() => ledger.AdmitAsync(invalid, registry, (_, _) => true, clock, Token));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ledger.AdmitAsync(wake, registry, (_, _) => false, clock, Token));
+        Assert.Empty((await store.ReadAsync(plan.Root.ThreadId, Token)).Runs);
+        Assert.Equal(wake.ExpectedVersion, (await ledger.ReadAsync(_address, Token)).Version);
+        var result = await ledger.AdmitAsync(wake, registry, (_, _) => true, clock, Token);
+        Assert.Equal(result.Receipt.RunId, seen!.RunId);
+        Assert.True(seen.IsHostInitiated);
+        Assert.Equal(Daily.Instruction, seen.Input);
+        Assert.Equal(RunFailure.Rejected, result.Execution!.Run.Failure);
+        Assert.Empty(model.Requests);
+    }
+
+    [Fact]
+    public async Task CancellationAfterAdmissionSettlesOnceAndRetainsReceipt()
+    {
+        var store = await Open();
+        var ledger = new SqliteScheduleLedger(store);
+        var plan = await Plan(ledger, Daily);
+        var wake = await Due(ledger, plan, 0);
+        var clock = new Clock(plan.Next!.Resolved);
+        var gate = new ChatBarrier();
+        using var model = new ScriptedChatClient(Reply("partial", gate));
+        var registry = Registry(model);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        var active = ledger.AdmitAsync(wake, registry, (_, _) => true, clock, stop.Token);
+        try
+        {
+            await gate.Entered.WaitAsync(TimeSpan.FromSeconds(20), Token);
+            await stop.CancelAsync();
+            var cancelled = await active.WaitAsync(TimeSpan.FromSeconds(20), Token);
+            Assert.Equal(RunStatus.Cancelled, cancelled.Execution!.Run.Status);
+            var state = await store.ReadAsync(plan.Root.ThreadId, Token);
+            Assert.Null(state.Thread.ActiveRunId);
+            Assert.Empty(state.Messages);
+            Assert.Equal(cancelled.Receipt.RunId, Assert.Single(state.Runs).Id);
+            Assert.Null((await ledger.AdmitAsync(wake, registry, (_, _) => true, clock, Token)).Execution);
+            Assert.Single(model.Requests);
+        }
+        finally { gate.Release(); }
+    }
+
+    private sealed class LostAdmission : DbTransactionInterceptor
+    {
+        public override void TransactionCommitted(DbTransaction transaction, TransactionEndEventData eventData)
+        {
+            if (eventData.Context is ConversationDb db && db.ScheduleChanges.Local.Any(c => c.AdmittedOccurrence != null))
+                throw new IOException("Lost admission response.");
+        }
+    }
+
+    [Fact]
+    public async Task LostCommitResponseIsObservationOnlyAndRequiresExplicitRecovery()
+    {
+        var store = await Open();
+        var ledger = new SqliteScheduleLedger(store);
+        var plan = await Plan(ledger, Daily);
+        var manual = await Apply(ledger, plan.Version, new ManualWake(), Start);
+        var wake = new Wake(_address, plan.Root, Assert.Single(manual.Changes).Id, 1, manual.Version, 0);
+        var clock = new Clock(Start);
+        using var model = new ScriptedChatClient();
+        var registry = Registry(model);
+        var faulty = new SqliteScheduleLedger(new SqliteAgentStore(store, new LostAdmission()));
+        var proof = await faulty.AdmitAsync(wake, registry, (_, _) => true, clock, Token);
+        Assert.Null(proof.Execution);
+        var reopened = await Open();
+        var live = await reopened.ReadAsync(plan.Root.ThreadId, Token);
+        Assert.Equal(proof.Receipt.RunId, live.Thread.ActiveRunId);
+        await reopened.RecoverInterruptedRunAsync(plan.Root.ThreadId, proof.Receipt.RunId!.Value, live.Thread.Revision, Token);
+        Assert.Null((await ledger.AdmitAsync(wake, registry, (_, _) => true, clock, Token)).Execution);
+        Assert.Equal(RunStatus.Interrupted, Assert.Single((await store.ReadAsync(plan.Root.ThreadId, Token)).Runs).Status);
+        Assert.Empty(model.Requests);
+    }
+}

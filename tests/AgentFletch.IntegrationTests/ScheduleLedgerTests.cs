@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AgentFletch.IntegrationTests;
 
-public sealed class ScheduleLedgerTests : IDisposable
+public sealed partial class ScheduleLedgerTests : IDisposable
 {
     private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory();
     private readonly ScheduleAddress _address = new(Guid.NewGuid(), Guid.NewGuid());

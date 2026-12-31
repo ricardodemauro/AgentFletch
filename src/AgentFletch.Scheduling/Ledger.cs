@@ -29,7 +29,7 @@ public sealed record ScheduleDefinition(string Title, string Instruction, Cadenc
 public readonly record struct ScheduleAddress(Guid Owner, Guid Schedule);
 public sealed record ScheduleRoot(Guid ThreadId, string Agent, string Binding);
 public enum ScheduleState { Pending, Paused, Planning, Archived }
-public enum SlotState { Planned, Waiting, Manual, Skipped, Superseded }
+public enum SlotState { Planned, Waiting, Manual, Skipped, Superseded, Admitted }
 public sealed record ScheduleSlot(Guid Id, string Slot, long Revision, SlotState State,
     DateTimeOffset Resolved, DateTime? Intended, Adjustment Adjustment);
 public sealed record ScheduleSnapshot(ScheduleAddress Address, ScheduleRoot Root, ScheduleState State,
@@ -43,7 +43,7 @@ public sealed record SkippedRange(long Revision, DateTimeOffset From, DateTimeOf
 /// Changes retain the original plan across edits.</summary>
 public sealed record ScheduleReceipt(Guid Operation, long Version, long Revision, string Action,
     DateTimeOffset Recorded, ScheduleState State, long? TimerGeneration, ScheduleSlot? Next,
-    ImmutableArray<ScheduleSlot> Changes, SkippedRange? Misses, Guid? Replacement);
+    ImmutableArray<ScheduleSlot> Changes, SkippedRange? Misses, Guid? Replacement, Guid? RunId = null, DateTimeOffset? Deadline = null);
 
 public abstract record ScheduleCommand;
 public sealed record Provision(string Agent, string Binding, ScheduleDefinition Definition) : ScheduleCommand;

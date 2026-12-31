@@ -1,0 +1,137 @@
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text.Json;
+using AgentFletch.Storage.Sqlite;
+using Microsoft.EntityFrameworkCore;
+
+[assembly: InternalsVisibleTo("AgentFletch.IntegrationTests")]
+
+namespace AgentFletch.Scheduling.Sqlite;
+
+// Internal until the host has an unattended policy and deadline supervisor.
+// The caller supplies a trusted, tool-free registration and a local grant check.
+internal sealed record Wake(ScheduleAddress Address, ScheduleRoot Root, Guid Occurrence, long Revision,
+    long ExpectedVersion, long ExpectedThreadRevision);
+
+internal sealed record Admission(ScheduleReceipt Receipt, RunResult? Execution);
+
+public sealed partial class SqliteScheduleLedger
+{
+    internal async Task<Admission> AdmitAsync(Wake wake, AgentRegistry registry,
+        Func<Wake, AgentRegistration, bool> authorized, TimeProvider clock, CancellationToken token)
+    {
+        var definition = await RevisionAsync(wake.Address, wake.Revision, token);
+        var digest = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+            new { wake.Address, wake.Root, wake.Occurrence, wake.Revision, definition })));
+        using (var check = store.OpenContext())
+        {
+            var root = await Owned(check, wake.Address, token);
+            if (wake.Root != new ScheduleRoot(root.ThreadId, root.Agent, root.Binding))
+                throw new InvalidOperationException("Schedule binding mismatch.");
+            if (await Observe(check, wake, digest, token) is { } prior)
+                return new(prior, null);
+        }
+
+        var registration = registry.Get(wake.Root.Agent);
+        var agent = registration.Definition;
+        if (!registration.AllowedTargets.IsEmpty || !registration.AllowedSkills.IsEmpty ||
+            registration.Workspace != null || agent.ToolRegistry.Count != 0 || agent.Limits.MaxModelCalls != 1 ||
+            agent.Limits.MaxToolCalls != 0 || !agent.Middleware.Model.IsEmpty ||
+            agent.Limits.Timeout > TimeSpan.FromMinutes(definition.TimeoutMinutes))
+            throw new InvalidOperationException("A bounded single-call registration is required.");
+
+        var snapshot = await store.ReadAsync(wake.Root.ThreadId, token);
+        ScheduleReceipt? receipt = null;
+        RunResult? result = null;
+        var runner = new AgentRunner(store);
+        await foreach (var item in runner.StreamHostAsync(agent, snapshot, definition.Instruction, Reserve, token))
+            if (item is RunEnded ended) result = ended.Result;
+        return new(receipt ?? throw new InvalidOperationException("Unconfirmed admission."), result);
+
+        async Task<InputClaim?> Reserve(Run candidate)
+        {
+            try
+            {
+                var outcome = await ClaimAsync(wake, snapshot, candidate, definition, digest,
+                    () => authorized(wake, registration), clock, token);
+                receipt = outcome.Receipt;
+                return outcome.Claim;
+            }
+            catch
+            {
+                // Even a post-commit transport failure cannot authorize execution.
+                // Resolve on a new connection after disposal of the failed transaction.
+                using var proof = store.OpenContext();
+                await Owned(proof, wake.Address, CancellationToken.None);
+                receipt = await Observe(proof, wake, digest, CancellationToken.None);
+                if (receipt == null) throw;
+                return null;
+            }
+        }
+    }
+
+    private static async Task<ScheduleReceipt?> Observe(ConversationDb db, Wake wake, string digest, CancellationToken token)
+    {
+        var prior = await db.ScheduleChanges.AsNoTracking().SingleOrDefaultAsync(
+            c => c.Schedule == wake.Address.Schedule && c.AdmittedOccurrence == wake.Occurrence, token);
+        if (prior == null) return null;
+        var receipt = Receipt(prior);
+        if (prior.Digest != digest || receipt.RunId != prior.RunId || prior.RunId == null)
+            throw new InvalidOperationException("Conflicting admission.");
+        return receipt;
+    }
+
+    private async Task<(ScheduleReceipt Receipt, InputClaim? Claim)> ClaimAsync(Wake wake, ThreadSnapshot snapshot,
+        Run candidate, ScheduleDefinition definition, string digest, Func<bool> authorized, TimeProvider clock, CancellationToken token)
+    {
+        using var db = store.OpenContext();
+        using var tx = await db.Database.BeginTransactionAsync(token);
+        var root = await Owned(db, wake.Address, token);
+        if (await Observe(db, wake, digest, token) is { } prior)
+            return (prior, null);
+
+        var thread = await db.Threads.SingleAsync(t => t.Id == root.ThreadId, token);
+        var slot = await db.Occurrences.SingleAsync(s => s.Schedule == root.Id && s.Id == wake.Occurrence, token);
+        if (root.State != "Planning" || root.Version != wake.ExpectedVersion ||
+            new ScheduleRoot(thread.Id, root.Agent, root.Binding) != wake.Root ||
+            thread.AgentId != root.Agent || thread.RootId != null || thread.ActiveRunId != null ||
+            thread.Snapshot() != snapshot.Thread || thread.Revision != wake.ExpectedThreadRevision ||
+            slot.Revision != wake.Revision || slot.State is not ("Waiting" or "Manual") ||
+            !snapshot.PendingInputs.IsEmpty || !snapshot.Invocations.IsEmpty ||
+            snapshot.Runs.Any(r => r.Status is RunStatus.Running or RunStatus.Interrupted) ||
+            await db.TaskMembers.AnyAsync(m => m.Thread == thread.Id, token) ||
+            await db.QueuedInputs.AnyAsync(q => q.ThreadId == thread.Id && q.State == "Pending", token) ||
+            await db.Runs.AnyAsync(r => r.ThreadId == thread.Id &&
+                !db.ScheduleChanges.Any(c => c.Schedule == root.Id && c.RunId == r.Id), token))
+            throw new InvalidOperationException("Stale, held or ineligible schedule.");
+
+        var next = await Current(db, root.Id, "Planned", token) ?? throw new InvalidDataException();
+        var last = await db.ScheduleChanges.SingleAsync(c => c.Schedule == root.Id && c.Version == root.Version, token);
+        var now = clock.GetUtcNow();
+        if (now < slot.Resolved || now < last.Recorded || !authorized())
+            throw new InvalidOperationException("Not due or authority revoked.");
+
+        // No external dispatch between claim and admission. Losing writers
+        // observe the same receipt without ever obtaining a live run lease.
+        root.Version = checked(root.Version + 1);
+        slot.State = "Admitted";
+        var receipt = new ScheduleReceipt(Guid.NewGuid(), root.Version, slot.Revision, "Admit", now,
+            ScheduleState.Planning, null, Snapshot(next), [Snapshot(slot)], null, null,
+            candidate.Id, now.AddMinutes(definition.TimeoutMinutes));
+        db.ScheduleChanges.Add(new ScheduleChangeRow
+        {
+            Schedule = root.Id,
+            Version = root.Version,
+            Revision = slot.Revision,
+            Operation = receipt.Operation,
+            Digest = digest,
+            Recorded = now,
+            AdmittedOccurrence = slot.Id,
+            RunId = candidate.Id,
+            Receipt = JsonSerializer.Serialize(receipt)
+        });
+        var claim = await store.CommitStartAsync(db, tx, thread, candidate with { Status = RunStatus.Running },
+            [], [], now, token);
+        return (receipt, claim);
+    }
+}
