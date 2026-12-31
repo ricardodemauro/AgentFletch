@@ -498,6 +498,19 @@ usage and the normal argument and permission checks before dispatch. A saved
 usage record alone does not prove a tool ran. Check the receipt before taking
 another action.
 
+The named review agents are instructed to make at most one tool call per
+response. The adapter checks this independently. The [compatible delta
+type](https://github.com/openai/openai-python/blob/main/src/openai/types/chat/chat_completion_chunk.py)
+uses an optional list. [Ollama's local implementation](https://github.com/ollama/ollama/blob/main/openai/openai.go)
+omits empty lists. Neither establishes what the Cloud service sent in an
+earlier discarded response. An empty list contributes no fragments. Text,
+finish reason and usage on that same event still count. A tool finish
+without an accumulated call, multiple entries, repeated identities and
+nonzero indexes fail the response before dispatch. No parallelism flag is
+required. The owner sees a fixed explanation for recent failed runs while
+the host retains the advisory. Inspect earlier receipts before requesting
+one action. Nothing is replayed automatically.
+
 ## While a reply streams
 
 **Steer** adds text at the next safe turn boundary. **Follow up** waits for the current work and steering to finish. The buttons are explicit because Enter during streaming inserts a newline. **Stop** requests cancellation and leaves unclaimed messages paused. An item already claimed may have run. **Resume queue** drains remaining work, starting with steering. **Clear queue** removes all currently pending items across tabs without cancelling the active turn.
@@ -917,7 +930,7 @@ Buffered settlement does not measure interactive streaming latency.
 | --- | --- | --- |
 | Packaged CLI | [#56](https://github.com/ricardodemauro/AgentFletch/issues/56) records live C1–C3 in #75–#77 | These scenarios use different requests and cannot certify browser delivery |
 | Named same-thread browser | Live DeepSeek after #132 completed four exchanges, three runs and reopen ($0.00142) | Buffered settlement does not prove interactive SSE latency |
-| Linked browser | #133–#134 and the v2 scripted panel complete clarification, delivery and reopen | Previous live brief guard stopped before dispatch ($0.00070) |
+| Linked browser | #133–#134 and the v2 scripted panel complete clarification, delivery and reopen | First live attempt stopped at brief scope ($0.00070). Linked-v2 admitted the Analyst, then stopped on exchange 2 before dispatch ($0.00158 total). Array count unknown |
 | Detached browser | #135–#139 and the v2 scripted worker complete automatic wakes, delivery and reopen | Live stops at length ($0.00105), wording ($0.00152), then report line ($0.00174). Clarification and authorized read reached. Final delivery and restart remain unverified live |
 | Retrieval | #140–#141 and #148 verify offline provenance and refusal | [#84](https://github.com/ricardodemauro/AgentFletch/issues/84) needs independently verified egress. Search challenge and unexpected HTML remain separate |
 

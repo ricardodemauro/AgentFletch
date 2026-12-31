@@ -7,11 +7,11 @@ from linked_check import POSITIONS
 
 EDGE = 'detached'
 PROMPT = 'Review release checks. Use detach_task for Analyst with zero history. '+linked.INSTRUCTIONS
-FIRST = 'cdcbd15a27ae05ee3562236dd626e075cda5e7964649a3cc352fb63627c25dc2'
+FIRST = '5b5ceb8185696b756031bfec96bed160f7693fafc2def7dd1fceea9586f42c41'
 if linked.POLICY == linked.EXTENDED:
-    FIRST = 'c0e6008554a8b41636ffc0ed96ba1b14f2bb78ed122d1660b37b55990901653e'
-SCOPES = (FIRST, linked.SCOPES[1], 'a11b06962bf59c2e112eca4f9163c0d4f83f091185890ac88c0f924f40898be0',
-          linked.READER, linked.READER, '05f8dc15f5e7b72697bbd6b753374626f1b89d6ebfb14a1d4de9f522d5ed5728')
+    FIRST = '5ab40d0d16c7db1497d5f2e5d1d2de2d1d3cd64a23c74850e7274585bcc96123'
+SCOPES = (FIRST, linked.SCOPES[1], '3d3c69e9b989a50706cc23129e6717c286da92cccd698454cb4638b66f427021',
+          linked.READER, linked.READER, '4cc34297b8050162ae4d23690117c26ed93e67682e6162673c9cfde53306167c')
 
 
 class DetachedMeter(linked.LinkedMeter):

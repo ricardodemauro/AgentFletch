@@ -16,15 +16,15 @@ from functional_meter import DEEPSEEK, COMPLETION, Meter, RESERVE, ResponseError
 from reopen import frames, usage
 from workspace_check import receive, reserve, run_case, start
 
-FIRST = 'd60f5cea76ef5ff87ee493915dc0213089a14a0eac131b4713c43fd007ca0cab'
+FIRST = '48a53aff679921a7c953558aa23e2a2fcdd9cb76faa3de83dfc9ffb67d979466'
 # Full request except messages after the system instruction.
-CHILD = '7f1bcdedff4da231228bb1d50361a107ecfe39af8618c93eb3d07e6f8850c249'
-RETURNED = '6d8aa2f8601bea2c226d78bf6cdfd1b0dca13983c6b28a4861b6a45cb8effd1c'
+CHILD = 'd9bc405c4d11f58459675adcb63cf404b4da5170826c0560d24300ccbd4dbb9f'
+RETURNED = '18287580b6aa62e91f352135d3b092ffe31d1dc8500a1013430fadc866fe6d92'
 HASHES = {
     MODEL: (FIRST, CHILD, RETURNED),
-    DEEPSEEK: ('d7f2affcf7f47eab8b927763346a7015141ebfade82000ebbac1294ffead92d5',
-               'ba4a16222f152a40d7ecc20431e554db9482a7233eafd464ecd57335a8ddbe9c',
-               'b3d755dc6f6b94c88399113f64e162a57b15b6842d051d55d6eaee42ed310d1d'),
+    DEEPSEEK: ('c9f5c41bb0996814a7479fd3bcfe654642f6de1ed989048f4bbd2f0192d88375',
+               '0ba8e95366e03595532a572070323831117cded2f1ff73749693b0879bc951f9',
+               'a08e01fcd2f5e24d16c7b99ec43388a893407feb2cf701d594c684cdf2dbe9ee'),
 }
 FILES = {'README.md': 'Setup\nCheck the staging build\nRequirement\nDashboard opens'}
 LEAD = 'qa-ho1:handbook:QA Lead:Analyst'
