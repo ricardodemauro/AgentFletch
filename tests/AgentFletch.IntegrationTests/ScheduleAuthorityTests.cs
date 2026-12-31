@@ -22,9 +22,9 @@ public sealed partial class ScheduleLedgerTests
         }
     }
 
-    private static AgentRegistry WithProbe(ScriptedChatClient model, Probe probe) =>
+    private static AgentRegistry WithProbe(ScriptedChatClient model, Probe probe, Func<bool>? permit = null) =>
         new([new AgentRegistration(new AgentDefinition("News", "Synthetic only", model, tools: [probe],
-            limits: new RunLimits(maxModelCalls: 2, maxToolCalls: 1), allowTool: (_, call) => call.Name == probe.Name))]);
+            limits: new RunLimits(maxModelCalls: 2, maxToolCalls: 1), allowTool: (_, call) => call.Name == probe.Name && permit?.Invoke() != false))]);
 
     private static ChatScript RequestProbe(ChatBarrier? barrier = null) =>
         new([new ChatResponseUpdate(ChatRole.Assistant,
@@ -77,9 +77,10 @@ public sealed partial class ScheduleLedgerTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task RevocationWhileModelOrExecutionCheckpointIsInFlightPreventsInvocation(bool atCheckpoint)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task RevocationWhileModelOrExecutionCheckpointIsInFlightPreventsInvocation(bool atCheckpoint, bool nativeOnly)
     {
         var gate = new ChatBarrier();
         var policy = new RevokeAtCheckpoint();
@@ -89,9 +90,9 @@ public sealed partial class ScheduleLedgerTests
         var wake = await Due(ledger, plan, 0);
         using var model = new ScriptedChatClient(RequestProbe(gate));
         var probe = new Probe(_ => Task.CompletedTask);
-        var registry = WithProbe(model, probe);
+        var registry = WithProbe(model, probe, () => !nativeOnly || policy.Current);
         bool current = true;
-        var grant = new WakeGrant(wake, registry.Get("News"), _ => current && policy.Current, probe);
+        var grant = new WakeGrant(wake, registry.Get("News"), _ => current && (nativeOnly || policy.Current), probe);
         var pending = ledger.AdmitAsync(wake, registry, grant, new Clock(plan.Next!.Resolved), Token);
         try
         {

@@ -708,7 +708,8 @@ public sealed partial class AgentRunner(IAgentStore store)
                 stop.ThrowIfCancellationRequested();
                 // The executing checkpoint and event delivery both yielded.
                 // A denial here retains the conservative uncertainty hold.
-                if (turn.HostAllows?.Invoke(call.Name) == false)
+                if (turn.HostAllows is { } allowed &&
+                    (agent.AllowTool?.Invoke(context, call) != true || !allowed(call.Name)))
                     throw new InvalidOperationException();
                 var value = await prepared(context, stop, dispatch);
                 stop.ThrowIfCancellationRequested();
