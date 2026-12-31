@@ -201,8 +201,10 @@ It uses synthetic search and version metadata, even when provider keys exist. Op
 the cited PyPI link yourself leaves the app. The app never visits it.
 
 The host grants only `search_web` for the fixed DDGS query and `fetch_page` for one
-exact HTTPS metadata URL without redirects. Each run has at most three local model
-steps and two tool calls. The signed-in owner gets a citation only after both scoped
+exact HTTPS metadata URL without redirects. Each run has at most four local model
+steps and three tool calls, including loading the packaged
+[ddgs-docs](../samples/SearchWeb/skills/ddgs-docs/SKILL.md) recipe. The
+scripted client invokes both operations through `call_tool`. It never loads a user draft. The signed-in owner gets a citation only after both scoped
 receipts and the versioned fact match. A successful invocation can return a refusal.
 **Not retrieved** preserves the safe reason and retry guidance without a citation.
 Removing the setting and restarting hides these threads and denies their sockets.
