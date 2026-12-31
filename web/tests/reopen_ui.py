@@ -29,7 +29,7 @@ def run(case, url):
             expect(page.get_by_role("status")).to_have_text("Ready", timeout=95000)
             assert page.url == url and "GPT-OSS 120B" in page.locator(".tag.remote").inner_text()
             expect(page.locator("article.user")).to_have_count(n)
-            replies = page.locator("article:not(.user) div").all_inner_texts()
+            replies = page.locator("article:not(.user):not(.stream) af-markdown").all_inner_texts()
             assert len(replies) == n
             state = page.evaluate("async()=> (await fetch('/api/threads/'+location.pathname.split('/')[2]+'/queue')).json()")
             usage = state["directoryUsage"]

@@ -1,4 +1,5 @@
 """No browser, secrets, or provider calls."""
+import json
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -91,10 +92,409 @@ class Accounting(unittest.TestCase):
 
     def test_no_missing_meter_or_altered_history(self):
         for key in (b'cached_tokens',b'completion_tokens',b'prompt_tokens'):
-            with self.assertRaises(KeyError):
+            with self.assertRaisesRegex(ValueError, '^usage-fields$'):
                 usage(mock('proposal').replace(key,b'missing'),100)
         with self.assertRaises(ValueError):
             continuation(b'{"messages":[{},{}]}',{'messages':[]},('sample',UPDATE,'receipt'))
+
+
+
+class Workspace(unittest.TestCase):
+    def test_distinct_checklist_stops_do_not_echo_items(self):
+        from workspace_check import ChecklistCount, ChecklistStatus, FILES, offline, proposal
+        frame = json.loads(offline(4).splitlines()[0][5:])
+        fn = frame['choices'][0]['delta']['tool_calls'][0]['function']
+        original = fn['arguments']
+        for count, status, category in [(2,'pending',ChecklistCount),(3,'in_progress',ChecklistStatus)]:
+            args = json.loads(original)
+            args['items'] = args['items'][:count]
+            args['items'][0]['status'] = status
+            fn['arguments'] = json.dumps(args)
+            with self.assertRaises(category) as caught:
+                proposal(b'data: '+json.dumps(frame).encode(),4,set(FILES),False)
+            self.assertEqual(str(caught.exception),'')
+
+    def test_analyst_requires_both_reads_and_refuses_checklist(self):
+        from workspace_check import FILES, offline, proposal
+        done = offline(4, analyst=True)
+        self.assertIsNone(proposal(done,4,set(FILES),False,analyst=True))
+        with self.assertRaises(ValueError):
+            proposal(done,4,{'README.md'},False,analyst=True)
+        with self.assertRaises(ValueError):
+            proposal(offline(4),4,set(FILES),False,analyst=True)
+
+    def test_handoff_brief_rejection_is_specific_and_private(self):
+        from handoff_check import BriefError, proposal
+
+        def stream(index, args):
+            tool = 'transfer_to_agent' if index == 0 else 'return_to_agent'
+            fn = dict(name=tool, arguments=json.dumps(args))
+            delta = dict(tool_calls=[dict(index=0, id='reused', type='function', function=fn)])
+            event = dict(id='stream', choices=[dict(index=0, delta=delta, finish_reason='tool_calls')])
+            return ('data: '+json.dumps(event)+'\n\ndata: [DONE]\n\n').encode()
+
+        good = dict(objective='Review', relevantContext='README.md', priorDecisions='Staging',
+                    constraints='Read only', expectedResult='Cited summary')
+        for index, outer in [(0, dict(targetId='Analyst', historyExchanges=0)), (2, {})]:
+            args = dict(outer, brief=good)
+            cid, _, accepted = proposal(stream(index, args), index)
+            self.assertEqual((cid, accepted), ('reused', args))
+            missing = good.copy()
+            del missing['objective']
+            for bad, field, reason in [
+                (outer, 'brief', 'missing'),
+                (dict(outer, brief=None), 'brief', 'null'),
+                (dict(outer, brief='private'), 'brief', 'non-object'),
+                (dict(outer, brief=missing), 'objective', 'missing'),
+                (dict(outer, brief=dict(good, relevantContext=None)), 'relevantContext', 'null'),
+                (dict(outer, brief=dict(good, priorDecisions=['private'])), 'priorDecisions', 'non-string'),
+                (dict(outer, brief=dict(good, constraints=' \t\n\u2003')), 'constraints', 'blank'),
+                (dict(outer, brief=dict(good, expectedResult='')), 'expectedResult', 'blank'),
+                (dict(outer, brief=dict(good, private='private')), 'brief', 'unexpected-field'),
+            ]:
+                with self.subTest(index=index, field=field, reason=reason):
+                    with self.assertRaises(BriefError) as error:
+                        proposal(stream(index, bad), index)
+                    self.assertEqual(error.exception.args, (field, reason))
+
+    def test_handoff_response_diagnostics_are_positioned_and_redacted(self):
+        import handoff_check as h
+
+        def frame(delta, finish=None):
+            return dict(id='private', model=h.DEEPSEEK,
+                        choices=[dict(index=0, delta=delta, finish_reason=finish)])
+
+        def stream(*events):
+            return b''.join(b'data: '+json.dumps(e).encode()+b'\n\n' for e in events)+b'data: [DONE]\n\n'
+
+        def call(args):
+            return dict(index=0, id='private', type='function', function=dict(name='read_file', arguments=args))
+
+        first = call('{"root":"project",')
+        start = frame(dict(tool_calls=[first]))
+        end = frame(dict(tool_calls=[dict(index=0, function=dict(arguments='"path":"README.md"}'))]), 'tool_calls')
+        counts = dict(id='private', model=h.DEEPSEEK, choices=[], usage=dict(prompt_tokens=10,
+                      prompt_tokens_details=dict(cached_tokens=0), completion_tokens=4, total_tokens=14))
+        empty = frame(dict(tool_calls=[]))
+        good = stream(empty, start, empty, end, counts)
+        self.assertEqual(usage(good, 100, 'fixture-key', model=h.DEEPSEEK)['Output'], 4)
+        self.assertEqual(h.proposal(good,1)[2], dict(root='project',path='README.md'))
+        text = frame(dict(content='private'))
+        stop = frame(dict(content='private'), 'stop')
+        self.assertIsNone(h.proposal(stream(frame(dict(content='private',tool_calls=[]),'stop')),3))
+        boundary = frame(dict(content='📋'*512))
+        for events in ([text,start,end], [start,text,end], [boundary,start,end],
+                       [frame(dict(content=' ',tool_calls=[first])),end]):
+            self.assertEqual(h.proposal(stream(*events),1), h.proposal(good,1))
+        for events, code in [
+            ([boundary,start,text,end], 'tool-text-limit'),
+            ([text,start,frame({},'stop')], 'call-finish-stop'),
+            ([stop], 'no-call-stop'),
+            ([start,frame({},'stop')], 'call-finish-stop'),
+            ([start], 'finish-missing'),
+            ([start,frame({},'')], 'finish-empty'),
+            ([start,frame({},'length')], 'finish-length'),
+            ([start,frame({},'private')], 'finish-other'),
+            ([start,end,end], 'duplicate-finish'),
+            ([start,end,text], 'after-finish'),
+            ([frame(dict(tool_calls=[]),'tool_calls')], 'empty-call'),
+            ([frame(dict(tool_calls=[]),'stop')], 'empty-call'),
+            ([frame(dict(tool_calls=None),'stop')], 'call-count-type'),
+            ([frame(dict(tool_calls=[first,first]),'tool_calls')], 'multiple-calls'),
+            ([start,frame(dict(tool_calls=[dict(index=1,function=dict(arguments='}'))]),'tool_calls')], 'call-index'),
+            ([start,start,end], 'repeated-identity'),
+            ([start,frame({},'tool_calls')], 'argument-json'),
+            ([frame(dict(tool_calls=[call('{"root":"project","path":"private"}')]),'tool_calls')], 'read-path'),
+        ]:
+            with self.subTest(code=code), self.assertRaises(h.ResponseError) as error:
+                with h.gate(1,'offline-response'):
+                    h.proposal(stream(*events),1)
+            self.assertEqual(error.exception.args, ('exchange',2,'offline-response',code))
+        for raw, code in [(good.replace(b'[DONE]',b''),'sse-terminal'), (b'data: private\n\n'+good,'sse-json'),
+                          (stream(start,end), 'usage-count'), (stream(start,end,dict(counts, usage=dict(counts['usage'],total_tokens=15))), 'usage-total'),
+                          (good.replace(b'README.md',b'fixture-key'),'reflection')]:
+            with self.subTest(code=code), self.assertRaises(h.ResponseError) as error:
+                with h.gate(1,'usage-unsettled'):
+                    usage(raw,100,'fixture-key',model=h.DEEPSEEK)
+            self.assertEqual(error.exception.args, ('exchange',2,'usage-unsettled',code))
+
+    def test_handoff_stops_before_releasing_an_unreconciled_response(self):
+        import handoff_check as h
+        from workspace_check import offline
+        meter = h.HandoffMeter()
+        meter.before = BEFORE
+        # Matched ledger/debit but outside the strict single-call rate check.
+        bad = state([(400,64,30)],'.00016')
+        now = h.time.monotonic()
+        with TemporaryDirectory() as tmp, patch.object(meter,'read',return_value=bad), \
+                patch.object(h.signal,'setitimer',return_value=(500,0)), \
+                patch.object(h.time,'gmtime',return_value=h.time.struct_time((2026,1,1,1,1,1,1,1,0))), \
+                patch.dict(h.os.environ,OLLAMA_API_KEY='not-a-real-key'), \
+                patch.object(h,'exchange',return_value=offline(1)) as post:
+            for deadline in (now+300,now+360,now+360):
+                with self.assertRaises((ValueError, FileExistsError)):
+                    h.paid(Path(tmp),meter,0,b'body',now,deadline,lambda:True)
+            post.assert_called_once_with(None,COMPLETION,b'body')
+            self.assertEqual(meter.before,BEFORE)
+            self.assertEqual(meter.limit,D('.10'))
+
+    def test_workspace_admission_limits_and_history(self):
+        from workspace_check import WorkspaceMeter, admit, offline, proposal, extend, reserve, FILES
+        from functional_meter import RESERVE
+        self.assertEqual((Meter.limit,WorkspaceMeter.limit),(D('.075'),D('.125')))
+        self.assertEqual(WorkspaceMeter.limit,5*RESERVE)
+        expected = {'model':'gpt-oss:120b','stream':True,'max_completion_tokens':1536,'messages':[]}
+        body = json.dumps(expected).encode()
+        self.assertEqual(admit(body,5,expected,80),expected)
+        for data,index,budget in [(body,1,450),(body,6,450),(body,5,79),(body+b' '*8192,2,450),
+                                  (body.replace(b'120b',b'20b'),2,450),
+                                  (json.dumps(expected|{'plugins':[]}).encode(),2,450)]:
+            with self.assertRaises(ValueError):
+                admit(data,index,expected,budget)
+        with TemporaryDirectory() as folder:
+            reserve(Path(folder),1,body)
+            with self.assertRaises(FileExistsError):
+                reserve(Path(folder),1,body)
+        for raw in [offline(1).replace(b'glob',b'edit_file'),offline(2).replace(b'README.md',b'../outside'),
+                    offline(4),offline(5),offline(1).replace(b'tool_calls"',b'wrong"')]:
+            with self.assertRaises(ValueError):
+                proposal(raw,1,set(),False)
+        read = proposal(offline(2),2,set(),False)
+        with self.assertRaises(ValueError):
+            extend(expected,read,'{"error":"denied"}',set())
+        self.assertEqual(proposal(offline(4),4,set(FILES),False)[1],'write_todo')
+        with self.assertRaises(ValueError):
+            proposal(offline(4),4,set(FILES),True)
+        with self.assertRaises(ValueError):
+            usage(offline(1).replace(b'[DONE]',b''),100)
+
+
+
+class DeepSeekHandoff(unittest.TestCase):
+    def test_model_is_exact_for_manifest_request_and_every_sse_frame(self):
+        import handoff_check as h
+        model = h.DEEPSEEK
+        meter = h.DeepSeekMeter(None)
+        hour = h.time.strftime('%Y-%m-%dT%H:00:00Z', meter.utc)
+        meter.verify_plan(dict(model=model, utc_hour=hour))
+        sample = dict(model=model, choices=[], usage=dict(prompt_tokens=12, completion_tokens=4,
+                      total_tokens=16, prompt_tokens_details=dict(cached_tokens=3)))
+        raw = ('data: '+json.dumps(sample)+'\n\ndata: [DONE]\n\n').encode()
+        self.assertEqual(usage(raw,400,model=model)['Cached'],3)
+        for other in ('deepseek-v4.1-flash','deepseek-v4.1-flash:1017',h.MODEL):
+            with self.subTest(other=other), self.assertRaises(ValueError):
+                meter.verify_plan(dict(model=other,utc_hour=hour))
+            with self.assertRaises(ValueError):
+                usage(('data: '+json.dumps(dict(model=other,choices=[]))+'\n\n').encode()+raw,400,model=model)
+            with self.assertRaises(ValueError):
+                h.admit(json.dumps(dict(model=other)).encode(),None,[],None,model)
+        with self.assertRaises(ValueError):
+            meter.verify_plan(dict(model=model,utc_hour='stale'))
+
+    def test_utc_prices_and_single_exchange_settlement(self):
+        import time
+        from functional_meter import DEEPSEEK, estimate
+        receipt = (1000,500,100)
+        for when, peak in [('2026-12-30 11:59',False), ('2026-12-30 12:00',True),
+                           ('2026-12-30 17:59',True), ('2026-12-30 18:00',False),
+                           ('2027-01-02 14:00',False)]:
+            utc = time.strptime(when,'%Y-%m-%d %H:%M')
+            cost = D('.000273') if peak else D('.0001365')
+            self.assertEqual(estimate(*receipt,model=DEEPSEEK,utc=utc),cost)
+            self.assertEqual(4*estimate(8192,0,1536,model=DEEPSEEK,utc=utc),
+                             D('.0172032') if peak else D('.0086016'))
+            good = state([receipt],cost)
+            paid,predicted,_ = reconcile(BEFORE,[good,good],[receipt],model=DEEPSEEK,utc=utc)
+            self.assertEqual((paid,predicted),(cost,cost))
+            for bad in (state([receipt],cost/2 if peak else cost*2),
+                        state([receipt],cost,cost+D('.000001')), state([(1000,0,100)],cost)):
+                with self.assertRaises(ValueError):
+                    reconcile(BEFORE,[bad,bad],[receipt],model=DEEPSEEK,utc=utc)
+
+    def test_usage_must_accrue_to_the_exact_revision(self):
+        import time
+        from functional_meter import DEEPSEEK, snapshot
+        utc = time.strptime('2026-12-30 14:00','%Y-%m-%d %H:%M')
+        since = '2026-12-29T14:00:00Z'
+        base = dict(range='24h', scope='self', group_by='model', granularity='hour')
+        base['from'] = since
+
+        def read(model, n):
+            cost = D('.000273')
+            row = dict(request_count=n, input_tokens=1000*n, cached_input_tokens=500*n,
+                       output_tokens=100*n, usage_usd=cost*n)
+            balance = dict(included=dict(balance_usd=0,allowance_usd=0), purchased=dict(balance_usd=1-cost*n))
+            usage = dict(base, totals=dict(row, groups=[dict(row,model=model)] if n else []))
+            with patch.object(time, 'time', return_value=1798639200):
+                return snapshot(usage, balance, model=DEEPSEEK)
+
+        before = read(DEEPSEEK,0)
+        for model in (DEEPSEEK, 'deepseek-v4.1-flash'):
+            after = read(model,1)
+            if model == DEEPSEEK:
+                self.assertEqual(after[1][:4], (1,1000,500,100))
+            else:
+                with self.assertRaises(ValueError):
+                    reconcile(before,[after,after],[(1000,500,100)],model=DEEPSEEK,utc=utc)
+
+    def test_hour_rollover_stops_before_dispatch_and_during_settlement(self):
+        import handoff_check as h
+        first, second = [h.time.strptime('2026-12-30 '+t,'%Y-%m-%d %H:%M') for t in ('11:40','12:00')]
+        with patch.object(h.time,'gmtime',return_value=first):
+            meter = h.DeepSeekMeter(None)
+        meter.before = BEFORE
+        now = h.time.monotonic()
+        with patch.object(h.time,'gmtime',return_value=second), patch.object(h,'exchange') as post:
+            with self.assertRaises(ValueError):
+                h.paid(None,meter,0,b'body',now,now+360,lambda:True)
+            post.assert_not_called()
+        with patch.object(h.time,'gmtime',side_effect=[first,second]), patch.object(Meter,'read',return_value=BEFORE):
+            with self.assertRaises(ValueError):
+                meter.settle((1000,500,100))
+            self.assertEqual(meter.spent,0)
+
+
+
+class LinkedPanel(unittest.TestCase):
+    def test_clarification_and_complete_reports_are_scoped(self):
+        import linked_check as linked
+        saved = linked.State('parent', [], 'child', 'task', 'question', [])
+        answer = dict(taskId='task',questionId='question',text=linked.ANSWER)
+        linked.validate('answer_child',answer,saved)
+        for wrong in [dict(taskId='other'),dict(questionId='other'),dict(text='Use preview'),dict(extra=True)]:
+            with self.assertRaisesRegex(ValueError,'answer'):
+                linked.validate('answer_child',answer|wrong,saved)
+        with self.assertRaisesRegex(ValueError,'question'):
+            linked.validate('ask_parent',dict(text='Ask the user'),saved)
+        assign = dict(targetId='Analyst',brief=dict(objective='Check README.md',relevantContext='Ask environment',
+                      priorDecisions='None',constraints='Read only',expectedResult='One cited line'))
+        for wording in ('Ask environment','Confirm deployment target','Ask parent for the release tier','Which env?'):
+            linked.validate('delegate_task',assign|dict(brief=assign['brief']|dict(relevantContext=wording)),saved)
+
+        def brief(**overrides):
+            return dict(brief=assign['brief']|overrides)
+
+        for change,code in [
+            (dict(historyExchanges=True),'assignment-history-type'),(dict(historyExchanges=1),'assignment-history'),
+            (dict(continue_parent=True),'assignment-continue'),(dict(targetId='Other'),'assignment-target'),
+            (dict(secret='private'),'assignment-fields'),(brief(constraints='x'*1200),'brief-length'),
+            (brief(relevantContext='Private: STAGING'),'brief-environment-disclosure'),
+            (brief(priorDecisions='PreView'),'brief-environment-disclosure'),
+            (brief(objective='The dashboard must open'),'brief-finding-disclosure'),
+            (brief(expectedResult='Dashboard  opens'),'brief-finding-disclosure'),
+            (brief(constraints='[PLAN] private'),'brief-plan-marker'),
+            (brief(objective='Check ../README.md'),'brief-source'),
+            (brief(relevantContext='private'),'brief-environment-scope')]:
+            with self.subTest(code=code), self.assertRaises(linked.ResponseError) as error:
+                with linked.h.gate(0,'offline-response'):
+                    linked.validate('delegate_task',assign|change,saved)
+            self.assertEqual(error.exception.args, ('exchange',1,'offline-response',code))
+    def test_only_grounded_report_fields_pass_and_rejected_text_is_withheld(self):
+        import linked_check as linked
+        def frame(text):
+            return mock('lookup').replace(b'"HARBOR-47"',json.dumps(text).encode())
+
+        state = linked.State('parent', [], 'child', 'task', 'question', [])
+        facts = dict(environment='staging', source='README.md', component='dashboard', required_state='open')
+        child = json.dumps(facts,indent=4).replace('README', r'\u0052EADME')
+        parent = json.dumps(facts,sort_keys=True)
+        for i,text in enumerate((child,parent),4):
+            with redirect_stdout(StringIO()) as evidence:
+                self.assertEqual(linked.proposal(frame(text),i,state),text)
+            self.assertIn('dashboard',evidence.getvalue())
+            state = state._replace(reports=state.reports+(text,))
+
+        for bad,code in [(parent+' private','json'), ('{"source":"private",'+parent[1:],'json'),
+                         (json.dumps(facts|dict(notes='[plan] private')),'fields'),
+                         ('[]','fields'),(' '*512+parent,'size'),
+                         *((json.dumps(facts|{k:v}),k) for k,v in (
+                             ('source','other.md'), ('environment','preview'), ('component','banner'),
+                             ('required_state','closed'), ('required_state',True),
+                             ('required_state','open in two seconds')))]:
+            with redirect_stdout(StringIO()) as log, self.assertRaises(linked.ResponseError) as error:
+                linked.proposal(frame(bad),5,state._replace(reports=(child,)))
+            self.assertEqual(error.exception.args,('report-'+code,))
+            self.assertEqual(log.getvalue(),'')
+
+    def test_worker_assignment_and_manifest_are_not_linked(self):
+        import detached_check as background
+        import linked_check as linked
+        meter = background.DetachedMeter(None)
+        manifest = dict(model=meter.model, scenario='detached-v2',
+                        utc_hour=linked.time.strftime('%Y-%m-%dT%H:00:00Z',meter.utc))
+        meter.verify_plan(manifest)
+        with self.assertRaisesRegex(ValueError,'scenario'):
+            meter.verify_plan(manifest | dict(scenario='linked-v2'))
+        args = dict(targetId='Analyst',brief=dict(objective='Inspect README.md', relevantContext='Ask for release tier',
+                    priorDecisions='None', constraints='Read only', expectedResult='One cited line'))
+        linked.validate('detach_task',args,None)
+        for change,reason in [(dict(continue_parent=False),'assignment-fields'),
+                              (dict(historyExchanges=1),'assignment-history'),
+                              (dict(targetId='Other'),'assignment-target')]:
+            with self.assertRaisesRegex(ValueError,reason):
+                linked.validate('detach_task',args|change,None)
+
+    def test_extended_budget_pins_manifest_usage_and_rate(self):
+        import linked_check as linked
+        from functional_meter import DEEPSEEK, EXTENDED, estimate
+        meter = linked.LinkedMeter(None)
+        meter.utc = linked.time.strptime('2026-12-30 14:00','%Y-%m-%d %H:%M')
+        plan = dict(model=DEEPSEEK, scenario='linked-v2', utc_hour='2026-12-30T14:00:00Z')
+        meter.policy = EXTENDED
+        with self.assertRaisesRegex(ValueError,'manifest-budget'):
+            meter.verify_plan(plan)
+        meter.verify_plan(plan | dict(budget=EXTENDED))
+        with self.assertRaises(ValueError):
+            Meter().verify_plan(dict(budget=EXTENDED))
+        with patch.object(linked, 'POLICY', EXTENDED):
+            for cap in (1536,3072.0,4096):
+                with self.assertRaisesRegex(ValueError, 'request-budget'):
+                    linked.admit(json.dumps(dict(model=DEEPSEEK,max_completion_tokens=cap)).encode(),
+                                 0,[],None,None)
+
+        receipt = (8192,0,3072)
+        rate = estimate(*receipt,model=DEEPSEEK,utc=meter.utc)
+        self.assertEqual(rate*6,D('.036864'))
+        def verify(output, charge, policy=EXTENDED, model=DEEPSEEK):
+            rows = [(8192,0,output)]
+            return reconcile(BEFORE,[state(rows,charge)]*2,rows,model=model,utc=meter.utc,policy=policy)
+        self.assertEqual(verify(3072,rate)[:2],(rate,rate))
+        for invalid in ((3073,rate),(3072,rate+D('.000011')),(3072,rate,None),
+                        (3072,rate,'unknown'),(3072,rate,EXTENDED,Meter.model)):
+            with self.assertRaises(ValueError):
+                verify(*invalid)
+
+    def test_six_reservations_and_individual_debits(self):
+        import linked_check as linked
+        import handoff_check as h
+        from functional_meter import estimate
+        utc = h.time.strptime('2026-12-30 14:00','%Y-%m-%d %H:%M')
+        frozen = patch.object(h.time,'gmtime',return_value=utc)
+        with frozen, TemporaryDirectory() as tmp, patch.dict(h.os.environ,OLLAMA_API_KEY='fixture-key'), \
+                patch.object(h.signal,'setitimer',return_value=(560,0)), \
+                patch.object(h,'exchange',return_value=mock('reply').replace(h.MODEL.encode(),h.DEEPSEEK.encode())) as post:
+            meter = linked.LinkedMeter(None)
+            meter.before = BEFORE
+            self.assertEqual(meter.limit,D('.15'))
+            self.assertEqual(6*estimate(8192,0,1536,model=meter.model,utc=utc),D('.0258048'))
+            now = h.time.monotonic()
+            def send(i, seconds=520, remaining=85):
+                h.paid(Path(tmp),meter,i,b'body',now,now+seconds,lambda:True,now+remaining)
+            with self.assertRaises(ValueError):
+                send(0,479)
+            price = estimate(400,64,30,model=meter.model,utc=utc)
+            for i in range(6):
+                if i == 4:
+                    with self.assertRaisesRegex(ValueError, 'run-time-remaining'):
+                        send(i, remaining=39)
+                after = state([(400,64,30)]*(i+1),price*(i+1))
+                with patch.object(Meter,'read',side_effect=[after,after]):
+                    send(i)
+            with self.assertRaises(ValueError):
+                send(6)
+            self.assertEqual(post.call_count,6)
+            self.assertEqual(meter.spent,6*price)
+            self.assertEqual(len(list(Path(tmp).glob('reserved-*'))),6)
 
 
 if __name__=='__main__':

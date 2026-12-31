@@ -1,6 +1,6 @@
-# AgentFletch V3 scheduling · design draft
+# AgentFletch V3 scheduling · implementation plan
 
-For discussion against [main 6b41f6e](https://github.com/ricardodemauro/AgentFletch/tree/6b41f6e6a1c33ca0e3739f06b5c9ef71d5ff49f9).
+Based on the [V2 handoff](v2-handoff.md) at [e405730](https://github.com/ricardodemauro/AgentFletch/tree/e405730bf51bb53379e064e7319def9384a42d14).
 No implementation or dependency approval. The requirements are Quartz timing,
 one registered agent and persistent conversation per schedule, a new run per
 admitted awakening, and visible execution history. The contracts below are proposals.
@@ -22,7 +22,7 @@ admitted awakening, and visible execution history. The contracts below are propo
 An owner assigns **Daily news** to the registered News agent at 08:00 in
 America/New_York. The host provisions private root T once. Monday's slot
 admits run R1 on T. Tuesday's slot admits R2 on T with the usual bounded
-conversation history. Tuesday can refer to Monday's report. A duplicate
+conversation history. A stable thread does not guarantee Monday's report still fits Tuesday's model context. A duplicate
 notification for Monday still maps to R1. **Run now** on Tuesday is a
 separate intentional occurrence on T and leaves Wednesday's time alone.
 
@@ -30,6 +30,18 @@ History can show “08:00 planned · 08:01 fired · waiting for thread” before
 there is any run. A finished report links to T and its exact run. If the
 agent lacks a permitted news source, show a blocked prerequisite. Use
 synthetic headlines for acceptance. Scheduling grants no search or network access.
+
+Accept first with a synthetic local briefing and a tool-free test agent. The
+[V2 evidence gaps](../web/README.md#v2-delivery-acceptance-record) remain open,
+including linked and detached live delivery and verified retrieval. Revised
+Skill Author proposals have scripted coverage only.
+
+A later **Bytes** pilot needs separately approved read-only access to stable
+publication records, bounded by date, count and bytes. Match canonical item ID
+and published revision against independent source evidence. Suppress repeat
+items and allow a follow-up only for a verified material change with a link
+to the earlier publication. Hold uncertain or incomplete comparisons for
+review. Never infer novelty from missing context. No publishing permission.
 
 ## Boundaries
 
@@ -212,7 +224,7 @@ minutes for eligible work. Neither a restart nor a schedule edit resets it.
   If settlement cannot be proved, show blocked recovery and keep the hold.
   A previously completed run retains its own outcome even if a child times out.
 
-## Time and policy choices still open
+## Proposed settings for owner confirmation
 
 Use one backend recurrence function for the next five previews, planned rows,
 reconciliation and history. Elapsed intervals use anchor UTC + N × duration,
@@ -222,9 +234,22 @@ Show zone-rule changes before revising future slots. Never reinterpret history.
 
 | Open decision | Recommendation and trade-off |
 |---|---|
-| Host down or timer late | Decide a lateness threshold and catch-up window separately. Prefer one recent catch-up and audit older misses as skipped. Bound scans and dispatch. Decide whether pause/resume drops outstanding unclaimed work and whether Run now is allowed while paused. |
-| Time zones and DST | Prefer IANA zones, first valid instant after a gap and the earlier instant once on a repeat. Confirm mapping, collision handling and whether owners instead want skip or preserve minutes. |
-| Permissions | Decide eligible agents, unattended tools, spend caps, who can view past runs and whether sign-out affects the grant. Prefer explicit revocable host grants, default deny, recheck before dispatch and effects. Decide whether to support existing roots later. |
+| Missed while active but offline | At reconciliation consider only the latest due slot within a configurable lookback (suggest 60 minutes inclusive, zero disables catch-up). Record older misses as skipped, using bounded range records for long outages. Never include slots before activation, from a paused interval or already accounted by the cursor. Busy-thread coalescing still applies separately. |
+| Pause and manual work | Pause fences new claims and admissions. Audit outstanding unclaimed slots as skipped. Hold claimed work for explicit resolution. Resume from a new boundary without catch-up for the pause. No implicit cancel or resume. Propose owner-only Run now on active schedules with independent idempotency and the same safety gates. |
+| Time zones and DST | Use installed IANA zone IDs. Propose first valid wall minute after a gap and earlier UTC instant once on repeat. Also preview skipping gaps or choosing the later repeat explicitly. Reject unknown rules and unresolved collisions. |
+| Permissions | Start with no unattended authority. Require a separately issued, expiring owner grant per binding with explicit operations, time and spend limits. Recheck at claim, admission and each effect. Never reuse a browser session, interactive [plan], Workspace Editor decision or Skill Author reservation. Decide whether sign-out also revokes unattended work before enabling it. |
+
+S01 is pure calculation. Pass explicit rules, policy and instants. No defaults
+become active by previewing. Return five slots strictly after the supplied
+instant. Use whole-minute periods anchored to a UTC instant, or one local
+minute on each selected weekday (all seven for daily). Preserve intended
+wall labels separately from resolved UTC. Scope each key to the schedule.
+For recovery intersect the latest due candidate with the exclusive cursor
+and inclusive window through now. Never scan unbounded history. The later
+ledger owns skipped ranges, revision boundaries and claim state. Split
+reconciliation at edits. Keep persisted instants unchanged after zone updates.
+Use a bounded transition search and refuse unsupported dates or gaps rather
+than guessing. A pure preview cannot authorize dispatch.
 
 The rolling [Quartz 4.x clock guide](https://www.quartz-scheduler.net/docs/4.x/triggers/time-zones/#when-the-clocks-change)
 describes missing 02:30 becoming 03:00 for fixed Cron and 03:30 for Recurrence.
@@ -245,7 +270,7 @@ collection, preview at `POST /preview`, read and edit at `/{id}`, and POST
 reference on accepted Run now, never an early success result. Provide paged
 `GET /{id}/occurrences`, detail by occurrence ID and a scoped cancel action.
 Use expected versions for stale edits and actions, stable request IDs for
-manual admission, owner session, same-origin and XSRF checks. Reauthorize
+manual admission, owner session, same-origin and XSRF checks. Repeat session checks after body binding as in [thread creation](../web/Host/Program.cs). Reauthorize
 every link. Hide foreign roots and private child transcripts. No Quartz
 admin endpoints. Keep existing Pi chat events and WebSocket semantics.
 
@@ -260,31 +285,35 @@ admin endpoints. Keep existing Pi chat events and WebSocket semantics.
 
 ## Reviewable milestones and acceptance gates
 
-1. **Time and identity.** Fake clock, independent expected UTC vectors for
-   intervals, daily and weekly, spring gap, autumn repeat, clock rollback and
-   edits. Next five match materialized slots. Compare exact Quartz behavior
-   only after dependency approval.
-2. **Persistence and admission.** Real SQLite restart at each commit boundary,
-   two competing claimants, stale generation, manual duplicate and conflicting
-   keys, human race, revoked grant and ambiguous commit. Two different dates
-   yield one thread and two runs. A replay yields one receipt and no new call.
-3. **Timer projection.** After package review, test disposable ADO tables,
-   lost and duplicate callbacks, crash after projection before acknowledgment,
-   host downtime and pause/cancel races. Race claims with three out-of-order
-   busy slots. Verify only the newest unclaimed slot remains, each superseded
-   slot is linked and claimed work, manual requests, input and notices survive.
-   Reconcile without duplicate admission. Verify no private payload enters Quartz.
-4. **Runtime safety.** Mock model and gated tools prove owner and queue order,
-   handoff return, cancellation, shutdown and uncertain-effect quarantine.
-   Keep unsupported root kinds disabled until their own crash tests pass.
-5. **Deadline.** With a fake clock test the default and an override, queue
-   delay, restart before and after expiry, and a tighter run limit. Gate a
-   model, tool and child at the deadline. Assert zero new dispatches, exact
-   detached task cancellation and an unaffected sibling. Hold a tool past
-   expiry and verify the lease and pending status until settlement. Reopen
-   History and verify timestamps, partial results, holds and no duplicate calls.
-6. **Published application.** Drive the Angular/.NET artifact with Chromium
-   desktop and phone layouts. Preview, save, disconnect, advance a fake clock,
-   reconnect, inspect both runs, race two tabs, pause and Run now. Verify
-   denied roots, safe projections and no duplicate effects. Require independent
-   review, package checks and unchanged Pi parity on the exact head per slice.
+Each issue follows the previous one. Require independent review and exact
+green CI per slice. The package gate can delay S05 without blocking S01–S04.
+
+### [S01 · Time, identity and preview](https://github.com/ricardodemauro/AgentFletch/issues/153)
+
+Pure .NET next-five preview and bounded offline selection. No packages, timers, persistence or startup. Verify independent UTC vectors for anchor cadence, weekly filters, skipped and repeated wall times, edits, stable keys, manual request separation and long downtime. Explicit policy inputs only.
+
+### [S02 · Durable schedule definitions and occurrence ledger](https://github.com/ricardodemauro/AgentFletch/issues/154)
+
+Use provider-neutral contracts and EF Core SQLite revisions, planning cursor, history, outbox and ownership markers. Crash between provisioning steps leaves the root inactive. Verify restart, revision conflicts, duplicate requests, out-of-order coalescing, paused intervals, skipped history and stale generations with real SQLite.
+
+### [S03 · Atomic host admission and run correlation](https://github.com/ricardodemauro/AgentFletch/issues/155)
+
+Extend the existing runner and transaction boundary. Resolve an occurrence by key and intent before leasing. Prove one admission across two claimants, ambiguous commit, restart, revoked grants and a human race. Two dates share one thread with distinct runs. No synthetic User input, new Pi events or replay.
+
+### [S04 · Authorization, deadlines and recovery](https://github.com/ricardodemauro/AgentFletch/issues/156)
+
+Revalidate the approved registration and default-deny unattended grants before dispatch and effects. Apply configurable 20-minute default from admission with tighter operation limits. Fake-clock tests cover held operations, restart, expiry and no new effects. Keep unsupported roots disabled. Distinguish cancelling a run from pausing a schedule and preserve outstanding task IDs.
+
+### [S05 · Quartz timer projection and reconciliation](https://github.com/ricardodemauro/AgentFletch/issues/157)
+
+Blocked until explicit dependency approval. One-shot ID-only jobs mirror durable plans to a private SQLite ADO store. Verify duplicate/lost callbacks, stale trigger generations, outbox crash, host outage and cancellation races. No credentials, prompts, model calls or business history in Quartz.
+
+### [S06 · Schedules and History in the local app](https://github.com/ricardodemauro/AgentFletch/issues/158)
+
+Owner-authorized Angular/API controls, next five, edit, pause/resume, manual run, cancellation, archive and filtered history. Exercise a published synthetic briefing via desktop and phone browser layouts, two tabs, session expiry, disconnect and restart. Verify factual run links, no child leakage, no duplicate effects and Pi parity. No live retrieval or publication.
+
+Race three out-of-order busy wakes and verify every superseded link.
+Preserve manual requests, queued input, claimed work and notices. During
+deadline tests gate a model, tool and child separately. Assert a blocked
+operation retains its lease through settlement and only the targeted
+detached task receives cancellation. Keep previous receipts after archive.

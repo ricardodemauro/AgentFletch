@@ -24,6 +24,197 @@ Use a trusted workstation and browser profile without untrusted local HTTPS serv
 
 Keep the entire published `notices/` folder beside the host. It includes the [package inventory](Notices/README.txt), the project license, the Angular build's exact `3rdpartylicenses.txt` and the .NET license and notice files. These files stay outside the HTTP asset routes. The package test compares the inventory to the framework-dependent host's published dependency manifest. Review the inventory, source pins and notice files when upgrading the SDK, dependencies or frontend build. Reassess native assets for the target platform before redistribution. Self-contained and custom runtime builds require their own review.
 
+## Workspace Editor (opt-in local Linux)
+
+Use this for short public notes on a trusted workstation. The existing **Editor**
+agent still edits chat text only. Workspace Editor requires the operator's
+server-side `OLLAMA_API_KEY` for GPT-OSS 120B. From the published directory,
+with the host stopped, prepare a **new** dedicated tree.
+
+```sh
+umask 077
+data="$HOME/agentfletch-editor"
+mkdir -p "$data/edits/qa"
+AGENTFLETCH_EDITOR=qa AGENTFLETCH_EDITOR_FILES=report.txt,release-notes.txt \
+  dotnet AgentFletch.Web.dll "$data"
+```
+
+The data directory, `edits` and the chosen folder must be private (0700).
+Use a visible absolute path. The native grant rejects hidden, linked,
+reserved and sensitive components anywhere in the path, including the
+hidden local-chat directory from the general startup example.
+Use a stable alias (lowercase letter then up to 23 lowercase letters, digits
+or hyphens). Never repurpose an alias or bind this folder into another
+agent's workspace. Use only private local storage with Linux statx and renameat2.
+Keep other writers, sync services, untrusted local users and mounts out of this
+tree. Native revision checks and the single-host gate cannot protect a file
+against an external writer racing the final rename.
+
+With the editor enabled, `AGENTFLETCH_EDITOR_FILES` replaces the original
+`notes.txt,report.txt` selection. Omitting it keeps those two names. Set
+one to eight distinct filenames separated by commas without spaces. Use
+a lowercase ASCII letter followed by up to 31 lowercase letters, digits
+or hyphens and the literal suffix `.txt`. No path, case folding, glob, empty
+entry or reserved or sensitive name is allowed. The authenticated app shows
+the complete sorted selection, including names available for creation.
+
+Pair as owner and choose **Workspace Editor · qa · v1**. Start a new chat for
+each operation. These are literal, case-sensitive request forms.
+
+- `List` lists visible approved names locally. `Read report.txt` shows a local snapshot.
+- `Create report.txt Summarize this release for testers. Offline mode now works.`
+  proposes a new file and will never overwrite one.
+- `Edit report.txt Add a reminder to test on mobile.` proposes a complete revision
+  based on a fresh read. This example also grants `release-notes.txt`.
+
+Only use **public** content. Create and Edit send the brief and, for Edit,
+the complete validated note to Ollama Cloud once. Charges may apply. The
+request, accepted text and receipts remain in private local history. Use
+nonblank printable ASCII with LF, at most 2,048 bytes and fewer than 200
+line breaks. No BOM, links in the filesystem, binary files or secrets.
+Common credential markers are rejected, but filtering cannot identify
+every secret. Never put private material into the folder or chat.
+
+Choose **Review change**. The comparison shows removed lines with their
+original numbers and added lines with their proposed numbers, including
+changes to a final newline. Review the full plain text and byte counts
+below the comparison before approving. The decision covers the workspace, conversation,
+run, command and exact bytes. Only owner approval grants a local one-shot
+native create or revision-checked edit. The model gets no tools. Rejection,
+chat instructions, follow-ups, reconnection and recovery cannot trigger a save.
+A saved receipt describes that operation, not the current file. Use a fresh
+Read to check later contents. Reconfigure only with the host stopped.
+Keep the private `editor.revision`, per-thread `.editor` stamps, holds and
+decisions with the database. A restart with the same alias and set preserves
+pending approvals even when the order changes. Starting with another set
+or alias invalidates all previous proposals, even if you later restore the
+old selection. Older conversations with the same alias (including those
+from before grant stamps) retain read-only history and historical receipts.
+Restart without both editor variables to revoke access and hide the chats.
+Re-enabling starts a new grant. Never repurpose the old directory.
+
+On an uncertain save stop the host, preserve a consistent backup of the whole
+data directory and reconcile the file, invocation receipt and
+`edit-<alias>-<name>.hold` (thread UUID bytes) before further changes.
+Leave uncertain targets quarantined. Never replay the change or delete
+decision records to retry. Prefer a fresh alias with independently verified
+copies if the outcome cannot be established.
+
+## Skill Author (local Linux only)
+
+This optional local mock creates a real, reviewable file from the
+[approved DDGS template](../samples/SkillCreator/example.md). It does not generate
+free-form skills. It uses the existing `skill-creator` recipe and pinned examples,
+including the synthetic success and challenge responses. No provider, retrieval
+or installation is involved.
+
+From the published folder on a trusted Linux workstation with `/usr/bin/python3`,
+reserve a fresh directory outside the application and all active skill roots.
+The native writer requires a local filesystem supporting statx and renameat2.
+Use a private, stable tree with no links, mount aliases or concurrent external
+writers. Use ordinary visible path components, including for the data directory.
+The default hidden chat directory above is unsuitable for native tool grants.
+
+```sh
+data="$HOME/agentfletch-author"
+mkdir -m 700 "$data" && mkdir -m 700 "$data/drafts" &&
+  /usr/bin/python3 -ISB Creator/draft.py reserve "$data/drafts" ddgs-docs &&
+  AGENTFLETCH_SKILL_AUTHOR=ddgs-docs dotnet AgentFletch.Web.dll "$data"
+```
+
+Pair normally. Select **Skill Author · ddgs-docs**. For a dry run, try
+“Propose a skill to find public documentation” or “Propose a test plan for
+search challenges”. The offline client uses keywords to suggest a focus,
+name, description and body. Only an approved focus and the exact embedded
+template pass. **Review draft** then shows a proposal, without reading a
+file or consuming a grant. An incomplete or changed proposal is withheld.
+This local mode does not call a provider.
+
+To write the template, open a fresh Skill Author chat and send exactly
+`Draft ddgs-docs` as the first message. The host allows one attempt across
+all conversations in this data directory. It consumes `ddgs-docs-v1.claim`
+before dispatch, even if later cancelled. The agent can only create
+`drafts/ddgs-docs/SKILL.md` with the reviewed bytes. No overwrite, read,
+shell, checklist or registration tools are granted.
+
+The host checks the correlated native receipt and runs the fixed, isolated
+standard-library validator against that draft. The saved status records validation
+at creation time. **Review draft** in the creating conversation rechecks the
+one-use reservation, receipt, file structure and SHA-256. Only a matching
+snapshot is shown, as plain text from the embedded template. A changed,
+missing or unsafe draft is withheld. Close or recheck the snapshot after any
+changes. This is a point-in-time comparison, not a file monitor or proof
+that identical bytes were never replaced. If interrupted or unconfirmed,
+stop the app and reconcile the receipt, claim and file before any further work.
+Never remove the claim to force another attempt. Recheck manually with
+`/usr/bin/python3 -ISB Creator/draft.py validate "$data/drafts" ddgs-docs`.
+Keep the [review and registration steps](../samples/SkillCreator/README.md)
+separate. Never register the draft directory. Restart with the same setting to
+view the conversation or omit it to revoke access. The artifact remains on disk.
+
+### Optional Ollama proposal and owner decision
+
+Use the same private Linux setup and empty reserved folder above. Start the
+local app with the server secret `OLLAMA_API_KEY` already injected and
+`AGENTFLETCH_SKILL_AUTHOR=ddgs-docs-ollama-v1` **instead of** `ddgs-docs`.
+The grant is optional and requires the fixed Ollama GPT-OSS 120B route.
+Do not use hosted mode. Both author modes share the same single-use write
+reservation. Keep the private data directory, claim, decision records,
+database and draft together.
+
+1. Pair as owner and choose **Skill Author · Ollama GPT-OSS 120B**. For
+   example, ask “Help testers find public API examples.” Send only public
+   requests. Each fresh conversation can incur one paid request. The host
+   sends the first message and a fixed proposal brief, with no tools or
+   prior history. The standard 1,536 completion limit and 90-second timeout
+   apply. No automatic retry or fallback.
+2. Open **Review draft**. The model chooses a goal (find or compare),
+   public subject, audience and information need. For example, it can
+   request migration guides for library maintainers. The host composes the
+   description and trigger from these four choices. Only exact string
+   options within 1,024 UTF-8 bytes of JSON pass. An unsupported request
+   or malformed selection produces a refusal with a reason code and no
+   approval button. The host fixes the name, destination, safeguards, pins,
+   instructions, examples and tests. Read the full proposed file as plain
+   text and check the SHA-256. A follow-up makes a pending decision stale.
+3. **Reject** ends the proposal without writing. **Approve this digest and
+   create** authorizes just the displayed bytes at `drafts/ddgs-docs/SKILL.md`.
+   Sending the same words by chat has no authority. The host records the
+   decision against this thread, proposal run and digest before starting
+   the local native write. Activation and registration remain separate.
+4. Reopen **Review draft** to check the durable receipt and current file.
+   A verified write refreshes the ready chat. On an uncertain decision,
+   check again and reconcile offline before further action. A recorded
+   decision is never replayed, even if interrupted before writing. Never
+   remove a decision or claim to retry. Omitting the operator setting on
+   restart disables access.
+
+The offline `providers.py` browser suite uses the same adapter with scripted
+HTTP responses and disposable data. It does not verify live model quality.
+
+## Offline documentation lookup
+
+Start the published host with `AGENTFLETCH_RESEARCH=offline-ddgs-v1`. In a new chat choose
+**Researcher · DDGS 9.16.1 (offline)** and ask “What limits the number of results?”
+This deterministic example recognizes `limit` or `max_results` and answers one question.
+It uses synthetic search and version metadata, even when provider keys exist. Opening
+the cited PyPI link yourself leaves the app. The app never visits it.
+
+The host grants only `search_web` for the fixed DDGS query and `fetch_page` for one
+exact HTTPS metadata URL without redirects. Each run has at most three local model
+steps and two tool calls. The signed-in owner gets a citation only after both scoped
+receipts and the versioned fact match. A successful invocation can return a refusal.
+**Not retrieved** preserves the safe reason and retry guidance without a citation.
+Removing the setting and restarting hides these threads and denies their sockets.
+Re-enabling the same profile restores access. Other values fail startup.
+
+There is no live setting. [Cloud environment controls](https://learn.chatgpt.com/docs/environments/cloud-environments)
+for domains, VPN and credential substitution do not attest that this proxy rejects
+nonpublic destinations on every DNS resolution and connection. Follow the
+[enforcement verification guidance](https://learn.chatgpt.com/docs/enterprise/security-cookbook)
+and [managed route requirements](../samples/FetchPage/README.md) before considering
+a separate live integration. A search result never grants network access.
+
 ## Cloud chat
 
 Make the desired key available to the **published host process only** through the server environment before launch. Keep keys out of build and test environments, command lines, files, browser storage and prompts. Restart after rotating keys. The host reads them once at startup. It makes no discovery or inference request when you open the app.
@@ -40,6 +231,231 @@ Make the desired key available to the **published host process only** through th
 The authenticated model catalog at `GET /api/models` returns public IDs, labels and configuration flags. Send the exact option ID as `modelId` with `agentId` to `POST /api/threads`. Local demos omit the model. SQLite and the owner marker store the same versioned agent and route identity. Any future route or agent change needs a new identity. Each configured binding has its own Pi dispatcher. Unconfigured bindings have no dispatcher and expose only authorized text history via `GET /api/threads/{id}/history` plus ordinary read-only metadata.
 
 Assistant and Editor use a text-only IChatClient with the platform proxy and TLS policy. No redirect, automatic retry, fallback, tools or plugin execution. The runner selects up to 32 KiB of context. Each run permits one request up to 64 KiB, 1,536 requested completion tokens, 1 MiB of SSE input, 16,384 text characters and 90 seconds. At most two cloud calls can run at once. Explicit queued inputs can cause separate calls. These operational bounds do not impose a billing cap. Malformed, incomplete, mismatched or tool-bearing streams fail without persisting a partial assistant reply. A provider failure can still leave a saved user message.
+
+### When a model reaches its output limit
+
+All web provider requests specify 1,536 completion tokens. On
+[Ollama's OpenAI-compatible route](https://docs.ollama.com/api/openai-chat-completions)
+this includes reasoning. A short visible answer can still exhaust the allowance.
+The app does not override the provider's reasoning setting.
+
+After a validated `length` finish and stream terminator, the failed chat turn
+or visible review step can show an output-limit hint. Check saved results,
+pending messages and the checklist before manually asking for a smaller part
+of the task. Earlier tool effects can remain committed. A truncated proposal
+cannot dispatch a tool. The app does not automatically resend the request.
+
+The host remembers only the most recent 128 affected run and call identifiers
+in memory for this hint. Browser refresh retains it. Host restart, eviction,
+private child runs and incomplete streams use ordinary failure reporting.
+The diagnostic has no effect on durable status, permissions or recovery.
+
+### Personal assistant for local chat
+
+Set `AGENTFLETCH_PERSONAL=1` on the local web process and supply `OLLAMA_API_KEY` privately. Restart and open **New chat**. Personal assistant defaults to Ollama GPT-OSS 120B. Selecting it does not send a request. With the key missing, choose a local agent or configure Ollama. There is no automatic fallback.
+
+Try this sequence in one conversation.
+
+1. “Draft a request for a projector for Friday’s workshop.”
+2. “Add booking it to my checklist.”
+3. Reopen the conversation and say “The projector is booked. Mark it done.”
+
+The grant permits only `write_todo` in this conversation. It does not send the draft or make the booking. The model is instructed to change the list only when asked, but there is no per-edit confirmation. Check the saved list after a change. Messages, recent history, checklist items and tool results go to Ollama and requests may incur charges. Each turn allows up to two model requests and one tool call within 90 seconds, with the same request and completion bounds as Assistant. Remove the grant and restart for read-only history. The separate Cloud checklist grant cannot authorize these conversations.
+
+### Inspect a small project with Personal assistant (local Linux)
+
+Keep ordinary Personal chats file-free. To offer one **separate** workspace conversation profile, prepare a static copy of only the documents you want to share. Use a private local Linux directory with no hidden path components. The native tools reject hidden ancestors, including the default `~/.agentfletch-chat` example. This example starts a separate data directory from the published app folder, with the Ollama key already supplied privately.
+
+```sh
+umask 077
+data="$(mktemp -d "$HOME/AgentFletchData-XXXXXXXX")"
+mkdir -p "$data/workspaces/handbook"
+printf 'Setup\nCheck the staging build\n' > "$data/workspaces/handbook/README.md"
+AGENTFLETCH_PERSONAL=1 AGENTFLETCH_WORKSPACE=handbook dotnet AgentFletch.Web.dll "$data"
+```
+
+Use a fresh directory (0700) for this example. The alias is 1–24 ASCII letters, digits, underscores or hyphens and must pass the [native filesystem policy](../docs/filesystem-tools.md). No paths from the browser. Use trusted, isolated local storage without links, nested mounts, bind mounts, other writers or concurrent changes. Never include credentials or private files. Filename filters cannot detect sensitive content. **Ollama receives file data.** Results persist in SQLite and may appear in replies and subsequent history. Review all content before enabling this grant.
+
+Choose **New chat → Workspace · handbook**. Ask “Find the README and summarize setup.” Or send **[plan] Find the README and add its setup steps to my checklist.** Only an initial `[plan] ` prefix with a request authorizes one checklist replacement in that run, which can remove items. Steering cannot add this permission. Check the saved list even if a reply fails. Revoke by removing `AGENTFLETCH_WORKSPACE` and restarting. Conversations for that alias become inaccessible until restored. Never reuse an alias for a different project.
+
+The host grants only `glob`, `grep` and `read_file` on root `project`, plus the guarded thread checklist. Recent calls show the last four journaled tool receipts, including file access denials. File limits are 64 KiB per file, 4 KiB per result, 512 KiB scanned, depth 5, 200 entries and 20 matches. Each run permits up to four sequential tool calls and five model requests within 90 seconds. No file changes, shell or browsing.
+
+### Turn requirements into a test plan
+
+To give the selected workspace the optional Test plan skill, start the same
+local Linux host with the exact workspace alias in both settings. For the
+example above, use the existing private data directory and Ollama configuration.
+
+```sh
+AGENTFLETCH_PERSONAL=1 AGENTFLETCH_WORKSPACE=handbook AGENTFLETCH_TEST_PLAN=handbook \
+  dotnet AgentFletch.Web.dll "$data"
+```
+
+Choose **New chat → Workspace · Test plan v1 · handbook**. Ask “What acceptance
+checks follow from the README?” to get a proposal with source references.
+To save a list, send “**[plan]** Read the README and add acceptance checks
+to my checklist.” Each new check should pair an action with its expected result.
+The assistant proposes tests. It cannot run them or edit files.
+
+The host uses the existing agent registry to load the packaged
+[skill](Host/Skills/test-plan-v1/SKILL.md) only for this distinct conversation
+profile. Its instructions go to the selected model. No workspace skill discovery,
+scripts or additional tool grants are enabled. Keep the published app directory
+trusted and immutable. Material changes to the recipe require a new profile
+version. Ordinary Personal and Workspace chats retain their own instructions.
+Unset `AGENTFLETCH_TEST_PLAN` and restart to hide the profile and its conversations
+until the same grant is restored.
+
+### Give named agents different skills
+
+For the same local workspace, put an optional UTF-8 `agents.json` directly in
+the private data directory, outside the project and published app. Keep this
+operator file private and stable during startup. Use the existing Personal and
+workspace settings above. The legacy Test plan switch is independent.
+
+```json
+{
+  "version": 1,
+  "workspace": "handbook",
+  "agents": [
+    { "name": "QA Lead", "skill": "test-plan-v1" },
+    { "name": "Analyst", "skill": "project-brief-v1" }
+  ]
+}
+```
+
+Restart, pair and open **New chat → Agent**. Choose **Workspace · Analyst ·
+Project brief v1 · handbook** and ask “Brief me on the README. What’s unclear?”
+In a separate **QA Lead** chat ask “**[plan]** Turn the README into acceptance
+checks.” Both use Ollama GPT-OSS 120B and the same read-only project tools.
+The checklist belongs to each conversation. Personal assistant has no file access.
+
+Version 1 keeps the single `skill` field. For one or both recipes use version
+2 with a `skills` list on **every** entry. A single grant keeps the same chat
+identity across versions. For example, use the following catalog to brief a
+teammate and save a test plan in one chat.
+
+```json
+{
+  "version": 2,
+  "workspace": "handbook",
+  "agents": [
+    { "name": "Reviewer", "skills": ["test-plan-v1", "project-brief-v1"] }
+  ]
+}
+```
+
+Choose **Reviewer** and send “**[plan]** Brief me on the README, flag open
+questions and save acceptance checks.” The registry loads the
+[shared Project brief](Host/SharedSkills/project-brief-v1/SKILL.md) before
+the scoped Test plan in ordinal ID order. Reordering the list keeps existing
+chats usable. Adding or removing a skill changes the binding. The two recipes
+share one run budget and the same single checklist replacement permission.
+
+Empty lists, duplicates, unknown IDs and mixed version fields are rejected.
+Shared skills also require explicit selection by the operator. No paths, tool
+overrides or secrets are accepted. Use up to eight distinct names ignoring case,
+1–24 ASCII letters, digits, underscores, hyphens or single internal spaces,
+starting with a letter or digit. With workspace access enabled, malformed,
+linked, oversized (over 4096 bytes) or mismatched catalogs prevent startup.
+
+Edit or remove the file and restart to change grants. Removing a named entry,
+renaming it or changing its skill leaves its original conversations read-only
+until that exact grant returns. Removing workspace access hides the conversations
+entirely. To switch projects, update both the workspace setting and the catalog.
+A new name, skill version or workspace requires a new chat.
+
+### Ask another named agent to review the project
+
+On the local Linux host, use the same private data directory and operator
+settings for Personal, the read-only workspace and Ollama above. To enable
+one linked route, put both named agents and an explicit `linked` permission
+in version 2 of `agents.json`, then restart and pair.
+
+```json
+{
+  "version": 2,
+  "workspace": "handbook",
+  "agents": [
+    { "name": "QA Lead", "skills": ["test-plan-v1"] },
+    { "name": "Analyst", "skills": ["project-brief-v1"] }
+  ],
+  "linked": { "parent": "QA Lead", "child": "Analyst", "workspace": "handbook" }
+}
+```
+
+Names can vary. The exact skill sets and shared workspace must match.
+Choose **New chat → Linked · QA Lead → Analyst · handbook → New project review**.
+Ask “Review the README for staging requirements and cite the acceptance criteria.”
+This calls Ollama GPT-OSS 120B. The model can receive the request, brief,
+file excerpts, findings and parent checklist. Charges may apply.
+
+The panel tracks one assignment. Analyst can find, search and read files in
+the approved export and ask QA Lead one question. QA Lead handles the answer
+and reports findings. The panel shows clarification status without the private
+exchange. Neither agent can edit files. Check the sources before relying on
+the report. On successful delivery, optionally send **[plan] Save acceptance
+checks** as a new request. Only QA Lead can write the list once. Inspect the
+saved list even if the final response fails.
+
+**Cancel** targets the displayed task. Reload to inspect an uncertain outcome.
+An unclaimed delivery may be resumed explicitly after restart. Interrupted
+runs and effect holds stay read-only for operator inspection. Removing the
+edge, credentials or workspace hides linked reviews until restored. Changing
+either agent's grants requires removing the incompatible edge. Existing ordinary
+chats are independent and never acquire delegation.
+
+### Run the same review in the background
+
+In version 2 of `agents.json`, keep both agent entries above. Replace the
+`linked` property with the following property, or include both to allow
+both modes independently. Restart the local app after configuration changes.
+
+```json
+"detached": { "parent": "QA Lead", "child": "Analyst", "workspace": "handbook" }
+```
+
+Choose **Background · QA Lead → Analyst · handbook** and start a project
+review. Set automatic wakes for questions and the result before assigning
+work. With a wake disabled, use **Wake QA Lead** when prompted. QA Lead
+answers Analyst. You can send QA Lead another question while Analyst reads
+the export. These messages use the same provider and offer no tools.
+Only a new `[plan] ` message after successful delivery can save checks once.
+
+**Stop QA Lead** interrupts your active parent turn and pauses the parent.
+Use **Resume QA Lead** to continue processing. Only **Cancel Analyst**
+targets the background task. Leaving the page or signing out does not stop
+admitted work. The local host must be running. After host restart, **Resume
+review** explicitly reattaches a safe review under its saved wake settings.
+Uncertain or interrupted work stays blocked. Removing the detached permission
+and restarting hides these reviews and prevents dispatch, even if linked
+reviews remain enabled.
+
+### Pass a project review to another agent in the same conversation
+
+To permit a same-thread review, add this property to the version 2
+`agents.json` example with the same two agents and restart the app.
+The `linked` and `detached` permissions are independent and may be omitted.
+
+```json
+"handoff": { "parent": "QA Lead", "child": "Analyst", "workspace": "handbook" }
+```
+
+Choose **Handoff · QA Lead → Analyst · handbook**, start a project review
+and ask “Read README.md and report the staging acceptance criteria.”
+Choose **Pass review**. QA Lead sends a bounded brief with no prior
+exchanges. Analyst can inspect the same read-only export and return only
+to QA Lead. The panel shows each change of owner. The provider receives
+briefs, file excerpts and messages. Charges may apply. Check the report
+before optionally sending **[plan] Save checks** once. Start a new review
+for another assignment.
+
+If you queue a replacement while QA Lead is preparing the transfer, the
+transfer cannot commit. Choose **Run queued review** or **Clear queue**.
+The queue stays with QA Lead. After restart, a saved unclaimed switch can
+be resumed explicitly. Never replay a claimed or uncertain operation.
+Removing the handoff permission and restarting hides these conversations
+until the exact grant is restored.
 
 ### Optional Cloud checklist
 
@@ -65,6 +481,35 @@ The owner queue snapshot includes a count of successful SQLite receipts and sums
 - CI checks the published application in a disposable folder with a local test certificate, including unauthorized and mismatched catalog entries. No Node runtime is needed after publish. Run the browser check with the same output and a new empty private directory. Select Echo and send literal markup, then create an Outline thread. Use Shift+Enter for multiple lines. Open its deep link in a second tab, send again, verify incremental rendering and busy state in both tabs. Refresh mid-turn and confirm one copy after settlement. Switch threads in the mobile drawer, navigate back, stop the host and restart with the same directory. Reconnect, pair again and verify the same transcript. Sign out and verify access is revoked.
 - Admission race check. Delay inbound socket frames during creation. The composer must stay read-only until the prompt reply. Then delay frames on one idle tab while another tab starts a long Outline turn. Send from the stale tab, release the frames and verify a decline, the original editable draft and exactly one committed exchange for the winning tab.
 
+
+## Text alongside tool calls
+
+For the [OpenAI-compatible chat route](https://docs.ollama.com/api/openai-chat-completions),
+the host chooses how to present assistant content. Ordinary text chat streams
+as before. Whenever a request includes tool schemas, even on the last allowed turn, the host holds
+up to 16,384 UTF-16 units of text until the stream ends. A text-only answer
+with `stop` appears at completion. This can delay the first visible text.
+
+For one authorized tool call, up to 1,024 UTF-16 units of accompanying text
+(including whitespace across fragments) are discarded. They never enter Pi
+events, history, grants or a handoff brief. Longer mixed responses fail.
+The host still requires `tool_calls`, a complete stream, validated and saved
+usage and the normal argument and permission checks before dispatch. A saved
+usage record alone does not prove a tool ran. Check the receipt before taking
+another action.
+
+The named review agents are instructed to make at most one tool call per
+response. The adapter checks this independently. The [compatible delta
+type](https://github.com/openai/openai-python/blob/main/src/openai/types/chat/chat_completion_chunk.py)
+uses an optional list. [Ollama's local implementation](https://github.com/ollama/ollama/blob/main/openai/openai.go)
+omits empty lists. Neither establishes what the Cloud service sent in an
+earlier discarded response. An empty list contributes no fragments. Text,
+finish reason and usage on that same event still count. A tool finish
+without an accumulated call, multiple entries, repeated identities and
+nonzero indexes fail the response before dispatch. No parallelism flag is
+required. The owner sees a fixed explanation for recent failed runs while
+the host retains the advisory. Inspect earlier receipts before requesting
+one action. Nothing is replayed automatically.
 
 ## While a reply streams
 
@@ -139,7 +584,9 @@ dotnet build tests/AgentFletch.TaskFixture -c Debug
 python3 web/tests/browser.py "$output"
 ```
 
-The scenarios run on disposable loopback ports in isolated browser contexts with fresh SQLite directories. The first verifies Pi ordering, abort, queue pause across restart, explicit resume, clear and sign-out. The second closes the last reader during a live reply, drops a prompt acknowledgement, then kills its own disposable host during another reply. It checks two competing recovery submissions, queue preservation, explicit resume, exact history and marker revocation. On Linux it also holds the OS lease to prove recovery fails closed. The third kills an isolated owner at reservation and effect barriers, then checks unclaimed work and quarantine across two restarts. The fourth checks handoff, return, stale submissions, queue conflict, restart, exact SQLite receipts, interrupted recipient and revocation across desktop and mobile. The fifth exercises linked clarification and result correlation, parent availability, abort with a paused note, lost cancellation acknowledgement, denied child attachment and competing recovery across restarts with two active owners. The sixth checks automatic and manual wakes, an unrelated question, parent abort, exact-task cancellation, denied child access, receipt uniqueness and restart before and after a result claim. While the web host is stopped the existing TaskFixture executable creates a disposable workshop with an unresolved local effect. It is never shipped with the web app. Reopening must show the hold without changing the effect or replaying delivery. The real acknowledgement deadline is part of this test. No paid model or configured user store is used. The CI publish job independently runs the standard-library admission checks in published.py. The browser script uses existing development tools and is separate from CI and the application dependency graph.
+The Markdown scenario uses Outline and Echo with the actual Pi stream, including a split table delimiter and partial link. It checks inert HTML and image syntax, HTTPS link policy, local scrolling at 320, 390 and 1280 pixels, and the same reply after reconnect and reload. The client renders assistant text only. It uses Marked's GFM lexer and Angular templates, never parser-generated HTML. Links become active only on final messages. Text outside the renderer budget (16,384 UTF-16 units, 512 lines, 65 pipes per line, 16 nesting levels and 2,048 tokens including table cell costs) remains readable as literal text. Stored history stays unchanged.
+
+The remaining scenarios run on disposable loopback ports in isolated browser contexts with fresh SQLite directories. The first verifies Pi ordering, abort, queue pause across restart, explicit resume, clear and sign-out. The second closes the last reader during a live reply, drops a prompt acknowledgement, then kills its own disposable host during another reply. It checks two competing recovery submissions, queue preservation, explicit resume, exact history and marker revocation. On Linux it also holds the OS lease to prove recovery fails closed. The third kills an isolated owner at reservation and effect barriers, then checks unclaimed work and quarantine across two restarts. The fourth checks handoff, return, stale submissions, queue conflict, restart, exact SQLite receipts, interrupted recipient and revocation across desktop and mobile. The fifth exercises linked clarification and result correlation, parent availability, abort with a paused note, lost cancellation acknowledgement, denied child attachment and competing recovery across restarts with two active owners. The sixth checks automatic and manual wakes, an unrelated question, parent abort, exact-task cancellation, denied child access, receipt uniqueness and restart before and after a result claim. While the web host is stopped the existing TaskFixture executable creates a disposable workshop with an unresolved local effect. It is never shipped with the web app. Reopening must show the hold without changing the effect or replaying delivery. The real acknowledgement deadline is part of this test. No paid model or configured user store is used. The CI publish job independently runs the standard-library admission checks in published.py. The browser script uses existing development tools and is separate from CI and the application dependency graph.
 
 ## Offline provider acceptance
 
@@ -205,3 +652,291 @@ and matching positive spend and balance debit after each POST. The single
 request $0.00001 estimate anomaly stop remains. Delayed meters may settle
 within four read-only samples and 60 seconds. A slow run may exhaust the
 host deadline. Stop on uncertainty. No replay or fallback.
+
+### One synthetic workspace acceptance run
+
+Use the same published host and fixture from one build in sibling `Host` and
+`ProviderFixture` folders. Linux, local development certificate, Chromium
+and the existing Playwright setup are required. No API keys for offline checks.
+
+```sh
+python3 web/tests/test_functional.py
+python3 web/tests/workspace_check.py --offline "$build"
+```
+
+The test prepares a fresh private folder with just two read-only documents
+adapted from the reconnect guidance above. Chromium selects Workspace · handbook
+and sends one fixed request. The offline script exercises all five exchanges.
+After process replacement the app shows the saved reply in read-only mode.
+The authorized queue API verifies the saved checklist, which is only displayed
+in the interactive chat. The provider SSE is buffered before the actual web
+adapter streams over WSS. This cannot establish remote streaming latency.
+
+For one separately approved live run only, verify the exact reviewed build,
+current rates and exclusive account access first. Use `--live-once "$build" "$manifest"`
+instead of offline mode. In a fresh private 0700 directory the single-use JSON
+manifest pins `build` (workspace_check.fingerprint over both publish folders),
+`proxy` (previously approved HTTPS proxy URL SHA-256), `request` (FIRST after
+offline verification) and `files` (filename to UTF-8 SHA-256 for FILES).
+Only the controller receives OLLAMA_API_KEY. Never reuse a consumed plan.
+Review the resulting three items and citations as untrusted data before
+acceptance. No real user or project material belongs in this test.
+
+The dedicated workspace pipe admits up to five GPT-OSS 120B exchanges with
+the same per-request limits and accounting checks above. Reserve $0.125 total.
+The fixture alone uses a 450-second run deadline to accommodate accounting
+between calls. Local app runs retain 90 seconds. Each admission checks remaining
+time and requires the prior exchange to have settled. Stop on any discrepancy.
+The original two-exchange private pipe and three-request plan remain separate.
+
+For the read-only named Analyst variant use `--analyst-offline "$build"`.
+It configures only Project brief v1 for Analyst in the disposable catalog.
+The pinned request exposes glob, grep and read_file. Both documents must
+be read in full and the checklist must stay empty at version zero. Check
+the rendered answer against both files and line numbers manually. A separately
+approved `--analyst-live-once "$build" "$manifest"` uses the same controls
+and a fresh manifest with `ANALYST_FIRST` as its request digest. The original
+checklist plan cannot authorize this variant or vice versa.
+
+### Configured handoff acceptance (optional)
+
+With the same two publish folders and local browser setup, run
+`python3 web/tests/handoff_check.py --offline "$build"`. A paired Chromium
+session submits one review through the HTTP panel. It polls the filtered
+timeline. No ordinary Pi chat socket or incremental token display is involved.
+The test pipe buffers each SSE response before release.
+
+| Exchange | Run position / local call | Owner | Accepted response |
+| --- | --- | --- | --- |
+| 1 | 0 / 1 | QA Lead | Transfer to Analyst, zero history |
+| 2 | 1 / 1 | Analyst | Read the complete synthetic README.md |
+| 3 | 1 / 2 | Analyst | Return findings to QA Lead |
+| 4 | 2 / 1 | QA Lead | Cited text, no tool |
+
+The mock intentionally repeats the transfer call ID on return. Verify both
+run IDs, continuation links, exact role histories, successful receipts and
+unchanged empty checklist. Reopen with the offline fixture and compare the
+authorized view, usage and journal without another dispatch.
+
+The controller matches the web adapter's tool finish and accompanying text
+limit. The exact four actions above are fixture policy.
+A stop identifies the one-based exchange, stage and bounded reason. For example,
+`2 settled-response tool-text-limit` means the charge reconciled but the
+controller withheld the response before the Analyst could read. A transport or
+usage stop leaves the charge unconfirmed. Never replay a consumed request.
+Diagnostics withhold report text, tool arguments and provider content.
+
+Live acceptance needs separate approval. Use the single-use workspace manifest
+procedure above with handoff_check.FIRST and handoff_check.FILES, reviewed
+build and proxy hashes and `handoff_check.py --live-once "$build" "$manifest"`.
+Reserve $0.100 operationally for four GPT-OSS 120B requests, each at most
+8,192 request bytes and 1,536 completion tokens. Require stable account
+preflight and strict individual settlement before each response reaches
+the host. Allow 80 seconds per paid exchange within a 360-second controller
+window. Only the test executable supplies the 450-second fixture run limit
+to accommodate settlement. The application retains 90 seconds per run.
+Stop on any discrepancy, including a different legal tool sequence. Semantic acceptance requires
+separate private inspection of the report against the synthetic requirement.
+The controller alone verifies structure and citation presence. An allowance cannot guarantee a provider billing cap.
+
+#### Optional DeepSeek handoff fixture
+
+Use a private disposable build only. The published product still uses GPT-OSS.
+The fixture helper extracts an exact Git commit and changes only the model
+and route literals, UI label, offline model and linked test timeout in that copy. It disables the
+standalone host entry point. Only ProviderFixture starts the copied WebEntry.
+The request guard and SSE parser see the actual revision on the wire. No
+model translation, alternate endpoint or fallback is permitted. Use only
+fresh synthetic state because the handoff marker does not name the model.
+
+From a clean reviewed checkout with the approved toolchain and browser,
+without provider credentials, build the UI and both publish folders in isolation.
+
+```bash
+set -eu
+umask 077
+scratch=$(mktemp -d)
+build="$scratch/pub"
+python3 web/tests/deepseek_fixture.py "$(git rev-parse HEAD)" "$scratch/src"
+(
+  cd "$scratch/src"
+  (cd web/Client && npm ci --ignore-scripts && npm run build)
+  dotnet publish web/Host -c Release -warnaserror -o "$build/Host"
+  dotnet publish web/tests/ProviderFixture -c Release -warnaserror -o "$build/ProviderFixture"
+)
+python3 web/tests/handoff_check.py --deepseek-offline "$build"
+```
+
+Never ship this variant. Remove its disposable directory after acceptance.
+The controller checks the visible label, all three request fingerprints,
+each response model, and the same journal and restart invariants as above.
+
+Live work requires separate approval, a new single-use manifest and a
+verified price window. Use `--deepseek-live-once` only with the exact reviewed
+fixture fingerprint, handoff files, approved proxy hash, `request` set to
+`handoff_check.HASHES[DEEPSEEK][0]`, `model` set to `deepseek-v4.1-flash:1214`
+and `utc_hour` in `YYYY-MM-DDTHH:00:00Z` form. Use the current UTC hour and
+start before minute 50. A different model group, including the untagged
+alias, or an hour change stops acceptance.
+
+Verify [Ollama pricing](https://ollama.com/pricing) before admission.
+Weekdays from 12:00 inclusive to 18:00 exclusive UTC use $0.30 / $0.006 /
+$1.20 per million uncached input / cached input / output tokens. Otherwise
+use $0.15 / $0.003 / $0.60. At the 8,192 reported input and 1,536 output
+token ceilings, four entirely uncached requests estimate $0.0172032 peak
+or $0.0086016 off-peak. Keep the $0.10 reservation, separate 8,192-byte
+request cap, 80/360 second limits, exact individual usage and debit agreement,
+and $0.00001 estimate check. Never retry an ambiguous exchange.
+
+#### Completion budget for linked and detached reviews
+
+Leave `AGENTFLETCH_REVIEW_BUDGET` unset for the standard 1,536-token limit.
+The normal executable rejects the extended profile. It does not enable another
+model. In the **isolated DeepSeek build only**, the operator may select the
+following versioned profile at process startup for both sides of a configured
+linked or detached review. Use a fresh workspace and state directory.
+
+```sh
+AGENTFLETCH_REVIEW_BUDGET=deepseek-1214-3072-v1 python3 web/tests/linked_check.py --offline "$build"
+AGENTFLETCH_REVIEW_BUDGET=deepseek-1214-3072-v1 python3 web/tests/detached_check.py --offline "$build"
+```
+
+Only the exact Ollama `deepseek-v4.1-flash:1214` binding qualifies. Unknown
+settings and incompatible configurations fail startup. Each DeepSeek linked
+or detached root records the revision and budget in its existing private
+owner marker. A changed or removed policy hides those roots and excludes them
+from worker recovery. Restore the original policy to reopen, or start a new
+conversation. Pre-policy disposable DeepSeek roots are unsupported. Production
+GPT-OSS markers, ordinary chat and handoff stay unchanged.
+
+[Ollama chat completions](https://docs.ollama.com/api/openai-chat-completions)
+count reasoning and visible output together under `max_completion_tokens`.
+The same profile bounds reported completion usage. No reasoning parameter
+is sent. An extended live admission requires separate approval and an exact
+`budget` manifest field matching the operator setting. Compute the scenario's
+`FIRST` under that setting. The first request digest differs. Later scope
+checks pin the budget independently and compare every other field to the
+standard fixture. At 3,072 tokens per exchange the six-call peak/off-peak
+estimates are $0.036864 and $0.018432 at the cited rates. Keep all other
+limits below, including the $0.15 reservation and per-call settlement.
+
+#### Linked clarification through the project review panel
+
+Build the private DeepSeek fixture above from the exact reviewed commit.
+With provider variables unset, run
+`python3 web/tests/linked_check.py --offline "$build"`.
+The paired mobile Chromium session uses **Linked · QA Lead → Analyst · handbook**,
+**Assign review** and the existing authenticated HTTP plan timeline. The
+offline provider returns synthetic SSE through the same bounded pipe. The
+controller checks every request against the observed scope and correlated
+history before releasing a response. No Pi extension or public listener is needed.
+
+| Exchange | Agent and run | Expected action |
+| --- | --- | --- |
+| 1 | Lead 1 | Assign Analyst with no shared history and wait |
+| 2 | Analyst 1 | Ask the parent which environment to review |
+| 3 | Lead 2 | Answer the matching task and question using the original request |
+| 4 | Analyst 2 | Read the four lines of README.md |
+| 5 | Analyst 2 | Send the cited finding to the parent |
+| 6 | Lead 3 | Report the finding to the user |
+
+The test checks both thread owners, five runs, four authorized deliveries,
+question and answer linkage, exact tool receipts and six usage records. It
+compares the whole filtered view across a process restart with no new dispatch.
+In-memory faults test wrong ownership, task, delivery, history and effect holds.
+Use the existing `providers.py` suite for browser cancellation, restart while a
+child is running, denied child access, revoked grants and stale submissions.
+
+**Semantic review.** Before running, independently read `PROMPT`, `FILES` and
+`FACTS` in `linked_check.py`. The Lead knows the environment. The child must
+ask before reading. The synthetic brief must name README.md and the environment
+question (also accepted as env, deployment target or release tier). The 1,200
+character bound and checks for both environment names, both findings and the
+plan marker are fixture controls. They cannot detect every semantic disclosure.
+The exact question and answer are controlled test data. These wording checks
+do not grant access. The pinned schema, scoped history, zero shared exchanges,
+task identities, receipt checks and per-request settlement still apply.
+A rejection identifies the stage and a fixed field or category without printing
+the submitted value. Check the selected section against the preview decoy.
+The document has two environments. The parent selects staging, where the
+dashboard must open. Preview requires a visible banner. Both agents must
+return just the following facts as one JSON object, as instructed by the
+test request. Only the source provides the selected component and state.
+
+```json
+{"source":"README.md","environment":"staging","component":"dashboard","required_state":"open"}
+```
+
+The 512-character bound permits formatting differences. Field order,
+JSON whitespace and equivalent escapes are immaterial. Missing, repeated
+or extra fields, wrong types, contradictory values and trailing commentary
+stop release. The test prints only known facts after verification. Compare
+those fields with the source receipt and parent answer. Independently check
+the original child string through its journal, outcome and delivery, and
+the parent's own string through its journal, panel and restart. This is a
+synthetic task contract. Ordinary agents can still return prose.
+
+**Future live gate.** Separate authorization is required. Use the same private
+single-use manifest procedure, replacing request and file pins with
+`linked_check.FIRST` and hashes of `linked_check.FILES`. Require
+`scenario: linked-v2`, exact `deepseek-v4.1-flash:1214`, reviewed build hashes,
+approved proxy hash and current UTC hour. Verify catalog and rates again.
+Start before minute 45. Only then use
+`python3 web/tests/linked_check.py --live-once "$build" "$manifest"`.
+Six individual reservations of $0.025 total $0.15. Each exchange permits
+8,192 request bytes and 8,192 reported input tokens. With the standard
+1,536 completion tokens and the above uncached rates the
+six-call estimates are $0.0258048 peak or $0.0129024 off-peak. These estimates
+are not billing guarantees. The exchange loop has 520 seconds within the
+existing 570-second outer alarm. Both modes use the actual 90-second run
+timeout. Including strict settlement, exchanges 1–3 and 6 get 80 seconds
+each. Exchanges 4 and 5 get 40 seconds each because they share a run.
+Check remaining time from the durable start before
+reservation and dispatch. Withhold release after 85 seconds, preserving a
+five-second margin. Never retry or fall back.
+
+#### Detached clarification through the background panel
+
+From the same private DeepSeek build, with provider variables unset, run
+`python3 web/tests/detached_check.py --offline "$build"`. The paired Chromium
+client selects **Background · QA Lead → Analyst · handbook** and assigns one
+review with both automatic wakes enabled. It sends no other input. The real
+worker admits Start, Question, Answer and Result. The six exchanges follow
+the linked table above with `detach_task` at step one. Its schema excludes
+`continue_parent`. The same synthetic document, brief rubric, exact controlled
+question, answer and full-report checks apply.
+
+The controller pins separate parent request fingerprints and checks the
+worker-owned task, automatic wake policy, both thread identities, all five
+runs, authorized receipts, scope and usage before advancing. Overlapping pipe
+requests invalidate the session. After restart the paired browser inspects
+the archived result, explicitly resumes the review and compares the original
+panel and journal. No model is connected on reopen. Keep concurrent parent
+messages, abort and exact-ID cancellation in the independent offline
+`providers.py` journey. They cannot share a metered six-request admission.
+
+For a separately authorized live run, follow the linked gate using
+`scenario: detached-v2`, `request` equal to `detached_check.FIRST`, the same
+file hashes and `python3 web/tests/detached_check.py --live-once "$build" "$manifest"`.
+All linked per-request, hour, credit, price and settlement limits apply.
+Record the journal duration of the Analyst Answer run (exchanges four and
+five) against the production 90-second limit. The cumulative pipe time starts
+at the first request of each run. Both measures include controller delays.
+Buffered settlement does not measure interactive streaming latency.
+
+### V2 delivery acceptance record
+
+| Boundary | Evidence | Still open |
+| --- | --- | --- |
+| Packaged CLI | [#56](https://github.com/ricardodemauro/AgentFletch/issues/56) records live C1–C3 in #75–#77 | These scenarios use different requests and cannot certify browser delivery |
+| Named same-thread browser | Live DeepSeek after #132 completed four exchanges, three runs and reopen ($0.00142) | Buffered settlement does not prove interactive SSE latency |
+| Linked browser | #133–#134 and the v2 scripted panel complete clarification, delivery and reopen | First live attempt stopped at brief scope ($0.00070). Linked-v2 admitted the Analyst, then stopped on exchange 2 before dispatch ($0.00158 total). Array count unknown |
+| Detached browser | #135–#139 and the v2 scripted worker complete automatic wakes, delivery and reopen | Live stops at length ($0.00105), wording ($0.00152), then report line ($0.00174). Clarification and authorized read reached. Final delivery and restart remain unverified live |
+| Retrieval | #140–#141 and #148 verify offline provenance and refusal | [#84](https://github.com/ricardodemauro/AgentFletch/issues/84) needs independently verified egress. Search challenge and unexpected HTML remain separate |
+
+For a finite delivery gate, require the scripted runs under both budget
+profiles plus an independently authorized linked run through the six steps,
+unchanged source and checklist, exact settled receipts and clean reopen.
+Record any stop once. Do not keep changing the task to obtain a pass.
+Track detached live delivery separately. No synthetic report refusal by
+itself proves a runtime defect. Keep retrieval outside this delivery gate.

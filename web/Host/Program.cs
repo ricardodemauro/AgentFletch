@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using AgentFletch.Storage.Sqlite;
 using AgentFletch.WebSockets;
 
@@ -8,26 +9,44 @@ await WebEntry.Run(args, ProviderClient.Transport);
 
 internal static class WebEntry
 {
-    internal static async Task Run(string[] args, Func<HttpMessageHandler> transport)
+    internal static async Task Run(string[] args, Func<HttpMessageHandler> transport, TimeSpan? workspaceFixtureTimeout = null, ResearchSample? research = null)
     {
+        var initialize = args is ["--init-host", _];
+        var hosted = initialize || args is ["--hosted", _, _];
+        if (hosted && Environment.GetEnvironmentVariable("AGENTFLETCH_SKILL_AUTHOR") == SkillProposal.Mode)
+            throw new InvalidOperationException("Skill proposals require local mode.");
+        if (hosted && Environment.GetEnvironmentVariable("AGENTFLETCH_EDITOR") != null)
+            throw new InvalidOperationException("Workspace editing requires local mode.");
+        var gateway = OwnerGateway.Configure(hosted);
+        if (hosted) args = args[1..];
         if (args.Length is < 1 or > 2 || !Path.IsPathFullyQualified(args[0]))
             throw new ArgumentException("Supply an absolute private data directory and optional port.");
         var directory = Path.GetFullPath(args[0]);
         var port = args.Length == 2 ? int.Parse(args[1]) : 7246;
         if (port is < 1024 or > 65535 || directory.StartsWith(AppContext.BaseDirectory, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Use a dedicated directory outside the application and a port above 1023.");
-        var host = $"localhost:{port}";
+        var host = gateway?.Host ?? $"localhost:{port}";
         var origin = $"https://{host}";
         var root = Path.Combine(AppContext.BaseDirectory, "wwwroot");
+        if (hosted && !Directory.Exists(directory))
+            throw new InvalidDataException("Missing owner directory.");
         if (OperatingSystem.IsWindows())
             Directory.CreateDirectory(directory);
         else
             Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         if (new DirectoryInfo(directory).LinkTarget != null)
             throw new ArgumentException("Use a private directory without links.");
-        using var exclusive = new FileStream(Path.Combine(directory, "owner.lock"), FileMode.OpenOrCreate,
+        OwnerGateway.CheckDirectory(directory, hosted, initialize);
+        var mode = initialize ? FileMode.CreateNew : hosted ? FileMode.Open : FileMode.OpenOrCreate;
+        using var exclusive = new FileStream(Path.Combine(directory, "owner.lock"), mode,
             FileAccess.ReadWrite, FileShare.None);
-        var store = await SqliteAgentStore.OpenAsync(directory);
+        if (!hosted && exclusive.Length != 0)
+            throw new InvalidDataException("Reserved owner storage.");
+        gateway?.Bind(directory, exclusive, initialize);
+        var store = hosted && !initialize
+            ? await SqliteAgentStore.OpenExistingAsync(directory)
+            : await SqliteAgentStore.OpenAsync(directory);
+        if (initialize) return;
         var owner = new Owner(directory);
         owner.Reset();
 
@@ -43,7 +62,7 @@ internal static class WebEntry
         });
         var app = builder.Build();
         var stopping = app.Lifetime.ApplicationStopping;
-        var models = new Models(store, directory, transport);
+        var models = new Models(store, directory, transport, workspaceFixtureTimeout, research);
         var threads = new Conversations(store, models, directory, stopping);
         await threads.InspectStartupAsync();
         app.UseWebSockets();
@@ -57,7 +76,7 @@ internal static class WebEntry
             response.Headers["Referrer-Policy"] = "no-referrer";
             var socket = context.WebSockets.IsWebSocketRequest;
             var mutation = !HttpMethods.IsGet(request.Method) && !HttpMethods.IsHead(request.Method) && !HttpMethods.IsConnect(request.Method);
-            if (!request.IsHttps || request.Host.Value != host || request.QueryString.HasValue ||
+            if (gateway?.Admits(request) == false || !request.IsHttps || request.Host.Value != host || request.QueryString.HasValue ||
                 ((socket || mutation) && request.Headers.Origin.ToString() != origin) ||
                 (mutation && !owner.MutationAllowed(request)))
             {
@@ -80,14 +99,47 @@ internal static class WebEntry
         app.MapPost("/api/session", owner.Pair);
         app.MapDelete("/api/session", owner.Logout);
         app.MapGet("/api/agents", () => models.Agents);
+        app.MapGet("/api/editor/files", () => models.Notes?.Grant.Files ?? []);
         app.MapGet("/api/models", () => models.Options);
         app.MapGet("/api/threads/{id:guid}/history", threads.History);
         app.MapGet("/api/threads", threads.List);
-        app.MapPost("/api/threads", threads.Create);
+        app.MapPost("/api/threads", async (CreateRequest request, HttpContext context) =>
+        {
+            // Body binding can outlive the session checked by the middleware.
+            if (!owner.Authorized(context, out var expiry))
+                return Results.Unauthorized();
+            using var admission = CancellationTokenSource.CreateLinkedTokenSource(stopping, context.RequestAborted, expiry);
+            return await threads.Create(request, admission.Token);
+        });
         app.MapGet("/api/threads/{id:guid}/queue", threads.Queue);
-        MapPanel("review", threads.Coordinator.Handle);
-        MapPanel("plan", threads.Planner.Handle);
-        MapPanel("background", threads.Background.Handle);
+        MapDecision("draft", threads.ReviewDraft, threads.DecideDraft);
+        MapDecision("file", (id, token) => threads.FileReview(id, null, token), threads.FileReview);
+        void MapDecision(string name, Func<Guid, CancellationToken, Task<IResult>> review,
+            Func<Guid, DraftDecision, CancellationToken, Task<IResult>> decide)
+        {
+            app.MapPost("/api/threads/{id:guid}/" + name + "-review", async (Guid id, HttpContext context) =>
+            {
+                if (!owner.Authorized(context, out var expiry)) return Results.Unauthorized();
+                using var admission = CancellationTokenSource.CreateLinkedTokenSource(stopping, context.RequestAborted, expiry);
+                var result = await review(id, admission.Token);
+                return owner.Authorized(context, out _) ? result : Results.Unauthorized();
+            });
+            app.MapPost("/api/threads/{id:guid}/" + name + "-decision", async (Guid id, JsonElement body, HttpContext context) =>
+            {
+                if (!owner.Authorized(context, out var expiry)) return Results.Unauthorized();
+                using var admission = CancellationTokenSource.CreateLinkedTokenSource(stopping, context.RequestAborted, expiry);
+                if (body.ValueKind != JsonValueKind.Object || body.EnumerateObject().Count() != 3 ||
+                    !body.TryGetProperty("run", out var run) || run.ValueKind != JsonValueKind.String || !run.TryGetGuid(out var proposal) ||
+                    !body.TryGetProperty("digest", out var digest) || digest.ValueKind != JsonValueKind.String ||
+                    !body.TryGetProperty("action", out var action) || action.ValueKind != JsonValueKind.String)
+                    return Results.BadRequest();
+                var result = await decide(id, new(proposal, digest.GetString()!, action.GetString()!), admission.Token);
+                return owner.Authorized(context, out _) ? result : Results.Unauthorized();
+            });
+        }
+        MapPanel("review", (id, action, request, token) => threads.ReviewPanel(id).Handle(id, action, request, token));
+        MapPanel("plan", (id, action, request, token) => threads.Panel(id, false).Handle(id, action, request, token));
+        MapPanel("background", (id, action, request, token) => threads.Panel(id, true).Handle(id, action, request, token));
         void MapPanel(string path, Func<Guid, string, ReviewRequest?, CancellationToken, Task<IResult>> handle)
         {
             app.MapGet("/api/threads/{id:guid}/" + path, (Guid id, CancellationToken token) =>
@@ -117,12 +169,13 @@ internal static class WebEntry
             if (!context.WebSockets.IsWebSocketRequest || !owner.Authorized(context, out var expiry))
                 return Results.BadRequest();
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(stopping, context.RequestAborted, expiry);
-            if (await threads.Find(id, stop.Token) is not { Kind: "chat" } thread || thread.Model is { Configured: false })
+            if (await threads.Find(id, stop.Token) is not { Kind: "chat", Archived: false } thread || thread.Model is { Configured: false })
                 return Results.NotFound();
             await using var connection = await threads.Attach(thread, stop.Token);
             using var socket = await context.WebSockets.AcceptWebSocketAsync();
             await SocketTransport.RunAsync(socket, connection, 32 * 1024, stop.Token, () => threads.StillAuthorized(thread),
-                thread.Binding is DirectoryProfile.Binding or Models.ListBinding or ChecklistClient.Agent ? ChatProjection.Project : null);
+                models.Workspace?.HasBinding(thread.Binding) == true ? ChatProjection.Workspace :
+                models.Notes?.Label == thread.Binding || thread.Binding is DirectoryProfile.Binding or Models.ListBinding or Models.PersonalBinding or ChecklistClient.Agent or Researcher.Label or SkillAuthor.Label or SkillProposal.Label ? ChatProjection.Project : null);
             return Results.Empty;
         });
 
@@ -138,7 +191,7 @@ internal static class WebEntry
         Console.WriteLine($"Open {origin} and use pairing.txt in the private directory.");
         try
         {
-            await threads.Background.StartWorker(stopping);
+            await threads.StartWorkers(stopping);
             await app.RunAsync();
         }
         finally { await threads.Stop(); }

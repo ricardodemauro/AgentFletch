@@ -1,3 +1,5 @@
+import { DraftReview } from './draft-review';
+import { Markdown } from './markdown';
 import { ReviewPanel } from './review';
 import { afterNextRender, Component, HostListener, inject, Injector, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
@@ -6,27 +8,28 @@ import { bootstrapApplication } from '@angular/platform-browser';
 import { firstValueFrom } from 'rxjs';
 
 interface ModelOption {id: string; provider: string; model: string; label: string; configured: boolean}
-interface Thread { model: ModelOption | null; kind: "chat" | "handoff" | "linked" | "detached"; id: string; agentId: string; title: string; updated: string; status: string | null }
+interface Thread { archived?: boolean; model: ModelOption | null; kind: "chat" | "handoff" | "linked" | "detached"; id: string; agentId: string; title: string; updated: string; status: string | null }
 interface Message { role: 'user' | 'assistant'; stopReason?: string; content: {type: string; text: string}[] }
 type Mutation = 'prompt' | 'steer' | 'follow_up' | 'abort' | 'clear_queue' | 'drain' | 'recover';
 interface Checklist { version: number; items: {id: string; title: string; status: 'pending' | 'in_progress' | 'completed'}[] }
 interface Queue {
+  workspaceReceipts?: string[] | null;
   checklist?: Checklist | null;
   directoryUsage?: {receipts: number; reported: number; complete: boolean; input: number; output: number; cached: number | null} | null;
   steering: string[]; followUp: string[]; snapshot?: string;
-  runId?: string | null; status?: string | null; needsRecovery?: boolean;
+  runId?: string | null; status?: string | null; needsRecovery?: boolean; completionLimited?: boolean; toolAdvice?: string | null;
 }
 type Event =
   | ({ type: 'queue_update' } & Queue)
   | { type: 'response'; id: string; command: string; success: boolean;
       data?: { messages?: Message[]; isStreaming?: boolean; pendingMessageCount?: number } }
-  | { type: 'agent_start' | 'agent_settled' }
+  | { type: 'agent_start' | 'agent_settled' | 'tool_execution_end' }
   | { type: 'message_end'; message: Message }
   | { type: 'message_update'; assistantMessageEvent: { type: string; delta?: string } };
 
 @Component({
   selector: 'af-chat',
-  imports: [DatePipe, ReviewPanel],
+  imports: [DatePipe, ReviewPanel, Markdown, DraftReview],
   templateUrl: './chat.html'
 })
 class Chat {
@@ -110,18 +113,24 @@ class Chat {
   }
 
   session = signal<'loading' | 'locked' | 'open'>('loading');
+  files = signal<string[]>([]);
   agents = signal<string[]>([]);
   agent = signal('');
   models = signal<ModelOption[]>([]);
   modelId = signal('');
   completed(list: Checklist) { return list.items.filter(item => item.status === 'completed').length; }
-  remote() { return ['Assistant', 'Editor', 'Directory', 'Cloud checklist'].includes(this.agent()); }
-  choices() { return this.models().filter(m => !['Directory', 'Cloud checklist'].includes(this.agent()) || m.id === 'v1/ollama/gpt-oss:120b'); }
+  editing() { return this.agent().startsWith("Workspace Editor · "); }
+  workspace() { return this.agent().startsWith('Workspace · '); }
+  hasSkill(name: string) { return this.workspace() && this.agent().split(' · ').at(-2)?.split(' + ').includes(name); }
+  personal() { return this.workspace() || this.agent() === 'Personal assistant'; }
+  cloudList() { return this.personal() || this.agent() === 'Cloud checklist'; }
+  remote() { return this.cloudList() || ['Assistant', 'Editor', 'Directory'].includes(this.agent()); }
+  choices() { return this.models().filter(m => (!this.cloudList() && this.agent() !== 'Directory') || m.id === 'v1/ollama/gpt-oss:120b'); }
   configured() { return this.choices().some(m => m.configured); }
   target() { return this.active()?.model ?? this.choices().find(m => m.id === this.modelId()); }
   choose(agent: string) {
     this.agent.set(agent);
-    this.modelId.set('');
+    this.modelId.set(this.personal() && this.configured() ? this.choices()[0].id : '');
     this.error.set('');
   }
   threads = signal<Thread[]>([]);
@@ -169,7 +178,7 @@ class Chat {
     this.socket?.close();
     this.socket = undefined;
     this.messages.set([]);
-    this.partial.set('');
+    this.resetPartial();
     this.error.set('');
     this.pending.set(null);
     this.uncertain.set(false);
@@ -184,6 +193,7 @@ class Chat {
     this.clear();
     this.drafts.clear();
     this.threads.set([]);
+    this.files.set([]);
     this.draft.set('');
     this.session.set('locked');
   }
@@ -198,6 +208,10 @@ class Chat {
       if (gen !== this.generation) return;
       const models = await firstValueFrom(this.http.get<ModelOption[]>('/api/models'));
       if (gen !== this.generation) return;
+      const files = agents.some(a => a.startsWith('Workspace Editor · '))
+        ? await firstValueFrom(this.http.get<string[]>('/api/editor/files')) : [];
+      if (gen !== this.generation) return;
+      this.files.set(files);
       this.models.set(models);
       this.agents.set(agents);
       this.session.set('open');
@@ -261,7 +275,8 @@ class Chat {
     else this.state.set('Ready');
   }
 
-  panel() { return this.agent() === 'Task review' || this.agent() === 'Workshop planner' || this.agent() === 'Background workshop'; }
+  projectReview() { return this.agent().startsWith('Handoff · ') || this.agent().startsWith('Linked · ') || this.agent().startsWith('Background · '); }
+  panel() { return this.projectReview() || this.agent() === 'Task review' || this.agent() === 'Workshop planner' || this.agent() === 'Background workshop'; }
 
   async send() {
     if (this.remote() && !this.target()?.configured) return;
@@ -357,6 +372,15 @@ class Chat {
     else void this.start();
   }
 
+  // The local owner-approved writer settles outside the chat socket. Read only,
+  // without entering Connecting (which would dismiss the review dialog).
+  refreshDraft(id: string) {
+    if (id !== this.active()?.id || this.state() !== 'Ready' || this.pending() || this.uncertain() ||
+        this.socket?.readyState !== WebSocket.OPEN) return;
+    this.command('get_messages');
+    void this.readQueue();
+  }
+
   private sync() {
     this.queueRead++;
     this.verifying.set(true);
@@ -388,7 +412,7 @@ class Chat {
       return;
     }
     this.state.set('Connecting');
-    if (thread.model && !thread.model.configured) {
+    if (thread.archived || thread.model && !thread.model.configured) {
       void this.history(thread, this.generation);
       return;
     }
@@ -403,7 +427,7 @@ class Chat {
       this.pending.set(null);
       this.queueRead++;
       this.state.set('Disconnected');
-      this.partial.set('');
+      this.resetPartial();
       if (!this.error()) this.error.set('Connection lost. Check saved messages before sending again.');
       try { await this.refresh(gen); }
       catch (e) { if (gen === this.generation && e instanceof HttpErrorResponse && e.status === 401) this.lock(); }
@@ -429,7 +453,7 @@ class Chat {
           socket.close();
         } else if (event.command === 'get_messages') {
           this.messages.set(event.data!.messages!);
-          this.partial.set('');
+          this.resetPartial();
         } else if (event.command === 'get_state') {
           if (!event.data!.isStreaming) this.catchingUp.set(false);
           else if (attaching) this.catchingUp.set(true);
@@ -444,22 +468,31 @@ class Chat {
         this.state.set('Working');
         this.queueRead++;
         if (this.verifying()) void this.readQueue();
+      } else if (event.type === 'tool_execution_end') {
+        if (this.workspace()) void this.readQueue();
       } else if (event.type === 'queue_update') {
         this.queueRead++;
         // Pi queue events carry only pending inputs. Keep confirmed tool data
         // while invalidating the old queue snapshot and run status.
-        const {checklist, directoryUsage} = this.queue();
-        this.queue.set({steering: event.steering, followUp: event.followUp, checklist, directoryUsage});
+        const {checklist, directoryUsage, workspaceReceipts} = this.queue();
+        this.queue.set({steering: event.steering, followUp: event.followUp, checklist, directoryUsage, workspaceReceipts});
         if (this.state() === 'Paused' || this.verifying()) this.command('get_state');
       } else if ((attaching || this.catchingUp()) && event.type !== 'agent_settled') {
         // A late reader lacks the beginning of the stream. Wait for committed history.
         return;
       } else if (event.type === 'message_end') {
-        this.partial.set('');
+        this.resetPartial();
         if (event.message.role === 'user' || event.message.stopReason === 'stop')
           this.messages.update(list => [...list, event.message]);
       } else if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta') {
-        this.partial.update(text => text + event.assistantMessageEvent.delta);
+        this.pendingText += event.assistantMessageEvent.delta;
+        this.flushTimer ??= window.setTimeout(() => {
+          this.flushTimer = undefined;
+          this.partial.update(text => text + this.pendingText);
+          this.pendingText = '';
+          requestAnimationFrame(() => this.scrollToLatest());
+        }, 75);
+        return;
       } else if (event.type === 'agent_settled') {
         this.catchingUp.set(false);
         this.sync();
@@ -469,6 +502,16 @@ class Chat {
       }
       requestAnimationFrame(() => this.scrollToLatest());
     };
+  }
+
+  private pendingText = '';
+  private flushTimer?: number;
+
+  private resetPartial() {
+    clearTimeout(this.flushTimer);
+    this.flushTimer = undefined;
+    this.pendingText = '';
+    this.partial.set('');
   }
 
   private scrollToLatest() {

@@ -1,6 +1,6 @@
 # T05 · Durable delegation and recovery
 
-Implementation under review for [#47](https://github.com/ricardodemauro/AgentFletch/issues/47)
+Implementation record for [#47](https://github.com/ricardodemauro/AgentFletch/issues/47)
 under [#42](https://github.com/ricardodemauro/AgentFletch/issues/42).
 Base `de602aed84b7905b8e64107ca6ee73fb7da6bb4c`
 ([main CI](https://github.com/ricardodemauro/AgentFletch/actions/runs/52011251726)).

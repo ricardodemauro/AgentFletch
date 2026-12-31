@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import sqlite3
 import ssl
 import subprocess
 import sys
@@ -28,10 +29,18 @@ class Site:
         self.cookies = SimpleCookie()
 
     @contextmanager
-    def running(self, fixture=None, *, directory=False, checklist=False):
+    def running(self, fixture=None, *, directory=False, checklist=False, hosted=False, personal=False, workspace=None, test_plan=None, research=False, author=None, notes=None, files=None):
         self.cookies.clear()
-        env = {k: v for k, v in os.environ.items() if k not in ('OLLAMA_API_KEY', 'OPENROUTER_API_KEY', 'AGENTFLETCH_DIRECTORY', 'AGENTFLETCH_CHECKLIST')}
+        env = {k: v for k, v in os.environ.items() if k not in ('OLLAMA_API_KEY', 'OPENROUTER_API_KEY', 'AGENTFLETCH_EDITOR', 'AGENTFLETCH_EDITOR_FILES', 'AGENTFLETCH_SKILL_AUTHOR', 'AGENTFLETCH_RESEARCH', 'AGENTFLETCH_DIRECTORY', 'AGENTFLETCH_CHECKLIST', 'AGENTFLETCH_PERSONAL', 'AGENTFLETCH_WORKSPACE', 'AGENTFLETCH_TEST_PLAN', 'AGENTFLETCH_REVIEW_BUDGET')}
         executable = self.output / 'AgentFletch.Web.dll'
+        if test_plan:
+            assert fixture
+            env['AGENTFLETCH_TEST_PLAN'] = test_plan
+        if workspace:
+            assert fixture
+            env['AGENTFLETCH_WORKSPACE'] = workspace
+        if personal:
+            env['AGENTFLETCH_PERSONAL'] = '1'
         if checklist:
             assert fixture
             env['AGENTFLETCH_CHECKLIST'] = '1'
@@ -41,14 +50,27 @@ class Site:
         if fixture:
             executable = fixture / 'ProviderFixture.dll'
             env.update(OLLAMA_API_KEY='fixture-ollama-secret', OPENROUTER_API_KEY='fixture-router-secret')
-        process = subprocess.Popen(['dotnet', executable, self.data, str(self.port)],
+        mode = ['--hosted'] if hosted else []
+        if notes:
+            assert fixture
+            env['AGENTFLETCH_EDITOR'] = notes
+            env['OLLAMA_API_KEY'] = 'fixture-note-123'
+        if files is not None:
+            assert notes
+            env['AGENTFLETCH_EDITOR_FILES'] = files
+        if author is not None:
+            env['AGENTFLETCH_SKILL_AUTHOR'] = author
+        if research:
+            env['AGENTFLETCH_RESEARCH'] = 'offline-ddgs-v1'
+        extra = ['--research', research] if isinstance(research, str) else []
+        process = subprocess.Popen(['dotnet', executable, *mode, str(self.data) + ("/" if author else ""), str(self.port), *extra],
                                    cwd=self.output, stdout=subprocess.DEVNULL, env=env)
         try:
             for _ in range(150):
                 if process.poll() is not None:
                     raise RuntimeError('Published application exited')
                 try:
-                    self.request('/api/session')
+                    self.request('/api/session', 403 if hosted else 200)
                     break
                 except ConnectionRefusedError:
                     time.sleep(.1)
@@ -71,11 +93,13 @@ class Site:
         return (self.data / 'pairing.txt').read_text().strip()
 
     def request(self, path, status=200, method='GET', body=None, *, cookies=True,
-                origin=True, xsrf=True, upgrade=False, host=None):
+                origin=True, xsrf=True, upgrade=False, host=None, extra=None, before_body=None):
         # Disposable local dev certificate only. Never follow redirects.
         client = http.client.HTTPSConnection('localhost', self.port, timeout=8,
                                              context=ssl._create_unverified_context())
         headers = {'Content-Type': 'application/json'}
+        if extra:
+            headers.update(extra)
         if host:
             headers['Host'] = host
         if origin is not None:
@@ -89,7 +113,18 @@ class Site:
                             'Sec-WebSocket-Version': '13',
                             'Sec-WebSocket-Key': base64.b64encode(os.urandom(16)).decode()})
         try:
-            client.request(method, path, json.dumps(body) if body else None, headers)
+            payload = json.dumps(body).encode() if body else None
+            if before_body:
+                # Kestrel sends Continue when body binding starts, after the first auth check.
+                headers.update({'Expect': '100-continue', 'Content-Length': str(len(payload))})
+                client.request(method, path, None, headers)
+                with client.sock.makefile('rb') as stream:
+                    assert stream.readline() == b'HTTP/1.1 100 Continue\r\n'
+                    assert stream.readline() == b'\r\n'
+                before_body()
+                client.send(payload)
+            else:
+                client.request(method, path, payload, headers)
             response = client.getresponse()
             assert response.status == status, (path, status, response.status)
             for value in response.headers.get_all('Set-Cookie', []):
@@ -109,18 +144,20 @@ class Site:
 def verify_notices(output):
     web = Path(__file__).resolve().parents[1]
     notices = output / "notices"
-    sources = [web.parent / "LICENSE", web / "Client/dist/client/3rdpartylicenses.txt",
+    sources = [web.parent / "LICENSE", web.parent / "LICENSE-SCOPE.txt",
+               web.parent / "LICENSES/Apache-2.0.txt", web / "Client/dist/client/3rdpartylicenses.txt",
                *(web / "Notices").glob("*.txt")]
     for source in sources:
         assert source.stat().st_size and (notices / source.name).read_bytes() == source.read_bytes(), source.name
 
     # SQLitePCLRaw relies on the shipped Apache text even if the project license changes.
-    apache = (notices / "LICENSE").read_text(encoding="utf-8").encode()
+    apache = (notices / "Apache-2.0.txt").read_text(encoding="utf-8").encode()
     assert hashlib.sha256(apache).hexdigest() == "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
     angular = (notices / "3rdpartylicenses.txt").read_text(encoding="utf-8")
     assert set(re.findall(r'^Package: (\S+)\nLicense: "([^"]+)"', angular, re.MULTILINE)) == {
         ("@angular/common", "MIT"), ("@angular/core", "MIT"), ("@angular/platform-browser", "MIT"),
-        ("rxjs", "Apache-2.0"), ("tslib", "0BSD")}
+        ("marked", "MIT"), ("rxjs", "Apache-2.0"), ("tslib", "0BSD")}
+    assert (web / "Client/node_modules/marked/LICENSE").read_text(encoding="utf-8").strip() in angular
 
     # DependencyModel 10.0.16 ships this notice with CRLF. Compare the original bytes.
     runtime = (notices / "THIRD-PARTY-NOTICES.TXT").read_bytes()
@@ -132,8 +169,98 @@ def verify_notices(output):
     assert listed == packages, listed ^ packages
 
 
+
+def reject_editor(site):
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("AGENTFLETCH_") and k not in ("OLLAMA_API_KEY", "OPENROUTER_API_KEY")}
+    for directory in (site.data / "edits", site.data / "edits" / "qa"):
+        directory.mkdir(mode=0o700)
+    for files in ("", "a.txt,a.txt", "../a.txt", "A.txt", "a.txt,", ".hidden.txt", "api-key.txt", "con.txt",
+                  "kubeconfig.txt", "app-config.txt", "kubeconfig-backup.txt", "a.md",
+                  "a.txt,b.txt,c.txt,d.txt,e.txt,f.txt,g.txt,h.txt,i.txt"):
+        result = subprocess.run(["dotnet", site.output / "AgentFletch.Web.dll", site.data, str(site.port)],
+                                cwd=site.data, env=env | {"AGENTFLETCH_EDITOR": "qa", "OLLAMA_API_KEY": "synthetic",
+                                "AGENTFLETCH_EDITOR_FILES": files}, capture_output=True, timeout=15)
+        assert result.returncode and b"Invalid editor allowlist" in result.stderr, files
+
+
+def reject_authoring(site):
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith('AGENTFLETCH_') and k not in ('OLLAMA_API_KEY', 'OPENROUTER_API_KEY')}
+    parent = site.data / 'drafts'
+    parent.mkdir(mode=0o700)
+    outside = site.data / 'outside'
+    outside.mkdir(mode=0o700)
+    root = parent / 'ddgs-docs'
+    root.symlink_to(outside, target_is_directory=True)
+
+    def rejected(name, reason):
+        result = subprocess.run(['dotnet', site.output / 'AgentFletch.Web.dll', site.data, str(site.port)],
+                                cwd=site.data, env=env | {'AGENTFLETCH_SKILL_AUTHOR': name},
+                                capture_output=True, timeout=15)
+        assert result.returncode and reason in result.stderr
+
+    rejected('../outside', b'Unsupported draft name')
+    rejected('.hidden', b'Unsupported draft name')
+    rejected('ddgs-docs', b'Expected private draft directories')
+    rejected('ddgs-docs-ollama-v1', b'Skill proposals require configured Ollama')
+    assert not list(outside.iterdir())
+    root.unlink()
+    root.mkdir()
+    root.chmod(0o755)
+    rejected('ddgs-docs', b'Expected private draft directories')
+    assert not list(root.iterdir())
+
+
+def reject_catalogs(site):
+    # Launch the production entry point without provider credentials.
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith('AGENTFLETCH_') and k not in ('OLLAMA_API_KEY', 'OPENROUTER_API_KEY')}
+    env.update(AGENTFLETCH_PERSONAL='1', AGENTFLETCH_WORKSPACE='docs')
+    (site.data / 'workspaces' / 'docs').mkdir(parents=True)
+    catalog = site.data / 'agents.json'
+    entry = dict(name='Analyst', skill='project-brief-v1')
+    valid = dict(version=1, workspace='docs', agents=[entry])
+
+    def rejected():
+        result = subprocess.run(['dotnet', site.output / 'AgentFletch.Web.dll', site.data, str(site.port)],
+                                cwd=site.data, env=env, capture_output=True, timeout=15)
+        assert result.returncode and b'Invalid agents.json' in result.stderr
+
+    for changes in [dict(workspace='other'), dict(agents=[entry | dict(skill='../other')]),
+                    dict(agents=[entry, entry | dict(name='analyst')]), dict(agents=[entry | dict(tools=['write_file'])])]:
+        catalog.write_text(json.dumps(valid | changes))
+        rejected()
+    for grant in [dict(skills=[]), dict(skills=["unknown"]), dict(skills=[entry["skill"]] * 2),
+                  dict(skills=[entry["skill"]], skill=None), dict(skill=entry["skill"])]:
+        catalog.write_text(json.dumps(dict(version=2, workspace="docs", agents=[dict(name="Analyst", **grant)])))
+        rejected()
+    parent = dict(name="QA Lead", skills=["test-plan-v1"])
+    child = dict(name="Analyst", skills=["project-brief-v1"])
+    link = dict(parent="QA Lead", child="Analyst", workspace="docs")
+    for changes in [dict(child="Unknown"), dict(workspace="wrong"), dict(child="QA Lead"), dict(path="/tmp")]:
+        catalog.write_text(json.dumps(dict(version=2, workspace="docs", agents=[parent, child], linked=link | changes)))
+        rejected()
+    for changes in [dict(workspace="wrong"), dict(child="Unknown"), dict(detached=False)]:
+        catalog.write_text(json.dumps(dict(version=2, workspace="docs", agents=[parent, child],
+                                           linked=link, detached=link | changes)))
+        rejected()
+    catalog.write_text(json.dumps(dict(version=2, workspace="docs", agents=[parent, child],
+                                       handoff=link | dict(historyExchanges=1))))
+    rejected()
+    catalog.write_text('{"version":1,' + json.dumps(valid)[1:])
+    rejected()
+    catalog.unlink()
+    source = site.data / 'other.json'
+    source.write_text(json.dumps(valid))
+    catalog.symlink_to(source)
+    rejected()
+
+
 def verify(site):
     verify_notices(site.output)
+    for skill in [Path('Skills/test-plan-v1/SKILL.md'), Path('SharedSkills/project-brief-v1/SKILL.md')]:
+        assert (site.output / skill).read_bytes() == (Path(__file__).resolve().parents[1] / 'Host' / skill).read_bytes()
     files = [str(p.relative_to(site.output / 'wwwroot')) for p in (site.output / 'wwwroot').rglob('*')]
     assert len(files) == 3 and all(re.fullmatch(r'index\.html|main-[\w-]+\.js|styles-[\w-]+\.css', p) for p in files)
     with site.running():
@@ -160,7 +287,7 @@ def verify(site):
             get('/api/threads', 400, 'POST', invalid)
         assert json.loads(get('/api/threads')) == []
         for path in ['/api/unknown', '/ws/wrong', '/notices/README.txt', '/3rdpartylicenses.txt',
-                     '/pairing.txt', '/agentfletch.db', '/.env', '/src/main.ts', '/appsettings.json', '/main.js.map']:
+                     '/Creator/draft.py', '/Creator/skill-creator/SKILL.md', '/agents.json', '/SharedSkills/project-brief-v1/SKILL.md', '/pairing.txt', '/agentfletch.db', '/.env', '/src/main.ts', '/appsettings.json', '/main.js.map']:
             get(path, 404)
         get('/api/threads', 403, 'POST', {'agentId': 'Echo'}, xsrf=False)
         get('/api/threads', 403, 'POST', {'agentId': 'Echo'}, origin=None)
@@ -186,7 +313,11 @@ def verify(site):
         get(path, 403, upgrade=True, origin=None)
         get('/ws/' + str(uuid.uuid4()), 404, upgrade=True)
         get(path, 101, upgrade=True, xsrf=False)
-        get('/api/session', 204, 'DELETE')
+        get('/api/threads', 401, 'POST', {'agentId': 'Echo'},
+            before_body=lambda: get('/api/session', 204, 'DELETE'))
+        assert len(list(site.data.glob('*.thread'))) == 1
+        with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
+            assert db.execute("SELECT Id FROM Threads").fetchall() == [(thread['id'].upper(),)]
         get(recover, 401, 'POST', request)
         get(path, 401, upgrade=True)
     with site.running():
@@ -241,6 +372,15 @@ def verify(site):
         get(plan + '/wait', 401, 'POST', launch)
         get(endpoint, 401)
         get(endpoint + '/prompt', 401, 'POST', proposal)
+    with site.running(personal=True):
+        get('/api/session')
+        get('/api/session', 204, 'POST', {'code': site.code()})
+        assert json.loads(get('/api/agents'))[0] == 'Personal assistant'
+        get('/api/threads', 409, 'POST', {'agentId': 'Personal assistant', 'modelId': 'v1/ollama/gpt-oss:120b'})
+    if sys.platform == 'linux':
+        reject_editor(site)
+        reject_authoring(site)
+        reject_catalogs(site)
     print('Published SPA, API, private catalog, restart, XSRF and WSS admission verified')
 
 

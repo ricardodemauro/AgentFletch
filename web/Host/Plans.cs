@@ -14,6 +14,8 @@ internal sealed class Plans
     private readonly CancellationToken _stopping;
     private readonly AgentRunner _runner;
     private readonly AgentDefinition _parent;
+    private readonly ReviewEdge? _edge;
+    private readonly CompletionStops? _stops;
 
     private sealed class Session
     {
@@ -29,12 +31,22 @@ internal sealed class Plans
     // Archived and live actions share one gate, including worker enrollment.
     private readonly ConcurrentDictionary<Guid, Session> _sessions = new();
 
-    public Plans(SqliteAgentStore store, string directory, Func<Guid, bool> allowed, CancellationToken stopping, bool detached = false)
+    public Plans(SqliteAgentStore store, string directory, Func<Guid, bool> allowed, CancellationToken stopping, bool detached = false,
+        ReviewEdge? edge = null, AgentRegistry? namedRegistry = null, CompletionStops? stops = null)
     {
         _directory = directory;
         _store = store;
         _allowed = allowed;
         _stopping = stopping;
+        if (edge != null)
+        {
+            _edge = edge;
+            _stops = stops;
+            _parent = namedRegistry!.Get(edge.Marker).Definition;
+            if (edge.Detached) _background = new BackgroundWork(store, namedRegistry, edge.Marker, edge.Child);
+            _runner = _background?.Runner ?? AgentRunner.CreateLinked(store, namedRegistry, [new(edge.Marker, edge.Child)], new(1, 1, 1, 1));
+            return;
+        }
         var limits = new RunLimits(maxModelCalls: 1, maxToolCalls: 1, maxQueuedInputs: 1, maxQueuedRuns: 1);
         var name = detached ? Organizer : Parent;
         var planner = new AgentDefinition(name, "Reserve two spare packs. Check-in opens at 9 am.", new PlannerClient(false, detached), limits: limits);
@@ -82,14 +94,14 @@ internal sealed class Plans
             if (link != null)
             {
                 if (link.RootThreadId != id || link.ParentThreadId != id || link.ParentTaskId != null ||
-                    link.Mode != (_background == null ? DelegationMode.Linked : DelegationMode.Detached) || link.ChildThreadId == id || link.TargetId != Child)
+                    link.Mode != (_background == null ? DelegationMode.Linked : DelegationMode.Detached) || link.ChildThreadId == id || link.TargetId != (_edge?.Child ?? Child))
                     return null;
                 child = await _store.ReadAsync(link.ChildThreadId, token);
-                if (child.LinkedRootId != id || child.Thread.AgentId != Child || child.Handoffs != null)
+                if (child.LinkedRootId != id || child.Thread.AgentId != link.TargetId || child.Handoffs != null)
                     return null;
             }
             if ((await _store.ReadTasksAsync(id, token)).Version == state.Version)
-                return _allowed(id) ? new(root, state, child, _background != null) : null;
+                return _allowed(id) ? new(root, state, child, _background != null, _edge, _stops) : null;
         }
     }
 
@@ -98,7 +110,7 @@ internal sealed class Plans
         if (await View(id, _stopping) is not { } saved)
             return;
         await Inspection.AttachTaskRootAsync(id, _stopping);
-        _sessions[id] = new() { Frozen = saved.Snapshot };
+        _sessions[id] = new() { Frozen = _background != null || _edge == null || saved.RequiresReview ? saved.Snapshot : null };
     }
 
     private async Task<IResult> Archive(Session session, Guid id, PlanView view, string snapshot,
@@ -163,17 +175,42 @@ internal sealed class Plans
                 return Results.NotFound();
             session.Blocked |= _background is { Running: false };
             var snapshot = $"{session.Epoch:N}-{view.Snapshot}";
+            if (_edge != null && request?.Extra != null) return Results.BadRequest();
             if (session.Frozen != null)
                 return await Archive(session, id, view, snapshot, action, request, token);
-            if (_background != null && !session.Held)
+            if ((_background != null || _edge != null) && !session.Held)
                 session.Held = !(await _runner.InspectTaskEffectHoldsAsync(id, token)).IsEmpty;
             session.Blocked |= session.Held;
-            if (request == null)
-                return _allowed(id) ? Results.Ok(view.Project(session.Blocked, session.Held, snapshot)) : Results.NotFound();
+            if (request == null || _edge != null)
+            {
+                var projection = view.Project(session.Blocked, session.Held, snapshot);
+                if (request == null) return _allowed(id) ? Results.Ok(projection) : Results.NotFound();
+            }
             if (session.Blocked || view.Interrupted || request.Snapshot != snapshot || !_allowed(id))
                 return Results.Conflict();
             token.ThrowIfCancellationRequested();
             var text = request.Message?.Trim();
+            if (_edge != null)
+            {
+                if (action == (_edge.Detached ? "detach" : "wait") && view.Empty && request.TaskId == null &&
+                    text is { Length: > 0 and <= 500 } && !text.StartsWith("[plan]", StringComparison.Ordinal))
+                {
+                    if (_background != null)
+                        await _runner.SetWakeAsync(id, new(request.WakeOnResult, request.WakeOnQuestion), token);
+                    return await Start(session, id, _runner.StreamAsync(_parent, id, text, _stopping, token));
+                }
+                if (action == "note" && request.TaskId == null && text is { Length: > 0 and <= 500 })
+                {
+                    if (text.StartsWith("[plan]", StringComparison.Ordinal)
+                        ? !view.CanSave || !text.StartsWith("[plan] ", StringComparison.Ordinal)
+                        : !_edge.Detached || !view.CanNote)
+                        return Results.Conflict();
+                    return await Start(session, id, _runner.StreamAsync(_parent, id, text, _stopping, token),
+                        message: _edge.Detached);
+                }
+                if (action != "cancel" && (!_edge.Detached || action is not ("abort" or "drain" or "question" or "result")))
+                    return Results.Conflict();
+            }
             switch (action)
             {
                 case "wait" or "continue" when view.Empty && _background == null:

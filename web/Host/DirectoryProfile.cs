@@ -41,24 +41,42 @@ internal sealed class DirectoryProfile : ITool<DirectoryProfile.Entry, string>
 
 // Map the actual native declaration and paired journal entries to OpenAI chat.
 // Only AgentRunner may dispatch, checkpoint or request a continuation.
-internal sealed class ToolTurn(ThreadSnapshot? checklist)
+internal sealed class ToolTurn(ThreadSnapshot? checklist, bool inspecting, ReviewStage? stage = null)
 {
-    private readonly string name = checklist == null ? DirectoryProfile.Lookup : TodoTool.ToolName;
+    private string? name;
+    private bool Allowed(string? tool) => stage != null ? stage.Known(tool) : checklist == null ? tool == DirectoryProfile.Lookup :
+        tool == TodoTool.ToolName || inspecting && WorkspaceProfile.Reader(tool);
+    private bool Offered(string? tool) => stage != null ? stage.Offers(tool) : Allowed(tool) && (!inspecting || tool != TodoTool.ToolName ||
+        checklist?.Thread.ActiveRunId is Guid run && WorkspaceProfile.CanPlan(checklist, run));
     private string? call;
     private string arguments = "";
+    public bool HasOffers { get; private set; }
     public bool Proposed => call != null;
 
     public void Configure(Dictionary<string, object> payload, IEnumerable<ChatMessage> messages, ChatOptions? options)
     {
-        if (options?.Tools is not [AIFunctionDeclaration tool] || tool.Name != name)
+        var tools = options?.Tools?.Cast<AIFunctionDeclaration>().ToArray();
+        if (tools == null || (stage == null && tools.Length != (inspecting ? 4 : 1)) || tools.Any(t => !Allowed(t.Name)) ||
+            tools.DistinctBy(t => t.Name).Count() != tools.Length)
             throw new InvalidDataException();
         payload["stream_options"] = new { include_usage = true };
-        payload["tools"] = new[] { new { type = "function", function = new { name = tool.Name, description = tool.Description, parameters = tool.JsonSchema } } };
+        var offered = tools.Where(t => Offered(t.Name)).ToArray();
+        HasOffers = offered.Length != 0;
+        if (HasOffers) payload["tools"] = offered.Select(tool => new
+        {
+            type = "function",
+            function = new { name = tool.Name, description = tool.Description, parameters = tool.JsonSchema }
+        });
         List<object> history = [];
         string? pending = null;
+        string? pendingName = null;
         JsonElement args = default;
-        var current = checklist == null ? null : TodoTool.Read(checklist);
-        foreach (var message in messages)
+        var current = checklist == null || stage?.Child == true ? null : TodoTool.Read(checklist);
+        // Plain chat history selects a contiguous suffix of runs. Tool call IDs
+        // are unique only within a run, so match receipts by position too.
+        var window = messages.ToArray();
+        int remaining = window.Count(m => m.Role == ChatRole.Tool);
+        foreach (var message in window)
         {
             var role = message.Role.Value;
             if (pending != null)
@@ -67,16 +85,17 @@ internal sealed class ToolTurn(ThreadSnapshot? checklist)
                     result.Result is not string content)
                     throw new InvalidDataException();
                 if (checklist != null)
-                    content = ChecklistContent(checklist, pending, args, content);
+                    content = ChecklistContent(checklist, pending, args, content, pendingName!, remaining--);
                 else if (content != JsonSerializer.Serialize(DirectoryProfile.Answer))
                     throw new InvalidDataException();
                 history.Add(new { role, tool_call_id = pending, content });
                 pending = null;
             }
             else if (role == "assistant" && message.Contents is [FunctionCallContent proposal] &&
-                proposal.Name == name)
+                Allowed(proposal.Name))
             {
                 pending = proposal.CallId;
+                pendingName = proposal.Name;
                 args = JsonSerializer.SerializeToElement(proposal.Arguments);
                 if (checklist == null && !DirectoryProfile.Valid(args)) throw new InvalidDataException();
                 var function = new { name = proposal.Name, arguments = JsonSerializer.Serialize(proposal.Arguments) };
@@ -97,41 +116,45 @@ internal sealed class ToolTurn(ThreadSnapshot? checklist)
 
     // Recovered calls can remain in the model window. Never replay a write or
     // send internal error text. An active continuation needs a confirmed receipt.
-    internal static string ChecklistContent(ThreadSnapshot state, string id, JsonElement args, string content)
+    internal static string ChecklistContent(ThreadSnapshot state, string id, JsonElement args, string content, string tool = TodoTool.ToolName, int remaining = 1)
     {
-        foreach (var i in state.Invocations)
-        {
-            if (i.Call.Name != TodoTool.ToolName || i.Call.CallId != id || !JsonElement.DeepEquals(i.Call.Arguments, args) ||
-                i.Result is not { Name: TodoTool.ToolName } result || result.CallId != id || result.Text != content)
-                continue;
-            if (i.Status == InvocationStatus.Succeeded && !result.IsError) return content;
-            if (i.RunId != state.Thread.ActiveRunId && result.IsError &&
-                i.Status is InvocationStatus.Rejected or InvocationStatus.Uncertain)
-                return "Earlier checklist change was not confirmed. Do not retry.";
-        }
+        if (remaining < 1 || remaining > state.Invocations.Length) throw new InvalidDataException();
+        var i = state.Invocations[^remaining];
+        if (i.Call.Name != tool || i.Call.CallId != id || !JsonElement.DeepEquals(i.Call.Arguments, args) ||
+            i.Result is not { } result || result.Name != tool || result.CallId != id || result.Text != content)
+            throw new InvalidDataException();
+        if (i.Status == InvocationStatus.Succeeded && !result.IsError)
+            return tool != TodoTool.ToolName && i.RunId != state.Thread.ActiveRunId
+                ? "Prior file result omitted. Read again if needed." : content;
+        if (i.RunId != state.Thread.ActiveRunId && result.IsError &&
+            i.Status is InvocationStatus.Rejected or InvocationStatus.Uncertain)
+            return tool != TodoTool.ToolName ? "Earlier read was not confirmed." : "Earlier checklist change was not confirmed. Do not retry.";
         throw new InvalidDataException();
     }
 
-    public void Append(JsonElement calls, string key)
+    public void Append(JsonElement item, string key, Func<CompletionStop, InvalidDataException> reject)
     {
-        var item = calls.EnumerateArray().Single();
-        var function = item.GetProperty("function");
-        if (item.GetProperty("index").GetInt32() != 0 ||
-            item.EnumerateObject().Any(p => p.Name is not ("index" or "id" or "type" or "function")) ||
+        if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("index", out var index) ||
+            index.ValueKind != JsonValueKind.Number || !index.TryGetInt32(out var position) ||
+            !item.TryGetProperty("function", out var function) || function.ValueKind != JsonValueKind.Object)
+            throw reject(CompletionStop.MalformedCall);
+        if (position != 0) throw reject(CompletionStop.WrongIndex);
+        if (item.EnumerateObject().Any(p => p.Name is not ("index" or "id" or "type" or "function")) ||
             function.EnumerateObject().Any(p => p.Name is not ("name" or "arguments")) ||
             item.TryGetProperty("type", out var type) && !type.ValueEquals("function"))
             throw new InvalidDataException();
         if (call == null)
         {
+            name = function.GetProperty("name").GetString();
             call = item.GetProperty("id").GetString();
             if (call is not { Length: > 0 and <= 128 } || call.Contains(key, StringComparison.Ordinal) ||
                 call.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-')) ||
                 !item.GetProperty("type").ValueEquals("function") ||
-                !function.GetProperty("name").ValueEquals(name))
+                !Offered(name))
                 throw new InvalidDataException();
         }
         else if (item.TryGetProperty("id", out _) || function.TryGetProperty("name", out _))
-            throw new InvalidDataException();
+            throw reject(CompletionStop.DuplicateIdentity);
         if (function.TryGetProperty("arguments", out var part))
             arguments += part.GetString() ?? throw new InvalidDataException();
         if (arguments.Length > (checklist == null ? 256 : 16384)) throw new InvalidDataException();
@@ -144,13 +167,23 @@ internal sealed class ToolTurn(ThreadSnapshot? checklist)
         {
             if (!DirectoryProfile.Valid(doc.RootElement)) throw new InvalidDataException();
         }
-        else
+        else if (name == TodoTool.ToolName)
         {
             var input = doc.RootElement.Deserialize<TodoWrite>(TodoTool.Json) ?? throw new InvalidDataException();
             if (input.ExpectedVersion < 0 || !TodoTool.Valid(input.Items) ||
                 input.Items.Any(i => i.Title.Contains(key, StringComparison.Ordinal) || i.Id.Contains(key, StringComparison.Ordinal)))
                 throw new InvalidDataException();
         }
-        return new(call!, name, doc.RootElement.Deserialize<Dictionary<string, object?>>());
+        if (inspecting && Reflects(doc.RootElement, key))
+            throw new InvalidDataException();
+        return new(call!, name!, doc.RootElement.Deserialize<Dictionary<string, object?>>());
     }
+
+    private static bool Reflects(JsonElement value, string key) => value.ValueKind switch
+    {
+        JsonValueKind.Object => value.EnumerateObject().Any(p => p.Name.Contains(key, StringComparison.Ordinal) || Reflects(p.Value, key)),
+        JsonValueKind.Array => value.EnumerateArray().Any(v => Reflects(v, key)),
+        JsonValueKind.String => value.GetString()!.Contains(key, StringComparison.Ordinal),
+        _ => false
+    };
 }

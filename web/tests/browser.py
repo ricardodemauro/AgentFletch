@@ -49,6 +49,139 @@ def enqueue(tab, text, action):
     expect(queue(tab).filter(has_text=text)).to_be_visible()
 
 
+def verify_markdown(site, browser):
+    context = browser.new_context(ignore_https_errors=True, has_touch=True, viewport={"width": 1280, "height": 900})
+    tab = context.new_page()
+    errors = []
+    external = []
+    # Fragment only the received Echo delta. Preserve its exact text and hold
+    # following frames until the test has observed each incomplete boundary.
+    tab.add_init_script("""
+      window.WebSocket = class extends WebSocket {
+        set onmessage(handler) {
+          window.chatSocket = this;
+          const held = [];
+          window.advance = () => held.shift()();
+          super.onmessage = event => {
+            const frame = JSON.parse(event.data);
+            if (held.length) return held.push(() => handler(event));
+            const part = frame.assistantMessageEvent;
+            if (part?.type !== 'text_delta' || !part.delta.startsWith('## Trip plan')) return handler(event);
+            const text = part.delta;
+            const cuts = [0, text.indexOf(':---') + 2, text.indexOf('[Docs]') + 12, text.length];
+            for (let i = 1; i < cuts.length; ++i) {
+              held.push(() => {
+                part.delta = text.slice(cuts[i - 1], cuts[i]);
+                handler(new MessageEvent('message', {data: JSON.stringify(frame)}));
+              });
+            }
+            held.push(() => { while (held.length) window.advance(); });
+            window.advance();
+          };
+        }
+      };
+    """)
+    tab.on("pageerror", lambda error: errors.append(error.name))
+    tab.route("**/*", lambda r: r.continue_() if r.request.url.startswith(site.origin + "/")
+              else (external.append(r.request.resource_type), r.abort()))
+    with site.running():
+        tab.goto(site.origin)
+        pair(tab, site)
+        state(tab, "Ready")
+        # Actual fragmented Outline stream. The label is inert until message_end.
+        editor(tab).fill("[Docs](https://example.org) **Ready** <img src=x onerror=alert(1)> " + "word " * 700)
+        editor(tab).press("Enter")
+        stream = tab.locator("article.stream")
+        expect(stream.locator("strong")).to_have_text("Ready")
+        expect(stream.locator("a,img")).to_have_count(0)
+        state(tab, "Ready")
+        expect(tab.locator("article ol a")).to_have_text("Docs")
+        tab.locator("aside .primary").click()
+        tab.get_by_label("Agent").select_option("Echo")
+        source = r"""## Trip plan
+
+> *Note* and ~~old~~ `code`
+
+- Pack
+  - Socks
+
+| Departure station and platform | Destination station and platform | Transfer duration | Fare |
+| :--- | :---: | ---: | ---: |
+| North \| Gate | South | 15 minutes | **$20** |
+
+[Docs](https://example.org/guide) ![diagram](https://example.org/pixel)
+[js](JaVaScRiPt:alert(1)) [data](data:text/html,test) [relative](/path)
+[auth](https://name:pass@example.org) [slash](https://example.org\@evil.invalid)
+[http](http://example.org) [entity](javascript&#58;alert) [network](//example.org)
+
+<script>window.injected=true</script>
+
+<svg onload="window.injected=true"></svg>
+
+[malformed](https://example.org/%GG) [encoded](%6aavascript:alert)
+
+<img src="https://example.org/image" onerror="window.injected=true">
+
+```text
+""" + "column " * 60  # Intentionally unclosed.
+        editor(tab).fill(source)
+        editor(tab).press("Enter")
+        expect(stream).to_contain_text("Departure station")
+        expect(stream.locator("table")).to_have_count(0)
+        tab.evaluate("window.advance()")
+        expect(stream.locator("table")).to_have_count(1)
+        tab.evaluate("window.advance()")
+        expect(stream.locator("pre")).to_be_visible()
+        expect(stream.locator("a,script,img,svg[onload]")).to_have_count(0)
+        tab.evaluate("window.advance()")
+        reply = tab.locator("article:not(.stream) af-markdown")
+        expect(reply.get_by_role("heading", level=2)).to_have_text("Trip plan")
+        state(tab, "Ready")
+        expect(tab.locator("article.user")).to_have_text(source)
+        expect(tab.locator("article.user table,article.user a")).to_have_count(0)
+        expect(reply.locator("blockquote em")).to_have_text("Note")
+        expect(reply.locator("blockquote code")).to_have_text("code")
+        expect(reply.locator("ul ul li")).to_have_text("Socks")
+        expect(reply.locator("th[scope=col]")).to_have_count(4)
+        expect(reply.locator("td").first).to_have_text("North | Gate")
+        expect(reply.locator("td").last).to_have_css("text-align", "right")
+        expect(reply.locator("a")).to_have_count(1)
+        expect(reply.locator("a")).to_have_attribute("href", "https://example.org/guide")
+        expect(reply.locator("a")).to_have_attribute("rel", "noopener noreferrer")
+        expect(reply).to_contain_text("diagram")
+        expect(reply).to_contain_text("<script>")
+        before = reply.inner_text()
+        tab.evaluate("window.chatSocket.close()")
+        state(tab, "Disconnected")
+        button(tab, "Reconnect").click()
+        state(tab, "Ready")
+        expect(reply).to_have_count(1)
+        assert reply.inner_text() == before
+        tab.reload()
+        state(tab, "Ready")
+        expect(reply.locator("table")).to_have_count(1)
+        assert reply.inner_text() == before
+        expect(reply.locator("script,img,iframe,svg,object,[onerror]")).to_have_count(0)
+        assert not tab.evaluate("!!window.injected")
+        for width in (1280, 390, 320):
+            tab.set_viewport_size({"width": width, "height": 844})
+            assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth && document.querySelector('main').scrollWidth <= document.querySelector('main').clientWidth")
+            for name in ("Scrollable table", "Code block"):
+                region = reply.get_by_role("region", name=name)
+                region.focus()
+                expect(region).to_be_focused()
+                if width < 400:
+                    assert region.evaluate("el => { el.scrollLeft = 60; return el.scrollLeft > 0; }")
+            expect(editor(tab)).to_be_in_viewport()
+        overflow = "**unparsed** " + "|" * 3800
+        editor(tab).fill(overflow)
+        editor(tab).press("Enter")
+        expect(reply.last.locator(".literal")).to_have_text(overflow)
+        state(tab, "Ready")
+        assert not errors and not external
+    context.close()
+
+
 def verify(site, browser):
     # New browser storage, disposable loopback certificate and mock-only host.
     context = browser.new_context(ignore_https_errors=True, viewport={"width": 1380, "height": 900})
@@ -262,7 +395,7 @@ def verify_recovery(site, browser):
         state(tab, "Ready")
         expect(editor(tab)).to_have_value("Local draft")
         expect(replies).to_have_count(1)
-        expect(replies).to_contain_text("4. Set up the room for Friday")
+        expect(replies.locator("ol > li")).to_have_text(NOTES.splitlines())
         completed = snapshot(tab)
         assert completed["runId"] == live["runId"] and completed["status"] == "Completed"
 
@@ -360,7 +493,7 @@ def verify_recovery(site, browser):
         state(tab, "Ready")
         expect(users).to_have_text([NOTES, "One copy", NOTES, "Process only after resume"])
         expect(replies).to_have_count(3)
-        expect(replies.last).to_contain_text("1. Process only after resume")
+        expect(replies.last.locator("ol > li")).to_have_text(["Process only after resume"])
         final = snapshot(tab)
         assert final["status"] == "Completed" and final["runId"] != orphan["runId"]
         assert not final["followUp"]
@@ -370,7 +503,7 @@ def verify_recovery(site, browser):
         marker.unlink()
         editor(tab).fill("Must never run")
         editor(tab).press("Enter")
-        expect(tab.get_by_role("alert")).to_contain_text("unavailable")
+        expect(tab.get_by_role("alert").filter(has_text="unavailable")).to_be_visible()
         expect(users).to_have_count(0)
         expect(replies).to_have_count(0)
         assert recover_status(peer, orphan) == 404
@@ -1037,6 +1170,198 @@ def verify_checklist(site, browser):
     context.close()
 
 
+def verify_author(site, browser):
+    import hashlib
+    import sqlite3
+    import subprocess
+
+    label = "Skill Author · ddgs-docs"
+    command = "Draft ddgs-docs"
+    approved = (Path(__file__).resolve().parents[2] / "samples/SkillCreator/example.md").read_bytes()
+    parent = site.data / "drafts"
+    site.data.mkdir(mode=0o700)
+    parent.mkdir(mode=0o700)
+    root = parent / "ddgs-docs"
+    file = root / "SKILL.md"
+    sibling = parent / "untouched"
+    sibling.write_bytes(b"unchanged")
+
+    def validator(action):
+        return subprocess.check_output(["/usr/bin/python3", "-ISB", site.output / "Creator/draft.py",
+                                        action, parent, root.name], env={}, text=True, timeout=10).strip()
+
+    assert validator("reserve") == "reserved"
+    context = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 820})
+    desktop, mobile = context.new_page(), context.new_page()
+    mobile.set_viewport_size({"width": 390, "height": 844})
+    wire = []
+
+    def start(tab, name=label, text=command):
+        state(tab, "Ready")
+        tab.get_by_label("Agent", exact=True).select_option(name)
+        editor(tab).fill(text)
+        button(tab, "Send").click()
+
+    def reply(tab):
+        return tab.locator("article:not(.user,.stream) af-markdown").last
+
+    def review(tab):
+        button(tab, "Review draft").click()
+        panel = tab.get_by_role("dialog", name="SKILL.md")
+        expect(panel).to_be_visible()
+        return panel
+
+    def preview(tab):
+        panel = review(tab)
+        expect(panel).to_contain_text("Validated snapshot")
+        expect(panel).to_contain_text("Inactive")
+        expect(panel).to_contain_text(hashlib.sha256(approved).hexdigest())
+        assert panel.locator("pre").text_content().encode() == approved
+        expect(panel.locator("a,script,img,af-markdown")).to_have_count(0)
+        assert panel.evaluate("p => p.scrollWidth <= p.clientWidth && p.offsetWidth <= innerWidth")
+        button(tab, "Close").click()
+
+    def confirmed():
+        with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
+            return db.execute("""SELECT lower(r.ThreadId), t.RunId, t.CallId, t.Name FROM ToolInvocations t
+                JOIN Runs r ON r.Id=t.RunId WHERE t.Status=3""").fetchall()
+
+    with site.running(author=root.name):
+        desktop.goto(site.origin)
+        pair(desktop, site)
+        start(desktop, "Echo")
+        expect(reply(desktop)).to_have_text(command)
+        echo = desktop.url.split("/")[-1]
+        state(desktop, "Ready")
+        assert desktop.evaluate("""async path => {
+          const xsrf = document.cookie.split('; ').find(x => x.startsWith('__Host-XSRF-TOKEN=')).split('=')[1];
+          return (await fetch(path, {method:'POST', headers:{'X-XSRF-TOKEN':xsrf}})).status;
+        }""", "/api/threads/" + echo + "/draft-review") == 404
+        for tab in (desktop, mobile):
+            tab.on("websocket", lambda ws: ws.on("framereceived", lambda data: wire.append(str(data))))
+        button(desktop, "＋ New chat").click()
+        for request in ("Propose metadata only for public docs", "Propose a skill for private docs"):
+            start(desktop, text=request)
+            expect(reply(desktop)).to_contain_text("No approved proposal")
+            state(desktop, "Ready")
+            panel = review(desktop)
+            expect(panel).to_contain_text("No matching write")
+            expect(panel.locator("pre")).to_have_count(0)
+            button(desktop, "Close").click()
+            button(desktop, "＋ New chat").click()
+        start(desktop, text="Propose a test plan for search challenges")
+        expect(reply(desktop)).to_contain_text("blocked HTTP 202")
+        state(desktop, "Ready")
+        desktop.reload()
+        state(desktop, "Ready")
+        panel = review(desktop)
+        expect(panel).to_contain_text("Proposal only")
+        assert panel.locator("pre").text_content().encode() == approved
+        button(desktop, "Close").click()
+        editor(desktop).fill(command)
+        button(desktop, "Send").click()
+        expect(reply(desktop)).to_contain_text("No write requested")
+        assert not (site.data / "ddgs-docs-v1.claim").exists()
+        button(desktop, "＋ New chat").click()
+        start(desktop, text="Draft ../escape")
+        expect(reply(desktop)).to_contain_text("No write requested")
+        assert not list(root.iterdir()) and not confirmed()
+        button(desktop, "＋ New chat").click()
+        mobile.goto(site.origin)
+        start(desktop)
+        start(mobile)
+        for tab in (desktop, mobile):
+            expect(reply(tab)).to_contain_text("draft", ignore_case=True)
+            state(tab, "Ready")
+            assert snapshot(tab)["checklist"] is None
+            assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        winner, = [tab for tab in (desktop, mobile) if "Validation passed" in reply(tab).inner_text()]
+        expect(reply(winner)).to_contain_text("drafts/ddgs-docs/SKILL.md")
+        expect(reply(winner)).to_contain_text("not active")
+        link = winner.url
+        thread = link.split("/")[-1]
+        endpoint = "/api/threads/" + thread + "/draft-review"
+        site.request(endpoint, 401, "POST")
+        assert desktop.request.post(site.origin + endpoint).status == 403
+        loser = mobile if winner == desktop else desktop
+        other = review(loser)
+        expect(other).to_contain_text("No matching write")
+        expect(other.locator("pre")).to_have_count(0)
+        button(loser, "Close").click()
+        preview(winner)
+        rows = confirmed()
+        assert rows == [(thread, rows[0][1], "draft", "write_file")]
+        assert file.read_bytes() == approved and list(root.iterdir()) == [file]
+        original = file.stat()
+        winner.reload()
+        state(winner, "Ready")
+        expect(reply(winner)).to_contain_text("Validation passed")
+        preview(winner)
+        assert confirmed() == rows
+    assert validator("validate") == hashlib.sha256(approved).hexdigest()
+
+    with site.running(author=root.name):
+        desktop.goto(link)
+        pair(desktop, site)
+        state(desktop, "Ready")
+        expect(reply(desktop)).to_contain_text("Validation passed")
+        preview(desktop)
+        mobile.goto(link)
+        state(mobile, "Ready")
+        preview(mobile)
+        button(desktop, "＋ New chat").click()
+        start(desktop)
+        expect(reply(desktop)).to_contain_text("No new draft confirmed")
+        assert file.stat().st_ino == original.st_ino and file.read_bytes() == approved
+        assert confirmed() == rows and sibling.read_bytes() == b"unchanged"
+    claim = site.data / "ddgs-docs-v1.claim"
+    original_claim = claim.read_bytes()
+    claim.write_bytes(bytes(16))
+    with site.running(author=root.name):
+        desktop.goto(link)
+        pair(desktop, site)
+        state(desktop, "Ready")
+        panel = review(desktop)
+        expect(panel).to_contain_text("No matching write")
+        expect(panel.locator("pre")).to_have_count(0)
+    claim.write_bytes(original_claim)
+    # Valid structure with an unreviewed instruction and hostile markup.
+    file.write_bytes(approved + b"\n<img src=x onerror=alert(1)> PRIVATE_CANARY\n")
+    with site.running(author=root.name):
+        desktop.goto(link)
+        pair(desktop, site)
+        state(desktop, "Ready")
+        panel = review(desktop)
+        expect(panel).to_contain_text("digest no longer matches")
+        expect(panel.locator("pre,img")).to_have_count(0)
+        assert "PRIVATE_CANARY" not in panel.inner_text()
+        button(desktop, "Close").click()
+    # An operator moving the file while stopped must not re-arm the write.
+    file.rename(parent / "review-copy")
+    with site.running(author=root.name):
+        desktop.goto(link)
+        pair(desktop, site)
+        state(desktop, "Ready")
+        panel = review(desktop)
+        expect(panel).to_contain_text("draft is missing")
+        expect(panel.locator("pre")).to_have_count(0)
+        button(desktop, "Close").click()
+        button(desktop, "＋ New chat").click()
+        start(desktop)
+        expect(reply(desktop)).to_contain_text("No new draft confirmed")
+        assert not list(root.iterdir()) and confirmed() == rows
+    with site.running():
+        site.request("/api/session", 204, "POST", {"code": site.code()})
+        assert label not in json.loads(site.request("/api/agents"))
+        site.request(endpoint, 404, "POST")
+        site.request("/api/threads", 400, "POST", {"agentId": label})
+        site.request("/ws/" + thread, 404, upgrade=True)
+        site.request("/api/threads/" + thread + "/queue", 404)
+    assert not any(s in json.dumps(wire) for s in
+                   ("toolCall", "toolResult", "write_file", "skill-creator", "ddgs==", str(site.data)))
+    context.close()
+
+
 if __name__ == "__main__":
     binary = os.environ.get("CHROMIUM") or shutil.which("chromium") or shutil.which("google-chrome")
     if not binary or not __debug__:
@@ -1044,6 +1369,9 @@ if __name__ == "__main__":
     with TemporaryDirectory() as folder, sync_playwright() as playwright:
         client = playwright.chromium.launch(executable_path=binary)
         try:
+            if sys.platform == "linux":
+                verify_author(Site(Path(sys.argv[1]), Path(folder) / "author"), client)
+            verify_markdown(Site(Path(sys.argv[1]), Path(folder) / "markdown"), client)
             verify(Site(Path(sys.argv[1]), folder), client)
             verify_checklist(Site(Path(sys.argv[1]), Path(folder) / "checklist"), client)
             verify_recovery(Site(Path(sys.argv[1]), Path(folder) / "crash"), client)

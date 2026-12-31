@@ -1,29 +1,47 @@
 <main #timeline>
   <section class="column audit">
     <div class="actions">
-      <b>{{detached() ? 'Background check' : linked() ? 'Workshop packs' : 'Ownership review'}}</b>
+      <b>{{review()?.reviewer ? 'Project review' : detached() ? 'Background check' : linked() ? 'Workshop packs' : 'Ownership review'}}</b>
       <span role="status" class="status" [class.ready]="review()?.phase === 'Ready' && !offline()">{{offline() ? 'Reconnecting…' : review() ? review()!.owner + ' · ' + (detached() && review()!.canNote && review()!.phase === 'Working' ? 'Available' : review()!.phase) : 'Opening…'}}</span>
     </div>
     @if (review(); as view) {
       @if (linked() && view.taskId) {
         <div class="supply">
-          <b>Supplies</b>
+          <b>{{view.reviewer || 'Supplies'}}</b>
           <span>{{view.status === 'WaitingForParent' ? 'Waiting for ' + view.owner : view.status}}</span>
-          <span>{{view.delivered ? 'Delivered to ' + view.owner : detached() ? 'Background task' : view.available ? 'Planner can continue' : 'Planner waits'}}</span>
+          <span>{{view.delivered ? 'Delivered to ' + view.owner : detached() ? 'Background task' : view.available ? 'Planner can continue' : view.owner + ' waits'}}</span>
         </div>
       }
       @for (step of view.steps; track $index) {
         @if (step.request) { <article class="user"><div>{{step.request}}</div></article> }
         <div class="stage"><b>{{step.owner}}</b>{{step.status}}</div>
+        @if (step.toolAdvice) {
+          <p class="hint" role="alert">{{step.toolAdvice}}</p>
+        } @else if (step.completionLimited) {
+          <p class="hint" role="status">The model reached its output limit. Check saved steps and the checklist before asking for a smaller review.</p>
+        }
         @if (step.result) { <p class="report">{{step.result}}</p> }
       } @empty {
-        @if (linked()) {
+        @if (view.reviewer) {
+          <h1>What should {{view.reviewer}} inspect?</h1>
+          @if (view.handoffLead) {
+            <p>{{view.handoffLead}} passes this conversation to {{view.reviewer}} with a brief and no prior exchanges. Files are read-only. Charges may apply.</p>
+          } @else {
+          <p>{{view.owner}} will handle clarification and report the findings. Files are read-only. Charges may apply.</p>
+          }
+        } @else if (linked()) {
           <h1>How many people are coming?</h1>
           <p>Supplies calculates one pack per attendee and checks the spare pack policy with {{view.owner}}.</p>
         } @else {
         <h1>Does every task have an owner?</h1>
         <p>Lead hands your list to Reviewer, who checks for an {{'@'}}owner on each nonempty line. Lead returns the counts here.</p>
         }
+      }
+      @if (view.checklist?.items?.length) {
+        <h2>{{view.owner}} checklist</h2>
+        <ol aria-label="Review checklist">@for (item of view.checklist!.items; track $index) {
+          <li>{{item.title}} · {{item.status}}</li>
+        }</ol>
       }
     }
   </section>
@@ -43,9 +61,55 @@
       <div class="notice">
         <span role="alert">{{recovery.detail}}</span>
         @if (recovery.action; as action) {
-          <button class="primary" [disabled]="disabled" (click)="act(action)">{{action === 'interrupt' ? 'Mark interrupted' : action === 'resume' ? 'Resume handoff' : 'Reopen workshop'}}</button>
+          <button class="primary" [disabled]="disabled" (click)="act(action)">{{action === 'interrupt' ? 'Mark interrupted' : action === 'resume' ? 'Resume handoff' : view.reviewer ? 'Resume review' : 'Reopen workshop'}}</button>
         }
       </div>
+    } @else if (view.handoffLead; as lead) {
+      @if (view.phase === 'Blocked') {
+        <p role="alert">Review stopped. Check the last saved step and checklist before starting a new review. Nothing will retry automatically.</p>
+      } @else if (view.queued) {
+        <section class="queue" [attr.aria-label]="'Queued for ' + lead">
+          <b>Queued for {{lead}}</b>
+          <p>{{view.queued}}</p>
+          @if (view.phase === 'Paused') {
+            <button [disabled]="disabled" (click)="act('clear')">Clear queue</button>
+            <button class="primary" [disabled]="disabled" (click)="act('drain')">Run queued review</button>
+          }
+        </section>
+      } @else if (view.canQueue || view.canStart || view.canSave) {
+        @if (view.canQueue) { <p>Queuing stops the transfer. The new request stays with {{lead}} until you run it.</p> }
+        @if (view.canSave) { <p>Start with <code>[plan]</code> to save checks once with {{lead}}.</p> }
+        <div class="composer"><textarea aria-label="Review request" rows="2" maxlength="500" [readOnly]="sending()"
+          [placeholder]="view.canSave ? '[plan] Save acceptance checks' : 'Review the README for testable requirements'"
+          [value]="draft()" (input)="draft.set($any($event.target).value)"></textarea></div>
+        <button class="primary" [disabled]="disabled || !draft().trim() || (view.canSave ? !draft().trim().startsWith('[plan] ') : draft().trim().startsWith('[plan]'))"
+          (click)="act(view.canQueue ? 'follow-up' : 'prompt')">{{view.canQueue ? 'Queue for ' + lead : view.canSave ? 'Save checks' : 'Pass review'}}</button>
+      }
+    } @else if (view.reviewer) {
+      @if (view.phase === 'Blocked') {
+        <p role="alert">Review stopped. Check saved steps before starting a new review. Nothing will replay.</p>
+      } @else {
+        @if (view.background; as bg) {
+          @if (!view.steps.length) {
+            <label class="option"><input type="checkbox" [checked]="autoQuestion()" (change)="autoQuestion.set($any($event.target).checked)"> Wake {{view.owner}} for questions</label>
+            <label class="option"><input type="checkbox" [checked]="autoResult()" (change)="autoResult.set($any($event.target).checked)"> Wake {{view.owner}} for the result</label>
+          } @else if (bg.wake; as wake) {
+            <button [disabled]="disabled" (click)="act(wake)">Wake {{view.owner}} for {{wake}}</button>
+          } @else if (bg.requested) { <p role="status">Wake requested for {{view.owner}}.</p> }
+        }
+        @if (view.canCancel) { <button [disabled]="disabled" (click)="act('cancel')">Cancel {{view.reviewer}}</button> }
+        @if (view.canAbort) { <button [disabled]="disabled" (click)="act('abort')">Stop {{view.owner}}</button> }
+        @if (view.canDrain) { <button [disabled]="disabled" (click)="act('drain')">Resume {{view.owner}}</button> }
+        @if ((!view.steps.length && view.phase === 'Ready') || view.canNote) {
+          @let plan = draft().trim().startsWith('[plan]');
+          @if (view.canSave) { <p>Start with <code>[plan]</code> to save checks once in {{view.owner}}’s list.</p> }
+          <div class="composer"><textarea aria-label="Review request" rows="2" maxlength="500" [readOnly]="sending()"
+            [placeholder]="!view.canNote ? 'Review the README for testable requirements' : detached() ? 'Message ' + view.owner : '[plan] Save acceptance checks'"
+            [value]="draft()" (input)="draft.set($any($event.target).value)"></textarea></div>
+          <button class="primary" [disabled]="disabled || !draft().trim() || (plan ? !view.canSave || !draft().trim().startsWith('[plan] ') : view.canNote && !detached())"
+            (click)="act(view.canNote ? 'note' : detached() ? 'detach' : 'wait')">{{!view.canNote ? 'Assign review' : plan || !detached() ? 'Save checks' : 'Send message'}}</button>
+        }
+      }
     } @else if (linked()) {
       @if (view.queued) { <section class="queue" aria-label="Queued for Planner"><p>{{view.queued}}</p></section> }
       @if (view.phase === 'Blocked') {

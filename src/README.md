@@ -1,5 +1,7 @@
 # AgentFletch local candidate
 
+Read LICENSE-SCOPE.txt in the package. MITNC-1.1 (source-available) covers authorized new material only. Existing Apache-2.0 rights and upstream terms continue.
+
 For .NET 10 use AgentFletch with an application-owned Microsoft.Extensions.AI.IChatClient.
 Keep automatic tool invocation disabled. Add AgentFletch.Storage.Sqlite for private local
 persistence or AgentFletch.Protocol for the Pi v1.11.0 text subset. The optional

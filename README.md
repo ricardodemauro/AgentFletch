@@ -1,10 +1,12 @@
 # AgentFletch
 
+See [licensing scope](LICENSE-SCOPE.txt) for the prospective [MITNC-1.1](LICENSE) source-available terms and preserved [Apache-2.0](LICENSES/Apache-2.0.txt) rights.
+
 A lightweight, C#-first framework for building AI agents. The [streaming runner with explicit typed tools](docs/streaming.md) works with a caller-supplied IChatClient and either an in-memory store or a [local SQLite store](docs/sqlite-store.md).
 
 ## Try the local candidate
 
-Try [private browser chat](web/README.md) with SQLite, local demos or opt-in Ollama and OpenRouter text chat.
+See the [V2 local handoff and acceptance limits](docs/v2-handoff.md). Try [private browser chat](web/README.md) with SQLite, local demos or opt-in Ollama and OpenRouter text chat.
 
 Run `python3 scripts/terminal.py` for the [interactive terminal and restart walkthrough](samples/Terminal/README.md). Use `python3 scripts/terminal.py --test` for the automated stdio and WebSocket comparison.
 
@@ -15,7 +17,7 @@ dotnet restore AgentFletch.slnx -warnaserror -p:NuGetAuditMode=all
 python3 scripts/verify-packages.py
 ```
 
-This builds a temporary NuGet feed and runs five new console projects.
+This builds a temporary NuGet feed and runs eight isolated consumer projects before checking the delegation CLI.
 The [search-web sample](samples/SearchWeb/README.md) checks skill selection and typed tool access offline. It also offers separate opt-in Ollama retrieval and DDGS checks.
 Use `python3 scripts/delegation.py` after restore for the interactive
 [delegation console](samples/Delegation/README.md) with handoff, linked review,
