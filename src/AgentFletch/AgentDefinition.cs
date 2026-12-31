@@ -57,6 +57,7 @@ public sealed class AgentDefinition
         Original = source.Original;
         Id = source.Id;
         Identity = source.Identity;
+        Discovery = source.Discovery;
         Instructions = instructions;
         Model = source.Model;
         Tools = source.Tools;
@@ -73,6 +74,23 @@ public sealed class AgentDefinition
             .ToFrozenDictionary(StringComparer.Ordinal);
         AllowTool = authorize;
     }
+
+    internal AgentDefinition(AgentDefinition source, SkillDiscovery discovery)
+        : this(source, source.Instructions.Length == 0 ? SkillDiscovery.Guidance : source.Instructions + "\n\n" + SkillDiscovery.Guidance)
+    {
+        if (source.ToolRegistry.ContainsKey("call_tool"))
+            throw new ArgumentException("Reserved proxy name.");
+        Discovery = discovery;
+        ToolRegistry = source.ToolRegistry.Concat(ToolDescriptor.Register(discovery.Tools()))
+            .ToFrozenDictionary(StringComparer.Ordinal);
+    }
+
+    internal SkillDiscovery? Discovery { get; }
+    internal IEnumerable<AIFunctionDeclaration> Declarations => Discovery == null
+        ? ToolRegistry.Values.Select(t => t.Declaration)
+        : ToolRegistry.Values.Select(t => t.Declaration)
+            .Where(t => SkillDiscovery.Direct(t.Name) || SkillDiscovery.IsDiscovery(t.Name))
+            .OrderBy(t => t.Name, StringComparer.Ordinal).Append(SkillDiscovery.Proxy);
 
     public string Id { get; }
     public AgentIdentity Identity { get; init => field = value ?? throw new ArgumentNullException(nameof(value)); }
