@@ -12,9 +12,10 @@ internal sealed class WorkspaceEditor
     private readonly Func<Func<bool>, Guid, int, IChatClient> model;
     private readonly Func<string, bool> containsKey;
     private readonly SemaphoreSlim gate = new(1, 1);
+    internal EditorGrant Grant { get; }
     internal string Label => $"Workspace Editor · {alias} · v1";
     private const string Refused = "No proposal. Check the file, request and text limits. Start a new chat for another change.";
-    private const string Help = "Start a new chat with Create or Edit, then notes.txt or report.txt and your instructions. Use Read notes.txt to inspect a file.";
+    private const string Help = "Start a new chat with Create or Edit, then an authorized filename and your instructions. Use List to inspect filenames.";
 
     internal WorkspaceEditor(string directory, string alias, IAgentStore store, Func<Func<bool>, Guid, int, IChatClient> model,
         Func<string, bool> containsKey)
@@ -27,13 +28,17 @@ internal sealed class WorkspaceEditor
         this.containsKey = containsKey;
         root = Path.Join(directory, "edits", alias);
         if (!Private()) throw new InvalidDataException("Expected private editor directories.");
+        Grant = new(directory, alias, Environment.GetEnvironmentVariable("AGENTFLETCH_EDITOR_FILES"));
     }
 
     private bool Private() => new[] { directory, Path.Join(directory, "edits"), root }
         .All(path => OperatingSystem.IsLinux() && new DirectoryInfo(path).LinkTarget == null && File.GetUnixFileMode(path) ==
             (UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute));
 
-    private bool Granted(Guid thread) => Conversations.CatalogAgent(directory, thread) == Label && Private();
+    private bool Owner(Guid thread) => Conversations.CatalogAgent(directory, thread) == Label && Private();
+
+    private bool Granted(Guid thread) => Owner(thread) && Grant.Active(thread);
+    private bool Allowed(NoteRequest request) => request.Operation == "List" || Grant.Allows(request.Path);
 
     internal static bool Known(ThreadSnapshot state) => state.Invocations.Length <= 2 &&
         state.Invocations.All(item => item.RunId == state.Runs[0].Id
@@ -53,7 +58,7 @@ internal sealed class WorkspaceEditor
         {
             var readers = new AgentDefinition(Label, "", new Turn(Help),
                 native.Where(t => t.Name is "read_file" or "glob")).ToolRegistry;
-            tools = [new NoteReader(readers["read_file"], containsKey), new NoteList(readers["glob"])];
+            tools = [new NoteReader(readers["read_file"], Grant, containsKey), new NoteList(readers["glob"], Grant)];
         }
         else tools = [native.Single(t => t.Name == change.Write.Tool)];
 
@@ -69,8 +74,8 @@ internal sealed class WorkspaceEditor
             var state = await store.ReadAsync(id, token);
             if (!Granted(id) || !Current(state, context.Tool.RunId) ||
                 state.Invocations.Any(i => i.RunId == context.Tool.RunId)) return;
-            if (change != null ? change.Write.Matches(context.Call) :
-                NoteRequest.From(state) is { Operation: "Edit" or "Read" or "List" } request && request.Read.Matches(context.Call))
+            if (change != null ? Allowed(change.Request) && change.Write.Matches(context.Call) :
+                NoteRequest.From(state) is { Operation: "Edit" or "Read" or "List" } request && Allowed(request) && request.Read.Matches(context.Call))
                 next();
         }
 
@@ -79,7 +84,7 @@ internal sealed class WorkspaceEditor
             var id = context.Run.ThreadId;
             var state = await store.ReadAsync(id, token);
             if (!Granted(id)) return;
-            if (!Current(state, context.Run.RunId) || NoteRequest.From(state) is not { } request)
+            if (!Current(state, context.Run.RunId) || NoteRequest.From(state) is not { } request || !Allowed(request))
             {
                 if (change == null) next(new Turn(Help));
                 return;
@@ -107,7 +112,7 @@ internal sealed class WorkspaceEditor
         var agent = new AgentDefinition(Label, "Only the owner may approve a change.", new Turn(Help), tools,
             new(maxModelCalls: 2, maxToolCalls: 1, timeout: TimeSpan.FromSeconds(change == null ? 90 : 30), maxInputChars: 4000),
             (context, call) => Granted(context.ThreadId) && (change == null ? call.Name is "read_file" or "glob" :
-                context.ThreadId == change.Thread && change.Write.Matches(call)),
+                context.ThreadId == change.Thread && Allowed(change.Request) && change.Write.Matches(call)),
             new AgentMiddleware(model: [Select], tool: [Check]));
         return new AgentRegistry([new(agent, workspace: workspace)]).Get(Label).Definition;
     }
@@ -117,7 +122,7 @@ internal sealed class WorkspaceEditor
     internal async Task<IResult> Review(ThreadSnapshot state, DraftDecision? decision, CancellationToken token)
     {
         var id = state.Thread.Id;
-        if (!Granted(id)) return Results.NotFound();
+        if (!Owner(id)) return Results.NotFound();
         if (FileChange.From(state) is not { } change)
             return decision == null ? Results.Ok(new { status = "unavailable" }) : Results.Conflict();
         if (decision != null)
@@ -128,7 +133,7 @@ internal sealed class WorkspaceEditor
             try
             {
                 state = await store.ReadAsync(id, token);
-                if (!Granted(id) || !Fresh(state) || FileChange.From(state) != change || File.Exists(Hold(change)) ||
+                if (!Granted(id) || !Allowed(change.Request) || !Fresh(state) || FileChange.From(state) != change || File.Exists(Hold(change)) ||
                     !change.Claim.Decide(directory, id, decision.Action == "approve")) return Results.Conflict();
                 if (decision.Action == "approve")
                 {
@@ -149,9 +154,10 @@ internal sealed class WorkspaceEditor
             }
             finally { gate.Release(); }
         }
-        if (!Granted(id)) return Results.NotFound();
+        if (!Owner(id)) return Results.NotFound();
         var status = change.Claim.Decision(directory, id) switch
         {
+            "pending" when !Grant.Active(id) || !Allowed(change.Request) => "revoked",
             "pending" when Fresh(state) && !File.Exists(Hold(change)) => "pending",
             "rejected" => "rejected",
             "approved" => change.Outcome(state),

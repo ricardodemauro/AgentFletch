@@ -11,7 +11,7 @@ internal record DraftDecision(Guid Run, string Digest, string Action);
 internal record SnapshotRequest(string Snapshot);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal record CreateRequest(string AgentId, string? ModelId = null);
-internal record Summary(Guid Id, string AgentId, string Title, DateTimeOffset Updated, string? Status, string Kind = "chat", ModelOption? Model = null)
+internal record Summary(Guid Id, string AgentId, string Title, DateTimeOffset Updated, string? Status, string Kind = "chat", ModelOption? Model = null, bool Archived = false)
 {
     internal string Binding => Model == null ? AgentId : $"{AgentId}/{Model.Id}";
 }
@@ -105,7 +105,8 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
 
     // The ordinary agent binding is immutable. Recheck the private marker
     // on every command and output record, including already-open sockets.
-    public bool StillAuthorized(Summary thread) => CatalogAgent(directory, thread.Id) == thread.Binding;
+    private bool Archived(Guid id, string binding) => models.Notes is { } notes && binding == notes.Label && !notes.Grant.Active(id);
+    public bool StillAuthorized(Summary thread) => CatalogAgent(directory, thread.Id) == thread.Binding && !Archived(thread.Id, thread.Binding);
 
     private async Task<ThreadSnapshot?> Authorized(Guid id, CancellationToken token)
     {
@@ -166,7 +167,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         if (title.Length > 70)
             title = title[..(char.IsHighSurrogate(title[69]) ? 69 : 70)] + "…";
         return new(id, binding.Agent, title, state.Messages.LastOrDefault()?.CreatedUtc ?? File.GetLastWriteTimeUtc(Marker(id)),
-            state.Runs.LastOrDefault()?.Status.ToString(), Model: binding.Model);
+            state.Runs.LastOrDefault()?.Status.ToString(), Model: binding.Model, Archived: Archived(id, binding.Id));
     }
 
     public async Task<IResult> List(CancellationToken token)
@@ -203,6 +204,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             Reviews.Label => (await Coordinator.Create(token), Reviews.Marker),
             _ => (await store.CreateThreadAsync(target, token), target)
         };
+        if (models.Notes is { } notes && binding == notes.Label) notes.Grant.Bind(thread.Id);
         var path = Marker(thread.Id);
         await File.WriteAllTextAsync(path + ".tmp", binding, token);
         File.Move(path + ".tmp", path);
@@ -216,7 +218,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
 
     public async Task<IResult> Queue(Guid id, CancellationToken token)
     {
-        if (await Authorized(id, token) is not { } state)
+        if (await Authorized(id, token) is not { } state || Archived(id, state.Thread.AgentId))
             return Results.NotFound();
         var snapshot = Snapshot(state);
         var inspecting = models.Workspace?.HasBinding(state.Thread.AgentId) == true;
@@ -239,7 +241,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
 
     public async Task<IResult> Recover(Guid id, SnapshotRequest request, CancellationToken token)
     {
-        if (await Authorized(id, token) is not { } state)
+        if (await Authorized(id, token) is not { } state || Archived(id, state.Thread.AgentId))
             return Results.NotFound();
         if (models.Bindings[state.Thread.AgentId].Dispatcher == null || state.Thread.ActiveRunId is not Guid runId || request.Snapshot != Snapshot(state) ||
             request.Snapshot != _atStartup.GetValueOrDefault(id))
@@ -260,7 +262,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
 
     public async Task<IResult> Drain(Guid id, SnapshotRequest request, CancellationToken token)
     {
-        if (await Authorized(id, token) is not { } state)
+        if (await Authorized(id, token) is not { } state || Archived(id, state.Thread.AgentId))
             return Results.NotFound();
         if (request.Snapshot != Snapshot(state))
             return Results.Conflict();
@@ -344,7 +346,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
     public async Task<IResult> History(Guid id, CancellationToken token)
     {
         if (await Authorized(id, token) is not { } state ||
-            models.Bindings[state.Thread.AgentId].Dispatcher != null || CatalogAgent(directory, id) != state.Thread.AgentId)
+            (models.Bindings[state.Thread.AgentId].Dispatcher != null && !Archived(id, state.Thread.AgentId)) || CatalogAgent(directory, id) != state.Thread.AgentId)
             return Results.NotFound();
         return Results.Ok(state.Messages.Where(m => m.Role != MessageRole.Tool && m.Content.All(b => b is TextBlock))
             .Select(m => new

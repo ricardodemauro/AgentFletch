@@ -28,9 +28,9 @@ class Site:
         self.cookies = SimpleCookie()
 
     @contextmanager
-    def running(self, fixture=None, *, directory=False, checklist=False, hosted=False, personal=False, workspace=None, test_plan=None, research=False, author=None, notes=None):
+    def running(self, fixture=None, *, directory=False, checklist=False, hosted=False, personal=False, workspace=None, test_plan=None, research=False, author=None, notes=None, files=None):
         self.cookies.clear()
-        env = {k: v for k, v in os.environ.items() if k not in ('OLLAMA_API_KEY', 'OPENROUTER_API_KEY', 'AGENTFLETCH_EDITOR', 'AGENTFLETCH_SKILL_AUTHOR', 'AGENTFLETCH_RESEARCH', 'AGENTFLETCH_DIRECTORY', 'AGENTFLETCH_CHECKLIST', 'AGENTFLETCH_PERSONAL', 'AGENTFLETCH_WORKSPACE', 'AGENTFLETCH_TEST_PLAN', 'AGENTFLETCH_REVIEW_BUDGET')}
+        env = {k: v for k, v in os.environ.items() if k not in ('OLLAMA_API_KEY', 'OPENROUTER_API_KEY', 'AGENTFLETCH_EDITOR', 'AGENTFLETCH_EDITOR_FILES', 'AGENTFLETCH_SKILL_AUTHOR', 'AGENTFLETCH_RESEARCH', 'AGENTFLETCH_DIRECTORY', 'AGENTFLETCH_CHECKLIST', 'AGENTFLETCH_PERSONAL', 'AGENTFLETCH_WORKSPACE', 'AGENTFLETCH_TEST_PLAN', 'AGENTFLETCH_REVIEW_BUDGET')}
         executable = self.output / 'AgentFletch.Web.dll'
         if test_plan:
             assert fixture
@@ -54,6 +54,9 @@ class Site:
             assert fixture
             env['AGENTFLETCH_EDITOR'] = notes
             env['OLLAMA_API_KEY'] = 'fixture-note-123'
+        if files is not None:
+            assert notes
+            env['AGENTFLETCH_EDITOR_FILES'] = files
         if author is not None:
             env['AGENTFLETCH_SKILL_AUTHOR'] = author
         if research:
@@ -153,6 +156,20 @@ def verify_notices(output):
     listed = set(re.findall(r"^\* (\S+)$", inventory, re.MULTILINE))
     assert listed == packages, listed ^ packages
 
+
+
+def reject_editor(site):
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("AGENTFLETCH_") and k not in ("OLLAMA_API_KEY", "OPENROUTER_API_KEY")}
+    for directory in (site.data / "edits", site.data / "edits" / "qa"):
+        directory.mkdir(mode=0o700)
+    for files in ("", "a.txt,a.txt", "../a.txt", "A.txt", "a.txt,", ".hidden.txt", "api-key.txt", "con.txt",
+                  "kubeconfig.txt", "app-config.txt", "kubeconfig-backup.txt", "a.md",
+                  "a.txt,b.txt,c.txt,d.txt,e.txt,f.txt,g.txt,h.txt,i.txt"):
+        result = subprocess.run(["dotnet", site.output / "AgentFletch.Web.dll", site.data, str(site.port)],
+                                cwd=site.data, env=env | {"AGENTFLETCH_EDITOR": "qa", "OLLAMA_API_KEY": "synthetic",
+                                "AGENTFLETCH_EDITOR_FILES": files}, capture_output=True, timeout=15)
+        assert result.returncode and b"Invalid editor allowlist" in result.stderr, files
 
 
 def reject_authoring(site):
@@ -345,6 +362,7 @@ def verify(site):
         assert json.loads(get('/api/agents'))[0] == 'Personal assistant'
         get('/api/threads', 409, 'POST', {'agentId': 'Personal assistant', 'modelId': 'v1/ollama/gpt-oss:120b'})
     if sys.platform == 'linux':
+        reject_editor(site)
         reject_authoring(site)
         reject_catalogs(site)
     print('Published SPA, API, private catalog, restart, XSRF and WSS admission verified')

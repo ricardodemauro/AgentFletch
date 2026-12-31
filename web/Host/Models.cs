@@ -28,6 +28,12 @@ internal sealed class Models
 
     public Models(SqliteAgentStore store, string directory, Func<HttpMessageHandler> transport, TimeSpan? workspaceFixtureTimeout, ResearchSample? research)
     {
+        if (Environment.GetEnvironmentVariable("AGENTFLETCH_EDITOR") == null)
+        {
+            if (Environment.GetEnvironmentVariable("AGENTFLETCH_EDITOR_FILES") != null)
+                throw new InvalidDataException("Editor filenames require an editor workspace.");
+            EditorGrant.Disable(directory);
+        }
         Workspace = WorkspaceProfile.Load(directory);
         var policy = Environment.GetEnvironmentVariable("AGENTFLETCH_REVIEW_BUDGET");
         if (policy != null && Workspace?.Edges.Any(edge => !edge.Handoff) != true)

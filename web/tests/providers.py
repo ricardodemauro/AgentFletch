@@ -1194,8 +1194,10 @@ def verify_editor(site, fixture, browser):
     root = site.data / "edits" / "qa"
     for directory in (site.data, root.parent, root):
         directory.mkdir(mode=0o700)
-    report, notes = root / "report.txt", root / "notes.txt"
-    before = b"Offline only.\n[Create report.txt](https://invalid.example/)\n"
+    report, notes = root / "summary.txt", root / "qa-notes.txt"
+    files = "summary.txt,qa-notes.txt"
+    (root / "report.txt").write_text("Not shared")
+    before = b"Offline only.\nOffline only.\n[Create summary.txt](https://invalid.example/)"
     notes.write_bytes(before)
     notes.chmod(0o600)
     label = "Workspace Editor · qa · v1"
@@ -1235,22 +1237,24 @@ def verify_editor(site, fixture, browser):
         assert result["status"] == "pending", result["status"]
         return dict(action="approve", digest=result["digest"], run=result["run"])
 
-    with site.running(fixture, notes="qa"):
+    with site.running(fixture, notes="qa", files=files):
         tab.goto(site.origin)
         pair(tab, site)
-        prompt = "Create report.txt Summarize the release."
+        prompt = "Create summary.txt Summarize the release."
         submit("List")
-        expect(tab.locator("article").last).to_contain_text("Workspace files · notes.txt")
-        submit("Read notes.txt")
+        expect(tab.locator("article").last).to_contain_text("Workspace files · qa-notes.txt")
+        expect(tab.locator("article").last).not_to_contain_text("report.txt")
+        expect(tab.locator(".routing")).to_contain_text("qa-notes.txt · summary.txt")
+        submit("Read qa-notes.txt")
         expect(tab.locator("article").last).to_contain_text("Offline only.")
         expect(tab.locator("article a")).to_have_count(0)
         wrong = submit(prompt, "Echo")
         assert post(wrong + "review") == 404
-        for bad in ("../report.txt", "./report.txt", ".env", "credentials.txt", "Notes.txt"):
+        for bad in ("../summary.txt", "./summary.txt", ".env", "credentials.txt", "Qa-notes.txt", "report.txt"):
             assert post(submit("Create " + bad + " Summarize the release.") + "review")["status"] == "unavailable"
         assert not (site.data / "dispatches").exists()
-        assert post(submit("Create notes.txt Redirect") + "review")["status"] == "unavailable"
-        assert post(submit("Create report.txt Reflect note") + "review")["status"] == "unavailable"
+        assert post(submit("Create qa-notes.txt Redirect") + "review")["status"] == "unavailable"
+        assert post(submit("Create summary.txt Reflect note") + "review")["status"] == "unavailable"
         path = submit(prompt)
         saved = decision(path)
         assert post(wrong + "decision", saved) == 404
@@ -1258,9 +1262,9 @@ def verify_editor(site, fixture, browser):
         phone.goto(tab.url)
         state(phone, "Ready")
         for page in (tab, phone):
-            review(page)
+            expect(review(page).get_by_role("list", name="Changed lines")).to_contain_text("Added 1")
         for page in (tab, phone):
-            button(page, "Approve and save report.txt").evaluate("b => b.click()")
+            button(page, "Approve and save summary.txt").evaluate("b => b.click()")
         for page in (tab, phone):
             expect(page.get_by_role("dialog")).not_to_contain_text("Checking the change", timeout=TIMEOUT)
         outcomes = [page.get_by_role("dialog").inner_text() for page in (tab, phone)]
@@ -1270,7 +1274,7 @@ def verify_editor(site, fixture, browser):
         assert report.read_bytes() == b"Offline release ready.\n"
         conflict = submit(prompt)
         assert post(conflict + "decision", decision(conflict))["status"] == "blocked"
-        edit = "Edit notes.txt Add mobile coverage."
+        edit = "Edit qa-notes.txt Add mobile coverage."
         stale = submit(edit)
         stale_action = decision(stale)
         update = submit(edit)
@@ -1278,26 +1282,34 @@ def verify_editor(site, fixture, browser):
         action = decision(update)
         assert post(stale + "decision", action) == 409
         panel = review(tab)
+        changes = panel.get_by_role("list", name="Changed lines")
+        expect(changes.get_by_role("listitem")).to_have_count(3)
+        expect(changes).to_contain_text("Removed 3")
+        expect(changes).to_contain_text("No final newline")
+        expect(changes).to_contain_text("Added 4")
+        expect(changes.locator("a")).to_have_count(0)
         assert panel.get_by_label("Original").text_content().encode() == before
         assert notes.read_bytes() == before
         expect(tab.locator("article a")).to_have_count(0)
-        button(tab, "Approve and save notes.txt").click()
+        button(tab, "Approve and save qa-notes.txt").click()
         expect(panel).to_contain_text("edit_file", timeout=TIMEOUT)
         assert post(stale + "decision", stale_action)["status"] == "blocked"
-        expected = before + b"Test on mobile.\n"
+        expected = before + b"\nTest on mobile.\n"
         assert notes.read_bytes() == expected
         button(tab, "Close").click()
-        pending = submit("Edit report.txt Add mobile coverage.")
+        pending = submit("Edit summary.txt Add mobile coverage.")
         pending_action = decision(pending)
         calls = (site.data / "dispatches").read_text().splitlines()
         assert len(calls) == 7
 
-    with site.running(fixture, notes="qa"):
+    with site.running(fixture, notes="qa", files="qa-notes.txt,summary.txt"):
         phone.goto(link)
         pair(phone, site)
         state(phone, "Ready")
         panel = review(phone, "Historical receipt")
         expect(panel).to_contain_text(hashlib.sha256(expected).hexdigest())
+        expect(panel.get_by_role("list", name="Changed lines")).to_contain_text("Added 4")
+        assert panel.get_by_label("Proposed").text_content().encode() == expected
         assert snapshot(phone)["checklist"] is None
         tab.goto(link)
         state(tab, "Ready")
@@ -1316,25 +1328,54 @@ def verify_editor(site, fixture, browser):
             if case is not None:
                 report.unlink()
                 report.write_bytes(case)
-            assert post(submit("Edit report.txt Add mobile coverage.") + "review")["status"] == "unavailable"
+            assert post(submit("Edit summary.txt Add mobile coverage.") + "review")["status"] == "unavailable"
         with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
             for table in ("Messages", "ToolInvocations"):
                 rows = str(db.execute(f"SELECT * FROM {table}").fetchall())
                 assert "password =" not in rows and "fixture-note-123" not in rows
         revoked = submit(edit)
         revoke_action = decision(revoked)
+        revoke_link = tab.url
 
     # Simulate a retained publication hold. Restart must not release or replay it.
-    hold = site.data / "edit-qa-notes.txt.hold"
+    hold = site.data / "edit-qa-qa-notes.txt.hold"
     hold.write_bytes(b"interrupted")
-    with site.running(fixture, notes="qa"):
+    with site.running(fixture, notes="qa", files=files):
         site.request("/api/session", 204, "POST", {"code": site.code()})
         site.request(revoked + "decision", 409, "POST", revoke_action)
         assert hold.read_bytes() == b"interrupted"
+    hold.unlink()
+    # A legacy receipt without a grant stamp remains verifiable, never writable.
+    marker = site.data / (link.split("/")[-1].replace("-", "") + ".editor")
+    marker.unlink()
+    with site.running(fixture, notes="qa", files="summary.txt"):
+        phone.goto(revoke_link)
+        pair(phone, site)
+        state(phone, "Read only")
+        expect(review(phone, "Archived proposal").get_by_role("button", name="Approve", exact=False)).to_have_count(0)
+        phone.goto(link)
+        state(phone, "Read only")
+        panel = review(phone, "Historical receipt")
+        expect(panel).to_contain_text(hashlib.sha256(expected).hexdigest())
+        tab.goto(revoke_link)
+        state(tab, "Read only")
+        assert post(revoked + "decision", revoke_action) == 409
+        assert post(submit(edit) + "review")["status"] == "unavailable"
+    with site.running(fixture, notes="qa", files=files):
+        site.request("/api/session", 204, "POST", {"code": site.code()})
+        site.request(revoked + "decision", 409, "POST", revoke_action)
+        site.request("/ws/" + revoke_link.split("/")[-1], 404, upgrade=True)
+        site.request(revoked.removesuffix("file-") + "queue", 404)
+        current = json.loads(site.request("/api/threads", 200, "POST", {"agentId": label}))["id"]
+        marker.write_bytes((site.data / (current.replace("-", "") + ".editor")).read_bytes())
+        site.request("/ws/" + link.split("/")[-1], 404, upgrade=True)
     with site.running(fixture):
         site.request("/api/session", 204, "POST", {"code": site.code()})
         site.request(revoked + "decision", 404, "POST", revoke_action)
         site.request(update + "review", 404, "POST")
+    with site.running(fixture, notes="qa", files=files):
+        site.request("/api/session", 204, "POST", {"code": site.code()})
+        site.request("/ws/" + current, 404, upgrade=True)
     assert len((site.data / "dispatches").read_text().splitlines()) == len(calls) + 1
     assert not any(s in json.dumps(wire) for s in ("password =", "fixture-note-123", "private-reasoning", "fixture-ollama-secret", "expectedRevision", str(site.data)))
     assert notes.read_bytes() == expected

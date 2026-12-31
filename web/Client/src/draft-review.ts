@@ -1,5 +1,6 @@
-import { Component, inject, input, output, signal } from '@angular/core';
+import { Component, computed, inject, input, output, signal } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { lineChanges } from './line-changes';
 import { firstValueFrom } from 'rxjs';
 
 interface Snapshot {
@@ -26,6 +27,7 @@ interface Snapshot {
               <p>Saved · Historical receipt · {{view.receipt?.tool}} · {{view.receipt?.call}}</p>
               <p>Run <code>{{view.receipt?.run}}</code> · File SHA-256 <code>{{view.receipt?.revision}}</code></p>
             }
+            @case ('revoked') { <p>Archived proposal. File permissions changed. Start a new chat to request a change.</p> }
             @case ('blocked') { <p>Write refused. Check the path and current file in a new chat.</p> }
             @case ('rejected') { <p>Rejected. No write authorized.</p> }
             @case ('denied') { <p>Editor access unavailable. Check the operator grant.</p> }
@@ -35,6 +37,17 @@ interface Snapshot {
         </div>
         @if (view.path) {
           <p>{{view.operation}} {{view.path}} · Approval SHA-256 <code>{{view.digest}}</code></p>
+          <h3>Changed lines</h3>
+          <p>Original and proposed line numbers. Unchanged lines appear in the full text below.</p>
+          <ol class="changes" role="list" aria-label="Changed lines">
+            @for (line of changes(); track $index) {
+              <li [class.removed]="line.remove">
+                <span>{{line.remove ? 'Removed' : 'Added'}} {{line.number}}</span>
+                <code>{{line.text}}</code>
+                @if (!line.newline) { <small>No final newline</small> }
+              </li>
+            }
+          </ol>
           @if (view.before) {
             <p>Original · {{view.before.length}} bytes</p>
             <pre tabindex="0" aria-label="Original" [textContent]="view.before"></pre>
@@ -98,6 +111,7 @@ export class DraftReview {
   locked = output<void>();
   written = output<string>();
   result = signal<Snapshot>({status: 'checking'});
+  changes = computed(() => lineChanges(this.result().before ?? '', this.result().after ?? ''));
   private http = inject(HttpClient);
   private ticket = 0;
 

@@ -125,8 +125,8 @@
             <p>Try “What limits the number of results?” This local demo searches synthetic DDGS metadata and cites the approved PyPI link. No live lookup.</p>
           } @else if (editing()) {
             <h1>Review a change before saving</h1>
-            <p>Try “Create report.txt Write a short release summary” or “Edit notes.txt Add a reminder to test offline”.
-              Use “List” to see filenames and “Read notes.txt” for a local snapshot. One request per chat. Only public notes, up to 2 KiB of plain ASCII text.</p>
+            <p>Try “Create {{files()[0]}} Write a short release summary” or “Edit {{files()[0]}} Add a reminder to test offline”.
+              Use “List” to see filenames and “Read {{files()[0]}}” for a local snapshot. One request per chat. Only public notes, up to 2 KiB of plain ASCII text.</p>
           } @else if (agent() === 'Skill Author · Ollama GPT-OSS 120B') {
             <h1>Propose a documentation skill</h1>
             <p>Describe the audience and documentation you need, such as “Find public API examples for testers”.
@@ -159,7 +159,7 @@
             }
           </article>
         }
-        @if ((editing() || agent() === 'Skill Author · ddgs-docs' || agent() === 'Skill Author · Ollama GPT-OSS 120B') && state() === 'Ready' && active()) {
+        @if ((editing() || agent() === 'Skill Author · ddgs-docs' || agent() === 'Skill Author · Ollama GPT-OSS 120B') && (state() === 'Ready' || active()?.archived && state() === 'Read only') && active()) {
           @for (thread of [active()!]; track thread.id) {
             <af-draft-review [file]="editing()" [id]="thread.id" (written)="refreshDraft($event)" (locked)="lock()" />
           }
@@ -193,11 +193,13 @@
       @let recovery = state() === 'Recovery';
       @let count = queue().steering.length + queue().followUp.length;
       @let blocked = !!pending() || uncertain();
-      @if (active()?.model?.configured === false) {
+      @if (active()?.archived) {
+        <p class="notice">Read-only history. The editor grant changed. Start a new chat to use the currently approved files.</p>
+      } @else if (active()?.model?.configured === false) {
         <p class="notice">Saved history only. Restore the {{target()?.provider}} key{{workspace() ? ' and original workspace and skill grants' : agent() === 'Directory' ? ' and Directory grant' : personal() ? ' and Personal assistant grant' : cloudList() ? ' and checklist grant' : ''}} on the host and restart to continue this chat.</p>
       } @else {
       @if (editing()) {
-        <div class="routing">notes.txt · report.txt · Create and Edit send instructions and edit contents to Ollama Cloud.
+        <div class="routing">{{files().join(' · ')}} · Create and Edit send instructions and edit contents to Ollama Cloud.
           Charges may apply. Public data only. Approval stays local.</div>
       } @else if (agent() === 'Skill Author · Ollama GPT-OSS 120B') {
         <div class="routing">First message only · Ollama Cloud · Charges may apply. Approval stays local.</div>

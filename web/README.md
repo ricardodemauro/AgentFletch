@@ -35,7 +35,8 @@ with the host stopped, prepare a **new** dedicated tree.
 umask 077
 data="$HOME/agentfletch-editor"
 mkdir -p "$data/edits/qa"
-AGENTFLETCH_EDITOR=qa dotnet AgentFletch.Web.dll "$data"
+AGENTFLETCH_EDITOR=qa AGENTFLETCH_EDITOR_FILES=report.txt,release-notes.txt \
+  dotnet AgentFletch.Web.dll "$data"
 ```
 
 The data directory, `edits` and the chosen folder must be private (0700).
@@ -49,6 +50,14 @@ Keep other writers, sync services, untrusted local users and mounts out of this
 tree. Native revision checks and the single-host gate cannot protect a file
 against an external writer racing the final rename.
 
+With the editor enabled, `AGENTFLETCH_EDITOR_FILES` replaces the original
+`notes.txt,report.txt` selection. Omitting it keeps those two names. Set
+one to eight distinct filenames separated by commas without spaces. Use
+a lowercase ASCII letter followed by up to 31 lowercase letters, digits
+or hyphens and the literal suffix `.txt`. No path, case folding, glob, empty
+entry or reserved or sensitive name is allowed. The authenticated app shows
+the complete sorted selection, including names available for creation.
+
 Pair as owner and choose **Workspace Editor · qa · v1**. Start a new chat for
 each operation. These are literal, case-sensitive request forms.
 
@@ -56,7 +65,7 @@ each operation. These are literal, case-sensitive request forms.
 - `Create report.txt Summarize this release for testers. Offline mode now works.`
   proposes a new file and will never overwrite one.
 - `Edit report.txt Add a reminder to test on mobile.` proposes a complete revision
-  based on a fresh read. The other permitted name is `notes.txt`.
+  based on a fresh read. This example also grants `release-notes.txt`.
 
 Only use **public** content. Create and Edit send the brief and, for Edit,
 the complete validated note to Ollama Cloud once. Charges may apply. The
@@ -66,14 +75,23 @@ line breaks. No BOM, links in the filesystem, binary files or secrets.
 Common credential markers are rejected, but filtering cannot identify
 every secret. Never put private material into the folder or chat.
 
-Choose **Review change** and compare the entire proposed text with the
-original before approving. The decision covers the workspace, conversation,
+Choose **Review change**. The comparison shows removed lines with their
+original numbers and added lines with their proposed numbers, including
+changes to a final newline. Review the full plain text and byte counts
+below the comparison before approving. The decision covers the workspace, conversation,
 run, command and exact bytes. Only owner approval grants a local one-shot
 native create or revision-checked edit. The model gets no tools. Rejection,
 chat instructions, follow-ups, reconnection and recovery cannot trigger a save.
 A saved receipt describes that operation, not the current file. Use a fresh
-Read to check later contents. Restart without the variable to disable access.
-For permanent revocation retire that alias, including its pending approvals.
+Read to check later contents. Reconfigure only with the host stopped.
+Keep the private `editor.revision`, per-thread `.editor` stamps, holds and
+decisions with the database. A restart with the same alias and set preserves
+pending approvals even when the order changes. Starting with another set
+or alias invalidates all previous proposals, even if you later restore the
+old selection. Older conversations with the same alias (including those
+from before grant stamps) retain read-only history and historical receipts.
+Restart without both editor variables to revoke access and hide the chats.
+Re-enabling starts a new grant. Never repurpose the old directory.
 
 On an uncertain save stop the host, preserve a consistent backup of the whole
 data directory and reconcile the file, invocation receipt and
