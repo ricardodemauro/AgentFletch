@@ -459,10 +459,10 @@ Owner-wide run history supports exact agent, UTC admission date and cause
 filters, with per-page outcomes. Schedule-specific history retains the
 non-admission events. Only the isolated browser fixture offers rehearsal
 controls and an optional Quartz session for synthetic data. The normal
-application remains planning-only. No live schedule is authorized. The current history shows
+application remains planning-only. It cannot authorize live schedules. The current history shows
 ledger times and measured counters only. Exact settlement timestamps and
 token totals unavailable in the journal are not estimated. Synthetic
-timeout evidence is separate from any future live scheduling claim.
+timeout evidence is separate from the isolated pilot below.
 
 ### Scripted authority and restart
 
@@ -484,3 +484,19 @@ the registration and expiry independently of login and keep the schedule
 inactive when the registration is unavailable. On reopen retire abandoned
 manual requests and out-of-window waiting slots before reconciling overdue
 timers. The cursor stays intact. Never replay an uncertain admission.
+
+## Isolated live acceptance
+
+[PR #173](https://github.com/ricardodemauro/AgentFletch/pull/173) passed
+[PR CI](https://github.com/ricardodemauro/AgentFletch/actions/runs/53031619007)
+and [main CI](https://github.com/ricardodemauro/AgentFletch/actions/runs/53032647893)
+with mock inference. A separately authorized one-shot run on the merged
+tree then exercised Quartz, SQLite admission and AgentRunner through a
+test-only client. The controller verified the admitted identity, reserved
+one request and reconciled usage against the account debit before releasing
+the verified synthetic answer. The grant was revoked and the schedule paused.
+Receipt lookup after reopening the stores did not repeat the request.
+
+See the [measured result and limits](v3-handoff.md#one-shot-pilot-result).
+This run covered neither live browser scheduling nor recurring dispatch,
+external tools, provider-enforced budgets or recovery after an ambiguous charge.
