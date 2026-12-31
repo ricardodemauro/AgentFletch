@@ -72,6 +72,9 @@ public sealed class AgentDefinition
     {
         ToolRegistry = source.ToolRegistry.Concat(ToolDescriptor.Register(controls))
             .ToFrozenDictionary(StringComparer.Ordinal);
+        if (Discovery != null)
+            ToolRegistry = WithDiscovery(ToolRegistry.Where(k => !SkillDiscovery.IsDiscovery(k.Key))
+                .ToFrozenDictionary(StringComparer.Ordinal), Discovery);
         AllowTool = authorize;
     }
 
@@ -81,9 +84,12 @@ public sealed class AgentDefinition
         if (source.ToolRegistry.ContainsKey("call_tool"))
             throw new ArgumentException("Reserved proxy name.");
         Discovery = discovery;
-        ToolRegistry = source.ToolRegistry.Concat(ToolDescriptor.Register(discovery.Tools()))
-            .ToFrozenDictionary(StringComparer.Ordinal);
+        ToolRegistry = WithDiscovery(source.ToolRegistry, discovery);
     }
+
+    private static FrozenDictionary<string, ToolDescriptor> WithDiscovery(
+        FrozenDictionary<string, ToolDescriptor> registry, SkillDiscovery discovery) =>
+        registry.Concat(ToolDescriptor.Register(discovery.Tools(registry))).ToFrozenDictionary(StringComparer.Ordinal);
 
     internal SkillDiscovery? Discovery { get; }
     internal IEnumerable<AIFunctionDeclaration> Declarations => Discovery == null

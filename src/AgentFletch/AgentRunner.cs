@@ -401,6 +401,7 @@ public sealed partial class AgentRunner(IAgentStore store)
         var lease = claim.Lease;
         var run = claim.Run;
         List<AgentMessage> current = [.. claim.Inputs];
+        DeferredCalls? session = null;
         List<AgentMessage> output = [];
         HashSet<string> seen = new(StringComparer.Ordinal);
         var remaining = agent.Limits.MaxResponseChars;
@@ -418,6 +419,13 @@ public sealed partial class AgentRunner(IAgentStore store)
             await AuthorizeAsync();
             if (run.DeliveryId is Guid delivery && run.Status == RunStatus.Running && !stop.IsCancellationRequested)
                 agent = await turn.Linked!.Tree.DecideAsync(() => turn.Linked.Tree.RecordAuthorization(delivery, turn.Linked), owner: turn.Linked);
+
+            if (agent.Discovery != null && run.Status == RunStatus.Running)
+            {
+                session = new DeferredCalls(agent.Discovery);
+                if (snapshot.Invocations.Any(i => i.Status == InvocationStatus.Uncertain))
+                    Fail(RunFailure.Rejected);
+            }
 
             while (run.Status == RunStatus.Running && !stop.IsCancellationRequested)
             {
@@ -622,24 +630,31 @@ public sealed partial class AgentRunner(IAgentStore store)
             bool uncertain = false, failed = false;
             try
             {
-                if (turn.Linked is { } preparing && effective.OfType<ToolCallBlock>().Any(c => _linked!.IsControl(c.Name)))
+                if (turn.Linked is { } preparing && effective.OfType<ToolCallBlock>().Any(c => _linked!.IsControl(session == null ? c.Name : DeferredCalls.Target(c) ?? c.Name)))
                     await preparing.Tree.RefreshAsync(preparing);
                 for (int i = 0; i < effective.Length; i++)
                 {
                     if (effective[i] is not ToolCallBlock call)
                         continue;
-                    var plan = new ToolPlan(call, new(run.ThreadId, run.Id, call.CallId), stop);
+                    var plan = new ToolPlan(call, new(run.ThreadId, run.Id, call.CallId), stop, session);
                     plans.Add(plan);
-                    if (!agent.Middleware.Tool.IsEmpty)
+                    if (session != null || !agent.Middleware.Tool.IsEmpty)
                         await plan.PrepareAsync(agent);
                     failed |= plan.Scope.Outcome == MiddlewareOutcome.Failed;
                     effective[i] = plan.Call;
                 }
                 run = run with { ToolCalls = run.ToolCalls + plans.Count };
                 await CheckpointAsync(Message(MessageRole.Assistant, effective));
+                if (session != null)
+                {
+                    var projected = new Queue<ToolCallBlock>(plans.Select(p => p.Projected));
+                    var saved = current[^1];
+                    current[^1] = new(saved.ThreadId, saved.RunId, saved.Ordinal, saved.CreatedUtc, saved.Role,
+                        effective.Select(b => b is ToolCallBlock ? projected.Dequeue() : b));
+                }
                 bool mixed = plans.Count > 1 && plans.Any(p =>
-                    turn.History != null && HandoffPolicy.IsControl(p.Call.Name) ||
-                    turn.Linked != null && _linked!.IsControl(p.Call.Name));
+                    turn.History != null && HandoffPolicy.IsControl(p.RequestedName) ||
+                    turn.Linked != null && _linked!.IsControl(p.RequestedName));
                 foreach (var plan in plans)
                 {
                     var call = plan.Call;
@@ -654,7 +669,7 @@ public sealed partial class AgentRunner(IAgentStore store)
                         ToolResultBlock result;
                         try
                         {
-                            result = await InvokeAsync(call, plan.Context, prepared);
+                            result = await InvokeAsync(call, plan, prepared);
                         }
                         catch (DispatchStoppedException)
                         {
@@ -671,11 +686,12 @@ public sealed partial class AgentRunner(IAgentStore store)
                             turn.Linked.Control = call;
                         var ended = new ToolEnded(run.Id, call.CallId, result.Text, result.IsError);
                         await CheckpointAsync(Message(MessageRole.Tool, [result]), ended);
+                        session?.Observe(result);
                         outcome = uncertain ? MiddlewareOutcome.Interrupted : MiddlewareOutcome.Succeeded;
                     }
                     else
                     {
-                        var rejection = new ToolResultBlock(call.CallId, call.Name, "Tool request rejected.", true);
+                        var rejection = new ToolResultBlock(call.CallId, call.Name, plan.Rejection, true);
                         await CheckpointAsync(Message(MessageRole.Tool, [rejection]));
                         if (outcome == MiddlewareOutcome.Succeeded)
                             outcome = MiddlewareOutcome.Rejected;
@@ -696,7 +712,7 @@ public sealed partial class AgentRunner(IAgentStore store)
                 Fail(RunFailure.Tool);
         }
 
-        async ValueTask<ToolResultBlock> InvokeAsync(ToolCallBlock call, ToolContext context,
+        async ValueTask<ToolResultBlock> InvokeAsync(ToolCallBlock call, ToolPlan plan,
             ToolDescriptor.PreparedCall prepared)
         {
             if (turn.HostAllows?.Invoke(call.Name) == false)
@@ -714,9 +730,11 @@ public sealed partial class AgentRunner(IAgentStore store)
                 // The executing checkpoint and event delivery both yielded.
                 // A denial here retains the conservative uncertainty hold.
                 if (turn.HostAllows is { } allowed &&
-                    (agent.AllowTool?.Invoke(context, call) != true || !allowed(call.Name)))
+                    (agent.AllowTool?.Invoke(plan.Context, call) != true || !allowed(call.Name)))
                     throw new InvalidOperationException();
-                var value = await prepared(context, stop, dispatch);
+                if (!plan.StillAllowed(agent))
+                    throw new UnauthorizedAccessException();
+                var value = await prepared(plan.Context, stop, dispatch);
                 stop.ThrowIfCancellationRequested();
                 return new(call.CallId, call.Name, value.GetRawText(), false, value);
             }
@@ -727,7 +745,8 @@ public sealed partial class AgentRunner(IAgentStore store)
                 // middleware can delay reporting an uncertain external effect.
                 if (turn.Linked?.WorkerOwned == true)
                     Dispatch.Quarantine(run.Id);
-                return new(call.CallId, call.Name, "Tool outcome uncertain. Do not retry.", true);
+                return new(call.CallId, call.Name, session == null ? "Tool outcome uncertain. Do not retry." :
+                    """{"code":"uncertain_effect","executed":null,"retryable":false,"hint":"Stop. Check the receipt with the owner."}""", true);
             }
         }
 
