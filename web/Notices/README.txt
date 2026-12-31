@@ -56,3 +56,9 @@ https://github.com/ericsink/SQLitePCL.raw
 The lib.e_sqlite3 package supplies the native SQLite builds under runtimes/.
 The Apache-2.0 entry records the package declaration. SQLite itself is
 described separately at https://sqlite.org/copyright.html.
+
+Apache-2.0 (see ../TimerNotices for the timing adapter and dependency notices)
+Copyright Marko Lahma
+https://github.com/quartznet/quartznet/tree/v4.10.1
+
+* Quartz/4.10.1

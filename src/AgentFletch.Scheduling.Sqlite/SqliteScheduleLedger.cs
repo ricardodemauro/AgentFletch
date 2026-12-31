@@ -13,6 +13,20 @@ public sealed partial class SqliteScheduleLedger(SqliteAgentStore store) : ISche
         return await db.Schedules.AnyAsync(token);
     }
 
+    internal async IAsyncEnumerable<ScheduleSnapshot> LocalPlans(Guid owner)
+    {
+        for (var offset = 0; ; offset += 100)
+        {
+            var page = await ListAsync(owner, offset, 100);
+            foreach (var row in page)
+            {
+                var plan = await ReadAsync(new(owner, row.Id));
+                if (plan.Root.Binding == ScriptPermit.Profile) yield return plan;
+            }
+            if (page.Count < 100) yield break;
+        }
+    }
+
     public sealed record ScheduleIndex(Guid Id, Guid? LastRun);
     public async Task<IReadOnlyList<ScheduleIndex>> ListAsync(Guid owner, int offset, int limit, CancellationToken token = default)
     {

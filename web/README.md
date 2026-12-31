@@ -959,9 +959,9 @@ resolved local time, offset and UTC. The offline window defaults to 60
 minutes (0–1440, zero disables). Only the latest eligible missed slot can
 qualify. Existing drafts retain their saved choices.
 
-Automatic scheduling, Run now, catch-up, resume, and real agents are disabled.
+By default automatic scheduling, Run now, catch-up and resume are disabled.
 A preview makes no reservation. Pause planning stops future planning only.
-The app cannot start Quartz, cancel a worker or clear an uncertain tool effect.
+Scheduled cloud inference, tool use and delegation are unavailable in all modes.
 
 Use **Run history** for all your schedules or **Find runs** for one schedule.
 Search by exact agent ID, UTC admission date and manual or scheduled cause.
@@ -996,32 +996,38 @@ is no automatic dispatch or crash recovery in the lab. Discard its temporary
 directory after a forced interruption. The normal executable exposes none
 of these rehearsal endpoints.
 
-### Paired schedule simulation
+### Opt in to local scripts on Linux
 
-For Linux acceptance only, the published ProviderFixture has a separate
-`--script-init` mode. Run `python3 web/tests/scripted.py /absolute/web /absolute/fixture`
-with the same browser prerequisites. This uses an empty private temporary
-directory, the actual paired UI and an independent Quartz 4.10.1 timer
-database. No API keys or external agent profiles are accepted. For a manual
-walkthrough with synthetic text, use a clean environment without provider
-keys or AgentFletch settings and a trusted localhost HTTPS development
-certificate. From the repository root, after publishing both outputs:
+From the published app directory on a private local disk, run:
 
-```bash
-state=$(mktemp -d)
-dotnet /absolute/fixture/ProviderFixture.dll "$state" 7246 --script-init
-# After stopping, reopen the same state and pair again
-dotnet /absolute/fixture/ProviderFixture.dll "$state" 7246 --script-reopen
+```sh
+AGENTFLETCH_LOCAL_SCHEDULES=Echo,Outline dotnet AgentFletch.Web.dll "$data" 7246
 ```
 
-Quartz and the execution journal use the same system UTC clock. Fixed fake
-clocks exercise preview, expiry and recovery separately. Save an
-Echo or Outline draft, grant minutes and explicitly enable it. **Run now**
-requests one manual occurrence. **Refresh status** reads durable evidence.
-Only one scripted call and zero tools are permitted per run. The owner
-grant survives sign-out and restart until expiry or revocation. Pause
-fences new admissions. Cancel targets the selected run. Revocation also
-stops new dispatches. Editing removes approval. Revoke expired grants
-before approving again. No unconfirmed manual request is replayed on
-startup. An interrupted lease needs review. Use separate disposable state
-and stop the process when finished. Never use a real conversation database.
+Use exactly `Echo`, `Outline` or `Echo,Outline`. An unset variable keeps
+planning only. Unknown values and hosted mode with this option fail closed.
+Only the selected built-in local scripts are eligible. Chat credentials
+and conversation tool permissions do not apply to schedules. Earlier
+planning drafts and test profiles stay separate. Create a new schedule
+in the enabled mode rather than trying to activate an old draft.
+
+Save a paused schedule. Review its agent, instructions and revision.
+**Grant scripted access** for 1–1440 minutes, then **Enable schedule**.
+Every approval permits three admissions total, timed or manual, each
+with one local call, zero tools and $0 estimated provider spend.
+Admission reserves a slot durably even on cancellation or interruption.
+Once exhausted, revoke the grant before granting again.
+**Run now** uses the same allowance. **Refresh status** reads the ledger.
+Pause prevents new admissions. Cancel targets the selected run.
+Revocation stops new dispatches. Edits and archive remove approval.
+
+Sign-out does not revoke. Restarting with the same option and directory
+preserves valid grants until expiry. Starting without an agent revokes
+its grants, including paused ones. Re-adding it cannot restore them.
+Keep `timers.sqlite` with the other private files. Restore matching backups
+with the host stopped. Never replay an interrupted lease.
+
+For the published Chromium walkthrough use
+`python3 web/tests/scripted.py /absolute/web`. The real Quartz timer runs
+against disposable SQLite state and the system UTC clock. The separate
+fixed-clock fixture remains for deadline and clock-change testing.

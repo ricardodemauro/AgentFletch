@@ -5,11 +5,12 @@ using AgentFletch.Storage.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 [assembly: InternalsVisibleTo("AgentFletch.IntegrationTests")]
+[assembly: InternalsVisibleTo("AgentFletch.Web")]
 [assembly: InternalsVisibleTo("ProviderFixture")]
 
 namespace AgentFletch.Scheduling.Sqlite;
 
-// Internal scripted admission only. No application host registers this path.
+// The local web session registers only the bounded tool-free profile.
 internal sealed record Wake(ScheduleAddress Address, ScheduleRoot Root, Guid Occurrence, long Revision,
     long ExpectedVersion, long ExpectedThreadRevision);
 
@@ -87,7 +88,7 @@ public sealed partial class SqliteScheduleLedger
                                    s.Agent == wake.Root.Agent && s.Binding == wake.Root.Binding &&
                                    s.ThreadId == wake.Root.ThreadId && s.Revision == wake.Revision
                                select c).AsNoTracking().SingleOrDefault();
-                if (current == null || Receipt(current).Permit != expected) return false;
+                if (current == null || Receipt(current).Permit != expected.Reserve()) return false;
             }
             return Authorized(tool) && !stop.IsCancellationRequested && !budget.Expired();
         }
@@ -187,7 +188,7 @@ public sealed partial class SqliteScheduleLedger
         slot.State = "Admitted";
         var receipt = new ScheduleReceipt(Guid.NewGuid(), root.Version, slot.Revision, "Admit", now,
             ScheduleState.Planning, null, Snapshot(next), [Snapshot(slot)], null, null,
-            candidate.Id, now.AddMinutes(definition.TimeoutMinutes), now.Add(budget.Limit), permit);
+            candidate.Id, now.AddMinutes(definition.TimeoutMinutes), now.Add(budget.Limit), permit?.Reserve());
         db.ScheduleChanges.Add(new ScheduleChangeRow
         {
             Schedule = root.Id,

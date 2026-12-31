@@ -1,5 +1,6 @@
 """Opt-in local application with genuine one-shot Quartz triggers and scripted registrations only."""
 import os
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 import shutil
 import sqlite3
@@ -19,8 +20,8 @@ def create(tab, title, agent, instruction, minutes):
     tab.get_by_label("Instructions").fill(instruction)
     tab.get_by_role("combobox", name="Repeat", exact=True).select_option("elapsed")
     if agent == "Echo":
-        tab.get_by_label("First time (UTC)").fill("2026-01-01T00:00")
-        tab.get_by_label("Every (minutes)").fill("1")
+        tab.get_by_label("First time (UTC)").fill((datetime.now(timezone.utc) + timedelta(seconds=75)).strftime("%Y-%m-%dT%H:%M"))
+        tab.get_by_label("Every (minutes)").fill("5")
     else:
         # Keep cancellation-only schedules away from a daily trigger.
         tab.get_by_label("First time (UTC)").fill("2099-01-01T00:00")
@@ -34,10 +35,10 @@ def create(tab, title, agent, instruction, minutes):
     return tab.url
 
 
-def exercise(site, fixture, browser):
+def exercise(site, browser):
     context = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 850}, has_touch=True)
     tab = context.new_page()
-    with site.running(fixture, lab="init"):
+    with site.running(schedules="Echo,Outline"):
         tab.goto(site.origin)
         pair(tab, site)
         button(tab, "Schedules").click()
@@ -72,18 +73,19 @@ def exercise(site, fixture, browser):
                     ON c.AdmittedOccurrence=o.Id JOIN Runs r ON c.RunId=r.Id
                     WHERE r.EndedUtc IS NOT NULL AND o.Slot NOT LIKE 'manual/%'""").fetchone()[0]
             initial = count()
-            until = time.monotonic() + 75
+            until = time.monotonic() + 90
             while count() == initial and time.monotonic() < until:
                 time.sleep(.2)
             assert count() == initial + 1
         with sqlite3.connect(site.data / "timers.sqlite") as clock:
             assert clock.execute("SELECT count(*) FROM QRTZ_TRIGGERS WHERE NEXT_FIRE_TIME > 0").fetchone() == (1,)
-    with site.running(fixture, lab="reopen"):
+    with site.running(schedules="Echo,Outline"):
         tab.set_viewport_size({"width": 390, "height": 844})
         tab.goto(recurring)
         pair(tab, site)
         expect(tab.get_by_text("Granted until", exact=False)).to_be_visible()
         expect(tab.get_by_text("Run admitted · Completed", exact=False)).to_have_count(initial + 2)
+        expect(tab.get_by_text(f"{initial+2} of 3 runs reserved", exact=False)).to_be_visible()
         peer = context.new_page()
         peer.goto(recurring)
         expect(button(peer, "Run now")).to_be_visible()
@@ -101,7 +103,7 @@ def exercise(site, fixture, browser):
             tab.wait_for_timeout(500)
         expect(tab.get_by_text("Expired", exact=False)).to_be_visible()
         expect(button(tab, "Enable schedule")).to_have_count(0)
-    with site.running(fixture, lab="reopen"):
+    with site.running(schedules="Echo,Outline"):
         tab.goto(recurring)
         pair(tab, site)
         expect(button(tab, "Grant scripted access")).to_be_visible()
@@ -112,10 +114,10 @@ def exercise(site, fixture, browser):
     context.close()
 
 
-def interrupted(site, fixture, browser):
+def interrupted(site, browser):
     context = browser.new_context(ignore_https_errors=True)
     tab = context.new_page()
-    with site.running(fixture, lab="init"):
+    with site.running(schedules="Echo,Outline"):
         tab.goto(site.origin)
         pair(tab, site)
         button(tab, "Schedules").click()
@@ -124,7 +126,7 @@ def interrupted(site, fixture, browser):
         button(tab, "Run now").click()
         expect(button(tab, "Cancel this run")).to_be_visible()
         site.crash()
-    with site.running(fixture, lab="reopen"):
+    with site.running(schedules="Echo,Outline"):
         tab.goto(link)
         pair(tab, site)
         expect(tab.get_by_text("Recovery review required", exact=False).first).to_be_visible()
@@ -146,8 +148,8 @@ if __name__ == "__main__":
         raise SystemExit("Assertions required")
     with TemporaryDirectory() as folder, sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM") or shutil.which("chromium"))
-        exercise(Site(Path(sys.argv[1]), folder), Path(sys.argv[2]).resolve(), browser)
+        exercise(Site(Path(sys.argv[1]), folder), browser)
         with TemporaryDirectory() as crash:
-            interrupted(Site(Path(sys.argv[1]), crash), Path(sys.argv[2]).resolve(), browser)
+            interrupted(Site(Path(sys.argv[1]), crash), browser)
         print("PASS scripted schedule", browser.version)
         browser.close()

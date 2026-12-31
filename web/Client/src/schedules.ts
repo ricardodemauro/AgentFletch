@@ -19,7 +19,7 @@ interface Entry {
 }
 interface Detail {
   draft: Draft; threadId: string; version: number; revision: number; state: string;
-  script: {blocked:boolean; now:string; permit:string|null; expires:string|null; valid:boolean}|null;
+  script: {limit:number; reserved:number; blocked:boolean; now:string; permit:string|null; expires:string|null; valid:boolean}|null;
   rehearsal: boolean; available: boolean; history: Entry[]; earlier: number;
 }
 interface Run {
@@ -97,6 +97,8 @@ export class Schedules {
   load(offset = 0) {
     void this.request(this.http.get<Catalog>(this.api + '/page/' + offset), catalog => {
       this.catalog.set(catalog);
+      if (!this.id && !catalog.agents.some(a => a.id === this.draft.agent))
+        this.draft.agent = catalog.agents[0].id;
       this.offset = offset;
       if (this.id) queueMicrotask(() => this.history());
     });

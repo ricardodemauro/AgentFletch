@@ -29,9 +29,9 @@ class Site:
         self.cookies = SimpleCookie()
 
     @contextmanager
-    def running(self, fixture=None, *, directory=False, checklist=False, hosted=False, personal=False, workspace=None, test_plan=None, research=False, author=None, notes=None, files=None, lab=False):
+    def running(self, fixture=None, *, directory=False, checklist=False, hosted=False, personal=False, workspace=None, test_plan=None, research=False, author=None, notes=None, files=None, lab=False, schedules=None):
         self.cookies.clear()
-        env = {k: v for k, v in os.environ.items() if k not in ('OLLAMA_API_KEY', 'OPENROUTER_API_KEY', 'AGENTFLETCH_EDITOR', 'AGENTFLETCH_EDITOR_FILES', 'AGENTFLETCH_SKILL_AUTHOR', 'AGENTFLETCH_RESEARCH', 'AGENTFLETCH_DIRECTORY', 'AGENTFLETCH_CHECKLIST', 'AGENTFLETCH_PERSONAL', 'AGENTFLETCH_WORKSPACE', 'AGENTFLETCH_TEST_PLAN', 'AGENTFLETCH_REVIEW_BUDGET')}
+        env = {k: v for k, v in os.environ.items() if k not in ('AGENTFLETCH_LOCAL_SCHEDULES', 'OLLAMA_API_KEY', 'OPENROUTER_API_KEY', 'AGENTFLETCH_EDITOR', 'AGENTFLETCH_EDITOR_FILES', 'AGENTFLETCH_SKILL_AUTHOR', 'AGENTFLETCH_RESEARCH', 'AGENTFLETCH_DIRECTORY', 'AGENTFLETCH_CHECKLIST', 'AGENTFLETCH_PERSONAL', 'AGENTFLETCH_WORKSPACE', 'AGENTFLETCH_TEST_PLAN', 'AGENTFLETCH_REVIEW_BUDGET')}
         executable = self.output / 'AgentFletch.Web.dll'
         if test_plan:
             assert fixture
@@ -64,13 +64,12 @@ class Site:
         if research:
             env['AGENTFLETCH_RESEARCH'] = 'offline-ddgs-v1'
         extra = ['--research', research] if isinstance(research, str) else []
+        if schedules:
+            assert not hosted and not fixture
+            env['AGENTFLETCH_LOCAL_SCHEDULES'] = schedules
         if lab:
             assert fixture and not hosted and not extra
-            if lab in ("init", "reopen"):
-                env = {k: v for k, v in env.items() if not k.startswith("AGENTFLETCH_")}
-                extra = ["--script-" + lab]
-            else:
-                extra = ["--schedule-fold" if lab == "fold" else "--schedule-lab"]
+            extra = ["--schedule-fold" if lab == "fold" else "--schedule-lab"]
         process = subprocess.Popen(['dotnet', executable, *mode, str(self.data) + ("/" if author else ""), str(self.port), *extra],
                                    cwd=self.output, stdout=subprocess.DEVNULL, env=env)
         try:
@@ -175,6 +174,10 @@ def verify_notices(output):
     inventory = (notices / "README.txt").read_text(encoding="utf-8")
     listed = set(re.findall(r"^\* (\S+)$", inventory, re.MULTILINE))
     assert listed == packages, listed ^ packages
+    timers = output / 'TimerNotices'
+    assert (timers / 'Timer-notices.txt').read_bytes() == (web.parent / 'src/AgentFletch.Scheduling.Quartz/Timer-notices.txt').read_bytes()
+    for name in ('Apache-2.0.txt','Runtime-MIT.txt','Runtime-Notices.txt','HealthChecks-Notices.txt'):
+        assert (timers / name).stat().st_size
 
 
 
@@ -265,6 +268,52 @@ def reject_catalogs(site):
     rejected()
 
 
+def schedule_permissions(site, draft):
+    api = '/api/schedules'
+    def pair():
+        site.request('/api/session', 204, 'POST', {'code': site.code()})
+
+    def save(agent, status=200):
+        request = dict(operation=str(uuid.uuid4()), version=0, draft=draft | dict(agent=agent))
+        data = site.request(api + '/save', status, 'POST', request)
+        if data:
+            return api + '/' + json.loads(data)['id']
+
+    def state(path):
+        return json.loads(site.request(path + '/history/0'))
+
+    def approve(path, status=204):
+        site.request(path + '/script/approve', status, 'POST',
+                     dict(operation=str(uuid.uuid4()), version=state(path)['version'], minutes=10))
+
+    with site.running():
+        pair()
+        legacy = save('Echo')
+    with site.running(schedules='Echo'):
+        pair()
+        assert not state(legacy)['available']
+        approve(legacy, 409)
+        save('Outline', 400)
+        current = save('Echo')
+        approve(current)
+        assert state(current)['script']['valid']
+    with site.running(schedules='Outline'):
+        pair()
+        assert not state(current)['available']
+        approve(current, 409)
+    with site.running(schedules='Echo'):
+        pair()
+        assert state(current)['script']['permit'] is None
+        approve(current)
+    with site.running():
+        pair()
+        assert state(current)['script'] is None
+    with site.running(schedules='Echo'):
+        pair()
+        assert state(current)['script']['permit'] is None
+        assert not state(legacy)['available']
+
+
 def verify(site):
     verify_notices(site.output)
     for skill in [Path('Skills/test-plan-v1/SKILL.md'), Path('SharedSkills/project-brief-v1/SKILL.md')]:
@@ -289,7 +338,9 @@ def verify(site):
         assert len(preview["slots"]) == 5 and preview["effective"] == 2
         get("/api/schedules/preview", 400, "POST", {**draft, "interval": -1})
         get("/api/schedules/preview", 400, "POST", {**draft, "anchor": "invalid"})
-        assert not (site.output / "Quartz.dll").exists()
+        assert not (site.data / 'timers.sqlite').exists()
+        assert not json.loads(get('/api/schedules/page/0'))['scripts']
+        get('/TimerNotices/Timer-notices.txt', 404)
         owner = site.cookies['__Host-Fletch']
         assert owner['secure'] and owner['httponly'] and owner['samesite'].lower() == 'strict'
         assert json.loads(get('/api/agents')) == ['Outline', 'Echo', 'Task review', 'Workshop planner', 'Background workshop', 'Assistant', 'Editor', 'Checklist']
@@ -395,6 +446,8 @@ def verify(site):
         assert json.loads(get('/api/agents'))[0] == 'Personal assistant'
         get('/api/threads', 409, 'POST', {'agentId': 'Personal assistant', 'modelId': 'v1/ollama/gpt-oss:120b'})
     if sys.platform == 'linux':
+        with TemporaryDirectory() as isolated:
+            schedule_permissions(Site(site.output, isolated), draft)
         reject_editor(site)
         reject_authoring(site)
         reject_catalogs(site)

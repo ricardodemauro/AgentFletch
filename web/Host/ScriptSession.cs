@@ -5,11 +5,23 @@ using AgentFletch.Scheduling.Sqlite;
 using AgentFletch.Scheduling.Timers;
 using AgentFletch.Storage.Sqlite;
 
-// Local browser acceptance only. Use the same UTC clock as the run journal.
-internal sealed class ScriptSession(string directory, bool create) : IScheduleSample
+// Explicit local allowlist. Never resolve through the cloud chat catalog.
+internal sealed class ScriptSession(string directory, string[] enabled, CancellationToken stopping) : IScheduleSample
 {
     public Guid Id => Guid.Empty;
     public bool Scripts => true;
+    public bool Allows(string agent) => enabled.Contains(agent);
+    private readonly List<ScheduleAddress> catalog = [];
+    private bool ready;
+
+    internal static ScriptSession? Configure(string directory, bool hosted, CancellationToken stopping)
+    {
+        var setting = Environment.GetEnvironmentVariable("AGENTFLETCH_LOCAL_SCHEDULES");
+        if (setting == null) return null;
+        if (hosted || !OperatingSystem.IsLinux() || setting is not ("Echo" or "Outline" or "Echo,Outline"))
+            throw new InvalidOperationException("Invalid local schedule configuration.");
+        return new(directory, setting.Split(','), stopping);
+    }
     public TimeProvider Clock { get; } = TimeProvider.System;
     private DateTimeOffset Now => Clock.GetUtcNow();
     private readonly SemaphoreSlim gate = new(1);
@@ -17,7 +29,7 @@ internal sealed class ScriptSession(string directory, bool create) : IScheduleSa
     // Captured once under the exclusive directory lock, before starting any new work.
     private readonly Dictionary<Guid, Guid> interrupted = [];
     public Guid? Interrupted(Guid schedule) => interrupted.TryGetValue(schedule, out var run) ? run : null;
-    private readonly AgentRegistry agents = new([Registration("Echo", new EchoClient()), Registration("Outline", new OutlineClient())]);
+    private readonly AgentRegistry agents = new(enabled.Select(Registration));
     private TimerStore? timers;
     private Projection projection = null!;
     private SqliteScheduleLedger ledger = null!;
@@ -25,8 +37,8 @@ internal sealed class ScriptSession(string directory, bool create) : IScheduleSa
     private Guid owner;
     private bool closing;
 
-    private static AgentRegistration Registration(string name, Microsoft.Extensions.AI.IChatClient client) =>
-        new(new AgentDefinition(name, "", client, limits: new RunLimits(maxModelCalls: 1, maxToolCalls: 0)));
+    private static AgentRegistration Registration(string name) =>
+        new(new AgentDefinition(name, "", name == "Echo" ? new EchoClient() : new OutlineClient(), limits: new RunLimits(maxModelCalls: 1, maxToolCalls: 0)));
 
     private sealed class Active
     {
@@ -39,42 +51,45 @@ internal sealed class ScriptSession(string directory, bool create) : IScheduleSa
     internal sealed record Request(Guid Operation, long Version, Guid? Permit, int? Minutes, Guid? Run);
 
     private bool Supported(ScheduleSnapshot plan) =>
-        plan.Address.Owner == owner && plan.Root.Binding == ScriptPermit.Profile && plan.Root.Agent is "Echo" or "Outline";
+        plan.Address.Owner == owner && plan.Root.Binding == ScriptPermit.Profile && Allows(plan.Root.Agent);
 
     public async Task MapAsync(RouteGroupBuilder group, SqliteScheduleLedger journal, SqliteAgentStore database, Guid identity)
     {
         ledger = journal;
         store = database;
         owner = identity;
-        var catalog = new List<ScheduleAddress>();
-        for (int offset = 0; ; offset += 100)
+        await foreach (var plan in journal.LocalPlans(identity))
         {
-            var page = await ledger.ListAsync(owner, offset, 100);
-            foreach (var row in page)
-            {
-                var address = new ScheduleAddress(owner, row.Id);
-                var plan = await ledger.ReadAsync(address);
-                if (!Supported(plan)) throw new InvalidOperationException("Use a dedicated script directory.");
-                if ((await store.ReadAsync(plan.Root.ThreadId, CancellationToken.None)).Thread.ActiveRunId is Guid run)
-                    interrupted.Add(address.Schedule, run);
-                catalog.Add(address);
-                if (plan.State != ScheduleState.Planning) continue;
-                if (!Approved(plan) || interrupted.ContainsKey(address.Schedule))
-                    await ledger.ApplyAsync(address, plan.Version, Guid.NewGuid(), new PausePlanning(), Now);
-                else if (plan.Manual != null || plan.Waiting is { } slot && (plan.Definition.CatchUpMinutes == 0 ||
-                    Now - slot.Resolved > TimeSpan.FromMinutes(plan.Definition.CatchUpMinutes)))
-                    await ledger.ApplyAsync(address, plan.Version, Guid.NewGuid(), new RetirePendingScript(), Now);
-            }
-            if (page.Count < 100) break;
+            var address = plan.Address;
+            catalog.Add(address);
+            if (!Supported(plan)) continue;
+            if ((await store.ReadAsync(plan.Root.ThreadId, CancellationToken.None)).Thread.ActiveRunId is Guid run)
+                interrupted.Add(address.Schedule, run);
+            if (plan.State != ScheduleState.Planning) continue;
+            if (!Approved(plan) || interrupted.ContainsKey(address.Schedule))
+                await ledger.ApplyAsync(address, plan.Version, Guid.NewGuid(), new PausePlanning(), Now);
+            else if (plan.Manual != null || plan.Waiting is { } slot && (plan.Definition.CatchUpMinutes == 0 ||
+                Now - slot.Resolved > TimeSpan.FromMinutes(plan.Definition.CatchUpMinutes)))
+                await ledger.ApplyAsync(address, plan.Version, Guid.NewGuid(), new RetirePendingScript(), Now);
         }
         projection = new Projection(ledger, catalog, Clock, Due);
-        timers = await TimerStore.OpenAsync(directory, create, projection, Clock, CancellationToken.None);
-        await gate.WaitAsync();
-        try { foreach (var address in catalog) await Start(address); }
-        finally { gate.Release(); }
-        await timers.Scheduler.Start();
+        var create = catalog.Count == 0 && !File.Exists(Path.Combine(directory, "timers.sqlite"));
+        timers = await TimerStore.OpenAsync(directory, create, projection, Clock, stopping);
         group.MapPost("/{id:guid}/script/{action}", (Guid id, string action, Request body, HttpContext http) =>
             Change(new(owner, id), action, body, http.RequestAborted));
+    }
+
+    // Do not admit work if Kestrel cannot bind the loopback endpoint.
+    public async Task StartAsync()
+    {
+        await gate.WaitAsync(stopping);
+        try
+        {
+            foreach (var address in catalog) await Start(address);
+            await timers!.Scheduler.Start(stopping);
+            ready = true;
+        }
+        finally { gate.Release(); }
     }
 
     private bool Approved(ScheduleSnapshot plan) =>
@@ -86,7 +101,7 @@ internal sealed class ScriptSession(string directory, bool create) : IScheduleSa
         try
         {
             var plan = await ledger.ReadAsync(address, token);
-            if (closing || !Supported(plan) || body.Operation == Guid.Empty || body.Version != plan.Version ||
+            if (!ready || closing || stopping.IsCancellationRequested || !Supported(plan) || body.Operation == Guid.Empty || body.Version != plan.Version ||
                 body.Permit != plan.Permit?.Id || (action == "cancel") != body.Run.HasValue ||
                 (action == "approve") != body.Minutes.HasValue) return Results.Conflict();
             if (interrupted.ContainsKey(address.Schedule) && action != "revoke") return Results.Conflict();
@@ -126,7 +141,7 @@ internal sealed class ScriptSession(string directory, bool create) : IScheduleSa
         await gate.WaitAsync(token);
         try
         {
-            if (!closing && await projection.ReconcileAsync(address, false, token, signal)) await Start(address);
+            if (!closing && !stopping.IsCancellationRequested && await projection.ReconcileAsync(address, false, token, signal)) await Start(address);
         }
         finally { gate.Release(); }
     }
@@ -134,7 +149,7 @@ internal sealed class ScriptSession(string directory, bool create) : IScheduleSa
     // Called only after projection releases its lock. No model work in the Quartz job.
     private async Task Start(ScheduleAddress address)
     {
-        if (closing || active.ContainsKey(address.Schedule)) return;
+        if (closing || stopping.IsCancellationRequested || active.ContainsKey(address.Schedule)) return;
         var plan = await ledger.ReadAsync(address);
         if (plan.State != ScheduleState.Planning) return;
         if (!Approved(plan))
@@ -148,7 +163,7 @@ internal sealed class ScriptSession(string directory, bool create) : IScheduleSa
         var snapshot = await store.ReadAsync(plan.Root.ThreadId, CancellationToken.None);
         if (snapshot.Thread.ActiveRunId != null || snapshot.Runs.Any(r => r.Status == RunStatus.Interrupted)) return;
         var wake = new Wake(address, plan.Root, slot.Id, slot.Revision, plan.Version, snapshot.Thread.Revision);
-        var grant = new WakeGrant(wake, agents.Get(plan.Root.Agent), _ => true, Permit: plan.Permit);
+        var grant = new WakeGrant(wake, agents.Get(plan.Root.Agent), _ => !stopping.IsCancellationRequested, Permit: plan.Permit);
         var item = new Active();
         active.Add(address.Schedule, item);
         item.Completion = Task.Run(() => Execute(item, wake, grant));

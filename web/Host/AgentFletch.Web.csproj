@@ -17,6 +17,7 @@
     <ProjectReference Include="../../src/AgentFletch.Tools.FileSystem/AgentFletch.Tools.FileSystem.csproj" />
     <ProjectReference Include="../../src/AgentFletch.Protocol/AgentFletch.Protocol.csproj" />
     <ProjectReference Include="../../src/AgentFletch.Storage.Sqlite/AgentFletch.Storage.Sqlite.csproj" />
+    <ProjectReference Include="../../src/AgentFletch.Scheduling.Quartz/AgentFletch.Scheduling.Quartz.csproj" />
     <ProjectReference Include="../../src/AgentFletch.Scheduling.Sqlite/AgentFletch.Scheduling.Sqlite.csproj" />
     <Compile Include="../../samples/AgentFletch.Stdio/EchoClient.cs" Link="EchoClient.cs" />
     <Compile Include="../../samples/AgentFletch.WebSockets/SocketTransport.cs" Link="SocketTransport.cs" />

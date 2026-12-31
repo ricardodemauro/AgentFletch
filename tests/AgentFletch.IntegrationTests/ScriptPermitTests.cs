@@ -49,7 +49,7 @@ public sealed partial class ScheduleLedgerTests
         Assert.Empty(model.Requests);
         var success = await fresh.AdmitAsync(updated, registry, grant with { Wake = updated, Permit = next.Permit }, now, Token);
         Assert.Equal(RunStatus.Completed, success.Execution!.Run.Status);
-        Assert.Equal(next.Permit, success.Receipt.Permit);
+        Assert.Equal(next.Permit!.Reserve(), success.Receipt.Permit);
         await Apply(fresh, 10, new PausePlanning(), permit.Expires);
         await Apply(fresh, 11, new EditSchedule(Daily), permit.Expires);
         Assert.Null((await fresh.ReadAsync(_address, Token)).Permit);
@@ -78,6 +78,41 @@ public sealed partial class ScheduleLedgerTests
         Assert.Equal(due.Recorded, fresh.Cursor);
         await Apply(ledger, 8, new AdvancePlan(fresh.Generation, fresh.Next!.Id, true), now);
         Assert.Equal(Start.AddMinutes(20), (await ledger.ReadAsync(_address, Token)).Waiting!.Resolved);
+    }
+
+    [Fact]
+    public async Task ManualAndTimedAdmissionsShareReservationsAcrossReopen()
+    {
+        var ledger = new SqliteScheduleLedger(await Open());
+        var root = await ScriptDraft(ledger);
+        await Apply(ledger, 2, new ApproveScript(600), Start);
+        await Apply(ledger, 3, new BeginPlanning(), Start);
+        using var model = new ScriptedChatClient(Reply("A"), Reply("B"), Reply("C"));
+        var registry = Registry(model);
+        var now = Start.AddHours(8);
+        for (var index = 0; index < ScriptPermit.RunLimit; ++index)
+        {
+            var store = await SqliteAgentStore.OpenExistingAsync(_folder.FullName, Token);
+            ledger = new(store);
+            var plan = await ledger.ReadAsync(_address, Token);
+            Assert.Equal(index, plan.Permit!.Reserved);
+            ScheduleCommand command = index == 0 ? new AdvancePlan(plan.Generation, plan.Next!.Id, false) : new ManualWake();
+            await Apply(ledger, plan.Version, command, now);
+            plan = await ledger.ReadAsync(_address, Token);
+            var wake = new Wake(_address, root, (plan.Waiting ?? plan.Manual)!.Id, plan.Revision, plan.Version,
+                (await store.ReadAsync(root.ThreadId, Token)).Thread.Revision);
+            var grant = Grant(wake, registry) with { Permit = plan.Permit };
+            var peer = new SqliteScheduleLedger(await SqliteAgentStore.OpenExistingAsync(_folder.FullName, Token));
+            Task<Admission> Race(SqliteScheduleLedger contender) => Task.Run(() =>
+                contender.AdmitAsync(wake, registry, grant, new Clock(now), Token), Token);
+            var results = await Task.WhenAll(Race(ledger), Race(peer));
+            Assert.Equal(RunStatus.Completed, Assert.Single(results, r => r.Execution != null).Execution!.Run.Status);
+            Assert.Equal(results[0].Receipt.RunId, results[1].Receipt.RunId);
+        }
+        var exhausted = await ledger.ReadAsync(_address, Token);
+        Assert.Equal(3, exhausted.Permit!.Reserved);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Apply(ledger, exhausted.Version, new ManualWake(), now));
+        Assert.Equal(3, model.Requests.Length);
     }
 
     private sealed class AfterAdmission(Func<Task> change) : DbTransactionInterceptor
