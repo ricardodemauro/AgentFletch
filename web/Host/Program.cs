@@ -9,7 +9,7 @@ await WebEntry.Run(args, ProviderClient.Transport);
 
 internal static class WebEntry
 {
-    internal static async Task Run(string[] args, Func<HttpMessageHandler> transport, TimeSpan? workspaceFixtureTimeout = null, ResearchSample? research = null)
+    internal static async Task Run(string[] args, Func<HttpMessageHandler> transport, TimeSpan? workspaceFixtureTimeout = null, ResearchSample? research = null, IScheduleSample? sample = null)
     {
         var initialize = args is ["--init-host", _];
         var hosted = initialize || args is ["--hosted", _, _];
@@ -42,6 +42,7 @@ internal static class WebEntry
             FileAccess.ReadWrite, FileShare.None);
         if (!hosted && exclusive.Length != 0)
             throw new InvalidDataException("Reserved owner storage.");
+        await using var rehearsal = sample;
         gateway?.Bind(directory, exclusive, initialize);
         var store = hosted && !initialize
             ? await SqliteAgentStore.OpenExistingAsync(directory)
@@ -97,7 +98,7 @@ internal static class WebEntry
 
         if (!hosted)
         {
-            await SchedulePanel.MapAsync(app, directory, owner, store, models);
+            await SchedulePanel.MapAsync(app, directory, owner, store, models, sample);
             app.MapGet("/schedules", Index);
             app.MapGet("/schedules/{id:guid}", Index);
             app.MapGet("/schedules/{id:guid}/runs/{run:guid}", Index);

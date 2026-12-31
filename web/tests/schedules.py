@@ -90,6 +90,7 @@ def verify(site, fixture, browser):
         endpoint = api + "/" + draft_link.split("/")[-1]
         for action in ("run", "resume", "activate"):
             site.request(endpoint + "/" + action, 400, "POST", {"operation": request["operation"], "version": 3})
+        site.request(endpoint + "/sample/run", 404, "POST", {})
         site.request(api + "/save", 403, "POST", request, xsrf=False)
         site.request(api + "/save", 400, "POST", {**request, "owner": "wrong"})
         site.request(api + "/save", 400, "POST", {**request, "draft": {**request["draft"], "agent": "Assistant"}})
@@ -139,11 +140,64 @@ def verify(site, fixture, browser):
     context.close()
 
 
+def rehearse(site, fixture, browser):
+    context = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 850}, has_touch=True)
+    tab = context.new_page()
+    result = "Sample briefing · Library opens at 9 am."
+    with site.running(fixture, lab=True):
+        tab.goto(site.origin)
+        pair(tab, site)
+        button(tab, "Schedules").click()
+        tab.get_by_text("Synthetic briefing").first.click()
+        button(tab, "Resume rehearsal").click()
+        link = tab.url
+        with tab.expect_response("**/sample/run") as response:
+            button(tab, "Run sample").click()
+        assert response.value.status == 204
+        expect(tab.get_by_text(result)).to_be_visible()
+        first = tab.get_by_role("link", name="View run").get_attribute("href")
+        endpoint = "/api" + link[len(site.origin):] + "/sample/"
+        def post(action, body):
+            return tab.evaluate("""async ([url, body]) => (await fetch(url, {
+                method:'POST', headers:{'Content-Type':'application/json',
+                'X-XSRF-TOKEN':document.cookie.split('__Host-XSRF-TOKEN=')[1].split(';')[0]},
+                body:JSON.stringify(body)})).status""", [endpoint + action, body])
+        assert post("run", response.value.request.post_data_json) == 409
+        with tab.expect_response("**/sample/hold") as held:
+            button(tab, "Hold sample").click()
+        expect(button(tab, "Cancel sample")).to_be_visible()
+        tab.set_viewport_size({"width": 390, "height": 844})
+        tab.reload()
+        button(tab, "Pause rehearsal").tap()
+        expect(button(tab, "Resume rehearsal")).to_be_visible()
+        current = tab.evaluate("async url => (await (await fetch(url)).json()).version",
+                               endpoint.removesuffix("sample/") + "history/0")
+        assert post("cancel", {"operation": held.value.request.post_data_json["operation"],
+                               "version": current, "run": first.split("/")[-1]}) == 409
+        button(tab, "Cancel sample").tap()
+        expect(tab.get_by_text("Run admitted · Cancelled", exact=False)).to_be_visible()
+        assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    with site.running(fixture, lab=True):
+        tab.goto(link)
+        pair(tab, site)
+        expect(tab.get_by_text(result)).to_be_visible()
+        expect(tab.get_by_text("Run admitted · Cancelled", exact=False)).to_be_visible()
+        expect(tab.get_by_role("link", name="View run")).to_have_count(2)
+        tab.goto(site.origin + first)
+        expect(tab.get_by_text("Completed", exact=True)).to_be_visible()
+        with sqlite3.connect(site.data / "agentfletch.db") as db:
+            assert db.execute("SELECT count(*) FROM Runs").fetchone() == (2,)
+            assert db.execute("SELECT count(*) FROM ToolInvocations").fetchone() == (0,)
+    context.close()
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Assertions required")
     with TemporaryDirectory() as folder, sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM") or shutil.which("chromium"))
         verify(Site(Path(sys.argv[1]), folder), Path(sys.argv[2]).resolve(), browser)
+        with TemporaryDirectory() as lab:
+            rehearse(Site(Path(sys.argv[1]), lab), Path(sys.argv[2]).resolve(), browser)
         print("PASS schedules", browser.version)
         browser.close()
