@@ -108,7 +108,10 @@ public abstract class Recurrence
 
         private protected override IReadOnlyList<PlannedSlot> Find(DateTimeOffset pivot, bool forward, int count)
         {
-            var start = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(pivot, _zone).DateTime);
+            // A fold can cross midnight. Start at the extreme possible local
+            // date for this instant, using DateTimeOffset's +/-14 hour bounds.
+            var bound = pivot.UtcTicks + (forward ? -14 : 14) * TimeSpan.TicksPerHour;
+            var start = DateOnly.FromDateTime(new DateTime(Math.Clamp(bound, 0, DateTime.MaxValue.Ticks)));
             var result = new List<PlannedSlot>(count);
             // Even a weekly rule skipping a gap must finish within a bounded scan.
             for (var i = 0; i < 56; i++)

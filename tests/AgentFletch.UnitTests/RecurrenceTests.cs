@@ -65,6 +65,20 @@ public class RecurrenceTests
     }
 
     [Fact]
+    public void MidnightRollbackCanPlaceAFutureSlotOnYesterdayAndAPastSlotOnTomorrow()
+    {
+        // St. John's moved from Sunday 00:01 back to Saturday 23:01 at 02:31 UTC.
+        var midnight = new DateTimeOffset(2010, 11, 7, 0, 0, 0, TimeSpan.Zero);
+        var saturday = Recurrence.Weekly(Id, "America/St_Johns", new(23, 30),
+            [DayOfWeek.Saturday], GapPolicy.Skip, RepeatPolicy.Later);
+        var sunday = Recurrence.Weekly(Id, "America/St_Johns", default,
+            [DayOfWeek.Sunday], GapPolicy.Skip, RepeatPolicy.Earlier);
+        Assert.Equal(midnight.AddHours(3), saturday.Preview(midnight.AddMinutes(150))[0].Resolved);
+        var missed = sunday.LatestMissed(midnight.AddMinutes(149), midnight.AddMinutes(152), TimeSpan.FromHours(1));
+        Assert.Equal(midnight.AddMinutes(150), missed?.Resolved);
+    }
+
+    [Fact]
     public void ManualKeysAreScheduleScopedAndDistinctFromUtcAndCalendarSlots()
     {
         var request = new Guid("00000000-0000-0000-0000-000000000002");
