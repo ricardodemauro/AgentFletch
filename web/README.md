@@ -995,3 +995,33 @@ This is a fixed-clock UI rehearsal with a tool-free scripted client. There
 is no automatic dispatch or crash recovery in the lab. Discard its temporary
 directory after a forced interruption. The normal executable exposes none
 of these rehearsal endpoints.
+
+### Paired schedule simulation
+
+For Linux acceptance only, the published ProviderFixture has a separate
+`--script-init` mode. Run `python3 web/tests/scripted.py /absolute/web /absolute/fixture`
+with the same browser prerequisites. This uses an empty private temporary
+directory, the actual paired UI and an independent Quartz 4.10.1 timer
+database. No API keys or external agent profiles are accepted. For a manual
+walkthrough with synthetic text, use a clean environment without provider
+keys or AgentFletch settings and a trusted localhost HTTPS development
+certificate. From the repository root, after publishing both outputs:
+
+```bash
+state=$(mktemp -d)
+dotnet /absolute/fixture/ProviderFixture.dll "$state" 7246 --script-init
+# After stopping, reopen the same state and pair again
+dotnet /absolute/fixture/ProviderFixture.dll "$state" 7246 --script-reopen
+```
+
+Quartz and the execution journal use the same system UTC clock. Fixed fake
+clocks exercise preview, expiry and recovery separately. Save an
+Echo or Outline draft, grant minutes and explicitly enable it. **Run now**
+requests one manual occurrence. **Refresh status** reads durable evidence.
+Only one scripted call and zero tools are permitted per run. The owner
+grant survives sign-out and restart until expiry or revocation. Pause
+fences new admissions. Cancel targets the selected run. Revocation also
+stops new dispatches. Editing removes approval. Revoke expired grants
+before approving again. No unconfirmed manual request is replayed on
+startup. An interrupted lease needs review. Use separate disposable state
+and stop the process when finished. Never use a real conversation database.

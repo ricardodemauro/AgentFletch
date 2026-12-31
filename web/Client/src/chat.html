@@ -38,7 +38,7 @@
   <section class="workspace" [attr.inert]="drawer() ? '' : null">
     <header>
       <button #menu class="mobile" aria-label="Conversations" [attr.aria-expanded]="drawer()" (click)="toggleDrawer(newChat)">☰</button>
-      @if (schedulePath()) { <b>Schedules</b><span class="tag">Planning only</span> }
+      @if (schedulePath()) { <b>Schedules</b><span class="tag">Local</span> }
       @else {
       @if (active()) { <b>{{agent()}}</b> }
       @else {

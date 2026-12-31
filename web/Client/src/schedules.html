@@ -44,7 +44,9 @@
         <button [disabled]="busy()" (click)="search()">Run history</button>
         <button class="primary" (click)="creating.set(true)">＋ New schedule</button>
       </div>
-      <p>Drafts are local. Automatic runs and Run now are disabled.</p>
+      @if (catalog.scripts) {
+        <p>Local simulation · Scripted agents only. Each schedule needs its own grant and explicit start.</p>
+      } @else { <p>Drafts are local. Automatic runs and Run now are disabled.</p> }
       <div class="cards">
         @for (row of catalog.rows; track row.id) {
           <button class="card" (click)="open.emit('/schedules/' + row.id)">
@@ -89,7 +91,31 @@
         <h1>{{s ? s.draft.title : 'New schedule'}}</h1>
         @if (s) { <span class="tag">{{s.state}} · Revision {{s.revision}}</span> }
       </div>
-      @if (s?.rehearsal) {
+      @if (s?.script; as policy) {
+        <section class="outcome" aria-label="Script authorization">
+          <strong>Local simulation · {{s?.draft?.agent}} · Revision {{s?.revision}}</strong>
+          <small>Server time {{policy.now | date:'medium':'UTC'}} UTC</small>
+          <p>Manual and scheduled runs · One scripted call per run · No tools or network.
+            Signing out leaves the grant in place. Revocation stops new work. Pause leaves active runs alone.</p>
+          <div class="actions">
+            @if (policy.permit) {
+              <strong>{{policy.valid ? 'Granted until' : 'Expired'}} {{policy.expires | date:'medium':'UTC'}} UTC</strong>
+              <button [disabled]="busy()" (click)="script('revoke')">Revoke grant</button>
+              @if (s?.state === 'Paused' && policy.valid) {
+                <button [disabled]="busy() || dirty()" (click)="script('resume')">Enable schedule</button>
+              }
+              @if (s?.state === 'Planning') {
+                <button [disabled]="busy()" (click)="script('pause')">Pause schedule</button>
+                <button [disabled]="busy() || !policy.valid" (click)="script('run')">Run now</button>
+              }
+            } @else if (s?.state === 'Paused') {
+              <label>Grant minutes<input type="number" min="1" max="1440" [value]="grantMinutes" (input)="grantMinutes=+$any($event.target).value"></label>
+              <button [disabled]="busy() || dirty() || grantMinutes<1 || grantMinutes>1440" (click)="script('approve')">Grant scripted access</button>
+            }
+            <button [disabled]="busy() || dirty()" (click)="history()">Refresh status</button>
+          </div>
+        </section>
+      } @else if (s?.rehearsal) {
         <p>Synthetic rehearsal · Fixed clock and scripted agent. No automatic runs. Pausing leaves a held run open.</p>
         <div class="actions">
           @if (s?.state === 'Paused') {
@@ -101,7 +127,8 @@
           }
         </div>
       } @else {
-        <p>Planning only · No automatic runs, catch-up or Run now.</p>
+        @if (catalog.scripts) { <p>Save a paused simulation first. Editing removes its grant.</p> }
+        @else { <p>Planning only · No automatic runs, catch-up or Run now.</p> }
       }
       @if (creating() || (s?.available && s?.state === 'Paused')) {
         <fieldset [disabled]="busy()" (input)="changed()" (change)="changed()">
@@ -184,6 +211,9 @@
               <div>{{labels[entry.action] || entry.action}}
                 @if (entry.run) { · {{status(entry.run)}}{{entry.run.effectHold ? ' · Effect unresolved' : ''}} }
                 @if (entry.briefing) { <p>{{entry.briefing}}</p> }
+                @if (s.script && entry.run?.status === 'Running' && entry.runId) {
+                  <button [disabled]="busy()" (click)="script('cancel', entry.runId)">Cancel this run</button>
+                }
                 @if (s.rehearsal && entry.run?.status === 'Running' && entry.runId) {
                   <button [disabled]="busy()" (click)="change('sample/cancel', entry.runId)">Cancel sample</button>
                 }
@@ -198,7 +228,7 @@
         <div class="actions">
           @if (s.earlier) { <button [disabled]="dirty()" (click)="history(s.earlier)">Older entries</button> }
           <button [disabled]="dirty()" (click)="history()">Latest entries</button>
-          @if (s.available && s.state === 'Planning') { <button (click)="change('pause')">Pause planning</button> }
+          @if (!s.script && s.available && s.state === 'Planning') { <button (click)="change('pause')">Pause planning</button> }
           @if (s.available && s.state === 'Paused') {
             <button [disabled]="dirty()" (click)="archive() ? change('archive') : archive.set(true)">{{archive() ? 'Confirm archive' : 'Archive'}}</button>
           }

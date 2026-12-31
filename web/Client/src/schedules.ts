@@ -8,6 +8,7 @@ interface Draft {
   days: number[]; gap: string; repeat: string; interval: number; anchor: string;
 }
 interface Catalog {
+  scripts:boolean;
   agents: {id: string; minutes: number}[]; zones: string[]; more: boolean;
   rows: {id: string; title: string; agent: string; state: string; interval: number; days:number[];
     zone:string; time:string; next:string|null; last:Run|null}[];
@@ -18,6 +19,7 @@ interface Entry {
 }
 interface Detail {
   draft: Draft; threadId: string; version: number; revision: number; state: string;
+  script: {now:string; permit:string|null; expires:string|null; valid:boolean}|null;
   rehearsal: boolean; available: boolean; history: Entry[]; earlier: number;
 }
 interface Run {
@@ -58,6 +60,7 @@ export class Schedules {
   elapsed = false;
   weekdays(days: number[]) { return days.length === 7 ? 'Daily' : days.map(d => this.days[d]).join(', '); }
   labels: Record<string,string> = {
+    ApproveScript:'Script grant issued', RevokeScript:'Script grant revoked', RetirePendingScript:'Stale request retired',
     Admit: 'Run admitted', AdvancePlan: 'Schedule advanced', Provision: 'Draft created', ConfirmRoot: 'Assignment saved',
     EditSchedule: 'Draft edited', PausePlanning: 'Planning paused', ArchiveSchedule: 'Archived',
     BeginPlanning: 'Planning started', ManualWake: 'Manual request recorded'
@@ -131,6 +134,14 @@ export class Schedules {
       if (!this.id) this.open.emit('/schedules/' + result.id);
       else queueMicrotask(() => this.history());
     }, true);
+  }
+  grantMinutes = 60;
+  script(action:string, run?:string) {
+    const detail = this.detail()!;
+    void this.request(this.http.post(this.api + '/' + this.id + '/script/' + action, {
+      operation:crypto.randomUUID(), version:detail.version, permit:detail.script!.permit, run,
+      minutes:action==='approve' ? this.grantMinutes : undefined
+    }), () => queueMicrotask(() => this.history()), true);
   }
   change(action: string, run?: string) {
     void this.request(this.http.post(this.api + '/' + this.id + '/' + action,

@@ -8,8 +8,10 @@ using AgentFletch.Storage.Sqlite;
 // The executable never supplies this seam. Only the browser fixture can admit scripted runs.
 internal interface IScheduleSample : IAsyncDisposable
 {
+    bool Scripts => false;
     Guid Id { get; }
     TimeProvider Clock { get; }
+    TimeProvider PreviewClock => Clock;
     Task MapAsync(RouteGroupBuilder group, SqliteScheduleLedger ledger, SqliteAgentStore store, Guid owner);
     Task<string?> ResultAsync(RunEvidence evidence, CancellationToken token);
 }
@@ -17,8 +19,9 @@ internal interface IScheduleSample : IAsyncDisposable
 // Local-only planning surface. No scheduler, runner, provider or execution grant.
 internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, Models models, IScheduleSample? sample)
 {
-    private TimeProvider Clock(Guid id) => sample?.Id == id ? sample.Clock : TimeProvider.System;
-    private static string Binding(string agent) => "local-mock-v1/" + agent;
+    private bool Scripts => sample?.Scripts == true;
+    private TimeProvider Clock(Guid id) => sample != null && (Scripts || sample.Id == id) ? sample.Clock : TimeProvider.System;
+    private string Binding(string agent) => Scripts ? ScriptPermit.Profile : "local-mock-v1/" + agent;
     private bool Available(ScheduleRoot root) =>
         models.DraftAgents.ContainsKey(root.Agent) && root.Binding == Binding(root.Agent);
 
@@ -129,6 +132,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
         return Results.Ok(new
         {
             rows,
+            scripts = Scripts,
             more = ids.Count > 20,
             agents = models.DraftAgents.Values.Select(a => new { a.Id, minutes = a.Limits.Timeout.TotalMinutes }),
             zones = TimeZoneInfo.GetSystemTimeZones().Where(z => z.HasIanaId).Select(z => z.Id)
@@ -142,6 +146,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
         if (end == 0) end = state.Version;
         var start = Math.Max(0, end - 20);
         var events = await ledger.HistoryAsync(address, start, (int)(end - start), token);
+        var scripted = Scripts && Available(state.Root);
         var history = new List<object>();
         foreach (var e in events.Reverse())
         {
@@ -154,7 +159,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
                 e.RunId,
                 e.Version,
                 run,
-                briefing = sample?.Id == address.Schedule && run?.Status == WakeStatus.Completed ? await sample.ResultAsync(run, token) : null,
+                briefing = (scripted || sample?.Id == address.Schedule) && run?.Status == WakeStatus.Completed ? await sample!.ResultAsync(run, token) : null,
                 slots = e.Changes.Select(s => new { state = s.State.ToString(), s.Resolved }),
                 e.Misses
             });
@@ -166,6 +171,13 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
             state = state.State.ToString(),
             state.Root.ThreadId,
             rehearsal = sample?.Id == address.Schedule,
+            script = scripted ? new
+            {
+                now = Clock(address.Schedule).GetUtcNow(),
+                permit = state.Permit?.Id,
+                expires = state.Permit?.Expires,
+                valid = state.Permit?.Matches(address, state.Root, state.Revision, Clock(address.Schedule).GetUtcNow()) == true
+            } : null,
             available = Available(state.Root),
             draft = Draft.From(state),
             earlier = start,
@@ -177,7 +189,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
     {
         if (!models.DraftAgents.TryGetValue(draft.Agent, out var agent)) return Results.BadRequest();
         var definition = draft.Definition();
-        var slots = definition.Cadence.Rule(Guid.NewGuid()).Preview((sample?.Clock ?? TimeProvider.System).GetUtcNow());
+        var slots = definition.Cadence.Rule(Guid.NewGuid()).Preview((sample?.PreviewClock ?? TimeProvider.System).GetUtcNow());
         return Results.Ok(new
         {
             effective = Math.Min(agent.Limits.Timeout.TotalMinutes, definition.TimeoutMinutes),
@@ -197,7 +209,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
         if (request.Draft == null || request.Id != null && request.Draft.CatchUp == null || request.Operation == Guid.Empty ||
             !models.DraftAgents.ContainsKey(request.Draft.Agent)) return Results.BadRequest();
         var definition = request.Draft.Definition();
-        var now = DateTimeOffset.UtcNow;
+        var now = Clock(Guid.Empty).GetUtcNow();
         _ = definition.Cadence.Rule(Guid.NewGuid()).Preview(now);
         if (request.Id is Guid id)
         {
@@ -224,6 +236,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
     {
         var current = await ledger.ReadAsync(address, token);
         if (!Available(current.Root)) return Results.Conflict();
+        if (Scripts && current.State == ScheduleState.Planning) return Results.Conflict();
         ScheduleCommand command = action switch
         {
             "confirm" => new ConfirmRoot(current.Root),
@@ -231,7 +244,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
             "archive" => new ArchiveSchedule(),
             _ => throw new ArgumentException()
         };
-        await ledger.ApplyAsync(address, request.Version, request.Operation, command, DateTimeOffset.UtcNow, token);
+        await ledger.ApplyAsync(address, request.Version, request.Operation, command, Clock(address.Schedule).GetUtcNow(), token);
         return Results.NoContent();
     }
 

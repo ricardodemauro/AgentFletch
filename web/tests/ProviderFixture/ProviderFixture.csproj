@@ -4,6 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../../tests/AgentFletch.IntegrationTests/ScheduleProbes.cs;../../../tests/AgentFletch.UnitTests/TestSupport/ScriptedChatClient.cs" />
+    <ProjectReference Include="../../../src/AgentFletch.Scheduling.Quartz/AgentFletch.Scheduling.Quartz.csproj" />
     <ProjectReference Include="../../Host/AgentFletch.Web.csproj" />
   </ItemGroup>
 </Project>

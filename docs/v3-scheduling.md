@@ -224,7 +224,7 @@ minutes for eligible work. Neither a restart nor a schedule edit resets it.
   If settlement cannot be proved, show blocked recovery and keep the hold.
   A previously completed run retains its own outcome even if a child times out.
 
-### Remaining #158 implementation order
+### #158 implementation and acceptance order
 
 1. Save bounded catch-up and clock choices. Check New York spring and autumn
    previews in a browser in another zone and round-trip an existing zero.
@@ -451,15 +451,15 @@ allows the existing Outline and Echo mock bindings. A save provisions a
 dedicated root and confirms it as paused. No schedule is activated. The
 server keeps existing saved choices, including zero catch-up, and returns
 requested wall times, resolved local times and UTC instants.
-The Angular surface cannot submit a grant, actor, root or arbitrary command.
+The browser never supplies the actor, registration, tool set or thread root.
 Read-only run links match owner, schedule, admission, occurrence and thread.
 The web host references the ledger without referencing Quartz.
 
 Owner-wide run history supports exact agent, UTC admission date and cause
 filters, with per-page outcomes. Schedule-specific history retains the
 non-admission events. Only the isolated browser fixture offers rehearsal
-controls for a fixed scripted run. Application activation, Run now, manual
-cancellation, unattended grants and a fully executing host remain open. The current history shows
+controls and an optional Quartz session for synthetic data. The normal
+application remains planning-only. No live schedule is authorized. The current history shows
 ledger times and measured counters only. Exact settlement timestamps and
 token totals unavailable in the journal are not estimated. Synthetic
 timeout evidence is separate from any future live scheduling claim.

@@ -16,7 +16,8 @@ internal sealed class ScheduleLab(bool autumn) : IScheduleSample
     private SqliteAgentStore store = null!;
     private ScheduleRoot root = null!;
     public Guid Id { get; } = Guid.Parse("b9a4a195-e892-4dd6-8f16-72721da65934");
-    public TimeProvider Clock { get; } = new ManualClock(new DateTimeOffset(2027, autumn ? 11 : 3, autumn ? 7 : 14, 5, 0, 0, TimeSpan.Zero));
+    public TimeProvider Clock { get; } = new ManualClock(DateTimeOffset.UtcNow);
+    public TimeProvider PreviewClock { get; } = new ManualClock(new DateTimeOffset(2027, autumn ? 11 : 3, autumn ? 7 : 14, 5, 0, 0, TimeSpan.Zero));
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record Command(Guid Operation, long Version, Guid? Run);

@@ -8,9 +8,17 @@ internal sealed class Pulse(Projection projection) : IJob
         new(projection.SignalAsync(context.JobDetail.Key, context.Trigger.Key, cancellationToken));
 }
 
-internal sealed class Projection(IScheduleLedger ledger, IEnumerable<ScheduleAddress> catalog, TimeProvider clock)
+internal sealed class Projection(IScheduleLedger ledger, IEnumerable<ScheduleAddress> catalog, TimeProvider clock,
+    Func<ScheduleAddress, TriggerKey, CancellationToken, Task>? signalHandler = null)
 {
-    private readonly Dictionary<Guid, ScheduleAddress> _owners = catalog.ToDictionary(a => a.Schedule);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, ScheduleAddress> _owners =
+        new(catalog.ToDictionary(a => a.Schedule));
+
+    // Append-only. A schedule can never move between owners.
+    internal void Register(ScheduleAddress address)
+    {
+        if (_owners.GetOrAdd(address.Schedule, address) != address) throw new InvalidOperationException();
+    }
     private readonly SemaphoreSlim _gate = new(1);
     private IScheduler _scheduler = null!;
 
@@ -37,10 +45,11 @@ internal sealed class Projection(IScheduleLedger ledger, IEnumerable<ScheduleAdd
     {
         if (!Guid.TryParseExact(job.Name, "N", out var id) || !_owners.TryGetValue(id, out var address) || job != Job(id))
             return;
-        await ReconcileAsync(address, false, token, trigger);
+        if (signalHandler == null) await ReconcileAsync(address, false, token, trigger);
+        else await signalHandler(address, trigger, token);
     }
 
-    internal async Task ReconcileAsync(ScheduleAddress address, bool recovering, CancellationToken token, TriggerKey? signal = null)
+    internal async Task<bool> ReconcileAsync(ScheduleAddress address, bool recovering, CancellationToken token, TriggerKey? signal = null)
     {
         if (_owners[address.Schedule] != address) throw new KeyNotFoundException();
         await _gate.WaitAsync(token);
@@ -48,7 +57,7 @@ internal sealed class Projection(IScheduleLedger ledger, IEnumerable<ScheduleAdd
         {
             var plan = await ledger.ReadAsync(address, token);
             var now = clock.GetUtcNow();
-            if (signal != null && (plan.Next == null || signal != Key(plan) || now < plan.Next.Resolved)) return;
+            if (signal != null && (plan.Next == null || signal != Key(plan) || now < plan.Next.Resolved)) return false;
             if (plan.Next is { } slot && slot.Resolved <= now)
             {
                 await ledger.ApplyAsync(address, plan.Version, Guid.NewGuid(),
@@ -69,6 +78,7 @@ internal sealed class Projection(IScheduleLedger ledger, IEnumerable<ScheduleAdd
             if (!await MatchesAsync(plan, job, token) ||
                 (await ledger.ReadAsync(address, token)).Generation != plan.Generation)
                 throw new InvalidOperationException("Projection not confirmed. Reconcile again.");
+            return plan.Waiting != null;
         }
         finally { _gate.Release(); }
     }
