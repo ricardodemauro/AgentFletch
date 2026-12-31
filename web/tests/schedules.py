@@ -21,7 +21,7 @@ def drafts(site, fixture, browser):
         tab.goto(site.origin)
         pair(tab, site)
         button(tab, "Schedules").click()
-        tab.get_by_text("Monday outline", exact=True).first.click()
+        tab.get_by_role("button", name="Monday outline").click()
         expect(tab.get_by_text("Paused · Revision 2")).to_be_visible()
         expect(tab.get_by_label("Assigned agent")).to_have_value("Outline")
         link = tab.url
