@@ -8,7 +8,7 @@ await WebEntry.Run(args, ProviderClient.Transport);
 
 internal static class WebEntry
 {
-    internal static async Task Run(string[] args, Func<HttpMessageHandler> transport, TimeSpan? workspaceFixtureTimeout = null)
+    internal static async Task Run(string[] args, Func<HttpMessageHandler> transport, TimeSpan? workspaceFixtureTimeout = null, ResearchSample? research = null)
     {
         var initialize = args is ["--init-host", _];
         var hosted = initialize || args is ["--hosted", _, _];
@@ -57,7 +57,7 @@ internal static class WebEntry
         });
         var app = builder.Build();
         var stopping = app.Lifetime.ApplicationStopping;
-        var models = new Models(store, directory, transport, workspaceFixtureTimeout);
+        var models = new Models(store, directory, transport, workspaceFixtureTimeout, research);
         var threads = new Conversations(store, models, directory, stopping);
         await threads.InspectStartupAsync();
         app.UseWebSockets();
@@ -137,7 +137,7 @@ internal static class WebEntry
             using var socket = await context.WebSockets.AcceptWebSocketAsync();
             await SocketTransport.RunAsync(socket, connection, 32 * 1024, stop.Token, () => threads.StillAuthorized(thread),
                 models.Workspace?.HasBinding(thread.Binding) == true ? ChatProjection.Workspace :
-                thread.Binding is DirectoryProfile.Binding or Models.ListBinding or Models.PersonalBinding or ChecklistClient.Agent ? ChatProjection.Project : null);
+                thread.Binding is DirectoryProfile.Binding or Models.ListBinding or Models.PersonalBinding or ChecklistClient.Agent or Researcher.Label ? ChatProjection.Project : null);
             return Results.Empty;
         });
 

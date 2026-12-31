@@ -24,6 +24,29 @@ Use a trusted workstation and browser profile without untrusted local HTTPS serv
 
 Keep the entire published `notices/` folder beside the host. It includes the [package inventory](Notices/README.txt), the project license, the Angular build's exact `3rdpartylicenses.txt` and the .NET license and notice files. These files stay outside the HTTP asset routes. The package test compares the inventory to the framework-dependent host's published dependency manifest. Review the inventory, source pins and notice files when upgrading the SDK, dependencies or frontend build. Reassess native assets for the target platform before redistribution. Self-contained and custom runtime builds require their own review.
 
+## Offline documentation lookup
+
+Start the published host with `AGENTFLETCH_RESEARCH=offline-ddgs-v1`. In a new chat choose
+**Researcher · DDGS 9.16.1 (offline)** and ask “What limits the number of results?”
+This deterministic example recognizes `limit` or `max_results` and answers one question.
+It uses synthetic search and version metadata, even when provider keys exist. Opening
+the cited PyPI link yourself leaves the app. The app never visits it.
+
+The host grants only `search_web` for the fixed DDGS query and `fetch_page` for one
+exact HTTPS metadata URL without redirects. Each run has at most three local model
+steps and two tool calls. The signed-in owner gets a citation only after both scoped
+receipts and the versioned fact match. A successful invocation can return a refusal.
+**Not retrieved** preserves the safe reason and retry guidance without a citation.
+Removing the setting and restarting hides these threads and denies their sockets.
+Re-enabling the same profile restores access. Other values fail startup.
+
+There is no live setting. [Cloud environment controls](https://learn.chatgpt.com/docs/environments/cloud-environments)
+for domains, VPN and credential substitution do not attest that this proxy rejects
+nonpublic destinations on every DNS resolution and connection. Follow the
+[enforcement verification guidance](https://learn.chatgpt.com/docs/enterprise/security-cookbook)
+and [managed route requirements](../samples/FetchPage/README.md) before considering
+a separate live integration. A search result never grants network access.
+
 ## Cloud chat
 
 Make the desired key available to the **published host process only** through the server environment before launch. Keep keys out of build and test environments, command lines, files, browser storage and prompts. Restart after rotating keys. The host reads them once at startup. It makes no discovery or inference request when you open the app.

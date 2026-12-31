@@ -28,9 +28,9 @@ class Site:
         self.cookies = SimpleCookie()
 
     @contextmanager
-    def running(self, fixture=None, *, directory=False, checklist=False, hosted=False, personal=False, workspace=None, test_plan=None):
+    def running(self, fixture=None, *, directory=False, checklist=False, hosted=False, personal=False, workspace=None, test_plan=None, research=False):
         self.cookies.clear()
-        env = {k: v for k, v in os.environ.items() if k not in ('OLLAMA_API_KEY', 'OPENROUTER_API_KEY', 'AGENTFLETCH_DIRECTORY', 'AGENTFLETCH_CHECKLIST', 'AGENTFLETCH_PERSONAL', 'AGENTFLETCH_WORKSPACE', 'AGENTFLETCH_TEST_PLAN', 'AGENTFLETCH_REVIEW_BUDGET')}
+        env = {k: v for k, v in os.environ.items() if k not in ('OLLAMA_API_KEY', 'OPENROUTER_API_KEY', 'AGENTFLETCH_RESEARCH', 'AGENTFLETCH_DIRECTORY', 'AGENTFLETCH_CHECKLIST', 'AGENTFLETCH_PERSONAL', 'AGENTFLETCH_WORKSPACE', 'AGENTFLETCH_TEST_PLAN', 'AGENTFLETCH_REVIEW_BUDGET')}
         executable = self.output / 'AgentFletch.Web.dll'
         if test_plan:
             assert fixture
@@ -50,7 +50,10 @@ class Site:
             executable = fixture / 'ProviderFixture.dll'
             env.update(OLLAMA_API_KEY='fixture-ollama-secret', OPENROUTER_API_KEY='fixture-router-secret')
         mode = ['--hosted'] if hosted else []
-        process = subprocess.Popen(['dotnet', executable, *mode, self.data, str(self.port)],
+        if research:
+            env['AGENTFLETCH_RESEARCH'] = 'offline-ddgs-v1'
+        extra = ['--research', research] if isinstance(research, str) else []
+        process = subprocess.Popen(['dotnet', executable, *mode, self.data, str(self.port), *extra],
                                    cwd=self.output, stdout=subprocess.DEVNULL, env=env)
         try:
             for _ in range(150):
