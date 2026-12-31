@@ -47,6 +47,16 @@ internal sealed class Models
             Bindings.Add(label, new(label, label, null, new PiDispatcher(store, reader, new PiModel("local", "mock", label))));
         }
 
+        var draft = Environment.GetEnvironmentVariable("AGENTFLETCH_SKILL_AUTHOR");
+        if (draft != null)
+        {
+            if (draft != "ddgs-docs") throw new InvalidOperationException("Unsupported draft name.");
+            const string label = SkillAuthor.Label;
+            var author = SkillAuthor.Profile(store, directory);
+            Agents = [.. Agents, label];
+            Bindings.Add(label, new(label, label, null, new PiDispatcher(store, author, new PiModel("local", "mock", label))));
+        }
+
         const string checklist = ChecklistClient.Agent;
         var definition = ChecklistClient.Profile(store, id => Conversations.CatalogAgent(directory, id) == checklist);
         Bindings.Add(checklist, new(checklist, checklist, null, new PiDispatcher(store, definition,

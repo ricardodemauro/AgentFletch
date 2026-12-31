@@ -5,6 +5,13 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../samples/SearchWeb/SearchTool.cs;../../samples/SearchWeb/OllamaSearchTool.cs;../../samples/FetchPage/FetchPage.cs" Link="Research/%(Filename)%(Extension)" />
+    <Compile Include="../../samples/SkillCreator/Authoring.cs" Link="Authoring.cs" />
+    <EmbeddedResource Include="../../samples/SkillCreator/search-contract.json" LogicalName="search-contract.json" />
+    <EmbeddedResource Include="../../samples/SkillCreator/example.md" LogicalName="ddgs-docs.md" />
+    <None Include="../../samples/SkillCreator/skills/skill-creator/SKILL.md" Link="Creator/skill-creator/SKILL.md"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../../samples/SkillCreator/draft.py;../../samples/SkillCreator/search-contract.json"
+          Link="Creator/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Compile Include="../../samples/Todo/*.cs" Link="Todo/%(Filename)%(Extension)" />
     <ProjectReference Include="../../src/AgentFletch.Workers/AgentFletch.Workers.csproj" />
     <ProjectReference Include="../../src/AgentFletch.Tools.FileSystem/AgentFletch.Tools.FileSystem.csproj" />

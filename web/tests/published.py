@@ -28,9 +28,9 @@ class Site:
         self.cookies = SimpleCookie()
 
     @contextmanager
-    def running(self, fixture=None, *, directory=False, checklist=False, hosted=False, personal=False, workspace=None, test_plan=None, research=False):
+    def running(self, fixture=None, *, directory=False, checklist=False, hosted=False, personal=False, workspace=None, test_plan=None, research=False, author=None):
         self.cookies.clear()
-        env = {k: v for k, v in os.environ.items() if k not in ('OLLAMA_API_KEY', 'OPENROUTER_API_KEY', 'AGENTFLETCH_RESEARCH', 'AGENTFLETCH_DIRECTORY', 'AGENTFLETCH_CHECKLIST', 'AGENTFLETCH_PERSONAL', 'AGENTFLETCH_WORKSPACE', 'AGENTFLETCH_TEST_PLAN', 'AGENTFLETCH_REVIEW_BUDGET')}
+        env = {k: v for k, v in os.environ.items() if k not in ('OLLAMA_API_KEY', 'OPENROUTER_API_KEY', 'AGENTFLETCH_SKILL_AUTHOR', 'AGENTFLETCH_RESEARCH', 'AGENTFLETCH_DIRECTORY', 'AGENTFLETCH_CHECKLIST', 'AGENTFLETCH_PERSONAL', 'AGENTFLETCH_WORKSPACE', 'AGENTFLETCH_TEST_PLAN', 'AGENTFLETCH_REVIEW_BUDGET')}
         executable = self.output / 'AgentFletch.Web.dll'
         if test_plan:
             assert fixture
@@ -50,6 +50,8 @@ class Site:
             executable = fixture / 'ProviderFixture.dll'
             env.update(OLLAMA_API_KEY='fixture-ollama-secret', OPENROUTER_API_KEY='fixture-router-secret')
         mode = ['--hosted'] if hosted else []
+        if author is not None:
+            env['AGENTFLETCH_SKILL_AUTHOR'] = author
         if research:
             env['AGENTFLETCH_RESEARCH'] = 'offline-ddgs-v1'
         extra = ['--research', research] if isinstance(research, str) else []
@@ -149,6 +151,33 @@ def verify_notices(output):
 
 
 
+def reject_authoring(site):
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith('AGENTFLETCH_') and k not in ('OLLAMA_API_KEY', 'OPENROUTER_API_KEY')}
+    parent = site.data / 'drafts'
+    parent.mkdir(mode=0o700)
+    outside = site.data / 'outside'
+    outside.mkdir(mode=0o700)
+    root = parent / 'ddgs-docs'
+    root.symlink_to(outside, target_is_directory=True)
+
+    def rejected(name, reason):
+        result = subprocess.run(['dotnet', site.output / 'AgentFletch.Web.dll', site.data, str(site.port)],
+                                cwd=site.data, env=env | {'AGENTFLETCH_SKILL_AUTHOR': name},
+                                capture_output=True, timeout=15)
+        assert result.returncode and reason in result.stderr
+
+    rejected('../outside', b'Unsupported draft name')
+    rejected('.hidden', b'Unsupported draft name')
+    rejected('ddgs-docs', b'Unsafe or unavailable directory')
+    assert not list(outside.iterdir())
+    root.unlink()
+    root.mkdir()
+    root.chmod(0o755)
+    rejected('ddgs-docs', b'Expected private draft directories')
+    assert not list(root.iterdir())
+
+
 def reject_catalogs(site):
     # Launch the production entry point without provider credentials.
     env = {k: v for k, v in os.environ.items()
@@ -224,7 +253,7 @@ def verify(site):
             get('/api/threads', 400, 'POST', invalid)
         assert json.loads(get('/api/threads')) == []
         for path in ['/api/unknown', '/ws/wrong', '/notices/README.txt', '/3rdpartylicenses.txt',
-                     '/agents.json', '/SharedSkills/project-brief-v1/SKILL.md', '/pairing.txt', '/agentfletch.db', '/.env', '/src/main.ts', '/appsettings.json', '/main.js.map']:
+                     '/Creator/draft.py', '/Creator/skill-creator/SKILL.md', '/agents.json', '/SharedSkills/project-brief-v1/SKILL.md', '/pairing.txt', '/agentfletch.db', '/.env', '/src/main.ts', '/appsettings.json', '/main.js.map']:
             get(path, 404)
         get('/api/threads', 403, 'POST', {'agentId': 'Echo'}, xsrf=False)
         get('/api/threads', 403, 'POST', {'agentId': 'Echo'}, origin=None)
@@ -311,6 +340,7 @@ def verify(site):
         assert json.loads(get('/api/agents'))[0] == 'Personal assistant'
         get('/api/threads', 409, 'POST', {'agentId': 'Personal assistant', 'modelId': 'v1/ollama/gpt-oss:120b'})
     if sys.platform == 'linux':
+        reject_authoring(site)
         reject_catalogs(site)
     print('Published SPA, API, private catalog, restart, XSRF and WSS admission verified')
 

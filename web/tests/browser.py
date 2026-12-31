@@ -1170,6 +1170,111 @@ def verify_checklist(site, browser):
     context.close()
 
 
+def verify_author(site, browser):
+    import hashlib
+    import sqlite3
+    import subprocess
+
+    label = "Skill Author · ddgs-docs"
+    command = "Draft ddgs-docs"
+    approved = (Path(__file__).resolve().parents[2] / "samples/SkillCreator/example.md").read_bytes()
+    parent = site.data / "drafts"
+    site.data.mkdir(mode=0o700)
+    parent.mkdir(mode=0o700)
+    root = parent / "ddgs-docs"
+    file = root / "SKILL.md"
+    sibling = parent / "untouched"
+    sibling.write_bytes(b"unchanged")
+
+    def validator(action):
+        return subprocess.check_output(["/usr/bin/python3", "-ISB", site.output / "Creator/draft.py",
+                                        action, parent, root.name], env={}, text=True, timeout=10).strip()
+
+    assert validator("reserve") == "reserved"
+    context = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 820})
+    desktop, mobile = context.new_page(), context.new_page()
+    mobile.set_viewport_size({"width": 390, "height": 844})
+    wire = []
+
+    def start(tab, name=label, text=command):
+        state(tab, "Ready")
+        tab.get_by_label("Agent", exact=True).select_option(name)
+        editor(tab).fill(text)
+        button(tab, "Send").click()
+
+    def reply(tab):
+        return tab.locator("article:not(.user,.stream) af-markdown").last
+
+    def confirmed():
+        with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
+            return db.execute("""SELECT lower(r.ThreadId), t.RunId, t.CallId, t.Name FROM ToolInvocations t
+                JOIN Runs r ON r.Id=t.RunId WHERE t.Status=3""").fetchall()
+
+    with site.running(author=root.name):
+        desktop.goto(site.origin)
+        pair(desktop, site)
+        start(desktop, "Echo")
+        expect(reply(desktop)).to_have_text(command)
+        state(desktop, "Ready")
+        for tab in (desktop, mobile):
+            tab.on("websocket", lambda ws: ws.on("framereceived", lambda data: wire.append(str(data))))
+        button(desktop, "＋ New chat").click()
+        start(desktop, text="Draft ../escape")
+        expect(reply(desktop)).to_contain_text("No write requested")
+        assert not list(root.iterdir()) and not confirmed()
+        button(desktop, "＋ New chat").click()
+        mobile.goto(site.origin)
+        start(desktop)
+        start(mobile)
+        for tab in (desktop, mobile):
+            expect(reply(tab)).to_contain_text("draft", ignore_case=True)
+            state(tab, "Ready")
+            assert snapshot(tab)["checklist"] is None
+            assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        winner, = [tab for tab in (desktop, mobile) if "Validation passed" in reply(tab).inner_text()]
+        expect(reply(winner)).to_contain_text("drafts/ddgs-docs/SKILL.md")
+        expect(reply(winner)).to_contain_text("not active")
+        link = winner.url
+        thread = link.split("/")[-1]
+        rows = confirmed()
+        assert rows == [(thread, rows[0][1], "draft", "write_file")]
+        assert file.read_bytes() == approved and list(root.iterdir()) == [file]
+        original = file.stat()
+        winner.reload()
+        state(winner, "Ready")
+        expect(reply(winner)).to_contain_text("Validation passed")
+        assert confirmed() == rows
+    assert validator("validate") == hashlib.sha256(approved).hexdigest()
+
+    with site.running(author=root.name):
+        desktop.goto(link)
+        pair(desktop, site)
+        state(desktop, "Ready")
+        expect(reply(desktop)).to_contain_text("Validation passed")
+        button(desktop, "＋ New chat").click()
+        start(desktop)
+        expect(reply(desktop)).to_contain_text("No new draft confirmed")
+        assert file.stat().st_ino == original.st_ino and file.read_bytes() == approved
+        assert confirmed() == rows and sibling.read_bytes() == b"unchanged"
+    # An operator moving the file while stopped must not re-arm the write.
+    file.rename(parent / "review-copy")
+    with site.running(author=root.name):
+        desktop.goto(site.origin)
+        pair(desktop, site)
+        start(desktop)
+        expect(reply(desktop)).to_contain_text("No new draft confirmed")
+        assert not list(root.iterdir()) and confirmed() == rows
+    with site.running():
+        site.request("/api/session", 204, "POST", {"code": site.code()})
+        assert label not in json.loads(site.request("/api/agents"))
+        site.request("/api/threads", 400, "POST", {"agentId": label})
+        site.request("/ws/" + thread, 404, upgrade=True)
+        site.request("/api/threads/" + thread + "/queue", 404)
+    assert not any(s in json.dumps(wire) for s in
+                   ("toolCall", "toolResult", "write_file", "skill-creator", "ddgs==", str(site.data)))
+    context.close()
+
+
 if __name__ == "__main__":
     binary = os.environ.get("CHROMIUM") or shutil.which("chromium") or shutil.which("google-chrome")
     if not binary or not __debug__:
@@ -1177,6 +1282,8 @@ if __name__ == "__main__":
     with TemporaryDirectory() as folder, sync_playwright() as playwright:
         client = playwright.chromium.launch(executable_path=binary)
         try:
+            if sys.platform == "linux":
+                verify_author(Site(Path(sys.argv[1]), Path(folder) / "author"), client)
             verify_markdown(Site(Path(sys.argv[1]), Path(folder) / "markdown"), client)
             verify(Site(Path(sys.argv[1]), folder), client)
             verify_checklist(Site(Path(sys.argv[1]), Path(folder) / "checklist"), client)

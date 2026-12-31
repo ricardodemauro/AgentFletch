@@ -24,6 +24,45 @@ Use a trusted workstation and browser profile without untrusted local HTTPS serv
 
 Keep the entire published `notices/` folder beside the host. It includes the [package inventory](Notices/README.txt), the project license, the Angular build's exact `3rdpartylicenses.txt` and the .NET license and notice files. These files stay outside the HTTP asset routes. The package test compares the inventory to the framework-dependent host's published dependency manifest. Review the inventory, source pins and notice files when upgrading the SDK, dependencies or frontend build. Reassess native assets for the target platform before redistribution. Self-contained and custom runtime builds require their own review.
 
+## Skill Author (local Linux only)
+
+This optional local mock creates a real, reviewable file from the
+[approved DDGS template](../samples/SkillCreator/example.md). It does not generate
+free-form skills. It uses the existing `skill-creator` recipe and pinned examples,
+including the synthetic success and challenge responses. No provider, retrieval
+or installation is involved.
+
+From the published folder on a trusted Linux workstation with `/usr/bin/python3`,
+reserve a fresh directory outside the application and all active skill roots.
+The native writer requires a local filesystem supporting statx and renameat2.
+Use a private, stable tree with no links, mount aliases or concurrent external
+writers. Use ordinary visible path components, including for the data directory.
+The default hidden chat directory above is unsuitable for native tool grants.
+
+```sh
+data="$HOME/agentfletch-author"
+mkdir -m 700 "$data" && mkdir -m 700 "$data/drafts" &&
+  /usr/bin/python3 -ISB Creator/draft.py reserve "$data/drafts" ddgs-docs &&
+  AGENTFLETCH_SKILL_AUTHOR=ddgs-docs dotnet AgentFletch.Web.dll "$data"
+```
+
+Pair normally. Select **Skill Author · ddgs-docs** and send exactly
+`Draft ddgs-docs` as the first message. The host allows one attempt across
+all conversations in this data directory. It consumes `ddgs-docs-v1.claim`
+before dispatch, even if later cancelled. The agent can only create
+`drafts/ddgs-docs/SKILL.md` with the reviewed bytes. No overwrite, read,
+shell, checklist or registration tools are granted.
+
+The host checks the correlated native receipt and runs the fixed, isolated
+standard-library validator against that draft. The saved status records validation
+at creation time. It grants no trust to later edits. If interrupted or unconfirmed,
+stop the app and reconcile the receipt, claim and file before any further work.
+Never remove the claim to force another attempt. Recheck manually with
+`/usr/bin/python3 -ISB Creator/draft.py validate "$data/drafts" ddgs-docs`.
+Keep the [review and registration steps](../samples/SkillCreator/README.md)
+separate. Never register the draft directory. Restart with the same setting to
+view the conversation or omit it to revoke access. The artifact remains on disk.
+
 ## Offline documentation lookup
 
 Start the published host with `AGENTFLETCH_RESEARCH=offline-ddgs-v1`. In a new chat choose
