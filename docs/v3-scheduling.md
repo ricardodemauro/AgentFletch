@@ -404,7 +404,7 @@ cannot yet own child tasks. The descendant policy above is a future gate.
 ### [S05 · Quartz timer projection and reconciliation](https://github.com/ricardodemauro/AgentFletch/issues/157)
 
 The [optional adapter](../src/AgentFletch.Scheduling.Quartz) is internal.
-Only the synthetic integration fixture starts its scheduler. One private
+Only explicit local script mode or isolated tests start Quartz. One private
 Linux host owns the complete trusted schedule catalog and directory (0700).
 Create a new 0600 timers.sqlite with exclusive bootstrap and the embedded
 create-only schema. Reopen with Validate after checking the exact schema
@@ -453,13 +453,12 @@ server keeps existing saved choices, including zero catch-up, and returns
 requested wall times, resolved local times and UTC instants.
 The browser never supplies the actor, registration, tool set or thread root.
 Read-only run links match owner, schedule, admission, occurrence and thread.
-The web host references the ledger without referencing Quartz.
+The web host ships the approved Quartz adapter. Default startup leaves it inactive.
 
 Owner-wide run history supports exact agent, UTC admission date and cause
 filters, with per-page outcomes. Schedule-specific history retains the
-non-admission events. Only the isolated browser fixture offers rehearsal
-controls and an optional Quartz session for synthetic data. The normal
-application remains planning-only. It cannot authorize live schedules. The current history shows
+non-admission events. The fixed-clock rehearsal stays isolated. The ordinary Linux app can opt into
+[local scripts](../web/README.md#opt-in-to-local-scripts-on-linux). It defaults to planning and cannot authorize live inference. The current history shows
 ledger times and measured counters only. Exact settlement timestamps and
 token totals unavailable in the journal are not estimated. Synthetic
 timeout evidence is separate from the isolated pilot below.
@@ -470,12 +469,12 @@ An explicit approval is an append-only ledger event separate from the
 definition and owner session. Its operation ID identifies the grant.
 Later receipts carry the current grant in the same transaction as each
 state change. This preserves old journals without a schema change. The
-`local-script-v1` profile permits scheduled and manual runs of one pinned
+`local-script-v2` profile permits up to three scheduled or manual runs of one pinned
 scripted agent only, one local call per run, zero tools and the tighter
 of the configured timeout and two minutes. Approval lasts 1–1440 minutes
 and never starts planning. A new registration contract needs a new binding.
 
-The ledger compares the exact permit inside the lease transaction and
+The ledger increments the reserved count with each admitted run in the lease transaction and
 reads the latest committed permit again at dispatch. An already dispatched
 operation still needs settlement. Pause keeps the permit but retires
 unadmitted work. Edit, archive and explicit revocation remove it. A stale

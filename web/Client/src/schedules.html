@@ -45,8 +45,8 @@
         <button class="primary" (click)="creating.set(true)">＋ New schedule</button>
       </div>
       @if (catalog.scripts) {
-        <p>Local simulation · Scripted agents only. Each schedule needs its own grant and explicit start.</p>
-      } @else { <p>Drafts are local. Automatic runs and Run now are disabled.</p> }
+        <p>Local schedules · Scripted agents only. Each schedule needs its own grant and explicit start.</p>
+      } @else { <p>Planning only. The operator has not enabled local schedules.</p> }
       <div class="cards">
         @for (row of catalog.rows; track row.id) {
           <button class="card" (click)="open.emit('/schedules/' + row.id)">
@@ -66,7 +66,7 @@
       @if (run(); as r) {
         <button class="back" (click)="open.emit('/schedules/' + id)">← {{detail()?.draft?.title}} · History</button>
         <div class="bar"><h1>Run details</h1><button (click)="load()">Refresh</button></div>
-        <p>Scripted fixture · {{detail()?.draft?.agent}} · Revision {{r.revision}}</p>
+        <p>Local script · {{detail()?.draft?.agent}} · Revision {{r.revision}}</p>
         <div class="outcome">
           <strong>{{status(r)}}</strong>
           @if (r.effectHold) { <p role="alert">Tool effect unresolved · Later runs blocked</p> }
@@ -96,13 +96,15 @@
           @if (policy.blocked) {
             <p role="alert">A previous process stopped before settlement. This schedule is blocked. Review history and revoke any remaining grant. No work will replay automatically.</p>
           }
-          <strong>Local simulation · {{s?.draft?.agent}} · Revision {{s?.revision}}</strong>
+          <strong>Local script · {{s?.draft?.agent}} · Revision {{s?.revision}}</strong>
           <small>Server time {{policy.now | date:'medium':'UTC'}} UTC</small>
-          <p>Manual and scheduled runs · One scripted call per run · No tools or network.
+          <p>{{policy.reserved}} of {{policy.limit}} runs reserved · Estimated provider cost $0 (local only).
+            Cancellation uses a reservation. Manual and scheduled runs · One scripted call per run · No tools or network.
             Signing out leaves the grant in place. Revocation stops new work. Pause leaves active runs alone.</p>
           <div class="actions">
             @if (policy.permit) {
-              <strong>{{policy.valid ? 'Granted until' : 'Expired'}} {{policy.expires | date:'medium':'UTC'}} UTC</strong>
+              <strong>{{policy.reserved >= policy.limit ? 'Limit reached · Grant ends' : policy.valid ? 'Granted until' : 'Expired'}} {{policy.expires | date:'medium':'UTC'}} UTC</strong>
+              @if (!policy.valid) { <span>Revoke before granting access again.</span> }
               <button [disabled]="busy()" (click)="script('revoke')">Revoke grant</button>
               @if (!policy.blocked && s?.state === 'Paused' && policy.valid) {
                 <button [disabled]="busy() || dirty()" (click)="script('resume')">Enable schedule</button>
@@ -130,7 +132,7 @@
           }
         </div>
       } @else {
-        @if (catalog.scripts) { <p>Save a paused simulation first. Editing removes its grant.</p> }
+        @if (catalog.scripts) { <p>Save a paused schedule first. Editing removes its grant.</p> }
         @else { <p>Planning only · No automatic runs, catch-up or Run now.</p> }
       }
       @if (creating() || (s?.available && s?.state === 'Paused')) {
@@ -197,7 +199,7 @@
         }
       } @else if (s) {
         <p>{{s.draft.agent}} · {{s.draft.instruction}}</p>
-        @if (!s.available && !s.rehearsal) { <p>Read-only · This assignment is unavailable.</p> }
+        @if (!s.available && !s.rehearsal) { <p>Read-only · The agent or saved profile is unavailable in this mode. Create a new draft to use a permitted agent.</p> }
         @else if (s.state === 'Pending') { <button (click)="change('confirm')">Finish saving draft</button> }
       }
       @if (s) {

@@ -5,18 +5,6 @@ using System.Text.Json;
 
 using AgentFletch;
 
-if (args is [var folder, _, "--script-init" or "--script-reopen"])
-{
-    var create = args[2] == "--script-init";
-    if (!Path.IsPathFullyQualified(folder) || !Directory.Exists(folder) ||
-        (create ? Directory.EnumerateFileSystemEntries(folder).Any() :
-            !new[] { "timers.sqlite", "schedule-owner", "agentfletch.db" }.All(file => File.Exists(Path.Combine(folder, file)))) ||
-        Environment.GetEnvironmentVariables().Keys.Cast<string>().Any(key => key.StartsWith("AGENTFLETCH_", StringComparison.Ordinal) ||
-            key is "OLLAMA_API_KEY" or "OPENROUTER_API_KEY"))
-        throw new InvalidOperationException("Expected private script-only state and no external configuration.");
-    await WebEntry.Run(args[..2], () => throw new InvalidOperationException(), sample: new ScriptSession(folder, create));
-    return;
-}
 
 if (args is [_, _, "--schedule-lab" or "--schedule-fold"])
 {

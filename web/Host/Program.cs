@@ -42,7 +42,6 @@ internal static class WebEntry
             FileAccess.ReadWrite, FileShare.None);
         if (!hosted && exclusive.Length != 0)
             throw new InvalidDataException("Reserved owner storage.");
-        await using var rehearsal = sample;
         gateway?.Bind(directory, exclusive, initialize);
         var store = hosted && !initialize
             ? await SqliteAgentStore.OpenExistingAsync(directory)
@@ -63,6 +62,9 @@ internal static class WebEntry
         });
         var app = builder.Build();
         var stopping = app.Lifetime.ApplicationStopping;
+        var schedules = ScriptSession.Configure(directory, hosted, stopping);
+        if (sample != null && schedules != null) throw new InvalidOperationException("Conflicting schedule modes.");
+        await using var session = sample ?? schedules;
         var models = new Models(store, directory, transport, workspaceFixtureTimeout, research);
         var threads = new Conversations(store, models, directory, stopping);
         await threads.InspectStartupAsync();
@@ -98,7 +100,7 @@ internal static class WebEntry
 
         if (!hosted)
         {
-            await SchedulePanel.MapAsync(app, directory, owner, store, models, sample);
+            await SchedulePanel.MapAsync(app, directory, owner, store, models, session);
             app.MapGet("/schedules", Index);
             app.MapGet("/schedules/{id:guid}", Index);
             app.MapGet("/schedules/{id:guid}/runs/{run:guid}", Index);
@@ -200,7 +202,16 @@ internal static class WebEntry
         try
         {
             await threads.StartWorkers(stopping);
-            await app.RunAsync();
+            if (schedules == null) await app.RunAsync();
+            else
+            {
+                await using (app)
+                {
+                    await app.StartAsync();
+                    await schedules.StartAsync();
+                    await app.WaitForShutdownAsync();
+                }
+            }
         }
         finally { await threads.Stop(); }
 

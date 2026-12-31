@@ -76,8 +76,13 @@ public sealed record RevokeScript(Guid Permit) : ScheduleCommand;
 public sealed record ScriptPermit(Guid Id, ScheduleAddress Address, ScheduleRoot Root, long Revision,
     DateTimeOffset Issued, DateTimeOffset Expires, int ModelCalls, int ToolCalls, int TimeoutMinutes)
 {
-    public const string Profile = "local-script-v1";
+    public const string Profile = "local-script-v2";
+    public const int RunLimit = 3;
+    public int Reserved { get; init; }
+
+    public ScriptPermit Reserve() => Reserved is >= 0 and < RunLimit
+        ? this with { Reserved = Reserved + 1 } : throw new InvalidOperationException("Grant exhausted.");
     public bool Matches(ScheduleAddress address, ScheduleRoot root, long revision, DateTimeOffset now) =>
         Address == address && Root == root && root.Binding == Profile && Revision == revision &&
-        ModelCalls == 1 && ToolCalls == 0 && Issued <= now && now < Expires;
+        Reserved is >= 0 and < RunLimit && ModelCalls == 1 && ToolCalls == 0 && Issued <= now && now < Expires;
 }

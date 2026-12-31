@@ -5,10 +5,11 @@ using AgentFletch.Scheduling;
 using AgentFletch.Scheduling.Sqlite;
 using AgentFletch.Storage.Sqlite;
 
-// The executable never supplies this seam. Only the browser fixture can admit scripted runs.
+// Optional local scheduling session or isolated fixed-clock rehearsal.
 internal interface IScheduleSample : IAsyncDisposable
 {
     bool Scripts => false;
+    bool Allows(string agent) => true;
     Guid? Interrupted(Guid schedule) => null;
     Guid Id { get; }
     TimeProvider Clock { get; }
@@ -17,7 +18,7 @@ internal interface IScheduleSample : IAsyncDisposable
     Task<string?> ResultAsync(RunEvidence evidence, CancellationToken token);
 }
 
-// Local-only planning surface. No scheduler, runner, provider or execution grant.
+// The planning-only default cannot authorize execution.
 internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, Models models, IScheduleSample? sample)
 {
     private bool Scripts => sample?.Scripts == true;
@@ -25,13 +26,19 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
     private async Task<RunEvidence> Evidence(ScheduleAddress address, Guid run, CancellationToken token)
     {
         var evidence = await ledger.ReadRunAsync(address, run, Clock(address.Schedule), token);
-        return sample?.Interrupted(address.Schedule) == run && evidence.Status == WakeStatus.Running
+        if (evidence.Status != WakeStatus.Running) return evidence;
+        if (sample?.Interrupted(address.Schedule) == run) return evidence with { Status = WakeStatus.RecoveryRequired };
+        // A disabled local agent has no execution owner in this exclusive host.
+        var root = (await ledger.ReadAsync(address, token)).Root;
+        return root.Binding == ScriptPermit.Profile && !Available(root)
             ? evidence with { Status = WakeStatus.RecoveryRequired }
             : evidence;
     }
 
     private string Binding(string agent) => Scripts ? ScriptPermit.Profile : "local-mock-v1/" + agent;
+    private bool Eligible(string agent) => sample?.Allows(agent) ?? true;
     private bool Available(ScheduleRoot root) =>
+        Eligible(root.Agent) &&
         models.DraftAgents.ContainsKey(root.Agent) && root.Binding == Binding(root.Agent);
 
     internal static async Task<Guid> IdentityAsync(string directory, SqliteScheduleLedger ledger)
@@ -84,6 +91,10 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
             catch (InvalidOperationException) { return Results.Conflict(); }
             finally { http.RequestAborted = caller; }
         });
+        // Removing an agent or the entire mode revokes even paused grants.
+        await foreach (var plan in ledger.LocalPlans(identity))
+            if (!panel.Available(plan.Root) && plan.Permit != null)
+                await ledger.ApplyAsync(plan.Address, plan.Version, Guid.NewGuid(), new RevokeScript(plan.Permit.Id), DateTimeOffset.UtcNow);
         if (sample != null) await sample.MapAsync(routes, ledger, store, identity);
         routes.MapGet("/page/{offset:int}", (int offset, HttpContext c) => panel.List(offset, c.RequestAborted));
         routes.MapGet("/{id:guid}/history/{end:long}", (Guid id, long end, HttpContext c) =>
@@ -143,7 +154,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
             rows,
             scripts = Scripts,
             more = ids.Count > 20,
-            agents = models.DraftAgents.Values.Select(a => new { a.Id, minutes = a.Limits.Timeout.TotalMinutes }),
+            agents = models.DraftAgents.Values.Where(a => Eligible(a.Id)).Select(a => new { a.Id, minutes = a.Limits.Timeout.TotalMinutes }),
             zones = TimeZoneInfo.GetSystemTimeZones().Where(z => z.HasIanaId).Select(z => z.Id)
         });
     }
@@ -182,6 +193,8 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
             rehearsal = sample?.Id == address.Schedule,
             script = scripted ? new
             {
+                reserved = state.Permit?.Reserved ?? 0,
+                limit = ScriptPermit.RunLimit,
                 blocked = sample?.Interrupted(address.Schedule) != null,
                 now = Clock(address.Schedule).GetUtcNow(),
                 permit = state.Permit?.Id,
@@ -197,7 +210,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
 
     private IResult Preview(Draft draft)
     {
-        if (!models.DraftAgents.TryGetValue(draft.Agent, out var agent)) return Results.BadRequest();
+        if (!Eligible(draft.Agent) || !models.DraftAgents.TryGetValue(draft.Agent, out var agent)) return Results.BadRequest();
         var definition = draft.Definition();
         var slots = definition.Cadence.Rule(Guid.NewGuid()).Preview((sample?.PreviewClock ?? TimeProvider.System).GetUtcNow());
         return Results.Ok(new
@@ -217,7 +230,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
     private async Task<IResult> Save(SaveDraft request, CancellationToken token)
     {
         if (request.Draft == null || request.Id != null && request.Draft.CatchUp == null || request.Operation == Guid.Empty ||
-            !models.DraftAgents.ContainsKey(request.Draft.Agent)) return Results.BadRequest();
+            !Eligible(request.Draft.Agent) || !models.DraftAgents.ContainsKey(request.Draft.Agent)) return Results.BadRequest();
         var definition = request.Draft.Definition();
         var now = Clock(Guid.Empty).GetUtcNow();
         _ = definition.Cadence.Rule(Guid.NewGuid()).Preview(now);
