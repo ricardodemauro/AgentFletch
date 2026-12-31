@@ -51,9 +51,11 @@ public sealed partial class SqliteScheduleLedger(SqliteAgentStore store) : ISche
         var definition = await Definition(db, row.Id, row.Revision, token);
         var next = await Current(db, row.Id, "Planned", token);
         var waiting = await Current(db, row.Id, "Waiting", token);
+        var manual = row.Binding == ScriptPermit.Profile ? await Current(db, row.Id, "Manual", token) : null;
+        var last = await db.ScheduleChanges.FindAsync([row.Id, row.Version], token) ?? throw new InvalidDataException();
         return new(address, new(row.ThreadId, row.Agent, row.Binding), Enum.Parse<ScheduleState>(row.State),
             row.Version, row.Revision, definition, row.Cursor, row.Generation,
-            next == null ? null : Snapshot(next), waiting == null ? null : Snapshot(waiting));
+            next == null ? null : Snapshot(next), waiting == null ? null : Snapshot(waiting), Receipt(last).Permit, manual == null ? null : Snapshot(manual));
     }
 
     private static ScheduleSlot Snapshot(OccurrenceRow item) => new(item.Id, item.Slot, item.Revision,
@@ -96,7 +98,7 @@ public sealed partial class SqliteScheduleLedger(SqliteAgentStore store) : ISche
             CheckText(confirm.Published.Agent, 256);
             CheckText(confirm.Published.Binding, 256);
         }
-        else if (command is not (AdvancePlan or ArchiveSchedule or ManualWake or BeginPlanning or PausePlanning))
+        else if (command is not (AdvancePlan or ArchiveSchedule or RetirePendingScript or ApproveScript or RevokeScript or ManualWake or BeginPlanning or PausePlanning))
             throw new ArgumentException("Unknown schedule operation.");
         var action = command.GetType().Name;
         var digest = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
@@ -105,14 +107,17 @@ public sealed partial class SqliteScheduleLedger(SqliteAgentStore store) : ISche
         using var db = store.OpenContext();
         using var tx = await db.Database.BeginTransactionAsync(token);
         var row = await db.Schedules.SingleOrDefaultAsync(x => x.Id == address.Schedule, token);
+        ScriptPermit? permit = null;
         if (row != null)
         {
             if (row.Owner != address.Owner) throw new KeyNotFoundException();
             var prior = await db.ScheduleChanges.SingleOrDefaultAsync(x => x.Schedule == row.Id && x.Operation == operation, token);
             if (prior != null)
                 return prior.Digest == digest ? Receipt(prior) : throw new InvalidOperationException("Conflicting operation.");
+            var last = await db.ScheduleChanges.FindAsync([row.Id, row.Version], token) ?? throw new InvalidDataException();
+            permit = Receipt(last).Permit;
             if (row.Version != expectedVersion || row.State == "Archived" || command is Provision ||
-                now < (await db.ScheduleChanges.FindAsync([row.Id, row.Version], token))!.Recorded)
+                now < last.Recorded)
                 throw new InvalidOperationException("Stale or inactive schedule.");
         }
         else
@@ -133,7 +138,7 @@ public sealed partial class SqliteScheduleLedger(SqliteAgentStore store) : ISche
         }
 
         var change = new ScheduleTransition(db, row, now, token);
-        var receipt = await change.Apply(command, operation);
+        var receipt = await change.Apply(command, operation, permit);
         db.ScheduleChanges.Add(new ScheduleChangeRow
         {
             Schedule = row.Id,
@@ -181,13 +186,24 @@ public sealed partial class SqliteScheduleLedger(SqliteAgentStore store) : ISche
         private SkippedRange? _misses;
         private Guid? _replacement;
 
-        public async Task<ScheduleReceipt> Apply(ScheduleCommand command, Guid operation)
+        public async Task<ScheduleReceipt> Apply(ScheduleCommand command, Guid operation, ScriptPermit? permit)
         {
             var next = await Current(db, row.Id, "Planned", token);
             var waiting = await Current(db, row.Id, "Waiting", token);
             var planning = row.State == "Planning";
             if (planning != (next != null) || (!planning && waiting != null))
                 throw new InvalidDataException("Inconsistent plan.");
+            var scripted = row.Binding == ScriptPermit.Profile;
+            var address = new ScheduleAddress(row.Owner, row.Id);
+            var root = new ScheduleRoot(row.ThreadId, row.Agent, row.Binding);
+            if (scripted && command is (BeginPlanning or ManualWake) &&
+                permit?.Matches(address, root, row.Revision, now) != true)
+                throw new InvalidOperationException("Script approval required.");
+            if (scripted && command is (PausePlanning or ArchiveSchedule or RevokeScript or EditSchedule or RetirePendingScript))
+            {
+                var pending = await Current(db, row.Id, "Manual", token);
+                if (pending != null) Change(pending, "Skipped");
+            }
             row.Version = checked(row.Version + 1);
             long? generation = null;
             switch (command)
@@ -199,7 +215,28 @@ public sealed partial class SqliteScheduleLedger(SqliteAgentStore store) : ISche
                     confirm.Published == new ScheduleRoot(row.ThreadId, row.Agent, row.Binding):
                     row.State = "Paused";
                     break;
+                case RetirePendingScript when scripted && planning:
+                    // On startup an abandoned manual request requires a new
+                    // owner action. A due slot must still fit the offline window.
+                    var window = (await Definition(db, row.Id, row.Revision, token)).CatchUpMinutes;
+                    if (waiting != null && (window == 0 || now - waiting.Resolved > TimeSpan.FromMinutes(window)))
+                        Change(waiting, "Skipped");
+                    if (_changes.Count == 0) throw new InvalidOperationException("Nothing stale.");
+                    break;
+                case ApproveScript approve when scripted && row.State == "Paused" && permit == null &&
+                    approve.Minutes is >= 1 and <= 1440:
+                    var limits = await Definition(db, row.Id, row.Revision, token);
+                    permit = new(operation, address, root, row.Revision, now, now.AddMinutes(approve.Minutes),
+                        1, 0, Math.Min(2, limits.TimeoutMinutes));
+                    break;
+                case RevokeScript revoke when scripted && permit != null && permit.Id == revoke.Permit:
+                    permit = null;
+                    Retire(next, waiting);
+                    row.State = "Paused";
+                    break;
                 case ManualWake when planning:
+                    if (scripted && await Current(db, row.Id, "Manual", token) != null)
+                        throw new InvalidOperationException("A manual request is pending.");
                     var manual = new OccurrenceRow
                     {
                         Schedule = row.Id,
@@ -220,6 +257,8 @@ public sealed partial class SqliteScheduleLedger(SqliteAgentStore store) : ISche
                     break;
                 case EditSchedule edit when row.State is "Paused" or "Planning":
                     Retire(next, waiting);
+                    if (scripted && planning) throw new InvalidOperationException("Pause before editing.");
+                    permit = null;
                     Revise(edit.Definition);
                     break;
                 case BeginPlanning when row.State == "Paused":
@@ -228,13 +267,14 @@ public sealed partial class SqliteScheduleLedger(SqliteAgentStore store) : ISche
                 case PausePlanning when planning:
                 case ArchiveSchedule when row.State != "Pending":
                     Retire(next, waiting);
+                    if (command is ArchiveSchedule) permit = null;
                     row.State = command is PausePlanning ? "Paused" : "Archived";
                     break;
                 default:
                     throw new InvalidOperationException("Invalid schedule state, binding or timer fence.");
             }
 
-            if (command is not (ManualWake or Provision or ConfirmRoot))
+            if (command is not (RetirePendingScript or ApproveScript or ManualWake or Provision or ConfirmRoot))
             {
                 row.Cursor = now;
                 generation = row.Generation = checked(row.Generation + 1);
@@ -248,7 +288,7 @@ public sealed partial class SqliteScheduleLedger(SqliteAgentStore store) : ISche
             }
             return new(operation, row.Version, row.Revision, command.GetType().Name, now,
                 Enum.Parse<ScheduleState>(row.State), generation, next == null ? null : Snapshot(next),
-                [.. _changes], _misses, _replacement);
+                [.. _changes], _misses, _replacement, Permit: permit);
         }
 
         private void Revise(ScheduleDefinition definition)

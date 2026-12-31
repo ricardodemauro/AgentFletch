@@ -17,7 +17,7 @@ internal sealed record Wake(ScheduleAddress Address, ScheduleRoot Root, Guid Occ
 // each check. A different registration (even with the same agent ID) needs
 // fresh approval. The policy is local, synchronous and must not do I/O.
 internal sealed record WakeGrant(Wake Wake, AgentRegistration Registration, Func<WakeGrant, bool> Current,
-    ITool? Tool = null)
+    ITool? Tool = null, ScriptPermit? Permit = null)
 {
     internal bool Allows(Wake requested, AgentRegistration registration, string? tool)
     {
@@ -51,7 +51,12 @@ public sealed partial class SqliteScheduleLedger
 
         var registration = registry.Get(wake.Root.Agent);
         var agent = registration.Definition;
-        bool Authorized(string? tool) => grant?.Allows(wake, registration, tool) == true;
+        bool Authorized(string? tool) => grant?.Allows(wake, registration, tool) == true &&
+            (wake.Root.Binding != ScriptPermit.Profile
+                ? grant.Permit == null
+                : grant.Tool == null && agent.Limits.Timeout == TimeSpan.FromMinutes(2) &&
+                  grant.Permit?.Matches(wake.Address, wake.Root, wake.Revision, clock.GetUtcNow()) == true &&
+                  grant.Permit.TimeoutMinutes == Math.Min(2, definition.TimeoutMinutes));
         var toolCount = grant?.Tool == null ? 0 : 1;
         if (!registration.AllowedTargets.IsEmpty || !registration.AllowedSkills.IsEmpty ||
             registration.SkillRoot != null || registration.Workspace != null ||
@@ -69,7 +74,23 @@ public sealed partial class SqliteScheduleLedger
         using var done = new CancellationTokenSource();
         var budget = new WakeBudget(clock, definition.TimeoutMinutes, agent.Limits.Timeout);
         Task monitor = Task.CompletedTask;
-        bool Allows(string? tool) => Authorized(tool) && !stop.IsCancellationRequested && !budget.Expired();
+        bool Allows(string? tool)
+        {
+            // Dispatch linearizes at this fresh committed read. Pause alone
+            // leaves an admitted run authorized. Never keep a lock over I/O.
+            if (grant?.Permit is { } expected)
+            {
+                using var db = store.OpenContext();
+                var current = (from s in db.Schedules
+                               join c in db.ScheduleChanges on new { Schedule = s.Id, s.Version } equals new { c.Schedule, c.Version }
+                               where s.Id == wake.Address.Schedule && s.Owner == wake.Address.Owner &&
+                                   s.Agent == wake.Root.Agent && s.Binding == wake.Root.Binding &&
+                                   s.ThreadId == wake.Root.ThreadId && s.Revision == wake.Revision
+                               select c).AsNoTracking().SingleOrDefault();
+                if (current == null || Receipt(current).Permit != expected) return false;
+            }
+            return Authorized(tool) && !stop.IsCancellationRequested && !budget.Expired();
+        }
         try
         {
             await foreach (var item in runner.StreamHostAsync(agent, snapshot, definition.Instruction,
@@ -88,7 +109,7 @@ public sealed partial class SqliteScheduleLedger
             try
             {
                 var outcome = await ClaimAsync(wake, snapshot, candidate, definition, digest,
-                    () => Authorized(null), budget, done.Token, token);
+                    () => Authorized(null), grant?.Permit, budget, done.Token, token);
                 receipt = outcome.Receipt;
                 if (outcome.Claim != null)
                     monitor = ObserveTimeoutAsync(candidate.Id, budget, stop);
@@ -119,7 +140,7 @@ public sealed partial class SqliteScheduleLedger
     }
 
     private async Task<(ScheduleReceipt Receipt, InputClaim? Claim)> ClaimAsync(Wake wake, ThreadSnapshot snapshot,
-        Run candidate, ScheduleDefinition definition, string digest, Func<bool> authorized,
+        Run candidate, ScheduleDefinition definition, string digest, Func<bool> authorized, ScriptPermit? permit,
         WakeBudget budget, CancellationToken done, CancellationToken token)
     {
         using var db = store.OpenContext();
@@ -147,6 +168,8 @@ public sealed partial class SqliteScheduleLedger
 
         var next = await Current(db, root.Id, "Planned", token) ?? throw new InvalidDataException();
         var last = await db.ScheduleChanges.SingleAsync(c => c.Schedule == root.Id && c.Version == root.Version, token);
+        if (Receipt(last).Permit != permit || root.Revision != wake.Revision)
+            throw new InvalidOperationException("Approval or revision changed.");
         var now = budget.Start(done);
         // Timer delivery can lag behind the clock. Reconcile the newer due
         // slot before claiming an older scheduled wake, even at equal instants.
@@ -161,7 +184,7 @@ public sealed partial class SqliteScheduleLedger
         slot.State = "Admitted";
         var receipt = new ScheduleReceipt(Guid.NewGuid(), root.Version, slot.Revision, "Admit", now,
             ScheduleState.Planning, null, Snapshot(next), [Snapshot(slot)], null, null,
-            candidate.Id, now.AddMinutes(definition.TimeoutMinutes), now.Add(budget.Limit));
+            candidate.Id, now.AddMinutes(definition.TimeoutMinutes), now.Add(budget.Limit), permit);
         db.ScheduleChanges.Add(new ScheduleChangeRow
         {
             Schedule = root.Id,

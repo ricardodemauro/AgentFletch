@@ -463,3 +463,24 @@ cancellation, unattended grants and a fully executing host remain open. The curr
 ledger times and measured counters only. Exact settlement timestamps and
 token totals unavailable in the journal are not estimated. Synthetic
 timeout evidence is separate from any future live scheduling claim.
+
+### Scripted authority and restart
+
+An explicit approval is an append-only ledger event separate from the
+definition and owner session. Its operation ID identifies the grant.
+Later receipts carry the current grant in the same transaction as each
+state change. This preserves old journals without a schema change. The
+`local-script-v1` profile permits scheduled and manual runs of one pinned
+scripted agent only, one local call per run, zero tools and the tighter
+of the configured timeout and two minutes. Approval lasts 1–1440 minutes
+and never starts planning. A new registration contract needs a new binding.
+
+The ledger compares the exact permit inside the lease transaction and
+reads the latest committed permit again at dispatch. An already dispatched
+operation still needs settlement. Pause keeps the permit but retires
+unadmitted work. Edit, archive and explicit revocation remove it. A stale
+revoke cannot affect a replacement grant. The single-owner host must check
+the registration and expiry independently of login and keep the schedule
+inactive when the registration is unavailable. On reopen retire abandoned
+manual requests and out-of-window waiting slots before reconciling overdue
+timers. The cursor stays intact. Never replay an uncertain admission.
