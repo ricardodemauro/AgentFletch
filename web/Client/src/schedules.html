@@ -117,6 +117,10 @@
             <option value="elapsed" [selected]="elapsed">Fixed interval</option>
           </select></label>
           <label>Timeout (minutes)<input type="number" min="1" max="1440" [value]="draft.timeout" (input)="draft.timeout=+$any($event.target).value"></label>
+          <label class="wide">Offline catch-up (minutes)
+            <input type="number" min="0" max="1440" [value]="draft.catchUp" (input)="draft.catchUp=+$any($event.target).value">
+            <small>Only the latest missed time within this window. 0 disables catch-up. Maximum 1440.</small>
+          </label>
           @if (!elapsed) {
             <label>Local time<input type="time" [value]="draft.time" (input)="draft.time=$any($event.target).value"></label>
             <label>Time zone<select (change)="draft.zone=$any($event.target).value">
@@ -148,9 +152,15 @@
           <section class="times" aria-label="Next five">
             <h2>Next five · {{draft.interval ? 'UTC' : draft.zone}}</h2>
             <p>Preview only. Effective timeout {{preview.effective}} min, limited by the agent and schedule.</p>
-            @for (slot of preview.slots; track slot.resolved) {
-              <div>{{slot.resolved.slice(0,10)}} · {{slot.resolved.slice(11,16)}} UTC{{slot.resolved.slice(19)}}
-                @if (slot.adjustment !== 'None') { <small>{{slot.adjustment}}</small> }
+            @for (slot of preview.slots; track slot.utc) {
+              <div>
+                @if (slot.intended) {
+                  @if (slot.adjustment === 'Shifted') { <small>Clock change · Requested {{slot.intended}} → first valid minute</small> }
+                  @if (slot.adjustment === 'Earlier') { <small>Repeated time · Earlier occurrence only</small> }
+                  @if (slot.adjustment === 'Later') { <small>Repeated time · Later occurrence only</small> }
+                  {{slot.local}} · {{draft.zone}}
+                  <small>{{slot.utc}} UTC</small>
+                } @else { {{slot.utc}} UTC }
               </div>
             }
           </section>

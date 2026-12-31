@@ -177,11 +177,18 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
     {
         if (!models.DraftAgents.TryGetValue(draft.Agent, out var agent)) return Results.BadRequest();
         var definition = draft.Definition();
-        var slots = definition.Cadence.Rule(Guid.NewGuid()).Preview(DateTimeOffset.UtcNow);
+        var slots = definition.Cadence.Rule(Guid.NewGuid()).Preview((sample?.Clock ?? TimeProvider.System).GetUtcNow());
         return Results.Ok(new
         {
             effective = Math.Min(agent.Limits.Timeout.TotalMinutes, definition.TimeoutMinutes),
-            slots = slots.Select(s => new { s.Resolved, adjustment = s.Adjustment.ToString() })
+            slots = slots.Select(s => new
+            {
+                s.Resolved,
+                intended = s.Intended?.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
+                local = s.Resolved.ToString("yyyy-MM-dd HH:mm zzz", CultureInfo.InvariantCulture),
+                utc = s.Resolved.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
+                adjustment = s.Adjustment.ToString()
+            })
         });
     }
 
@@ -235,11 +242,11 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal record Draft(string Title, string Instruction, string Agent, int Timeout, string Zone,
-        string Time, DayOfWeek[] Days, string Gap, string Repeat, int Interval, string Anchor)
+        string Time, DayOfWeek[] Days, string Gap, string Repeat, int Interval, string Anchor, int CatchUp = 60)
     {
         public ScheduleDefinition Definition()
         {
-            if (string.IsNullOrWhiteSpace(Agent) || Timeout is < 1 or > 1440 || Interval is < 0 or > 525600 || Days == null)
+            if (string.IsNullOrWhiteSpace(Agent) || Timeout is < 1 or > 1440 || Interval is < 0 or > 525600 || Days == null || CatchUp is < 0 or > 1440)
                 throw new ArgumentException();
             Cadence cadence = Interval == 0
                 ? new Weekly(Zone, TimeOnly.ParseExact(Time, "HH:mm", CultureInfo.InvariantCulture), [.. Days],
@@ -247,7 +254,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
                     Repeat switch { "earlier" => RepeatPolicy.Earlier, "later" => RepeatPolicy.Later, _ => throw new ArgumentException() })
                 : new Elapsed(DateTimeOffset.ParseExact(Anchor, "yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture,
                     DateTimeStyles.AssumeUniversal), Interval);
-            return new(Title, Instruction, cadence, 0, Timeout);
+            return new(Title, Instruction, cadence, CatchUp, Timeout);
         }
 
         public static Draft From(ScheduleSnapshot state)
@@ -258,7 +265,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
             return new(d.Title, d.Instruction, state.Root.Agent, d.TimeoutMinutes, w?.Zone ?? "UTC",
                 w?.Minute.ToString("HH:mm", CultureInfo.InvariantCulture) ?? "09:00", w?.Days.ToArray() ?? [],
                 w?.Gap == GapPolicy.FirstValidMinute ? "shift" : "skip", w?.Repeat == RepeatPolicy.Later ? "later" : "earlier",
-                e?.Minutes ?? 0, e?.Anchor.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture) ?? "");
+                e?.Minutes ?? 0, e?.Anchor.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture) ?? "", d.CatchUpMinutes);
         }
     }
 }

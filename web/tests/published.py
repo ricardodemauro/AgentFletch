@@ -66,7 +66,7 @@ class Site:
         extra = ['--research', research] if isinstance(research, str) else []
         if lab:
             assert fixture and not hosted and not extra
-            extra = ["--schedule-lab"]
+            extra = ["--schedule-fold" if lab == "fold" else "--schedule-lab"]
         process = subprocess.Popen(['dotnet', executable, *mode, str(self.data) + ("/" if author else ""), str(self.port), *extra],
                                    cwd=self.output, stdout=subprocess.DEVNULL, env=env)
         try:
