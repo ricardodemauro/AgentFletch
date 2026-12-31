@@ -21,11 +21,13 @@ internal sealed class Reviews
     private readonly CompletionStops? _stops;
     public ReviewEdge? Edge { get; }
     private string Recipient => Edge?.Child ?? Reviewer;
-    private string Display(string actor) => actor == _lead.Id ? Edge?.Parent ?? Lead : Recipient;
+    private string Display(string actor) => actor == Recipient ? Recipient : Edge?.Parent ?? Lead;
     private readonly SqliteAgentStore _store;
     private readonly AgentRunner _runner;
     private readonly AgentDefinition _lead;
     private readonly Func<Guid, bool> _allowed;
+    private readonly Func<Guid, bool>? _archived;
+    private bool Archived(Guid id) => _archived?.Invoke(id) == true;
     private readonly CancellationToken _stopping;
 
     private sealed class Session
@@ -40,10 +42,11 @@ internal sealed class Reviews
     private readonly ConcurrentDictionary<Guid, Session> _sessions = new();
 
     public Reviews(SqliteAgentStore store, Func<Guid, bool> allowed, CancellationToken stopping,
-        ReviewEdge? edge = null, AgentRegistry? named = null, CompletionStops? stops = null)
+        ReviewEdge? edge = null, AgentRegistry? named = null, CompletionStops? stops = null, Func<Guid, bool>? archived = null)
     {
         _store = store;
         _allowed = allowed;
+        _archived = archived;
         _stopping = stopping;
         if (edge != null || named != null)
         {
@@ -66,12 +69,12 @@ internal sealed class Reviews
 
     public async Task<ThreadSnapshot?> Read(Guid id, CancellationToken token)
     {
-        if (!_allowed(id))
+        if (!_allowed(id) && !Archived(id))
             return null;
         var state = await _store.ReadAsync(id, token);
-        return state.LinkedRootId == null && state.Handoffs?.RootId == _lead.Id &&
-            (state.Thread.AgentId == _lead.Id || state.Thread.AgentId == Recipient)
-            && _allowed(id) ? state : null;
+        return state.LinkedRootId == null && state.Handoffs?.RootId is { } original &&
+            (original == _lead.Id && _allowed(id) || original == Edge?.LegacyMarker && Archived(id)) &&
+            (state.Thread.AgentId == original || state.Thread.AgentId == Recipient) ? state : null;
     }
 
     public async Task InspectStartup(Guid id)
@@ -114,7 +117,7 @@ internal sealed class Reviews
         {
             if (run.ContinuationOf != previous)
                 throw new InvalidDataException();
-            var owner = phase == 1 ? Recipient : _lead.Id;
+            var owner = phase == 1 ? Recipient : state.Handoffs.RootId;
             if (Edge != null && calls[run.Id].Any(i => phase switch
             {
                 0 => i.Call.Name != (ReviewEdge.Consent(run) ? TodoTool.ToolName : "transfer_to_agent"),
@@ -133,12 +136,12 @@ internal sealed class Reviews
             if (changes.TryGetValue(run.Id, out var change))
             {
                 if (phase == 2 || run.Status != RunStatus.Completed || change.FromId != owner ||
-                    change.ToId != (initial ? Recipient : _lead.Id) || change.IsReturn == initial ||
+                    change.ToId != (initial ? Recipient : state.Handoffs.RootId) || change.IsReturn == initial ||
                     !change.SharedUserOrdinals.IsEmpty || calls[run.Id].LastOrDefault() is not { } call ||
                     call.Status != InvocationStatus.Succeeded || call.Call.CallId != change.CallId ||
                     call.Call.Name != (initial ? "transfer_to_agent" : "return_to_agent"))
                     throw new InvalidDataException();
-                status = initial ? $"Passed to {Recipient}" : $"Returned to {Display(_lead.Id)}";
+                status = initial ? $"Passed to {Recipient}" : $"Returned to {Display(state.Handoffs.RootId)}";
                 previous = run.Id;
                 phase++;
             }
@@ -159,7 +162,7 @@ internal sealed class Reviews
             steps.Add(new(Display(owner), status, initial ? request : null, result, _stops?.Matches(run) == true, _stops?.ToolAdvice(run)));
         }
         if (previous != state.Handoffs.Pending?.RunId ||
-            (state.Handoffs.Changes.LastOrDefault()?.ToId ?? _lead.Id) != state.Thread.AgentId ||
+            (state.Handoffs.Changes.LastOrDefault()?.ToId ?? state.Handoffs.RootId) != state.Thread.AgentId ||
             state.PendingInputs.Any(i => i.Kind != QueuedInputKind.FollowUp))
             throw new InvalidDataException();
         return [.. steps];
@@ -183,7 +186,8 @@ internal sealed class Reviews
 
     public async Task<IResult> Handle(Guid id, string action, ReviewRequest? request, CancellationToken token)
     {
-        if (!_allowed(id))
+        var archived = Archived(id);
+        if (archived ? request != null : !_allowed(id))
             return Results.NotFound();
         var session = _sessions.GetOrAdd(id, _ => new());
         await session.Gate.WaitAsync(token);
@@ -194,14 +198,14 @@ internal sealed class Reviews
             var steps = Timeline(state);
             var current = Conversations.Snapshot(state);
             var snapshot = $"{session.Epoch:N}-{current}";
-            var phase = Phase(session, state);
-            var recovery = phase == "Blocked" ? Decision(session, state, current) : null;
+            var phase = archived ? "Blocked" : Phase(session, state);
+            var recovery = archived ? new Recovery(ReviewEdge.ReadOnly) : phase == "Blocked" ? Decision(session, state, current) : null;
             var canQueue = phase == "Working" && CanQueue(state) && (Edge == null || state.Handoffs!.Changes.IsEmpty);
             if (Edge != null)
             {
                 var initial = state.Handoffs!.Changes.IsEmpty;
                 var save = phase == "Ready" && ReviewEdge.Reported(state) && !state.Runs.Any(ReviewEdge.Consent);
-                if (!_allowed(id)) return Results.NotFound();
+                if (archived ? !Archived(id) : !_allowed(id)) return Results.NotFound();
                 if (request == null)
                     return Results.Ok(new
                     {

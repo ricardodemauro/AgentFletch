@@ -16,3 +16,21 @@ Example for an authorized linked route. Substitute the discovered ID.
 ```json
 {"name":"delegate_task","arguments":{"targetId":"Analyst","historyExchanges":0,"continue_parent":false,"brief":{"objective":"Check sign-in","relevantContext":"Read README.md","priorDecisions":"Use staging","constraints":"Read only","expectedResult":"Cite the requirement"}}}
 ```
+
+Background assignment example
+
+```json
+{"name":"detach_task","arguments":{"targetId":"Analyst","historyExchanges":0,"brief":{"objective":"Check sign-in","relevantContext":"Read README.md","priorDecisions":"Use staging","constraints":"Read only","expectedResult":"Cite the requirement"}}}
+```
+
+Same-thread handoff example
+
+```json
+{"name":"transfer_to_agent","arguments":{"targetId":"Analyst","historyExchanges":0,"brief":{"objective":"Check sign-in","relevantContext":"Read README.md","priorDecisions":"Use staging","constraints":"Read only","expectedResult":"Cite the requirement"}}}
+```
+
+Return to the original lead example
+
+```json
+{"name":"return_to_agent","arguments":{"brief":{"objective":"Report findings","relevantContext":"README.md requires sign-in","priorDecisions":"Use staging","constraints":"Read only","expectedResult":"Summarize findings"}}}
+```

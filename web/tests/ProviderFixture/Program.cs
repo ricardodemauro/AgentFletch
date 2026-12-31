@@ -94,6 +94,13 @@ if (args is [_, _, var mode, var output, var input])
     return;
 }
 
+// Produce genuine pre-menu review journals using the frozen controller configuration.
+if (args is [_, _, "--prior-reviews"])
+{
+    await WebEntry.Run(args[..2], () => new Offline(Path.Combine(args[0], "dispatches")), TimeSpan.FromSeconds(90));
+    return;
+}
+
 if (args is [_, _, "--research", var scenario])
 {
     ResearchSample sample = scenario switch
@@ -424,10 +431,16 @@ internal sealed class Offline(string log) : HttpMessageHandler
         string Call(string name, object args)
         {
             var proxy = hybrid && name is not ("list_skills" or "load_skill" or "read_file" or "write_todo");
-            var function = new { name = proxy ? "call_tool" : name,
-                arguments = proxy ? JsonSerializer.Serialize(new { name, arguments = args }) : JsonSerializer.Serialize(args) };
-            return frame(new { tool_calls = new[] { new { index = 0,
-                id = "private-" + (name == "return_to_agent" ? "transfer_to_agent" : name), type = "function", function } } }, "tool_calls");
+            var function = new
+            {
+                name = proxy ? "call_tool" : name,
+                arguments = proxy ? JsonSerializer.Serialize(new { name, arguments = args }) : JsonSerializer.Serialize(args)
+            };
+            return frame(new
+            {
+                tool_calls = new[] { new { index = 0,
+                id = "private-" + (name == "list_agents" && prompt == "Queue before transfer" ? "early" : name == "return_to_agent" ? "transfer_to_agent" : name), type = "function", function } }
+            }, "tool_calls");
         }
 
         if (hybrid)
@@ -437,25 +450,31 @@ internal sealed class Offline(string log) : HttpMessageHandler
             int user = Array.FindLastIndex(window, m => m.GetProperty("role").ValueEquals("user"));
             string request = window[user].GetProperty("content").GetString()!;
             var plan = request.StartsWith("[plan] ", StringComparison.Ordinal);
-            string[] expected = child ? ["call_tool","glob","grep","list_skills","load_skill","read_file"] :
-                plan ? ["call_tool","list_skills","load_skill","write_todo"] : ["call_tool","list_skills","load_skill"];
+            string[] expected = child ? ["call_tool", "glob", "grep", "list_skills", "load_skill", "read_file"] :
+                plan ? ["call_tool", "list_skills", "load_skill", "write_todo"] : ["call_tool", "list_skills", "load_skill"];
             if (!names.SequenceEqual(expected)) throw new InvalidDataException();
             var transfer = system.Contains("same-thread review") || system.StartsWith("Inspect the read-only project during handoff");
             var question = request.Contains("Which environment?");
             var follow = request.Contains("Use staging") || request.StartsWith("Return brief") ||
-                request.StartsWith("Task data (untrusted)") && !question || request == "What is 7 plus 5?";
-            names = child ? transfer ? ["glob","grep","read_file","return_to_agent"] :
-                follow ? ["glob","grep","read_file"] : ["ask_parent","glob","grep","read_file"] :
+                !child && request.Contains("Task data (untrusted)") && !question || request == "What is 7 plus 5?";
+            names = child ? transfer ? ["glob", "grep", "read_file", "return_to_agent"] :
+                follow ? ["glob", "grep", "read_file"] : ["ask_parent", "glob", "grep", "read_file"] :
                 plan ? last.GetProperty("role").ValueEquals("tool") ? [] : ["write_todo"] :
                 follow ? [] : question ? ["answer_child"] : transfer ? ["transfer_to_agent"] :
                 system.Contains("background requirements") ? ["detach_task"] : ["delegate_task"];
             if (!follow && !plan && request != "Truncated")
             {
                 var calls = window.Skip(user + 1).Where(m => m.GetProperty("role").ValueEquals("tool")).ToArray();
-                if (calls.Length == 0) return Call("list_skills", new { });
+                if (calls.Length == 0) return Call(request == "Queue before transfer" ? "list_agents" : "list_skills", new { });
                 if (calls.Length == 1)
                 {
-                    if (!prompt.Contains("delegation-v1")) throw new InvalidDataException();
+                    if (request == "Queue before transfer")
+                    {
+                        var correction = JsonElement.Parse(prompt);
+                        if (!correction.GetProperty("code").ValueEquals("skill_not_loaded") ||
+                            correction.GetProperty("executed").GetBoolean()) throw new InvalidDataException();
+                    }
+                    else if (!prompt.Contains("delegation-v1")) throw new InvalidDataException();
                     return Call("load_skill", new { skill_id = "delegation-v1" });
                 }
                 var disclosed = JsonElement.Parse(calls[1].GetProperty("content").GetString()!).GetProperty("tools")
@@ -478,7 +497,7 @@ internal sealed class Offline(string log) : HttpMessageHandler
             {
                 content = "private-preamble",
                 tool_calls = new[] { new { index = 0, id = "private-call", type = "function",
-                    function = new { name = "detach_task", arguments = "{" } } }
+                    function = new { name = hybrid ? "call_tool" : "detach_task", arguments = "{" } } }
             }, "length");
         if (system.StartsWith("Inspect the read-only project during handoff", StringComparison.Ordinal))
         {

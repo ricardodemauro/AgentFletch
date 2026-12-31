@@ -11,6 +11,8 @@ internal sealed class Plans
     private readonly BackgroundWork? _background;
     private readonly SqliteAgentStore _store;
     private readonly Func<Guid, bool> _allowed;
+    private readonly Func<Guid, bool>? _archived;
+    private bool Archived(Guid id) => _archived?.Invoke(id) == true;
     private readonly CancellationToken _stopping;
     private readonly AgentRunner _runner;
     private readonly AgentDefinition _parent;
@@ -32,11 +34,12 @@ internal sealed class Plans
     private readonly ConcurrentDictionary<Guid, Session> _sessions = new();
 
     public Plans(SqliteAgentStore store, string directory, Func<Guid, bool> allowed, CancellationToken stopping, bool detached = false,
-        ReviewEdge? edge = null, AgentRegistry? namedRegistry = null, CompletionStops? stops = null)
+        ReviewEdge? edge = null, AgentRegistry? namedRegistry = null, CompletionStops? stops = null, Func<Guid, bool>? archived = null)
     {
         _directory = directory;
         _store = store;
         _allowed = allowed;
+        _archived = archived;
         _stopping = stopping;
         if (edge != null)
         {
@@ -70,10 +73,11 @@ internal sealed class Plans
 
     public async Task<ThreadSnapshot?> Read(Guid id, CancellationToken token)
     {
-        if (!_allowed(id))
+        if (!_allowed(id) && !Archived(id))
             return null;
         var root = await _store.ReadAsync(id, token);
-        return root.LinkedRootId == id && root.Handoffs == null && root.Thread.AgentId == _parent.Id && _allowed(id)
+        return root.LinkedRootId == id && root.Handoffs == null && (root.Thread.AgentId == _parent.Id && _allowed(id) ||
+            root.Thread.AgentId == _edge?.LegacyMarker && Archived(id))
             ? root : null;
     }
 
@@ -101,7 +105,7 @@ internal sealed class Plans
                     return null;
             }
             if ((await _store.ReadTasksAsync(id, token)).Version == state.Version)
-                return _allowed(id) ? new(root, state, child, _background != null, _edge, _stops) : null;
+                return (_allowed(id) || Archived(id)) ? new(root, state, child, _background != null, _edge, _stops) : null;
         }
     }
 
@@ -164,6 +168,11 @@ internal sealed class Plans
 
     public async Task<IResult> Handle(Guid id, string action, ReviewRequest? request, CancellationToken token)
     {
+        if (Archived(id))
+        {
+            if (request != null || await View(id, token) is not { } past || !Archived(id)) return Results.NotFound();
+            return Results.Ok(past.Project(true, false, past.Snapshot, new Recovery(ReviewEdge.ReadOnly)));
+        }
         if (!_allowed(id))
             return Results.NotFound();
         if (!_sessions.TryGetValue(id, out var session))

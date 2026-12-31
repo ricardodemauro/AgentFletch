@@ -107,7 +107,7 @@ internal sealed class ToolTurn(ThreadSnapshot? checklist, bool inspecting, Revie
                             content = receipt.Result.Text;
                         }
                     }
-                    content = ChecklistContent(checklist, pending, args, content, pendingName!, remaining--);
+                    content = ChecklistContent(checklist, pending, args, content, pendingName!, remaining--, stage?.Hybrid == true);
                 }
                 else if (content != JsonSerializer.Serialize(DirectoryProfile.Answer))
                     throw new InvalidDataException();
@@ -139,7 +139,7 @@ internal sealed class ToolTurn(ThreadSnapshot? checklist, bool inspecting, Revie
 
     // Recovered calls can remain in the model window. Never replay a write or
     // send internal error text. An active continuation needs a confirmed receipt.
-    internal static string ChecklistContent(ThreadSnapshot state, string id, JsonElement args, string content, string tool = TodoTool.ToolName, int remaining = 1)
+    internal static string ChecklistContent(ThreadSnapshot state, string id, JsonElement args, string content, string tool = TodoTool.ToolName, int remaining = 1, bool hybrid = false)
     {
         if (remaining < 1 || remaining > state.Invocations.Length) throw new InvalidDataException();
         var i = state.Invocations[^remaining];
@@ -149,6 +149,15 @@ internal sealed class ToolTurn(ThreadSnapshot? checklist, bool inspecting, Revie
         if (i.Status == InvocationStatus.Succeeded && !result.IsError)
             return tool != TodoTool.ToolName && i.RunId != state.Thread.ActiveRunId
                 ? "Prior file result omitted. Read again if needed." : content;
+        // Only the runner's paired, pre-dispatch corrections may continue.
+        if (hybrid && i.RunId == state.Thread.ActiveRunId && i.Status == InvocationStatus.Rejected &&
+            result.IsError && content.Length <= 16384 && content.StartsWith('{'))
+        {
+            var error = JsonElement.Parse(content);
+            if (error.GetProperty("executed").ValueKind == JsonValueKind.False &&
+                error.GetProperty("code").GetString() is "invalid_arguments" or "skill_not_loaded")
+                return content;
+        }
         if (i.RunId != state.Thread.ActiveRunId && result.IsError &&
             i.Status is InvocationStatus.Rejected or InvocationStatus.Uncertain)
             return tool != TodoTool.ToolName ? "Earlier read was not confirmed." : "Earlier checklist change was not confirmed. Do not retry.";

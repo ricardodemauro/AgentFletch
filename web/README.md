@@ -385,6 +385,17 @@ in version 2 of `agents.json`, then restart and pair.
 ```
 
 Names can vary. The exact skill sets and shared workspace must match.
+Named reviews use a fixed tool catalog. The lead and analyst keep their own
+project guidance. Each run loads `delegation-v1` for coordination, and the
+recipe advises the lead to check `list_agents` through `call_tool` before assigning a task.
+Only the current role's permitted operations are disclosed. Discovery
+counts toward the existing four-tool limit. A direct file read or a fresh
+authorized checklist update needs no proxy. Switching roles or restarting
+does not transfer skill access. Earlier direct-control reviews with the
+same configured binding remain readable only. Inspect their history before
+starting new work. The isolated historical acceptance controllers below
+retain the old direct catalog and do not establish live hybrid behavior.
+
 Choose **New chat → Linked · QA Lead → Analyst · handbook → New project review**.
 Ask “Review the README for staging requirements and cite the acceptance criteria.”
 This calls Ollama GPT-OSS 120B. The model can receive the request, brief,

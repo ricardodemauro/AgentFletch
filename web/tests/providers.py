@@ -43,7 +43,7 @@ def check_checklist_events(events, prompt):
 
 
 def verify(site, fixture, browser):
-    for name in ['AgentFletch.Web.dll', 'Skills/test-plan-v1/SKILL.md', 'SharedSkills/project-brief-v1/SKILL.md', *[p.relative_to(site.output) for p in (site.output / 'wwwroot').iterdir()]]:
+    for name in ['AgentFletch.Web.dll', 'Skills/delegation-v1/SKILL.md', 'Skills/test-plan-v1/SKILL.md', 'SharedSkills/project-brief-v1/SKILL.md', *[p.relative_to(site.output) for p in (site.output / 'wwwroot').iterdir()]]:
         assert (site.output / name).read_bytes() == (fixture / name).read_bytes()
     assert not (site.output / 'ProviderFixture.dll').exists()
     context = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 820})
@@ -1108,6 +1108,25 @@ def verify(site, fixture, browser):
         assert not final["canSave"] and final["checklist"]["version"] == 1 and final["steps"][:3] == returned["steps"]
         assert len(count()) == before + 2 and readme.read_text() == content
         check_switches(1)
+
+    # Old durable bindings must never enroll in the new runner, even if the
+    # operator authorized the same pair, workspace and mode.
+    with site.running(fixture, personal=True, workspace="handbook", prior_reviews=True):
+        tab.goto(site.origin)
+        pair(tab, site)
+        state(tab, "Ready")
+        archived = pass_review("Inspect staging")
+        expect(tab.locator(".report")).to_contain_text("staging dashboard", timeout=TIMEOUT)
+        before = len(count())
+    with site.running(fixture, personal=True, workspace="handbook"):
+        tab.goto(archived)
+        pair(tab, site)
+        expect(tab.get_by_role("alert")).to_contain_text("History only", timeout=TIMEOUT)
+        expect(tab.locator(".report")).to_contain_text("staging dashboard", timeout=TIMEOUT)
+        saved = projection(tab, "/review")
+        assert not saved["canSave"] and not saved["canStart"]
+        assert workshop_submit(tab, "review", "prompt", dict(snapshot=saved["snapshot"], message="[plan] No")) == 404
+        assert len(count()) == before
 
     context.close()
 
