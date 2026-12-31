@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AgentFletch.Scheduling.Sqlite;
 
-public sealed class SqliteScheduleLedger(SqliteAgentStore store) : IScheduleLedger
+public sealed partial class SqliteScheduleLedger(SqliteAgentStore store) : IScheduleLedger
 {
     private static async Task<ScheduleRow> Owned(ConversationDb db, ScheduleAddress address, CancellationToken token) =>
         await db.Schedules.SingleOrDefaultAsync(x => x.Id == address.Schedule && x.Owner == address.Owner, token)

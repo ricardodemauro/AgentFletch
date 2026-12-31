@@ -2,6 +2,8 @@ using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 
+[assembly: InternalsVisibleTo("AgentFletch.Scheduling.Sqlite")]
+
 namespace AgentFletch;
 
 /// <summary>Runs one bounded turn at a time per conversation.</summary>
@@ -137,8 +139,26 @@ public sealed partial class AgentRunner(IAgentStore store)
     private sealed class Turn(HandoffHistory? history)
     {
         public HandoffHistory? History { get; } = history;
+        public string? HostInput { get; init; }
         public LinkedTurn? Linked { get; set; }
         public HandoffChange? Proposal { get; set; }
+    }
+
+    // Host-only roots have no queued user inputs. Only the transaction winner
+    // receives a claim. Observing a receipt must never enter StreamCoreAsync.
+    internal async IAsyncEnumerable<AgentEvent> StreamHostAsync(AgentDefinition agent, ThreadSnapshot snapshot,
+        string input, Func<Run, Task<InputClaim?>> reserve, [EnumeratorCancellation] CancellationToken token)
+    {
+        if (_policy != null || _linked != null || agent.ToolRegistry.Count != 0)
+            throw new InvalidOperationException("Dedicated tool-free root required.");
+        Validate(snapshot, agent);
+        InputQueue.Validate(input, agent.Limits);
+        token.ThrowIfCancellationRequested();
+        var turn = new Turn(null) { HostInput = input };
+        var claim = await reserve(new Run(Guid.NewGuid(), snapshot.Thread.Id, input, RunStatus.Created));
+        if (claim != null)
+            await foreach (var item in StreamCoreAsync(agent, snapshot, claim, false, turn, token))
+                yield return item;
     }
 
     private async IAsyncEnumerable<AgentEvent> EpisodeAsync(AgentDefinition? agent, Guid threadId,
@@ -381,8 +401,8 @@ public sealed partial class AgentRunner(IAgentStore store)
         List<ToolRejected> rejected = [];
         AgentMessage? final = null;
         HandoffChange? requested = null;
-        var identities = run.ContinuationOf != null || run.DeliveryId != null
-            ? [new RunContext(run.ThreadId, run.Id, run.Input) { ContinuationOf = run.ContinuationOf, DeliveryId = run.DeliveryId }]
+        var identities = turn.HostInput != null || run.ContinuationOf != null || run.DeliveryId != null
+            ? [new RunContext(run.ThreadId, run.Id, run.Input) { IsHostInitiated = turn.HostInput != null, ContinuationOf = run.ContinuationOf, DeliveryId = run.DeliveryId }]
             : Identities(claim);
         var scope = new MiddlewareScope(stop);
         bool retrying = false;
@@ -421,7 +441,7 @@ public sealed partial class AgentRunner(IAgentStore store)
                 bool retry = false;
                 try
                 {
-                    var context = ModelHistory.Select(agent, snapshot, current, turn.History, turn.Linked?.History);
+                    var context = ModelHistory.Select(agent, snapshot, current, turn.History, turn.Linked?.History, turn.HostInput);
                     if (context == null)
                     {
                         await attempt.Scope.ExitAsync(MiddlewareOutcome.Failed);

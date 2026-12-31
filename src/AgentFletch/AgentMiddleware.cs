@@ -9,6 +9,8 @@ public sealed class RunContext(Guid threadId, Guid runId, string input)
 {
     public Guid ThreadId { get; } = threadId;
     public Guid RunId { get; } = runId;
+    /// <summary>Host input carries no interactive user consent.</summary>
+    public bool IsHostInitiated { get; internal init; }
     public Guid? DeliveryId { get; init; }
     public Guid? ContinuationOf { get; init; }
     public string Input { get; } = input;

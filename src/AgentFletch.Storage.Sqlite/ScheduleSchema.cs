@@ -39,10 +39,14 @@ internal sealed partial class ConversationDb
         slot.HasIndex(r => new { r.Schedule, r.State }).IsUnique().HasFilter("State IN ('Planned','Waiting')");
         slot.HasOne<ScheduleRevisionRow>().WithMany().HasForeignKey(r => new { r.Schedule, r.Revision }).OnDelete(DeleteBehavior.Restrict);
         slot.ToTable("Occurrences", t => t.HasCheckConstraint("CK_Occurrence",
-            "State IN ('Planned','Waiting','Manual','Skipped','Superseded')"));
+            "State IN ('Planned','Waiting','Manual','Skipped','Superseded','Admitted')"));
 
         var change = model.Entity<ScheduleChangeRow>();
         change.HasKey(r => new { r.Schedule, r.Version });
+        change.HasOne<OccurrenceRow>().WithOne().HasForeignKey<ScheduleChangeRow>(r => r.AdmittedOccurrence).OnDelete(DeleteBehavior.Restrict);
+        change.HasOne<RunRow>().WithOne().HasForeignKey<ScheduleChangeRow>(r => r.RunId).OnDelete(DeleteBehavior.Restrict);
+        change.ToTable("ScheduleChanges", t => t.HasCheckConstraint("CK_Admission",
+            "(AdmittedOccurrence IS NULL) = (RunId IS NULL)"));
         change.HasIndex(r => new { r.Schedule, r.Operation }).IsUnique();
         change.HasIndex(r => new { r.Schedule, r.TimerGeneration }).IsUnique();
         change.HasOne<ScheduleRevisionRow>().WithMany().HasForeignKey(r => new { r.Schedule, r.Revision }).OnDelete(DeleteBehavior.Restrict);
@@ -91,6 +95,8 @@ internal sealed class ScheduleChangeRow
     public long Version { get; init; }
     public long Revision { get; init; }
     public Guid Operation { get; init; }
+    public Guid? AdmittedOccurrence { get; init; }
+    public Guid? RunId { get; init; }
     public required string Digest { get; init; }
     public long? TimerGeneration { get; init; }
     public DateTimeOffset Recorded { get; init; }

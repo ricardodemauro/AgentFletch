@@ -32,9 +32,10 @@ internal static class ModelHistory
     }
 
     public static List<ChatMessage>? Select(AgentDefinition agent, ThreadSnapshot snapshot,
-        List<AgentMessage> current, HandoffHistory? frames, LinkedHistory? linked = null)
+        List<AgentMessage> current, HandoffHistory? frames, LinkedHistory? linked = null, string? hostInput = null)
     {
         var brief = frames?.PendingInput is { } input ? Label(input.Text, input.Target == null) : linked?.Mandatory;
+        if (hostInput != null) brief = HostLabel(hostInput);
         var remaining = Available(agent, brief) - current.Sum(Size);
         if (remaining < 0)
             return null;
@@ -65,6 +66,11 @@ internal static class ModelHistory
                     end--;
             }
             string? prior = null;
+            if (end > start && hostInput != null)
+            {
+                prior = HostLabel(run.Input);
+                remaining -= Bytes(prior);
+            }
             if (end > start && run.ContinuationOf is Guid source)
             {
                 prior = Label(run.Input, frames!.Inputs[source].Target == null);
@@ -120,6 +126,10 @@ internal static class ModelHistory
             messages.Add(new(ChatRole.User, brief));
         messages.AddRange(current.Select(Project));
         return messages;
+
+        // Unprivileged model context only. Never append a fictitious user
+        // message to the journal or promote host input to system instructions.
+        static string HostLabel(string input) => "Host instruction\n" + input;
 
         static ChatMessage Project(AgentMessage message)
         {

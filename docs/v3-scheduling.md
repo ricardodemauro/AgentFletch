@@ -137,7 +137,7 @@ scripts over existing data. [Quartz database guidance](https://www.quartz-schedu
 describes SQLite limits. Future SQL Server or PostgreSQL adapters must prove
 transaction, fencing and recovery semantics separately.
 
-## The admission gap
+## Atomic admission
 
 [AgentRunner](../src/AgentFletch/AgentRunner.cs) currently creates a GUID for
 ordinary input and records a User message. [StartRunAsync](../src/AgentFletch.Storage.Sqlite/SqliteAgentStore.cs)
@@ -145,7 +145,7 @@ checks a revision and owns the lease but accepts no occurrence key. Calling
 RunAsync and saving the returned ID afterwards leaves a crash window. A
 delegation DeliveryId or human follow-up is the wrong identity for a timer.
 
-Propose a host-only start on the existing stream loop and an optional atomic
+Use a host-only start on the existing stream loop and an optional atomic
 store operation. The host passes a stable admission key (OccurrenceId), immutable
 intent digest, expected thread revision, dispatch fence and verified binding.
 The runner generates a candidate RunId internally. Persist the host input with
@@ -349,6 +349,30 @@ with an old writer unaware of schedule ownership.
 ### [S03 · Atomic host admission and run correlation](https://github.com/ricardodemauro/AgentFletch/issues/155)
 
 Extend the existing runner and transaction boundary. Resolve an occurrence by key and intent before leasing. Prove one admission across two claimants, ambiguous commit, restart, revoked grants and a human race. Two dates share one thread with distinct runs. No synthetic User input, new Pi events or replay.
+
+The internal [SQLite admission path](../src/AgentFletch.Scheduling.Sqlite/Admission.cs)
+is exercised only with a scripted agent. No host or timer invokes it.
+S03 combines the claim and admission in one write transaction. Schedule
+version, thread revision, exact binding and eligible occurrence replace
+a separately leased dispatch claim while no external queue exists. Check
+the original occurrence and immutable intent first. An observed receipt
+has no execution result and confers no permission to dispatch. On an
+ambiguous commit the caller can observe or explicitly recover the existing
+run. A missing proof propagates failure. Do not retry automatically.
+
+The host supplies the trusted owner, binding fingerprint, clock, registry
+and a fast local grant check. It must authenticate the caller even for
+observation. The fixture excludes skills, workspaces, tools, delegation,
+model middleware and multi-call budgets. It does not sandbox arbitrary
+client or middleware implementations. The schedule deadline is recorded.
+Unattended grants and deadline enforcement remain S04 gates before exposure.
+
+The runner invokes run middleware with `IsHostInitiated` and projects a
+labeled, unprivileged model input for this and retained earlier runs.
+Only assistant output enters the conversation transcript. Read the durable
+admission and join its RunId to the existing journal for current status.
+Exercise the boundary using
+`dotnet test --project tests/AgentFletch.IntegrationTests -- --filter-class AgentFletch.IntegrationTests.ScheduleLedgerTests`.
 
 ### [S04 · Authorization, deadlines and recovery](https://github.com/ricardodemauro/AgentFletch/issues/156)
 
