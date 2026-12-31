@@ -940,3 +940,35 @@ unchanged source and checklist, exact settled receipts and clean reopen.
 Record any stop once. Do not keep changing the task to obtain a pass.
 Track detached live delivery separately. No synthetic report refusal by
 itself proves a runtime defect. Keep retrieval outside this delivery gate.
+
+## Local Schedules and History
+
+Pair with the local app and choose **Schedules** in the conversation drawer.
+Select **New schedule**, assign Outline or Echo, enter a title and a single-line
+instruction, and choose weekdays with an IANA zone or an elapsed interval
+anchored in UTC. **Preview times** computes five future instants on the server.
+Both local agents limit a run to two minutes even when the schedule allows
+twenty. Saving creates a paused draft with its own thread. The agent binding
+is fixed. To change agents, make another draft. Edits add revisions, and
+archive retains history. If confirmation stopped midway, **Finish saving draft**
+uses the same root. After an unconfirmed save check the list before resubmitting.
+
+Automatic scheduling, Run now, catch-up, resume, and real agents are disabled.
+A preview makes no reservation. Pause planning stops future planning only.
+The app cannot start Quartz, cancel a worker or clear an uncertain tool effect.
+History pages show 20 ledger entries at a time. Their filter applies to the
+current page. **View run** links to the schedule's own read-only evidence.
+An unsettled timeout request still holds the lease. Even a settled timeout
+may show a separate unresolved effect blocking future runs. Never replay an
+unknown operation. No child transcript or tool payload is shown.
+
+Keep the private `schedule-owner` marker with `agentfletch.db` when backing
+up and restoring the stopped local app. A missing or inconsistent marker
+with existing schedules requires restoring the matching backup. Pair again
+after restart. The hosted gateway has no schedule endpoints.
+
+After the normal client build and host and ProviderFixture publishes, run
+`python3 web/tests/schedules.py /absolute/web /absolute/fixture` with the
+same opt-in Chromium tooling as browser.py. It uses disposable state and
+the same scripted clock and held tool as the SQLite deadline tests. Only
+the separate fixture process can generate synthetic run history.

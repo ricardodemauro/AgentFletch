@@ -18,6 +18,12 @@
   <aside [class.show]="drawer()" (keydown.escape)="drawer() && toggleDrawer(menu)">
     <div class="brand"><svg><use href="#bird"/></svg>AgentFletch</div>
     <button #newChat class="primary" (click)="select()"><span>＋</span> New chat</button>
+    @if (hasSchedules()) {
+      <button class="schedule-link" [attr.aria-current]="!!schedulePath()" (click)="schedules()">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 2v6m8-6v6M3 11h18m-14 5h4"/></svg>
+        Schedules
+      </button>
+    }
     <h2>Conversations</h2>
     <nav>
       @for (thread of threads(); track thread.id) {
@@ -32,6 +38,8 @@
   <section class="workspace" [attr.inert]="drawer() ? '' : null">
     <header>
       <button #menu class="mobile" aria-label="Conversations" [attr.aria-expanded]="drawer()" (click)="toggleDrawer(newChat)">☰</button>
+      @if (schedulePath()) { <b>Schedules</b><span class="tag">Planning only</span> }
+      @else {
       @if (active()) { <b>{{agent()}}</b> }
       @else {
         <select aria-label="Agent" [disabled]="state() !== 'Ready'" (change)="choose($any($event.target).value)">
@@ -43,7 +51,13 @@
       } @else if (projectReview() || editing() || agent() === 'Skill Author · Ollama GPT-OSS 120B') { <span class="tag remote">Ollama · GPT-OSS 120B</span>
       } @else { <span class="tag">Local mock</span> }
       @if (!active() || active()?.kind === 'chat') { <span class="status" [class.ready]="state() === 'Ready'" role="status">{{state()}}</span> }
+      }
     </header>
+    @if (schedulePath()) {
+      @for (path of [schedulePath()]; track path) {
+        <af-schedules [path]="path" (open)="schedules($event)" (locked)="lock()" />
+      }
+    } @else {
     @if (active() && active()?.kind !== 'chat') {
       @for (thread of [active()!]; track thread.id) {
         <af-review [linked]="thread.kind !== 'handoff'" [detached]="thread.kind === 'detached'" [id]="thread.id" [(draft)]="draft" [(uncertain)]="uncertain"
@@ -282,6 +296,7 @@
       }
       }
     </div>
+    }
     }
   </section>
 }

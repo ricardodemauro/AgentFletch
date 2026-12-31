@@ -1,3 +1,4 @@
+import { Schedules } from './schedules';
 import { DraftReview } from './draft-review';
 import { Markdown } from './markdown';
 import { ReviewPanel } from './review';
@@ -29,7 +30,7 @@ type Event =
 
 @Component({
   selector: 'af-chat',
-  imports: [DatePipe, ReviewPanel, Markdown, DraftReview],
+  imports: [Schedules, DatePipe, ReviewPanel, Markdown, DraftReview],
   templateUrl: './chat.html'
 })
 class Chat {
@@ -139,9 +140,12 @@ class Chat {
   partial = signal('');
   draft = signal('');
   drawer = signal(false);
+  hasSchedules = signal(false);
+  schedulePath = signal('');
   state = signal<'Connecting' | 'Ready' | 'Working' | 'Disconnected' | 'Paused' | 'Recovery' | 'Read only'>('Connecting');
   error = signal('');
 
+  private sessionTimer?: number;
   private sessions = new BroadcastChannel('owner');
 
   constructor() {
@@ -186,10 +190,12 @@ class Chat {
     this.queue.set({steering: [], followUp: []});
     this.active.set(undefined);
     this.drawer.set(false);
+    this.schedulePath.set('');
     this.state.set('Connecting');
   }
 
   lock() {
+    window.clearTimeout(this.sessionTimer);
     this.clear();
     this.drafts.clear();
     this.threads.set([]);
@@ -201,9 +207,12 @@ class Chat {
   private async start() {
     const gen = this.generation;
     try {
-      const info = await firstValueFrom(this.http.get<{authenticated: boolean}>('/api/session'));
+      const info = await firstValueFrom(this.http.get<{authenticated: boolean; schedules: boolean; remainingMs: number}>('/api/session'));
       if (gen !== this.generation) return;
       if (!info.authenticated) return this.lock();
+      this.hasSchedules.set(info.schedules);
+      window.clearTimeout(this.sessionTimer);
+      this.sessionTimer = window.setTimeout(() => this.lock(), info.remainingMs + 1);
       const agents = await firstValueFrom(this.http.get<string[]>('/api/agents'));
       if (gen !== this.generation) return;
       const models = await firstValueFrom(this.http.get<ModelOption[]>('/api/models'));
@@ -259,10 +268,19 @@ class Chat {
   @HostListener('window:popstate')
   route() {
     if (this.session() !== 'open') return;
+    if (this.hasSchedules() && location.pathname.split('/')[1] === 'schedules')
+      return this.schedules(location.pathname, false);
     const id = location.pathname.split('/')[2];
     const thread = this.threads().find(t => t.id === id);
     this.select(thread, false);
     if (id && !thread) this.error.set('This conversation is unavailable. Start a new chat.');
+  }
+
+  schedules(path = '/schedules', navigate = true) {
+    this.remember();
+    this.clear();
+    this.schedulePath.set(path);
+    if (navigate) history.pushState(null, '', path);
   }
 
   select(thread?: Thread, navigate = true) {

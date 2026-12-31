@@ -430,3 +430,20 @@ Preserve manual requests, queued input, claimed work and notices. During
 deadline tests gate a model, tool and child separately. Assert a blocked
 operation retains its lease through settlement and only the targeted
 detached task receives cancellation. Keep previous receipts after archive.
+
+### Local S06 planning and evidence boundary
+
+[Local operator guide](../web/README.md#local-schedules-and-history).
+The paired session resolves a private persistent owner. The local catalog
+allows the existing Outline and Echo mock bindings. A save provisions a
+dedicated root and confirms it as paused. No schedule is activated. The
+server fixes catch-up to zero and previews explicit clock choices only.
+The Angular surface cannot submit a grant, actor, root or arbitrary command.
+Read-only run links match owner, schedule, admission, occurrence and thread.
+The web host references the ledger without referencing Quartz.
+
+Activation, Run now, manual cancellation, unattended grants, cross-schedule
+filters and a fully executing host remain open. The current history shows
+ledger times and measured counters only. Exact settlement timestamps and
+token totals unavailable in the journal are not estimated. Synthetic
+timeout evidence is separate from any future live scheduling claim.

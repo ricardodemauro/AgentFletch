@@ -5,6 +5,12 @@ using System.Text.Json;
 
 using AgentFletch;
 
+if (args is ["--schedule-fixture", var directory])
+{
+    await ScheduleSeed.Run(directory);
+    return;
+}
+
 // ModelHistory keeps paired results after recovery, even when the original
 // process stopped between BeginTool and the result checkpoint.
 var prior = Guid.NewGuid();

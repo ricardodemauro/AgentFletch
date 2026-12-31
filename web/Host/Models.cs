@@ -26,6 +26,8 @@ internal sealed class Models
     public List<ModelOption> Options { get; } = [];
     public Dictionary<string, Binding> Bindings { get; } = new();
 
+    internal Dictionary<string, AgentDefinition> DraftAgents { get; } = new();
+
     public Models(SqliteAgentStore store, string directory, Func<HttpMessageHandler> transport, TimeSpan? workspaceFixtureTimeout, ResearchSample? research)
     {
         if (Environment.GetEnvironmentVariable("AGENTFLETCH_EDITOR") == null)
@@ -40,9 +42,11 @@ internal sealed class Models
             throw new InvalidOperationException("Completion budget requires a linked or background review.");
         if (Workspace != null) Agents = [.. Agents, .. Workspace.Choices.Keys];
         foreach (var id in new[] { "Outline", "Echo" })
-            Bindings.Add(id, new(id, id, null, new PiDispatcher(store,
-                new AgentDefinition(id, "", id == "Echo" ? new EchoClient() : new OutlineClient()),
-                new PiModel("local", "mock", id))));
+        {
+            var local = new AgentDefinition(id, "", id == "Echo" ? new EchoClient() : new OutlineClient());
+            DraftAgents.Add(id, local);
+            Bindings.Add(id, new(id, id, null, new PiDispatcher(store, local, new PiModel("local", "mock", id))));
+        }
 
         var mode = Environment.GetEnvironmentVariable("AGENTFLETCH_RESEARCH");
         if (mode != null)

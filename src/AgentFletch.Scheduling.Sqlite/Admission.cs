@@ -5,6 +5,7 @@ using AgentFletch.Storage.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 [assembly: InternalsVisibleTo("AgentFletch.IntegrationTests")]
+[assembly: InternalsVisibleTo("ProviderFixture")]
 
 namespace AgentFletch.Scheduling.Sqlite;
 

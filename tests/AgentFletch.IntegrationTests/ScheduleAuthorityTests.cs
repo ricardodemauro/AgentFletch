@@ -1,36 +1,14 @@
+using static AgentFletch.IntegrationTests.ScheduleProbes;
 using System.Data.Common;
 using AgentFletch.Scheduling.Sqlite;
 using AgentFletch.Storage.Sqlite;
 using AgentFletch.UnitTests.TestSupport;
 using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.Extensions.AI;
 
 namespace AgentFletch.IntegrationTests;
 
 public sealed partial class ScheduleLedgerTests
 {
-    private sealed class Probe(Func<CancellationToken, Task> action) : ITool<string, string>
-    {
-        public string Name => "probe";
-        public string Description => "Synthetic only";
-        public int Calls { get; private set; }
-        public async ValueTask<string> ExecuteAsync(string input, ToolContext context, CancellationToken cancellationToken)
-        {
-            Calls++;
-            await action(cancellationToken);
-            return input;
-        }
-    }
-
-    private static AgentRegistry WithProbe(ScriptedChatClient model, Probe probe, Func<bool>? permit = null) =>
-        new([new AgentRegistration(new AgentDefinition("News", "Synthetic only", model, tools: [probe],
-            limits: new RunLimits(maxModelCalls: 2, maxToolCalls: 1), allowTool: (_, call) => call.Name == probe.Name && permit?.Invoke() != false))]);
-
-    private static ChatScript RequestProbe(ChatBarrier? barrier = null) =>
-        new([new ChatResponseUpdate(ChatRole.Assistant,
-            [new FunctionCallContent("a", "probe", new Dictionary<string, object?> { ["input"] = "sample" })])
-        { FinishReason = ChatFinishReason.ToolCalls }], barrier);
-
     [Fact]
     public async Task ApprovalBindsExactOwnerProfileRegistrationAndToolAndStopsAtRevokedContinuation()
     {
