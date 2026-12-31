@@ -115,6 +115,32 @@ public sealed partial class ScheduleLedgerTests
     }
 
     [Fact]
+    public async Task DelayedTimerFencesAnOvertakenWakeButLeavesManualWorkIndependent()
+    {
+        var store = await Open();
+        var ledger = new SqliteScheduleLedger(store);
+        var plan = await Plan(ledger, Daily);
+        var pending = await Due(ledger, plan, 0);
+        var newer = (await ledger.ReadAsync(_address, Token)).Next!;
+        var clock = new Clock(newer.Resolved);
+        using var model = new ScriptedChatClient(Reply("manual"));
+        var registry = Registry(model);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ledger.AdmitAsync(pending, registry, (_, _) => true, clock, Token));
+        Assert.Empty(model.Requests);
+        Assert.Empty((await store.ReadAsync(plan.Root.ThreadId, Token)).Runs);
+        var manual = await Apply(ledger, pending.ExpectedVersion, new ManualWake(), newer.Resolved);
+        var request = pending with { Occurrence = Assert.Single(manual.Changes).Id, ExpectedVersion = manual.Version };
+        var admitted = await ledger.AdmitAsync(request, registry, (_, _) => true, clock, Token);
+        Assert.Equal(RunStatus.Completed, admitted.Execution!.Run.Status);
+        var signal = new AdvancePlan(plan.Generation + 1, newer.Id, false);
+        var advanced = await Apply(ledger, admitted.Receipt.Version, signal, newer.Resolved);
+        Assert.Equal(pending.Occurrence, Assert.Single(advanced.Changes, s => s.State == SlotState.Superseded).Id);
+        Assert.Equal(newer.Id, advanced.Replacement);
+        Assert.Single(model.Requests);
+    }
+
+    [Fact]
     public async Task CancellationAfterAdmissionSettlesOnceAndRetainsReceipt()
     {
         var store = await Open();

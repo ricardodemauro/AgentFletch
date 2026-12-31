@@ -108,6 +108,10 @@ public sealed partial class SqliteScheduleLedger
         var next = await Current(db, root.Id, "Planned", token) ?? throw new InvalidDataException();
         var last = await db.ScheduleChanges.SingleAsync(c => c.Schedule == root.Id && c.Version == root.Version, token);
         var now = clock.GetUtcNow();
+        // Timer delivery can lag behind the clock. Reconcile the newer due
+        // slot before claiming an older scheduled wake, even at equal instants.
+        if (slot.State == "Waiting" && now >= next.Resolved)
+            throw new InvalidOperationException("Reconcile overdue schedule first.");
         if (now < slot.Resolved || now < last.Recorded || !authorized())
             throw new InvalidOperationException("Not due or authority revoked.");
 
