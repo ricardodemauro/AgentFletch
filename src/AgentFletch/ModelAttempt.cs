@@ -38,7 +38,7 @@ internal sealed class ModelAttempt(AgentDefinition agent, CancellationToken stop
             {
                 Temperature = temperature,
                 Tools = agent.ToolRegistry.Count == 0 ? null :
-                    [.. agent.ToolRegistry.Values.Select(tool => tool.Declaration)]
+                    [.. agent.Declarations]
             };
         return true;
     }

@@ -23,9 +23,8 @@ internal static class ModelHistory
     internal static long Available(AgentDefinition agent, string? brief)
     {
         long remaining = agent.Limits.MaxContextBytes - Bytes(agent.SystemInstructions) - (brief == null ? 0 : Bytes(brief));
-        foreach (var descriptor in agent.ToolRegistry.Values)
+        foreach (var tool in agent.Declarations)
         {
-            var tool = descriptor.Declaration;
             remaining -= Bytes(tool.Name) + Bytes(tool.Description) + Bytes(tool.JsonSchema.GetRawText());
         }
         return remaining;
@@ -87,7 +86,7 @@ internal static class ModelHistory
             if (remaining < 0)
                 break;
             while (end > start)
-                selected.Push(Project(history[--end]));
+                selected.Push(Project(history[--end], true));
             if (prior != null)
                 selected.Push(new(ChatRole.User, prior));
         }
@@ -123,14 +122,14 @@ internal static class ModelHistory
         messages.AddRange(selected);
         if (brief != null)
             messages.Add(new(ChatRole.User, brief));
-        messages.AddRange(current.Select(Project));
+        messages.AddRange(current.Select(message => Project(message)));
         return messages;
 
         // Unprivileged model context only. Never append a fictitious user
         // message to the journal or promote host input to system instructions.
         static string HostLabel(string input) => "Host instruction\n" + input;
 
-        static ChatMessage Project(AgentMessage message)
+        ChatMessage Project(AgentMessage message, bool historical = false)
         {
             var role = message.Role switch
             {
@@ -145,6 +144,8 @@ internal static class ModelHistory
                     TextBlock text => new TextContent(text.Text),
                     ToolCallBlock call => new FunctionCallContent(call.CallId, call.Name,
                         call.Arguments.Deserialize<Dictionary<string, object?>>()),
+                    ToolResultBlock result when historical && agent.Discovery != null && SkillDiscovery.IsDiscovery(result.Name) =>
+                        new FunctionResultContent(result.CallId, "{}"),
                     ToolResultBlock result => new FunctionResultContent(result.CallId, result.Text),
                     _ => throw new InvalidDataException()
                 });

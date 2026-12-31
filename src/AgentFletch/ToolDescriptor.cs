@@ -32,7 +32,7 @@ public sealed class ToolDescriptor
         Converters = { new ArgumentValueConverter() }
     };
 
-    private sealed class Function(string name, string description, JsonElement schema) : AIFunctionDeclaration
+    internal sealed class Function(string name, string description, JsonElement schema) : AIFunctionDeclaration
     {
         public override string Name => name;
         public override string Description => description;

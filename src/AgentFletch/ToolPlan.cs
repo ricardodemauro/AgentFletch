@@ -54,6 +54,9 @@ internal sealed class ToolPlan(ToolCallBlock original, ToolContext context, Canc
     private ToolDescriptor.PreparedCall Validate(AgentDefinition agent, ToolCallBlock call)
     {
         stop.ThrowIfCancellationRequested();
+        if (agent.Discovery is { } skills &&
+            ((!SkillDiscovery.Direct(call.Name) && !SkillDiscovery.IsDiscovery(call.Name)) || !skills.Permits(context, call)))
+            throw new UnauthorizedAccessException();
         var descriptor = agent.ToolRegistry[call.Name];
         var prepared = descriptor.Prepare(call.Arguments.GetRawText());
         if (agent.AllowTool?.Invoke(context, call) == false)
