@@ -111,7 +111,8 @@ internal sealed class Researcher(string? text = null, FunctionCallContent? propo
             skillRoot: Path.Combine(AppContext.BaseDirectory, "ResearchSkills"))
         {
             OnDemand = new([new(Recipe, "Check synthetic DDGS metadata.") { DeferredTools = ["search_web", "fetch_page"] }],
-                (context, _) => granted(context.ThreadId)) { MayDisclose = (context, _) => granted(context.ThreadId) }
+                (context, _) => granted(context.ThreadId))
+            { MayDisclose = (context, _) => granted(context.ThreadId) }
         };
         return new AgentRegistry([registration]).Get(Label).Definition;
     }
