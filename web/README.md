@@ -871,13 +871,14 @@ approved proxy hash and current UTC hour. Verify catalog and rates again.
 Start before minute 45. Only then use
 `python3 web/tests/linked_check.py --live-once "$build" "$manifest"`.
 Six individual reservations of $0.025 total $0.15. Each exchange permits
-8,192 request bytes, 8,192 reported input tokens, 1,536 completion tokens and
-80 seconds including strict settlement. At the above uncached rates the
+8,192 request bytes and 8,192 reported input tokens. With the standard
+1,536 completion tokens and the above uncached rates the
 six-call estimates are $0.0258048 peak or $0.0129024 off-peak. These estimates
 are not billing guarantees. The exchange loop has 520 seconds within the
 existing 570-second outer alarm. Both modes use the actual 90-second run
-timeout. Exchanges four and five each get **40 seconds** including settlement
-because they share a run. Check remaining time from the durable start before
+timeout. Including strict settlement, exchanges 1–3 and 6 get 80 seconds
+each. Exchanges 4 and 5 get 40 seconds each because they share a run.
+Check remaining time from the durable start before
 reservation and dispatch. Withhold release after 85 seconds, preserving a
 five-second margin. Never retry or fall back.
 
