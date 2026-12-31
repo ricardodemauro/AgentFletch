@@ -207,8 +207,8 @@ internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnaps
             !detached && root.Runs.Count(r => r.DeliveryId == null) > 2 ||
             root.Invocations.Any(i => i.Call.Name == TodoTool.ToolName && !root.Runs.Skip(1).Any(r =>
                 r.Id == i.RunId && ReviewEdge.Consent(r))) ||
-            child?.Invocations.Any(i => !WorkspaceProfile.Reader(i.Call.Name) && i.Call.Name != "ask_parent") == true ||
-            root.Invocations.Any(i => i.Call.Name != route.AssignmentTool && i.Call.Name is not ("answer_child" or TodoTool.ToolName)))
+            child?.Invocations.Any(i => !(route.Hybrid && ReviewStage.Auxiliary(i) && i.Call.Name != "list_agents") && !WorkspaceProfile.Reader(i.Call.Name) && i.Call.Name != "ask_parent") == true ||
+            root.Invocations.Any(i => !(route.Hybrid && ReviewStage.Auxiliary(i)) && i.Call.Name != route.AssignmentTool && i.Call.Name is not ("answer_child" or TodoTool.ToolName)))
             throw new InvalidDataException();
         var steps = new List<ReviewStep>();
         var question = Tree.Receipts.SingleOrDefault(r => r.Delivery.Kind == DeliveryKind.Question);
@@ -271,8 +271,8 @@ internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnaps
         };
     }
 
-    private static bool Succeeded(ThreadSnapshot journal, Guid run, string? call, string name) =>
-        journal.Invocations.SingleOrDefault(i => i.RunId == run) is { Status: InvocationStatus.Succeeded } item &&
+    private bool Succeeded(ThreadSnapshot journal, Guid run, string? call, string name) =>
+        journal.Invocations.SingleOrDefault(i => i.RunId == run && !(edge?.Hybrid == true && ReviewStage.Auxiliary(i))) is { Status: InvocationStatus.Succeeded } item &&
         item.Call.Name == name && (call == null || item.Call.CallId == call);
 
     private static void CheckReply(IEnumerable<AgentMessage> messages, string expected)

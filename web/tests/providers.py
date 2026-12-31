@@ -43,7 +43,7 @@ def check_checklist_events(events, prompt):
 
 
 def verify(site, fixture, browser):
-    for name in ['AgentFletch.Web.dll', 'Skills/test-plan-v1/SKILL.md', 'SharedSkills/project-brief-v1/SKILL.md', *[p.relative_to(site.output) for p in (site.output / 'wwwroot').iterdir()]]:
+    for name in ['AgentFletch.Web.dll', 'Skills/delegation-v1/SKILL.md', 'Skills/test-plan-v1/SKILL.md', 'SharedSkills/project-brief-v1/SKILL.md', *[p.relative_to(site.output) for p in (site.output / 'wwwroot').iterdir()]]:
         assert (site.output / name).read_bytes() == (fixture / name).read_bytes()
     assert not (site.output / 'ProviderFixture.dll').exists()
     context = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 820})
@@ -730,8 +730,8 @@ def verify(site, fixture, browser):
                 JOIN Receipts p ON p.Delivery=a.QuestionDelivery JOIN Receipts c ON c.Delivery=a.AnswerDelivery
                 WHERE q.Task=? AND p.Destination=? AND c.Destination=? AND p.Run=a.ParentRun""",
                               (task, parent, child)).fetchone() == (1,)
-            for actor, expected in [(parent, [tool, "answer_child"] + ["write_todo"] * version),
-                                    (child, ["ask_parent", "read_file"])]:
+            for actor, expected in [(parent, ["list_skills", "load_skill", "list_agents", tool, "list_skills", "load_skill", "answer_child"] + ["write_todo"] * version),
+                                    (child, ["list_skills", "load_skill", "ask_parent", "read_file"])]:
                 assert db.execute("""SELECT t.Name,t.Status FROM ToolInvocations t JOIN Runs r ON r.Id=t.RunId
                     WHERE r.ThreadId=? ORDER BY r.Position,t.Position""", (actor,)).fetchall() == [(n, 3) for n in expected]
             return child.lower()
@@ -947,7 +947,7 @@ def verify(site, fixture, browser):
         expect(button(tab, "Cancel Analyst")).to_be_visible(timeout=TIMEOUT)
         # CanCancel also covers unclaimed work. Wait for the parent and held child dispatches.
         deadline = time.monotonic() + TIMEOUT / 1000
-        while len(count()) < before_cancel + 2:
+        while len(count()) < before_cancel + 5:
             assert time.monotonic() < deadline
             time.sleep(.05)
         other = projection(tab, "/background")
@@ -1034,7 +1034,8 @@ def verify(site, fixture, browser):
                     (0, runs[0][0], "transfer_to_agent", 3, "[]"), (1, runs[1][0], "return_to_agent", 3, "[]")]
             assert db.execute("""SELECT r.Position,t.Name FROM Runs r JOIN ToolInvocations t ON r.Id=t.RunId
                 WHERE r.ThreadId=? ORDER BY r.Position,t.Position""", (thread,)).fetchall() == [
-                    (0, "transfer_to_agent"), (1, "read_file"), (1, "return_to_agent")] + [(3, "write_todo")] * saved
+                    (0, "list_skills"), (0, "load_skill"), (0, "list_agents"), (0, "transfer_to_agent"),
+                    (1, "list_skills"), (1, "load_skill"), (1, "read_file"), (1, "return_to_agent")] + [(3, "write_todo")] * saved
             assert not db.execute("SELECT 1 FROM Tasks WHERE Root=?", (thread,)).fetchone()
 
     with site.running(fixture, personal=True, workspace="handbook"):
@@ -1075,7 +1076,7 @@ def verify(site, fixture, browser):
             expect(tab.get_by_label("Queued for QA Lead")).to_contain_text("Review staging", timeout=TIMEOUT)
             (site.data / ("dispatches." + gate)).touch()
             state(tab, "QA Lead · Paused")
-            assert len(count()) == previous + 1
+            assert len(count()) == previous + (4 if gate == "transfer" else 1)
             button(tab, "Run queued review").click()
             expect(tab.locator(".report")).to_contain_text("staging dashboard", timeout=TIMEOUT)
             assert [s["owner"] for s in projection(tab, "/review")["steps"]] == ["QA Lead", "QA Lead", "Analyst", "QA Lead"]
@@ -1107,6 +1108,25 @@ def verify(site, fixture, browser):
         assert not final["canSave"] and final["checklist"]["version"] == 1 and final["steps"][:3] == returned["steps"]
         assert len(count()) == before + 2 and readme.read_text() == content
         check_switches(1)
+
+    # Old durable bindings must never enroll in the new runner, even if the
+    # operator authorized the same pair, workspace and mode.
+    with site.running(fixture, personal=True, workspace="handbook", prior_reviews=True):
+        tab.goto(site.origin)
+        pair(tab, site)
+        state(tab, "Ready")
+        archived = pass_review("Inspect staging")
+        expect(tab.locator(".report")).to_contain_text("staging dashboard", timeout=TIMEOUT)
+        before = len(count())
+    with site.running(fixture, personal=True, workspace="handbook"):
+        tab.goto(archived)
+        pair(tab, site)
+        expect(tab.get_by_role("alert")).to_contain_text("History only", timeout=TIMEOUT)
+        expect(tab.locator(".report")).to_contain_text("staging dashboard", timeout=TIMEOUT)
+        saved = projection(tab, "/review")
+        assert not saved["canSave"] and not saved["canStart"]
+        assert workshop_submit(tab, "review", "prompt", dict(snapshot=saved["snapshot"], message="[plan] No")) == 404
+        assert len(count()) == before
 
     context.close()
 

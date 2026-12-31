@@ -14,6 +14,7 @@ public sealed record SkillSummary(string Id, string Description)
 public sealed class SkillMenu(IEnumerable<SkillSummary> entries, Func<ToolContext, string, bool>? permitted = null)
 {
     public ImmutableArray<SkillSummary> Entries { get; } = [.. entries.OrderBy(e => e.Id, StringComparer.Ordinal)];
+    public ImmutableArray<string> AlwaysInclude { get; init; } = [];
     public Func<ToolContext, string, bool>? MayDisclose { get; init; }
     internal bool Allows(ToolContext context, string id) => permitted?.Invoke(context, id) != false;
 }

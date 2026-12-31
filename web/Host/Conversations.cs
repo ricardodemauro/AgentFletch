@@ -20,18 +20,20 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
 {
     private readonly Dictionary<ReviewEdge, Plans> _named = models.ReviewsByRoute.Where(pair => !pair.Key.Handoff).ToDictionary(
         pair => pair.Key, pair => new Plans(store, directory, id => CatalogAgent(directory, id) == pair.Key.Marker,
-            stopping, edge: pair.Key, namedRegistry: pair.Value, stops: models.Stops));
+            stopping, edge: pair.Key, namedRegistry: pair.Value, stops: models.Stops,
+            archived: id => pair.Key.Hybrid && CatalogAgent(directory, id) == pair.Key.LegacyMarker));
 
     private readonly Reviews? _handoff = models.ReviewsByRoute.Keys.SingleOrDefault(e => e.Handoff) is { } route
-        ? new(store, id => CatalogAgent(directory, id) == route.Marker, stopping, route, models.ReviewsByRoute[route], models.Stops) : null;
+        ? new(store, id => CatalogAgent(directory, id) == route.Marker, stopping, route, models.ReviewsByRoute[route], models.Stops,
+            id => route.Hybrid && CatalogAgent(directory, id) == route.LegacyMarker) : null;
 
-    public Reviews ReviewPanel(Guid id) => _handoff != null && CatalogAgent(directory, id) == _handoff.Edge!.Marker
+    public Reviews ReviewPanel(Guid id) => _handoff != null && _handoff.Edge!.Recognizes(CatalogAgent(directory, id))
         ? _handoff : Coordinator;
 
     public Plans Panel(Guid id, bool detached)
     {
         var marker = CatalogAgent(directory, id);
-        return _named.FirstOrDefault(pair => pair.Key.Detached == detached && pair.Key.Marker == marker).Value
+        return _named.FirstOrDefault(pair => pair.Key.Detached == detached && pair.Key.Recognizes(marker)).Value
             ?? (detached ? Background : Planner);
     }
 

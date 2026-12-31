@@ -11,6 +11,35 @@ public sealed class DeferredToolTests : IDisposable
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory();
     public void Dispose() => _root.Delete(true);
     private static CancellationToken Token => TestContext.Current.CancellationToken;
+    [Fact]
+    public void DelegationExamplesBindToTheActualControlContracts()
+    {
+        var tools = ToolDescriptor.Register([
+            new ControlTool<TransferArguments>("transfer_to_agent", "Transfer"),
+            new ControlTool<ReturnArguments>("return_to_agent", "Return"),
+            new ControlTool<DelegateInput>("delegate_task", "Link"),
+            new ControlTool<DetachInput>("detach_task", "Detach"),
+            new ControlTool<AskInput>("ask_parent", "Ask"),
+            new ControlTool<AnswerInput>("answer_child", "Answer")
+        ]);
+        var recipe = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "delegation-v1.md")).ReplaceLineEndings("\n");
+        var examples = recipe.Split('`').Where(t => t.StartsWith('{') || t.StartsWith("json\n", StringComparison.Ordinal));
+        var names = new HashSet<string>();
+        foreach (var example in examples)
+        {
+            var text = example.StartsWith('{') ? example : example[4..];
+            var envelope = JsonElement.Parse(text.Replace("<task UUID>", Guid.NewGuid().ToString())
+                .Replace("<question UUID>", Guid.NewGuid().ToString()), new JsonDocumentOptions { AllowDuplicateProperties = false });
+            Assert.Equal(2, envelope.EnumerateObject().Count());
+            var name = envelope.GetProperty("name").GetString()!;
+            Assert.True(names.Add(name));
+            var args = envelope.GetProperty("arguments");
+            if (name == "list_agents") Assert.Empty(args.EnumerateObject());
+            else Assert.NotNull(tools[name].Prepare(args.GetRawText()));
+        }
+        Assert.True(names.SetEquals(tools.Keys.Append("list_agents")));
+    }
+
     private sealed record Query([Range(1, 3)] int Limit);
     private sealed record Request(Query[] Queries);
     private sealed record Result(bool Retrieved, string Reason);

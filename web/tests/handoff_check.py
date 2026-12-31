@@ -513,7 +513,10 @@ def exercise(data, build, root, meter, model, linked=None):
     finally:
         os.close(rx)
         os.close(tx)
-    # The panel requires a configured model even for viewing. Only Offline can run here.
+    # Reopen under the same frozen direct-control configuration. Only Offline
+    # can run here. The current hybrid host opens old bindings read-only,
+    # covered separately by the published profile upgrade check.
+    host = host + ['--prior-reviews']
     thread = prior[0].lower()
     log = data/'dispatches'
     before = log.read_bytes() if log.exists() else b''
