@@ -158,7 +158,23 @@ internal sealed class Offline(string log) : HttpMessageHandler
                 Frame(new { content = agent + (prompt == "Recall" ? " remembered" : " ready") }, "stop")
         };
         var instructions = messages[0].GetProperty("content").GetString()!;
-        if (instructions.StartsWith("Select the scope of an inactive ddgs-docs skill", StringComparison.Ordinal))
+        if (instructions.StartsWith("Draft one public plain text note.", StringComparison.Ordinal))
+        {
+            if (router || messages.GetArrayLength() != 2 || root.TryGetProperty("tools", out _) ||
+                !root.GetProperty("stream_options").GetProperty("include_usage").GetBoolean() ||
+                root.GetProperty("model").GetString() != "gpt-oss:120b") throw new InvalidDataException();
+            using var input = JsonDocument.Parse(prompt!);
+            var original = input.RootElement.GetProperty("original").GetString();
+            var candidate = input.RootElement.GetProperty("brief").GetString() switch
+            {
+                "Summarize the release." when original == null => JsonSerializer.Serialize(new { text = "Offline release ready.\n" }),
+                "Add mobile coverage." when original != null => JsonSerializer.Serialize(new { text = original + "Test on mobile.\n" }),
+                "Redirect" => """{"text":"Unapproved","path":"notes.txt"}""",
+                _ => throw new InvalidDataException()
+            };
+            body = Frame(new { content = candidate }, "stop");
+        }
+        else if (instructions.StartsWith("Select the scope of an inactive ddgs-docs skill", StringComparison.Ordinal))
         {
             if (router || messages.GetArrayLength() != 2 || instructions.Contains("write_file", StringComparison.Ordinal) ||
                 !root.GetProperty("stream_options").GetProperty("include_usage").GetBoolean() ||

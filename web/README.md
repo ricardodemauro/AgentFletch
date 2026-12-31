@@ -24,6 +24,61 @@ Use a trusted workstation and browser profile without untrusted local HTTPS serv
 
 Keep the entire published `notices/` folder beside the host. It includes the [package inventory](Notices/README.txt), the project license, the Angular build's exact `3rdpartylicenses.txt` and the .NET license and notice files. These files stay outside the HTTP asset routes. The package test compares the inventory to the framework-dependent host's published dependency manifest. Review the inventory, source pins and notice files when upgrading the SDK, dependencies or frontend build. Reassess native assets for the target platform before redistribution. Self-contained and custom runtime builds require their own review.
 
+## Workspace Editor (opt-in local Linux)
+
+Use this for short public notes on a trusted workstation. The existing **Editor**
+agent still edits chat text only. Workspace Editor requires the operator's
+server-side `OLLAMA_API_KEY` for GPT-OSS 120B. From the published directory,
+with the host stopped, prepare a **new** dedicated tree.
+
+```sh
+umask 077
+data="$HOME/.agentfletch-chat"
+mkdir -p "$data/edits/qa"
+AGENTFLETCH_EDITOR=qa dotnet AgentFletch.Web.dll "$data"
+```
+
+The data directory, `edits` and the chosen folder must be private (0700).
+Use a stable alias (lowercase letter then up to 23 lowercase letters, digits
+or hyphens). Never repurpose an alias or bind this folder into another
+agent's workspace. Use only private local storage with Linux statx and renameat2.
+Keep other writers, sync services, untrusted local users and mounts out of this
+tree. Native revision checks and the single-host gate cannot protect a file
+against an external writer racing the final rename.
+
+Pair as owner and choose **Workspace Editor · qa · v1**. Start a new chat for
+each operation. These are literal, case-sensitive request forms.
+
+- `List` lists visible approved names locally. `Read report.txt` shows a local snapshot.
+- `Create report.txt Summarize this release for testers. Offline mode now works.`
+  proposes a new file and will never overwrite one.
+- `Edit report.txt Add a reminder to test on mobile.` proposes a complete revision
+  based on a fresh read. The other permitted name is `notes.txt`.
+
+Only use **public** content. Create and Edit send the brief and, for Edit,
+the complete validated note to Ollama Cloud once. Charges may apply. The
+request, accepted text and receipts remain in private local history. Use
+nonblank printable ASCII with LF, at most 2,048 bytes and fewer than 200
+line breaks. No BOM, links in the filesystem, binary files or secrets.
+Common credential markers are rejected, but filtering cannot identify
+every secret. Never put private material into the folder or chat.
+
+Choose **Review change** and compare the entire proposed text with the
+original before approving. The decision covers the workspace, conversation,
+run, command and exact bytes. Only owner approval grants a local one-shot
+native create or revision-checked edit. The model gets no tools. Rejection,
+chat instructions, follow-ups, reconnection and recovery cannot trigger a save.
+A saved receipt describes that operation, not the current file. Use a fresh
+Read to check later contents. Restart without the variable to disable access.
+For permanent revocation retire that alias, including its pending approvals.
+
+On an uncertain save stop the host, preserve a consistent backup of the whole
+data directory and reconcile the file, invocation receipt and
+`edit-<alias>-<name>.hold` (thread UUID bytes) before further changes.
+Leave uncertain targets quarantined. Never replay the change or delete
+decision records to retry. Prefer a fresh alias with independently verified
+copies if the outcome cannot be established.
+
 ## Skill Author (local Linux only)
 
 This optional local mock creates a real, reviewable file from the

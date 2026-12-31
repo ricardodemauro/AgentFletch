@@ -40,7 +40,7 @@
       }
       @if (remote()) {
         <span class="tag remote">{{target()?.provider || 'Cloud'}}{{target() ? ' · ' + target()?.label : ''}}</span>
-      } @else if (projectReview() || agent() === 'Skill Author · Ollama GPT-OSS 120B') { <span class="tag remote">Ollama · GPT-OSS 120B</span>
+      } @else if (projectReview() || editing() || agent() === 'Skill Author · Ollama GPT-OSS 120B') { <span class="tag remote">Ollama · GPT-OSS 120B</span>
       } @else { <span class="tag">Local mock</span> }
       @if (!active() || active()?.kind === 'chat') { <span class="status" [class.ready]="state() === 'Ready'" role="status">{{state()}}</span> }
     </header>
@@ -123,6 +123,10 @@
           } @else if (agent() === 'Researcher · DDGS 9.16.1 (offline)') {
             <h1>Check a documentation source</h1>
             <p>Try “What limits the number of results?” This local demo searches synthetic DDGS metadata and cites the approved PyPI link. No live lookup.</p>
+          } @else if (editing()) {
+            <h1>Review a change before saving</h1>
+            <p>Try “Create report.txt Write a short release summary” or “Edit notes.txt Add a reminder to test offline”.
+              Use “List” to see filenames and “Read notes.txt” for a local snapshot. One request per chat. Only public notes, up to 2 KiB of plain ASCII text.</p>
           } @else if (agent() === 'Skill Author · Ollama GPT-OSS 120B') {
             <h1>Propose a documentation skill</h1>
             <p>Describe the audience and documentation you need, such as “Find public API examples for testers”.
@@ -149,15 +153,15 @@
             @if (message.role === 'assistant') { <b><svg><use href="#bird"/></svg>{{agent()}}</b> }
             @for (block of message.content; track $index) {
               @if (block.type === 'text') {
-                @if (message.role === 'assistant') { <af-markdown [source]="block.text" /> }
+                @if (message.role === 'assistant' && !editing()) { <af-markdown [source]="block.text" /> }
                 @else { <div>{{block.text}}</div> }
               }
             }
           </article>
         }
-        @if ((agent() === 'Skill Author · ddgs-docs' || agent() === 'Skill Author · Ollama GPT-OSS 120B') && state() === 'Ready' && active()) {
+        @if ((editing() || agent() === 'Skill Author · ddgs-docs' || agent() === 'Skill Author · Ollama GPT-OSS 120B') && state() === 'Ready' && active()) {
           @for (thread of [active()!]; track thread.id) {
-            <af-draft-review [id]="thread.id" (written)="refreshDraft($event)" (locked)="lock()" />
+            <af-draft-review [file]="editing()" [id]="thread.id" (written)="refreshDraft($event)" (locked)="lock()" />
           }
         }
         @if (queue().directoryUsage; as usage) {
@@ -178,7 +182,7 @@
             </div>
           }
         }
-        @if (partial()) { <article class="stream"><b><svg><use href="#bird"/></svg>{{agent()}}</b><af-markdown [source]="partial()" [streaming]="true" /></article> }
+        @if (partial()) { <article class="stream"><b><svg><use href="#bird"/></svg>{{agent()}}</b>@if (editing()) { <div>{{partial()}}</div> } @else { <af-markdown [source]="partial()" [streaming]="true" /> }</article> }
         @else if (catchingUp() && state() === 'Working') { <p>Reconnected during a reply. Waiting for the saved conversation…</p> }
         @else if (state() === 'Working') { <p>Preparing reply…</p> }
       </div>
@@ -192,7 +196,10 @@
       @if (active()?.model?.configured === false) {
         <p class="notice">Saved history only. Restore the {{target()?.provider}} key{{workspace() ? ' and original workspace and skill grants' : agent() === 'Directory' ? ' and Directory grant' : personal() ? ' and Personal assistant grant' : cloudList() ? ' and checklist grant' : ''}} on the host and restart to continue this chat.</p>
       } @else {
-      @if (agent() === 'Skill Author · Ollama GPT-OSS 120B') {
+      @if (editing()) {
+        <div class="routing">notes.txt · report.txt · Create and Edit send instructions and edit contents to Ollama Cloud.
+          Charges may apply. Public data only. Approval stays local.</div>
+      } @else if (agent() === 'Skill Author · Ollama GPT-OSS 120B') {
         <div class="routing">First message only · Ollama Cloud · Charges may apply. Approval stays local.</div>
       } @else if (remote() && target()) {
         @if (workspace()) {

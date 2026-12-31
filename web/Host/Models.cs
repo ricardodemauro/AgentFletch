@@ -15,6 +15,7 @@ internal sealed class Models
     public const string CloudList = "Cloud checklist", ListBinding = CloudList + "/" + DirectoryProfile.Route;
     private static readonly string[] Standard = ["Outline", "Echo", Reviews.Label, Plans.Label, Plans.BackgroundLabel, Assistant, Editor, ChecklistClient.Agent];
     public CompletionStops Stops { get; } = new();
+    public WorkspaceEditor? Notes { get; private set; }
     public WorkspaceProfile? Workspace { get; }
     public Dictionary<ReviewEdge, AgentRegistry> ReviewsByRoute { get; } = new();
     public string[] Agents { get; private set; } = [
@@ -79,12 +80,22 @@ internal sealed class Models
 
             if (option.Id == DirectoryProfile.Route)
             {
+                ProviderClient TextClient(Func<bool> granted, Guid run, int step) =>
+                    new ProviderClient(option, key!, slots, transport, usage => usage.Save(directory, run, step),
+                        granted, 1, onLength: () => Stops.Record(run, step), meteredText: true);
+                if (Environment.GetEnvironmentVariable("AGENTFLETCH_EDITOR") is string alias)
+                {
+                    if (client == null) throw new InvalidOperationException("Workspace Editor requires configured Ollama.");
+                    Notes = new(directory, alias, store, TextClient);
+                    var reader = Notes.Reader();
+                    Agents = [.. Agents, reader.Id];
+                    Bindings.Add(reader.Id, new(reader.Id, reader.Id, null,
+                        new PiDispatcher(store, reader, new PiModel("openai-completions", provider, model))));
+                }
                 if (draft == SkillProposal.Mode)
                 {
                     if (client == null) throw new InvalidOperationException("Skill proposals require configured Ollama.");
-                    var author = SkillProposal.Profile(store, directory, (granted, run) =>
-                        new ProviderClient(option, key!, slots, transport, usage => usage.Save(directory, run, 1),
-                            granted, 1, onLength: () => Stops.Record(run, 1), meteredText: true));
+                    var author = SkillProposal.Profile(store, directory, (granted, run) => TextClient(granted, run, 1));
                     Agents = [.. Agents, author.Id];
                     Bindings.Add(author.Id, new(author.Id, author.Id, null,
                         new PiDispatcher(store, author, new PiModel("openai-completions", provider, model))));

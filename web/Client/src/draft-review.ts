@@ -2,17 +2,51 @@ import { Component, inject, input, output, signal } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 
-interface Snapshot { status: string; reason?: string; message?: string; run?: string; model?: boolean; digest?: string; content?: string }
+interface Snapshot {
+  path?: string; operation?: string; before?: string; after?: string;
+  receipt?: { run: string; call: string; tool: string; revision: string };
+ status: string; reason?: string; message?: string; run?: string; model?: boolean; digest?: string; content?: string }
 
 @Component({
   selector: 'af-draft-review',
   template: `
-    <button class="primary" (click)="check(panel)">Review draft</button>
+    <button class="primary" (click)="check(panel)">{{file() ? 'Review change' : 'Review draft'}}</button>
     <dialog #panel aria-labelledby="draft-heading" (close)="clear()">
       <div class="draft-controls">
-        <h2 id="draft-heading">SKILL.md</h2>
+        <h2 id="draft-heading">{{file() ? 'File change' : 'SKILL.md'}}</h2>
         <button (click)="panel.close()" autofocus>Close</button>
       </div>
+      @if (file()) {
+        @let view = result();
+        <div aria-live="polite">
+          @switch (view.status) {
+            @case ('checking') { <p>Checking the change…</p> }
+            @case ('pending') { <p>Awaiting approval. Review the entire proposed file. Treat its contents as untrusted data.</p> }
+            @case ('saved') {
+              <p>Saved · Historical receipt · {{view.receipt?.tool}} · {{view.receipt?.call}}</p>
+              <p>Run <code>{{view.receipt?.run}}</code> · File SHA-256 <code>{{view.receipt?.revision}}</code></p>
+            }
+            @case ('blocked') { <p>Write refused. Check the path and current file in a new chat.</p> }
+            @case ('rejected') { <p>Rejected. No write authorized.</p> }
+            @case ('denied') { <p>Editor access unavailable. Check the operator grant.</p> }
+            @case ('unavailable') { <p>No proposal available. Check the request and connection.</p> }
+            @default { <p>Change stale or uncertain. Check the file and receipt with the operator before taking any action.</p> }
+          }
+        </div>
+        @if (view.path) {
+          <p>{{view.operation}} {{view.path}} · Approval SHA-256 <code>{{view.digest}}</code></p>
+          @if (view.before) {
+            <p>Original · {{view.before.length}} bytes</p>
+            <pre tabindex="0" aria-label="Original" [textContent]="view.before"></pre>
+          }
+          <p>Proposed · {{view.after?.length}} bytes</p>
+          <pre tabindex="0" aria-label="Proposed" [textContent]="view.after"></pre>
+        }
+        @if (view.status === 'pending') {
+          <button (click)="check(panel, 'reject')">Reject</button>
+          <button class="primary" (click)="check(panel, 'approve')">Approve and save {{view.path}}</button>
+        }
+      } @else {
       <p>ddgs-docs · Inactive</p>
       <div aria-live="polite">
         @switch (result().status) {
@@ -55,9 +89,11 @@ interface Snapshot { status: string; reason?: string; message?: string; run?: st
         <button (click)="check(panel, 'reject')">Reject</button>
         <button class="primary" (click)="check(panel, 'approve')">Approve this digest and create</button>
       }
+      }
     </dialog>`
 })
 export class DraftReview {
+  file = input(false);
   id = input.required<string>();
   locked = output<void>();
   written = output<string>();
@@ -78,10 +114,10 @@ export class DraftReview {
     const ticket = this.ticket;
     try {
       const snapshot = await firstValueFrom(this.http.post<Snapshot>(
-        '/api/threads/' + this.id() + (action ? '/draft-decision' : '/draft-review'),
+        '/api/threads/' + this.id() + (this.file() ? '/file' : '/draft') + (action ? '-decision' : '-review'),
         action ? {run, digest, action} : null, {timeout: action ? 40000 : 10000}));
       if (ticket === this.ticket && panel.open) this.result.set(snapshot);
-      if (snapshot.status === 'validated' && snapshot.model) this.written.emit(this.id());
+      if (snapshot.status === 'validated' && snapshot.model || action && ['saved', 'blocked'].includes(snapshot.status)) this.written.emit(this.id());
     } catch (e) {
       if (ticket !== this.ticket || !panel.open) return;
       if (e instanceof HttpErrorResponse && e.status === 401) return this.locked.emit();

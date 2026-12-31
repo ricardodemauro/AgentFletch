@@ -15,6 +15,8 @@ internal static class WebEntry
         var hosted = initialize || args is ["--hosted", _, _];
         if (hosted && Environment.GetEnvironmentVariable("AGENTFLETCH_SKILL_AUTHOR") == SkillProposal.Mode)
             throw new InvalidOperationException("Skill proposals require local mode.");
+        if (hosted && Environment.GetEnvironmentVariable("AGENTFLETCH_EDITOR") != null)
+            throw new InvalidOperationException("Workspace editing requires local mode.");
         var gateway = OwnerGateway.Configure(hosted);
         if (hosted) args = args[1..];
         if (args.Length is < 1 or > 2 || !Path.IsPathFullyQualified(args[0]))
@@ -102,25 +104,31 @@ internal static class WebEntry
         app.MapGet("/api/threads", threads.List);
         app.MapPost("/api/threads", threads.Create);
         app.MapGet("/api/threads/{id:guid}/queue", threads.Queue);
-        app.MapPost("/api/threads/{id:guid}/draft-review", async (Guid id, HttpContext context) =>
+        MapDecision("draft", threads.ReviewDraft, threads.DecideDraft);
+        MapDecision("file", (id, token) => threads.FileReview(id, null, token), threads.FileReview);
+        void MapDecision(string name, Func<Guid, CancellationToken, Task<IResult>> review,
+            Func<Guid, DraftDecision, CancellationToken, Task<IResult>> decide)
         {
-            if (!owner.Authorized(context, out var expiry)) return Results.Unauthorized();
-            using var admission = CancellationTokenSource.CreateLinkedTokenSource(stopping, context.RequestAborted, expiry);
-            var result = await threads.ReviewDraft(id, admission.Token);
-            return owner.Authorized(context, out _) ? result : Results.Unauthorized();
-        });
-        app.MapPost("/api/threads/{id:guid}/draft-decision", async (Guid id, JsonElement body, HttpContext context) =>
-        {
-            if (!owner.Authorized(context, out var expiry)) return Results.Unauthorized();
-            using var admission = CancellationTokenSource.CreateLinkedTokenSource(stopping, context.RequestAborted, expiry);
-            if (body.ValueKind != JsonValueKind.Object || body.EnumerateObject().Count() != 3 ||
-                !body.TryGetProperty("run", out var run) || run.ValueKind != JsonValueKind.String || !run.TryGetGuid(out var proposal) ||
-                !body.TryGetProperty("digest", out var digest) || digest.ValueKind != JsonValueKind.String ||
-                !body.TryGetProperty("action", out var action) || action.ValueKind != JsonValueKind.String)
-                return Results.BadRequest();
-            var result = await threads.DecideDraft(id, new(proposal, digest.GetString()!, action.GetString()!), admission.Token);
-            return owner.Authorized(context, out _) ? result : Results.Unauthorized();
-        });
+            app.MapPost("/api/threads/{id:guid}/" + name + "-review", async (Guid id, HttpContext context) =>
+            {
+                if (!owner.Authorized(context, out var expiry)) return Results.Unauthorized();
+                using var admission = CancellationTokenSource.CreateLinkedTokenSource(stopping, context.RequestAborted, expiry);
+                var result = await review(id, admission.Token);
+                return owner.Authorized(context, out _) ? result : Results.Unauthorized();
+            });
+            app.MapPost("/api/threads/{id:guid}/" + name + "-decision", async (Guid id, JsonElement body, HttpContext context) =>
+            {
+                if (!owner.Authorized(context, out var expiry)) return Results.Unauthorized();
+                using var admission = CancellationTokenSource.CreateLinkedTokenSource(stopping, context.RequestAborted, expiry);
+                if (body.ValueKind != JsonValueKind.Object || body.EnumerateObject().Count() != 3 ||
+                    !body.TryGetProperty("run", out var run) || run.ValueKind != JsonValueKind.String || !run.TryGetGuid(out var proposal) ||
+                    !body.TryGetProperty("digest", out var digest) || digest.ValueKind != JsonValueKind.String ||
+                    !body.TryGetProperty("action", out var action) || action.ValueKind != JsonValueKind.String)
+                    return Results.BadRequest();
+                var result = await decide(id, new(proposal, digest.GetString()!, action.GetString()!), admission.Token);
+                return owner.Authorized(context, out _) ? result : Results.Unauthorized();
+            });
+        }
         MapPanel("review", (id, action, request, token) => threads.ReviewPanel(id).Handle(id, action, request, token));
         MapPanel("plan", (id, action, request, token) => threads.Panel(id, false).Handle(id, action, request, token));
         MapPanel("background", (id, action, request, token) => threads.Panel(id, true).Handle(id, action, request, token));
@@ -159,7 +167,7 @@ internal static class WebEntry
             using var socket = await context.WebSockets.AcceptWebSocketAsync();
             await SocketTransport.RunAsync(socket, connection, 32 * 1024, stop.Token, () => threads.StillAuthorized(thread),
                 models.Workspace?.HasBinding(thread.Binding) == true ? ChatProjection.Workspace :
-                thread.Binding is DirectoryProfile.Binding or Models.ListBinding or Models.PersonalBinding or ChecklistClient.Agent or Researcher.Label or SkillAuthor.Label or SkillProposal.Label ? ChatProjection.Project : null);
+                models.Notes?.Label == thread.Binding || thread.Binding is DirectoryProfile.Binding or Models.ListBinding or Models.PersonalBinding or ChecklistClient.Agent or Researcher.Label or SkillAuthor.Label or SkillProposal.Label ? ChatProjection.Project : null);
             return Results.Empty;
         });
 
