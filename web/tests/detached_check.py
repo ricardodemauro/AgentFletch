@@ -7,9 +7,9 @@ from linked_check import POSITIONS
 
 EDGE = 'detached'
 PROMPT = 'Review release checks. Use detach_task for Analyst with zero history. '+linked.INSTRUCTIONS
-FIRST = '9de91f90510864567b30df251f37cba6726be9075a7f4eac99c7b2a54a56da89'
+FIRST = 'cdcbd15a27ae05ee3562236dd626e075cda5e7964649a3cc352fb63627c25dc2'
 if linked.POLICY == linked.EXTENDED:
-    FIRST = '083b7653eea5e99166238ef10396b2bd80faea8a72d78cf1ec22195e5c1cb2af'
+    FIRST = 'c0e6008554a8b41636ffc0ed96ba1b14f2bb78ed122d1660b37b55990901653e'
 SCOPES = (FIRST, linked.SCOPES[1], 'a11b06962bf59c2e112eca4f9163c0d4f83f091185890ac88c0f924f40898be0',
           linked.READER, linked.READER, '05f8dc15f5e7b72697bbd6b753374626f1b89d6ebfb14a1d4de9f522d5ed5728')
 

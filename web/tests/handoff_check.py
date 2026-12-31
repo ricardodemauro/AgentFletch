@@ -334,13 +334,18 @@ def packet(fd, maximum):
     return receive(fd,size)
 
 
-def paid(root, meter, index, body, checked, deadline, alive):
+def paid(root, meter, index, body, checked, deadline, alive, release_by=None):
+    # In a six-exchange review the fourth and fifth calls share one 90s run.
+    seconds = 40 if meter.requests == 6 and index in (3,4) else 80
+
     def ready():
         if meter.model == DEEPSEEK:
             meter.check_hour()
         now = time.monotonic()
         check(alive(), 'process-exited')
         check(time.gmtime().tm_min < 55, 'hour-window')
+        if meter.requests == 6:
+            check(release_by is not None and release_by-now >= seconds, 'run-time-remaining')
         check(now-checked < 20, 'stale-snapshot')
         check(0 <= index < meter.requests, 'request-count')
         check(deadline-now >= (meter.requests-index)*80, 'remaining-time')
@@ -352,7 +357,7 @@ def paid(root, meter, index, body, checked, deadline, alive):
         reserve(root,index+1,body)
         ready()
     # The controller's outer alarm remains armed. Bound even slow trickles.
-    outer = signal.setitimer(signal.ITIMER_REAL,80)[0]
+    outer = signal.setitimer(signal.ITIMER_REAL,seconds)[0]
     start_time = time.monotonic()
     with gate(index, 'deadline'):
         check(outer >= 80, 'outer-deadline')
@@ -365,7 +370,7 @@ def paid(root, meter, index, body, checked, deadline, alive):
     print('exchange',index+1,'settled',flush=True)
     elapsed = time.monotonic()-start_time
     with gate(index, 'deadline'):
-        check(elapsed < 80, 'exchange-deadline')
+        check(elapsed < seconds, 'exchange-deadline')
     signal.setitimer(signal.ITIMER_REAL, outer-elapsed)
     return raw, count
 
@@ -426,7 +431,8 @@ def drive(data, rx, tx, host, browser, root, meter, checked, model, linked=None)
             check(alive(), 'process-exited')
             check(deadline-time.monotonic() >= (total-index)*80, 'remaining-time')
         if meter:
-            raw, count = paid(root,meter,index,body,checked,deadline,alive)
+            raw, count = paid(root,meter,index,body,checked,deadline,alive,
+                              prior.release_by if linked else None)
             checked = time.monotonic()
         else:
             with gate(index, 'offline-usage'):
@@ -448,6 +454,8 @@ def drive(data, rx, tx, host, browser, root, meter, checked, model, linked=None)
         with gate(index, 'release'):
             check(alive(), 'process-exited')
             check(time.monotonic() < deadline, 'deadline')
+            if linked:
+                check(time.monotonic() < prior.release_by, 'late-response')
             reply = memoryview(struct.pack('!I',len(raw))+raw)
             while reply:
                 reply = reply[os.write(tx,reply):]

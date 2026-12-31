@@ -473,12 +473,15 @@ class LinkedPanel(unittest.TestCase):
             self.assertEqual(meter.limit,D('.15'))
             self.assertEqual(6*estimate(8192,0,1536,model=meter.model,utc=utc),D('.0258048'))
             now = h.time.monotonic()
-            def send(i, seconds=520):
-                h.paid(Path(tmp),meter,i,b'body',now,now+seconds,lambda:True)
+            def send(i, seconds=520, remaining=85):
+                h.paid(Path(tmp),meter,i,b'body',now,now+seconds,lambda:True,now+remaining)
             with self.assertRaises(ValueError):
                 send(0,479)
             price = estimate(400,64,30,model=meter.model,utc=utc)
             for i in range(6):
+                if i == 4:
+                    with self.assertRaisesRegex(ValueError, 'run-time-remaining'):
+                        send(i, remaining=39)
                 after = state([(400,64,30)]*(i+1),price*(i+1))
                 with patch.object(Meter,'read',side_effect=[after,after]):
                     send(i)
