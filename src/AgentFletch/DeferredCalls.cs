@@ -8,13 +8,25 @@ internal sealed class DeferredCalls(SkillDiscovery discovery)
 {
     private readonly HashSet<(string Name, string Skill)> _loaded = [];
 
-    public void Observe(ToolResultBlock result)
+    private readonly List<(ToolContext Context, string Skill, string? Name)> _visible = [];
+    public bool StillVisible() => _visible.All(v => v.Name == null
+        ? discovery.Visible(v.Context, v.Skill) : discovery.Authorized(v.Context, v.Name, v.Skill));
+
+    public void Observe(ToolResultBlock result, ToolContext context)
     {
+        if (result is { Name: "list_skills", IsError: false, Details: { } list })
+            foreach (var entry in list.EnumerateArray())
+                _visible.Add((context, entry.GetProperty("id").GetString()!, null));
         if (result is not { Name: "load_skill", IsError: false, Details: { } data })
             return;
         string id = data.GetProperty("skillId").GetString()!;
+        _visible.Add((context, id, null));
         foreach (var tool in data.GetProperty("tools").EnumerateArray())
-            _loaded.Add((tool.GetProperty("name").GetString()!, id));
+        {
+            var name = tool.GetProperty("name").GetString()!;
+            _loaded.Add((name, id));
+            _visible.Add((context, id, name));
+        }
     }
 
     public string? Denial(ToolContext context, string name, bool proxy)
@@ -24,7 +36,7 @@ internal sealed class DeferredCalls(SkillDiscovery discovery)
         if (!discovery.Mapped(name))
             return "unknown_tool";
         if (!_loaded.Any(entry => entry.Name == name))
-            return discovery.CanSee(context, name) ? "skill_not_loaded" : "permission_denied";
+            return discovery.CanSee(context, name) ? "skill_not_loaded" : "unknown_tool";
         return _loaded.Any(entry => entry.Name == name && discovery.Authorized(context, name, entry.Skill))
             ? null : "permission_denied";
     }

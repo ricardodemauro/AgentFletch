@@ -423,7 +423,8 @@ public sealed partial class AgentRunner(IAgentStore store)
             if (agent.Discovery != null && run.Status == RunStatus.Running)
             {
                 session = new DeferredCalls(agent.Discovery);
-                if (snapshot.Invocations.Any(i => i.Status == InvocationStatus.Uncertain))
+                // LinkedTree already fences unresolved effects and honors durable owner clearance.
+                if (turn.Linked == null && snapshot.Invocations.Any(i => i.Status == InvocationStatus.Uncertain))
                     Fail(RunFailure.Rejected);
             }
 
@@ -464,7 +465,7 @@ public sealed partial class AgentRunner(IAgentStore store)
                         break;
                     }
                     stop.ThrowIfCancellationRequested();
-                    if (turn.HostAllows?.Invoke(null) == false)
+                    if (turn.HostAllows?.Invoke(null) == false || session?.StillVisible() == false)
                     {
                         await attempt.Scope.ExitAsync(MiddlewareOutcome.Rejected);
                         Fail(RunFailure.Rejected);
@@ -686,12 +687,12 @@ public sealed partial class AgentRunner(IAgentStore store)
                             turn.Linked.Control = call;
                         var ended = new ToolEnded(run.Id, call.CallId, result.Text, result.IsError);
                         await CheckpointAsync(Message(MessageRole.Tool, [result]), ended);
-                        session?.Observe(result);
+                        session?.Observe(result, plan.Context);
                         outcome = uncertain ? MiddlewareOutcome.Interrupted : MiddlewareOutcome.Succeeded;
                     }
                     else
                     {
-                        var rejection = new ToolResultBlock(call.CallId, call.Name, plan.Rejection, true);
+                        var rejection = new ToolResultBlock(call.CallId, call.Name, plan.RejectionText(), true);
                         await CheckpointAsync(Message(MessageRole.Tool, [rejection]));
                         if (outcome == MiddlewareOutcome.Succeeded)
                             outcome = MiddlewareOutcome.Rejected;

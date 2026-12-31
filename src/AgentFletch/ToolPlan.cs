@@ -13,7 +13,21 @@ internal sealed class ToolPlan(ToolCallBlock original, ToolContext context, Canc
     private bool _approved;
     private bool Proxy => session != null && original.Name == "call_tool";
     public string RequestedName => Proxy ? DeferredCalls.Target(original) ?? original.Name : original.Name;
-    public string Rejection { get; private set; } = session == null ? "Tool request rejected." : DeferredCalls.Reject("permission_denied");
+    private string Rejection { get; set; } = session == null ? "Tool request rejected." : DeferredCalls.Reject("permission_denied");
+    public string RejectionText()
+    {
+        if (Proxy && RequestedName != "call_tool")
+        {
+            try
+            {
+                if (session!.Denial(context, RequestedName, true) is { } code)
+                    return DeferredCalls.Reject(code);
+            }
+            catch { return DeferredCalls.Reject("permission_denied"); }
+        }
+        return Rejection;
+    }
+
     public ToolCallBlock Projected => Proxy && Call.Name != original.Name ? DeferredCalls.Wrap(Call) : Call;
 
     public bool StillAllowed(AgentDefinition agent) => session == null ||

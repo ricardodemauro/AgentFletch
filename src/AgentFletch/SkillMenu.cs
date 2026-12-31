@@ -30,6 +30,8 @@ internal sealed class SkillDiscovery(SkillMenu menu, IReadOnlyDictionary<string,
 
     internal bool Mapped(string name) => menu.Entries.Any(e => e.DeferredTools.Contains(name, StringComparer.Ordinal));
 
+    internal bool Visible(ToolContext context, string id) => menu.Allows(context, id);
+
     internal bool CanSee(ToolContext context, string name) =>
         menu.Entries.Any(e => Authorized(context, name, e.Id));
 

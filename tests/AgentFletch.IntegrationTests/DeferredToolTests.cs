@@ -36,7 +36,7 @@ public sealed class DeferredToolTests : IDisposable
         new("load", "load_skill", new Dictionary<string, object?> { ["skill_id"] = "review-v1" });
 
     private bool _allowed = true;
-    private AgentDefinition Agent(Probe probe, ScriptedChatClient model, AgentMiddleware? middleware = null)
+    private AgentRegistry Registry(Probe probe, ScriptedChatClient model, AgentMiddleware? middleware = null)
     {
         var path = _root.CreateSubdirectory("skills");
         File.WriteAllText(Path.Combine(path.CreateSubdirectory("review-v1").FullName, "SKILL.md"), "Check one document.");
@@ -48,7 +48,7 @@ public sealed class DeferredToolTests : IDisposable
                 MayDisclose = (_, _) => _allowed
             }
         };
-        return new AgentRegistry([registration]).Get("lead").Definition;
+        return new AgentRegistry([registration]);
     }
 
     private static FunctionCallContent Call(string id, object limit, bool proxy = true, string name = "fetch_page")
@@ -56,6 +56,31 @@ public sealed class DeferredToolTests : IDisposable
         var args = new Dictionary<string, object?> { ["queries"] = new[] { new { limit } } };
         return proxy ? new(id, "call_tool", new Dictionary<string, object?> { ["name"] = name, ["arguments"] = args })
             : new(id, name, args);
+    }
+
+    [Fact]
+    public async Task ExplicitLinkedClearanceAllowsNewWorkButNeverRestoresTheEarlierLoad()
+    {
+        var probe = new Probe("fetch_page");
+        using var model = new ScriptedChatClient(Batch(Load()), Batch(Call("lost", 1)), Batch(Call("fresh", 1)),
+            new ChatScript([new(ChatRole.Assistant, "ok") { FinishReason = ChatFinishReason.Stop }]));
+        var state = _root.CreateSubdirectory("db").FullName;
+        var registry = Registry(probe, model);
+        var agent = registry.Get("lead").Definition;
+        async Task<AgentRunner> Open() => AgentRunner.CreateLinked(await SqliteAgentStore.OpenAsync(state, Token), registry, []);
+        var runner = await Open();
+        var thread = await runner.CreateThreadAsync(agent.Id, Token);
+        Assert.Equal(RunStatus.Interrupted, (await runner.RunAsync(agent, thread.Id, "check", Token)).Run.Status);
+        var hold = Assert.Single(await runner.InspectTaskEffectHoldsAsync(thread.Id, Token));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => runner.RunAsync(agent, thread.Id, "blocked", Token));
+        Assert.True(await runner.ClearTaskEffectHoldAsync(hold, Guid.NewGuid(), Token));
+        runner = await Open();
+        await runner.AttachTaskRootAsync(thread.Id, Token);
+        await runner.DrainAsync(agent, thread.Id, Token).ToListAsync(Token);
+        var fresh = await runner.RunAsync(agent, thread.Id, "new work", Token);
+        Assert.Equal(RunStatus.Completed, fresh.Run.Status);
+        Assert.Contains("skill_not_loaded", Assert.Single(fresh.Messages.SelectMany(m => m.Content).OfType<ToolResultBlock>()).Text);
+        Assert.Equal("lost", Assert.Single(probe.Calls).CallId);
     }
 
     [Theory]
@@ -67,7 +92,7 @@ public sealed class DeferredToolTests : IDisposable
         FunctionCallContent Invoke(string id, object limit) => Call(id, limit, proxy, probe.Name);
         using var model = new ScriptedChatClient(Batch(Load()), Batch(Invoke("wrong", 4)),
             Batch(Invoke("refusal", proxy ? "2" : 2)), Batch(Invoke("lost", 1), Invoke("later", 1)));
-        var agent = Agent(probe, model);
+        var agent = Registry(probe, model).Get("lead").Definition;
         var state = _root.CreateSubdirectory("db").FullName;
         Guid thread;
         Guid run;
@@ -104,14 +129,33 @@ public sealed class DeferredToolTests : IDisposable
     }
 
     [Fact]
+    public async Task HiddenAndUnregisteredNamesReturnTheSameError()
+    {
+        _allowed = false;
+        var probe = new Probe("fetch_page");
+        using var model = new ScriptedChatClient(Batch(Load()),
+            Batch(Call("hidden", 1), Call("unknown", 1, name: "guess")),
+            new ChatScript([new(ChatRole.Assistant, "stop") { FinishReason = ChatFinishReason.Stop }]));
+        var agent = Registry(probe, model).Get("lead").Definition;
+        var runner = new AgentRunner(new InMemoryAgentStore());
+        var thread = await runner.CreateThreadAsync(agent.Id, Token);
+        var result = await runner.RunAsync(agent, thread.Id, "review", Token);
+        var receipts = result.Messages.SelectMany(m => m.Content).OfType<ToolResultBlock>().ToArray();
+        Assert.DoesNotContain("fetch_page", receipts[0].Text);
+        Assert.Contains("unknown_tool", receipts[1].Text);
+        Assert.Equal(receipts[1].Text, receipts[2].Text);
+        Assert.Empty(probe.Calls);
+    }
+
+    [Fact]
     public async Task ALoadMustSettleBeforeUseAndRevocationStopsDispatchAfterMiddleware()
     {
         var probe = new Probe("fetch_page");
         using var model = new ScriptedChatClient(Batch(Load(), Call("same", 1)), Batch(
             Call("locale", "1,0"), Call("truncate", "1.2"), Call("overflow", "4294967297"),
-            Call("recursive", 1, name: "call_tool"), Call("hidden", 1, false), Call("revoked", 1)),
+            Call("recursive", 1, name: "call_tool"), Call("hidden", 1, false)), Batch(Call("invalidated", 5), Call("revoked", 1)),
             new ChatScript([new(ChatRole.Assistant, "stop") { FinishReason = ChatFinishReason.Stop }]));
-        var agent = Agent(probe, model, new(tool: [(ctx, next, _) =>
+        var agent = Registry(probe, model, new(tool: [(ctx, next, _) =>
         {
             if (ctx.Call.CallId == "revoked")
             {
@@ -120,18 +164,19 @@ public sealed class DeferredToolTests : IDisposable
             }
             next();
             return default;
-        }]));
+        }])).Get("lead").Definition;
         var store = new InMemoryAgentStore();
         var runner = new AgentRunner(store);
         var thread = await runner.CreateThreadAsync(agent.Id, Token);
         var result = await runner.RunAsync(agent, thread.Id, "review", Token);
-        Assert.Equal(RunStatus.Completed, result.Run.Status);
+        Assert.Equal(RunFailure.Rejected, result.Run.Failure);
+        Assert.Equal(3, model.Requests.Length);
         var receipts = result.Messages.SelectMany(m => m.Content).OfType<ToolResultBlock>().ToArray();
         Assert.Contains("queries", receipts[0].Text);
         Assert.Equal(["skill_not_loaded", "invalid_arguments", "invalid_arguments", "invalid_arguments",
-            "unknown_tool", "permission_denied", "permission_denied"],
+            "unknown_tool", "permission_denied", "permission_denied", "permission_denied"],
             receipts.Skip(1).Select(r => JsonElement.Parse(r.Text).GetProperty("code").GetString()));
-        Assert.DoesNotContain("queries", receipts[^1].Text);
+        Assert.DoesNotContain("queries", receipts[^2].Text);
         Assert.False(_allowed);
         Assert.Empty(probe.Calls);
     }
