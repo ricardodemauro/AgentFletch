@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import sqlite3
 import ssl
 import subprocess
 import sys
@@ -92,7 +93,7 @@ class Site:
         return (self.data / 'pairing.txt').read_text().strip()
 
     def request(self, path, status=200, method='GET', body=None, *, cookies=True,
-                origin=True, xsrf=True, upgrade=False, host=None, extra=None):
+                origin=True, xsrf=True, upgrade=False, host=None, extra=None, before_body=None):
         # Disposable local dev certificate only. Never follow redirects.
         client = http.client.HTTPSConnection('localhost', self.port, timeout=8,
                                              context=ssl._create_unverified_context())
@@ -112,7 +113,18 @@ class Site:
                             'Sec-WebSocket-Version': '13',
                             'Sec-WebSocket-Key': base64.b64encode(os.urandom(16)).decode()})
         try:
-            client.request(method, path, json.dumps(body) if body else None, headers)
+            payload = json.dumps(body).encode() if body else None
+            if before_body:
+                # Kestrel sends Continue when body binding starts, after the first auth check.
+                headers.update({'Expect': '100-continue', 'Content-Length': str(len(payload))})
+                client.request(method, path, None, headers)
+                with client.sock.makefile('rb') as stream:
+                    assert stream.readline() == b'HTTP/1.1 100 Continue\r\n'
+                    assert stream.readline() == b'\r\n'
+                before_body()
+                client.send(payload)
+            else:
+                client.request(method, path, payload, headers)
             response = client.getresponse()
             assert response.status == status, (path, status, response.status)
             for value in response.headers.get_all('Set-Cookie', []):
@@ -301,7 +313,11 @@ def verify(site):
         get(path, 403, upgrade=True, origin=None)
         get('/ws/' + str(uuid.uuid4()), 404, upgrade=True)
         get(path, 101, upgrade=True, xsrf=False)
-        get('/api/session', 204, 'DELETE')
+        get('/api/threads', 401, 'POST', {'agentId': 'Echo'},
+            before_body=lambda: get('/api/session', 204, 'DELETE'))
+        assert len(list(site.data.glob('*.thread'))) == 1
+        with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
+            assert db.execute("SELECT Id FROM Threads").fetchall() == [(thread['id'].upper(),)]
         get(recover, 401, 'POST', request)
         get(path, 401, upgrade=True)
     with site.running():

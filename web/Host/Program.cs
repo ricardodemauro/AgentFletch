@@ -103,7 +103,14 @@ internal static class WebEntry
         app.MapGet("/api/models", () => models.Options);
         app.MapGet("/api/threads/{id:guid}/history", threads.History);
         app.MapGet("/api/threads", threads.List);
-        app.MapPost("/api/threads", threads.Create);
+        app.MapPost("/api/threads", async (CreateRequest request, HttpContext context) =>
+        {
+            // Body binding can outlive the session checked by the middleware.
+            if (!owner.Authorized(context, out var expiry))
+                return Results.Unauthorized();
+            using var admission = CancellationTokenSource.CreateLinkedTokenSource(stopping, context.RequestAborted, expiry);
+            return await threads.Create(request, admission.Token);
+        });
         app.MapGet("/api/threads/{id:guid}/queue", threads.Queue);
         MapDecision("draft", threads.ReviewDraft, threads.DecideDraft);
         MapDecision("file", (id, token) => threads.FileReview(id, null, token), threads.FileReview);
