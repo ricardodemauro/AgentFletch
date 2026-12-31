@@ -27,6 +27,23 @@ internal static class DraftFixture
         var tools = Tools(owner, expiry);
         var json = JsonSerializerOptions.Web;
         const string intent = "Draft a weekly Monday 09:00 Europe/Lisbon outline of the supplied status points. Do not enable.";
+        var skills = Path.Combine(AppContext.BaseDirectory, "Skills");
+        AgentDefinition Resolve(AgentDefinition definition, bool enabled) =>
+            new AgentRegistry([new AgentRegistration(definition, allowedSkills: enabled ? ["scheduling-v1"] : [], skillRoot: skills)])
+                .Get(definition.Id).Definition;
+
+        static bool HasRecipe(ChatRequest request) => request.Messages.Single(m => m.Role == ChatRole.System)
+            .Text.Contains("## Skill: scheduling-v1", StringComparison.Ordinal);
+
+        using (var advice = new ScriptedChatClient(new ChatScript([new ChatResponseUpdate(ChatRole.Assistant, "Ask the owner")
+            { FinishReason = ChatFinishReason.Stop }])))
+        {
+            var adviser = Resolve(new AgentDefinition("Other", "Explain only", advice), true);
+            await runner.RunAsync(adviser, wrong.Id, intent);
+            var request = advice.Requests.Single();
+            if (!HasRecipe(request) || request.Options?.Tools?.Count > 0) throw new InvalidOperationException();
+        }
+
         async Task<Reply> Call(string name, object args, string expected = "ok", DraftTools? scope = null, AgentThread? other = null)
         {
             var data = JsonSerializer.SerializeToElement(args, json).Deserialize<Dictionary<string, object?>>()!;
@@ -34,9 +51,10 @@ internal static class DraftFixture
                 new([new ChatResponseUpdate(ChatRole.Assistant, [new FunctionCallContent("call", name, data)]) { FinishReason = ChatFinishReason.ToolCalls }]),
                 new([new ChatResponseUpdate(ChatRole.Assistant, "Checked") { FinishReason = ChatFinishReason.Stop }]));
             var target = other ?? thread;
-            var agent = new AgentDefinition(target.AgentId, "Plan only", model, (scope ?? tools).Tools);
+            var agent = Resolve(new AgentDefinition(target.AgentId, "Plan only", model, (scope ?? tools).Tools), other == null);
             var events = await runner.StreamAsync(agent, target.Id, intent).ToListAsync();
-            if (events.OfType<ToolEnded>().SingleOrDefault() is not { IsError: false } result ||
+            if (model.Requests.Any(r => HasRecipe(r) != (other == null)) ||
+                events.OfType<ToolEnded>().SingleOrDefault() is not { IsError: false } result ||
                 events.Last() is not RunEnded { Result.Run.Status: RunStatus.Completed } ||
                 result.Result.Contains("PRIVATE") || result.Result.Contains("HIDDEN"))
                 throw new InvalidOperationException(name);
