@@ -46,7 +46,17 @@ mkdir -m 700 "$data" && mkdir -m 700 "$data/drafts" &&
   AGENTFLETCH_SKILL_AUTHOR=ddgs-docs dotnet AgentFletch.Web.dll "$data"
 ```
 
-Pair normally. Select **Skill Author · ddgs-docs** and send exactly
+Pair normally. Select **Skill Author · ddgs-docs**. For a dry run, try
+“Propose a skill to find public documentation” or “Propose a test plan for
+search challenges”. The offline client uses keywords to suggest a focus,
+name, description and body. Only an approved focus and the exact embedded
+template pass. **Review draft** then shows a proposal, without reading a
+file or consuming a grant. An incomplete or changed proposal is withheld.
+No provider generates prose here. A future provider must return bounded,
+tool-free structured fields for the same check. Different content would
+need a separate policy and explicit approval bound to its digest.
+
+To write the template, open a fresh Skill Author chat and send exactly
 `Draft ddgs-docs` as the first message. The host allows one attempt across
 all conversations in this data directory. It consumes `ddgs-docs-v1.claim`
 before dispatch, even if later cancelled. The agent can only create

@@ -17,6 +17,11 @@ interface Snapshot { status: string; digest?: string; content?: string }
       <div aria-live="polite">
         @switch (result().status) {
           @case ('checking') { <p>Checking the file and write receipt…</p> }
+          @case ('proposed') {
+            <p><strong>Proposal only</strong> · Local Skill Author</p>
+            <p>Matches the reviewed DDGS 9.16.1 template. No file created or checked in this chat.</p>
+            <p>SHA-256 <code>{{result().digest}}</code></p>
+          }
           @case ('validated') {
             <p><strong>Validated snapshot</strong> · Local Skill Author</p>
             <p>Matches this conversation’s write and the reviewed DDGS 9.16.1 template. Examples are synthetic. Later edits require a new check.</p>
@@ -31,7 +36,7 @@ interface Snapshot { status: string; digest?: string; content?: string }
         }
       </div>
       <button class="recheck" [disabled]="result().status === 'checking'" (click)="check(panel)">Check again</button>
-      @if (result().status === 'validated') {
+      @if (result().status === 'validated' || result().status === 'proposed') {
         <pre tabindex="0" aria-label="Draft source" [textContent]="result().content"></pre>
       }
     </dialog>`

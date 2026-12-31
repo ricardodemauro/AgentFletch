@@ -7,7 +7,7 @@ using AgentFletch.Tools.FileSystem;
 using Microsoft.Extensions.AI;
 
 // One reviewed scaffold. No model-controlled text, path or validator arguments.
-internal sealed class SkillAuthor(string? answer = null) : IChatClient
+internal sealed class SkillAuthor(string? answer = null, bool propose = false) : IChatClient
 {
     internal const string Label = "Skill Author · ddgs-docs";
     private const string Command = "Draft ddgs-docs", Artifact = "drafts/ddgs-docs/SKILL.md";
@@ -76,6 +76,12 @@ internal sealed class SkillAuthor(string? answer = null) : IChatClient
             var id = context.Run.ThreadId;
             var state = await store.ReadAsync(id, token);
             if (!Granted(id)) return;
+            if (state.Runs is [{ Input: string input, ContinuationOf: null, DeliveryId: null }] &&
+                input.StartsWith("Propose ", StringComparison.OrdinalIgnoreCase))
+            {
+                next(new SkillAuthor(propose: true));
+                return;
+            }
             if (!Requested(state, context.Run.RunId))
             {
                 next(new SkillAuthor("No write requested. Start a new Skill Author chat with exactly `Draft ddgs-docs`."));
@@ -105,6 +111,42 @@ internal sealed class SkillAuthor(string? answer = null) : IChatClient
         return new AgentRegistry([new(author, allowedSkills: ["skill-creator"], skillRoot: Creator, workspace: workspace)])
             .Get(Label).Definition;
     }
+
+    // A proposal is advice only. No tool call, claim or model-authored text goes
+    // into the transcript. A fresh, explicit command still owns creation.
+    private const string Preview = " Review draft to inspect the proposal. Nothing was written. " +
+        "To create it, start a new Skill Author chat with exactly `Draft ddgs-docs`.";
+    private const string Docs = "For public documentation, use the approved wrapper. Cite only actual relevant hits." + Preview;
+    private const string Tests = "For a test plan, compare a synthetic HTTP 200 hit with a blocked HTTP 202. Never retry a challenge." + Preview;
+
+    private sealed record Proposal(string Name, string Description, string Body, string Focus);
+
+    // Local model only. The request selects a use case, never the validation policy.
+    private static Proposal Suggest(string request)
+    {
+        bool Has(string term) => request.Contains(term, StringComparison.OrdinalIgnoreCase);
+        var focus = Has("test") || Has("challenge") ? "tests" : Has("doc") ? "docs" : "unknown";
+        var description = Has("private") ? "Find private documents." :
+            "Find public documentation using the approved DDGS search wrapper.";
+        return new("ddgs-docs", description, Has("metadata only") ? "" : Template.Split("\n---\n", 2)[1], focus);
+    }
+
+    private static string Assess(Proposal candidate)
+    {
+        const string rejected = "No approved proposal. Only the public DDGS documentation template and its tests are supported. Nothing was written.";
+        if (candidate is not { Name: "ddgs-docs", Description.Length: > 0 and <= 160, Body.Length: > 0 and <= 8192 } ||
+            $"---\nname: {candidate.Name}\ndescription: {candidate.Description}\n---\n{candidate.Body}" != Template)
+            return rejected;
+        return candidate.Focus switch { "docs" => Docs, "tests" => Tests, _ => rejected };
+    }
+
+    internal static IResult? Proposed(ThreadSnapshot state) =>
+        state.Invocations.IsEmpty && state.Runs.FirstOrDefault() is
+        { Status: RunStatus.Completed, Input: string input, ContinuationOf: null, DeliveryId: null } run &&
+        input.StartsWith("Propose ", StringComparison.OrdinalIgnoreCase) &&
+        state.Messages.Any(m => m.RunId == run.Id && m.Role == MessageRole.Assistant &&
+            m.Content is [TextBlock { Text: Docs or Tests }])
+            ? Results.Ok(new { status = "proposed", digest = Digest, content = Template }) : null;
 
     internal static Guid? ConfirmedRun(ThreadSnapshot state)
     {
@@ -185,6 +227,12 @@ internal sealed class SkillAuthor(string? answer = null) : IChatClient
         if (options?.Tools?.Single().Name != "write_file" || !messages.Single(m => m.Role == ChatRole.System)
             .Text.StartsWith(Instructions + "\n\n## Skill: skill-creator\n", StringComparison.Ordinal))
             throw new InvalidDataException();
+        if (propose)
+        {
+            var request = messages.Single(m => m.Role == ChatRole.User).Text;
+            yield return new(ChatRole.Assistant, Assess(Suggest(request))) { FinishReason = ChatFinishReason.Stop };
+            yield break;
+        }
         if (answer != null)
         {
             yield return new(ChatRole.Assistant, answer) { FinishReason = ChatFinishReason.Stop };

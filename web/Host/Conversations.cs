@@ -276,7 +276,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         if (await Authorized(id, token) is not { Thread.AgentId: SkillAuthor.Label } state)
             return Results.NotFound();
         if (SkillAuthor.ConfirmedRun(state) is not Guid run)
-            return Results.Ok(new { status = "unconfirmed" });
+            return SkillAuthor.Proposed(state) ?? Results.Ok(new { status = "unconfirmed" });
         if (!await _draftReview.WaitAsync(0, token)) return Results.Conflict();
         try
         {
