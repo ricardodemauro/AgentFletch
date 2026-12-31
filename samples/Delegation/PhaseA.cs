@@ -12,6 +12,8 @@ using OpenAI.Chat;
 
 internal sealed class PhaseA : ITool<PhaseA.Entry, string>
 {
+    internal static string SystemText(string id, string text = "") => new AgentIdentity(id, id).Compose(text);
+
     internal const string Model = "google/gemma-4-31b-it:free";
     internal const string PaidModel = "openai/gpt-oss-120b";
     internal const string OllamaModel = "gpt-oss:120b";

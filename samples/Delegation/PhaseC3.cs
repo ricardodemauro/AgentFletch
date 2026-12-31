@@ -121,7 +121,7 @@ internal sealed class PhaseC3(string reference)
         void Plain(int index, string role, string text) =>
             Check(messages[index].GetProperty("role").ValueEquals(role) && messages[index].GetProperty("content").ValueEquals(text));
         Check(messages.GetArrayLength() == (n switch { 1 or 3 => 2, 2 => 5, _ => 7 }));
-        Plain(0, "system", n == 3 ? Child : Lead);
+        Plain(0, "system", n == 3 ? SystemText("reviewer", Child) : SystemText("lead", Lead));
         if (n != 3) Plain(1, "user", Prompt);
         if (n is 2 or 4)
         {

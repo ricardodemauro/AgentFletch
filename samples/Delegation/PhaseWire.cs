@@ -248,18 +248,23 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
 
     private void ValidateConversation(JsonElement root)
     {
-        var messages = root.GetProperty("messages");
+        var history = root.GetProperty("messages").EnumerateArray().ToArray();
+        var agent = ledger.Route.Pi ? "terminal" : Number <= 2 ? "chat" : "directory";
+        Check(history.Length > 1 && history[0].EnumerateObject().Count() == 2 &&
+            history[0].GetProperty("role").ValueEquals("system") &&
+            history[0].GetProperty("content").ValueEquals(SystemText(agent)));
+        var messages = history[1..];
         bool continuation = !ledger.Route.Pi && Number == PostLimit;
         bool recall = Number == 2;
-        Check(messages.GetArrayLength() == 1 + (recall ? 2 : 0) + (continuation ? 2 : 0));
+        Check(messages.Length == 1 + (recall ? 2 : 0) + (continuation ? 2 : 0));
         Check(messages[0].GetProperty("role").ValueEquals("user"));
-        for (int index = 0; index < messages.GetArrayLength(); index++)
+        for (int index = 0; index < messages.Length; index++)
         {
             var message = messages[index];
             foreach (var field in message.EnumerateObject())
                 Check(field.Name is "role" or "content" || continuation &&
-                    (index == messages.GetArrayLength() - 2 && field.Name == "tool_calls" ||
-                     index == messages.GetArrayLength() - 1 && field.Name == "tool_call_id"));
+                    (index == messages.Length - 2 && field.Name == "tool_calls" ||
+                     index == messages.Length - 1 && field.Name == "tool_call_id"));
             if (message.TryGetProperty("content", out var content))
                 Check(content.ValueKind is JsonValueKind.Null or JsonValueKind.String);
         }
@@ -287,8 +292,8 @@ internal sealed class PhaseWire(PhaseA phase, PhaseLedger ledger, PhaseFixture? 
                 definition.EnumerateObject().All(field => field.Name is "name" or "description" or "parameters"));
             if (continuation)
             {
-                var assistant = messages[messages.GetArrayLength() - 2];
-                var result = messages[messages.GetArrayLength() - 1];
+                var assistant = messages[messages.Length - 2];
+                var result = messages[messages.Length - 1];
                 var call = assistant.GetProperty("tool_calls").EnumerateArray().Single();
                 var function = call.GetProperty("function");
                 Check(phase.Code != null && call.GetProperty("type").ValueEquals("function") && assistant.GetProperty("role").ValueEquals("assistant") &&

@@ -119,7 +119,8 @@ public class AgentRegistryTests : IDisposable
         var global = Root("global");
         var local = Root("local");
         Skill(global, "s", "public");
-        var definition = new AgentDefinition("a", "base", _model, limits: new(maxContextBytes: 20));
+        var budget = Encoding.UTF8.GetByteCount(new AgentIdentity("a", "a").Compose("base\n\n## Skill: s\né"));
+        var definition = new AgentDefinition("a", "base", _model, limits: new(maxContextBytes: budget));
         AgentRegistry Load(string id = "s") => new([new(definition, allowedSkills: [id], skillRoot: local)], global);
         Assert.Throws<InvalidDataException>(() => Load("S"));
         Directory.CreateDirectory(Path.Combine(local, "s"));
@@ -133,7 +134,7 @@ public class AgentRegistryTests : IDisposable
         File.WriteAllText(path, "😀");
         Assert.Throws<InvalidDataException>(() => Load());
         File.WriteAllText(path, "é");
-        Assert.Equal(20, Encoding.UTF8.GetByteCount(Load().Get("a").Definition.Instructions));
+        Assert.Equal(budget, Encoding.UTF8.GetByteCount(Load().Get("a").Definition.SystemInstructions));
         Assert.Empty(_model.Requests);
     }
 

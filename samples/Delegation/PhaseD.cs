@@ -363,7 +363,7 @@ internal sealed class PhaseD(string reference, string? task)
         Step = "skill";
         var m = root.GetProperty("messages");
         Check(m.GetArrayLength() == n * 2 && m[0].GetProperty("role").ValueEquals("system") &&
-            m[0].GetProperty("content").ValueEquals(creator?.SystemMessage ?? (Writable ? Instructions + "\n\n## Skill: build\n" + Skill : Instructions)) &&
+            m[0].GetProperty("content").ValueEquals(creator != null ? SystemText("author", creator.SystemMessage) : SystemText("editor", Writable ? Instructions + "\n\n## Skill: build\n" + Skill : Instructions)) &&
             m[1].GetProperty("role").ValueEquals("user") && m[1].GetProperty("content").ValueEquals(Prompt));
         Step = "history";
         Check(proposals.Count == n - 1 && dispatched == n - 1);

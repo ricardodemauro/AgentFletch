@@ -19,7 +19,7 @@ internal static class AgentSkills
         var effective = original;
         if (!agent.AllowedSkills.IsEmpty)
         {
-            var remaining = original.Limits.MaxContextBytes - Utf8.GetByteCount(original.Instructions);
+            var remaining = original.Limits.MaxContextBytes - Utf8.GetByteCount(original.SystemInstructions);
             var text = new StringBuilder(original.Instructions);
             foreach (var id in agent.AllowedSkills.Order(StringComparer.Ordinal))
             {
