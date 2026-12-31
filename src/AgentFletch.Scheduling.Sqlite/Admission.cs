@@ -8,17 +8,33 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AgentFletch.Scheduling.Sqlite;
 
-// Internal until the host has an unattended policy and deadline supervisor.
-// The caller supplies a trusted, tool-free registration and a local grant check.
+// Internal scripted admission only. No application host registers this path.
 internal sealed record Wake(ScheduleAddress Address, ScheduleRoot Root, Guid Occurrence, long Revision,
     long ExpectedVersion, long ExpectedThreadRevision);
+
+// Trusted host policy must resolve the current owner, binding and grants on
+// each check. A different registration (even with the same agent ID) needs
+// fresh approval. The policy is local, synchronous and must not do I/O.
+internal sealed record WakeGrant(Wake Wake, AgentRegistration Registration, Func<WakeGrant, bool> Current,
+    ITool? Tool = null)
+{
+    internal bool Allows(Wake requested, AgentRegistration registration, string? tool)
+    {
+        try
+        {
+            return requested == Wake && ReferenceEquals(registration, Registration) &&
+                (tool == null || Tool != null && tool == Tool.Name) && Current(this);
+        }
+        catch (Exception) { return false; }
+    }
+}
 
 internal sealed record Admission(ScheduleReceipt Receipt, RunResult? Execution);
 
 public sealed partial class SqliteScheduleLedger
 {
     internal async Task<Admission> AdmitAsync(Wake wake, AgentRegistry registry,
-        Func<Wake, AgentRegistration, bool> authorized, TimeProvider clock, CancellationToken token)
+        WakeGrant? grant, TimeProvider clock, CancellationToken token)
     {
         var definition = await RevisionAsync(wake.Address, wake.Revision, token);
         var digest = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
@@ -34,17 +50,22 @@ public sealed partial class SqliteScheduleLedger
 
         var registration = registry.Get(wake.Root.Agent);
         var agent = registration.Definition;
+        bool Authorized(string? tool) => grant?.Allows(wake, registration, tool) == true;
+        var toolCount = grant?.Tool == null ? 0 : 1;
         if (!registration.AllowedTargets.IsEmpty || !registration.AllowedSkills.IsEmpty ||
-            registration.Workspace != null || agent.ToolRegistry.Count != 0 || agent.Limits.MaxModelCalls != 1 ||
-            agent.Limits.MaxToolCalls != 0 || !agent.Middleware.Model.IsEmpty ||
+            registration.SkillRoot != null || registration.Workspace != null ||
+            agent.Tools.Length != toolCount || agent.ToolRegistry.Count != toolCount ||
+            toolCount == 1 && (!ReferenceEquals(agent.Tools[0], grant!.Tool) || agent.AllowTool == null) ||
+            agent.Limits.MaxToolCalls != toolCount || agent.Limits.MaxModelCalls != toolCount + 1 ||
+            !agent.Middleware.Model.IsEmpty || !agent.Middleware.Tool.IsEmpty ||
             agent.Limits.Timeout > TimeSpan.FromMinutes(definition.TimeoutMinutes))
-            throw new InvalidOperationException("A bounded single-call registration is required.");
+            throw new InvalidOperationException("Unsupported unattended registration.");
 
         var snapshot = await store.ReadAsync(wake.Root.ThreadId, token);
         ScheduleReceipt? receipt = null;
         RunResult? result = null;
         var runner = new AgentRunner(store);
-        await foreach (var item in runner.StreamHostAsync(agent, snapshot, definition.Instruction, Reserve, token))
+        await foreach (var item in runner.StreamHostAsync(agent, snapshot, definition.Instruction, Reserve, Authorized, token))
             if (item is RunEnded ended) result = ended.Result;
         return new(receipt ?? throw new InvalidOperationException("Unconfirmed admission."), result);
 
@@ -53,7 +74,7 @@ public sealed partial class SqliteScheduleLedger
             try
             {
                 var outcome = await ClaimAsync(wake, snapshot, candidate, definition, digest,
-                    () => authorized(wake, registration), clock, token);
+                    () => Authorized(null), clock, token);
                 receipt = outcome.Receipt;
                 return outcome.Claim;
             }
@@ -97,7 +118,9 @@ public sealed partial class SqliteScheduleLedger
             thread.AgentId != root.Agent || thread.RootId != null || thread.ActiveRunId != null ||
             thread.Snapshot() != snapshot.Thread || thread.Revision != wake.ExpectedThreadRevision ||
             slot.Revision != wake.Revision || slot.State is not ("Waiting" or "Manual") ||
-            !snapshot.PendingInputs.IsEmpty || !snapshot.Invocations.IsEmpty ||
+            !snapshot.PendingInputs.IsEmpty || snapshot.Invocations.Any(i =>
+                i.Status is not (InvocationStatus.Succeeded or InvocationStatus.Rejected) ||
+                !snapshot.Runs.Any(r => r.Id == i.RunId)) ||
             snapshot.Runs.Any(r => r.Status is RunStatus.Running or RunStatus.Interrupted) ||
             await db.TaskMembers.AnyAsync(m => m.Thread == thread.Id, token) ||
             await db.QueuedInputs.AnyAsync(q => q.ThreadId == thread.Id && q.State == "Pending", token) ||

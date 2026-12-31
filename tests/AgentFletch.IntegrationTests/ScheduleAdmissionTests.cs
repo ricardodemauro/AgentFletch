@@ -15,6 +15,9 @@ public sealed partial class ScheduleLedgerTests
         public override DateTimeOffset GetUtcNow() => instant;
     }
 
+    private static WakeGrant Grant(Wake wake, AgentRegistry registry) =>
+        new(wake, registry.Get(wake.Root.Agent), _ => true);
+
     private static AgentRegistry Registry(ScriptedChatClient model, AgentMiddleware? middleware = null) =>
         new([new AgentRegistration(new AgentDefinition("News", "Synthetic only", model, middleware: middleware,
             limits: new RunLimits(maxModelCalls: 1, maxToolCalls: 0)))]);
@@ -44,7 +47,7 @@ public sealed partial class ScheduleLedgerTests
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(Token);
         limit.CancelAfter(TimeSpan.FromSeconds(20));
         Task<Admission> Compete(SqliteScheduleLedger ledger) => Task.Run(() =>
-            ledger.AdmitAsync(wake, registry, (_, _) => true, clock, limit.Token), limit.Token);
+            ledger.AdmitAsync(wake, registry, Grant(wake, registry), clock, limit.Token), limit.Token);
         var one = Compete(a);
         var two = Compete(b);
         try
@@ -71,10 +74,10 @@ public sealed partial class ScheduleLedgerTests
         Assert.Equal(plan.Generation + 1, later.Generation);
         var snapshot = await store.ReadAsync(plan.Root.ThreadId, Token);
         var wake2 = await Due(b, later, snapshot.Thread.Revision);
-        var second = await b.AdmitAsync(wake2, registry, (_, _) => true, new Clock(later.Next!.Resolved), Token);
+        var second = await b.AdmitAsync(wake2, registry, Grant(wake2, registry), new Clock(later.Next!.Resolved), Token);
         Assert.NotEqual(winner.Receipt.RunId, second.Receipt.RunId);
         var reopened = await SqliteAgentStore.OpenExistingAsync(_folder.FullName, Token);
-        var replay = await new SqliteScheduleLedger(reopened).AdmitAsync(wake, registry, (_, _) => false, clock, Token);
+        var replay = await new SqliteScheduleLedger(reopened).AdmitAsync(wake, registry, null, clock, Token);
         Assert.Null(replay.Execution);
         Assert.Equal(winner.Receipt.RunId, replay.Receipt.RunId);
         var journal = await reopened.ReadAsync(wake.Root.ThreadId, Token);
@@ -102,11 +105,11 @@ public sealed partial class ScheduleLedgerTests
         }]));
         foreach (var invalid in new[] { wake with { ExpectedVersion = 0 }, wake with { ExpectedThreadRevision = 1 },
             wake with { Root = wake.Root with { Binding = "other" } } })
-            await Assert.ThrowsAsync<InvalidOperationException>(() => ledger.AdmitAsync(invalid, registry, (_, _) => true, clock, Token));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => ledger.AdmitAsync(wake, registry, (_, _) => false, clock, Token));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => ledger.AdmitAsync(invalid, registry, Grant(invalid, registry), clock, Token));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ledger.AdmitAsync(wake, registry, null, clock, Token));
         Assert.Empty((await store.ReadAsync(plan.Root.ThreadId, Token)).Runs);
         Assert.Equal(wake.ExpectedVersion, (await ledger.ReadAsync(_address, Token)).Version);
-        var result = await ledger.AdmitAsync(wake, registry, (_, _) => true, clock, Token);
+        var result = await ledger.AdmitAsync(wake, registry, Grant(wake, registry), clock, Token);
         Assert.Equal(result.Receipt.RunId, seen!.RunId);
         Assert.True(seen.IsHostInitiated);
         Assert.Equal(Daily.Instruction, seen.Input);
@@ -126,12 +129,12 @@ public sealed partial class ScheduleLedgerTests
         using var model = new ScriptedChatClient(Reply("manual"));
         var registry = Registry(model);
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            ledger.AdmitAsync(pending, registry, (_, _) => true, clock, Token));
+            ledger.AdmitAsync(pending, registry, Grant(pending, registry), clock, Token));
         Assert.Empty(model.Requests);
         Assert.Empty((await store.ReadAsync(plan.Root.ThreadId, Token)).Runs);
         var manual = await Apply(ledger, pending.ExpectedVersion, new ManualWake(), newer.Resolved);
         var request = pending with { Occurrence = Assert.Single(manual.Changes).Id, ExpectedVersion = manual.Version };
-        var admitted = await ledger.AdmitAsync(request, registry, (_, _) => true, clock, Token);
+        var admitted = await ledger.AdmitAsync(request, registry, Grant(request, registry), clock, Token);
         Assert.Equal(RunStatus.Completed, admitted.Execution!.Run.Status);
         var signal = new AdvancePlan(plan.Generation + 1, newer.Id, false);
         var advanced = await Apply(ledger, admitted.Receipt.Version, signal, newer.Resolved);
@@ -152,7 +155,7 @@ public sealed partial class ScheduleLedgerTests
         using var model = new ScriptedChatClient(Reply("partial", gate));
         var registry = Registry(model);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(Token);
-        var active = ledger.AdmitAsync(wake, registry, (_, _) => true, clock, stop.Token);
+        var active = ledger.AdmitAsync(wake, registry, Grant(wake, registry), clock, stop.Token);
         try
         {
             await gate.Entered.WaitAsync(TimeSpan.FromSeconds(20), Token);
@@ -163,7 +166,7 @@ public sealed partial class ScheduleLedgerTests
             Assert.Null(state.Thread.ActiveRunId);
             Assert.Empty(state.Messages);
             Assert.Equal(cancelled.Receipt.RunId, Assert.Single(state.Runs).Id);
-            Assert.Null((await ledger.AdmitAsync(wake, registry, (_, _) => true, clock, Token)).Execution);
+            Assert.Null((await ledger.AdmitAsync(wake, registry, Grant(wake, registry), clock, Token)).Execution);
             Assert.Single(model.Requests);
         }
         finally { gate.Release(); }
@@ -190,13 +193,13 @@ public sealed partial class ScheduleLedgerTests
         using var model = new ScriptedChatClient();
         var registry = Registry(model);
         var faulty = new SqliteScheduleLedger(new SqliteAgentStore(store, new LostAdmission()));
-        var proof = await faulty.AdmitAsync(wake, registry, (_, _) => true, clock, Token);
+        var proof = await faulty.AdmitAsync(wake, registry, Grant(wake, registry), clock, Token);
         Assert.Null(proof.Execution);
         var reopened = await Open();
         var live = await reopened.ReadAsync(plan.Root.ThreadId, Token);
         Assert.Equal(proof.Receipt.RunId, live.Thread.ActiveRunId);
         await reopened.RecoverInterruptedRunAsync(plan.Root.ThreadId, proof.Receipt.RunId!.Value, live.Thread.Revision, Token);
-        Assert.Null((await ledger.AdmitAsync(wake, registry, (_, _) => true, clock, Token)).Execution);
+        Assert.Null((await ledger.AdmitAsync(wake, registry, Grant(wake, registry), clock, Token)).Execution);
         Assert.Equal(RunStatus.Interrupted, Assert.Single((await store.ReadAsync(plan.Root.ThreadId, Token)).Runs).Status);
         Assert.Empty(model.Requests);
     }
