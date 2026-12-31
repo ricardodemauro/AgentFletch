@@ -127,7 +127,9 @@ internal sealed class Models
                     foreach (var configuredEdge in Workspace.Edges)
                     {
                         if (client == null) break;
-                        var edge = configuredEdge.Handoff ? configuredEdge : configuredEdge with { Budget = budget };
+                        // The isolated historical envelope fixture is the only caller supplying a deadline override.
+                        var edge = configuredEdge with { Budget = configuredEdge.Handoff ? CompletionBudget.Standard : budget,
+                            Hybrid = workspaceFixtureTimeout == null };
                         ReviewsByRoute.Add(edge, edge.Registry(store, directory, Workspace.Readers, client,
                             (usage, granted, number, state, stage) => new ProviderClient(option, key!, slots,
                                 transport, usage, granted, number, state, true, stage,

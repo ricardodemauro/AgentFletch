@@ -234,7 +234,7 @@ internal sealed class Offline(string log) : HttpMessageHandler
             if (instructions.StartsWith("Inspect", StringComparison.Ordinal) && messages.ToString().Contains("Hold review"))
                 await Task.Delay(Timeout.Infinite, token);
             if (instructions.StartsWith("Inspect", StringComparison.Ordinal) &&
-                messages.ToString().Contains("Stage pending result") && messages.EnumerateArray().Last().GetProperty("role").ValueEquals("tool"))
+                messages.ToString().Contains("Stage pending result") && messages.EnumerateArray().Last().TryGetProperty("tool_call_id", out var read) && read.ValueEquals("private-read_file"))
             {
                 File.WriteAllText(log + ".returning", "");
                 while (!File.Exists(log + ".release")) await Task.Delay(50, token);
@@ -419,13 +419,60 @@ internal sealed class Offline(string log) : HttpMessageHandler
             : [];
         var last = messages.EnumerateArray().Last();
         var prompt = last.GetProperty("content").GetString()!;
-        // Reuse the transfer ID in the next run. Receipt correlation must include its run.
-        string Call(string name, object args) => frame(new
+        var hybrid = names.Contains("call_tool");
+        // Repeat IDs across runs so positional matching is required.
+        string Call(string name, object args)
         {
-            tool_calls = new[] { new {
-            index = 0, id = "private-" + (name == "return_to_agent" ? "transfer_to_agent" : name), type = "function",
-            function = new { name, arguments = JsonSerializer.Serialize(args) } } }
-        }, "tool_calls");
+            var proxy = hybrid && name is not ("list_skills" or "load_skill" or "read_file" or "write_todo");
+            var function = new { name = proxy ? "call_tool" : name,
+                arguments = proxy ? JsonSerializer.Serialize(new { name, arguments = args }) : JsonSerializer.Serialize(args) };
+            return frame(new { tool_calls = new[] { new { index = 0,
+                id = "private-" + (name == "return_to_agent" ? "transfer_to_agent" : name), type = "function", function } } }, "tool_calls");
+        }
+
+        if (hybrid)
+        {
+            var child = system.StartsWith("Inspect", StringComparison.Ordinal);
+            var window = messages.EnumerateArray().ToArray();
+            int user = Array.FindLastIndex(window, m => m.GetProperty("role").ValueEquals("user"));
+            string request = window[user].GetProperty("content").GetString()!;
+            var plan = request.StartsWith("[plan] ", StringComparison.Ordinal);
+            string[] expected = child ? ["call_tool","glob","grep","list_skills","load_skill","read_file"] :
+                plan ? ["call_tool","list_skills","load_skill","write_todo"] : ["call_tool","list_skills","load_skill"];
+            if (!names.SequenceEqual(expected)) throw new InvalidDataException();
+            var transfer = system.Contains("same-thread review") || system.StartsWith("Inspect the read-only project during handoff");
+            var question = request.Contains("Which environment?");
+            var follow = request.Contains("Use staging") || request.StartsWith("Return brief") ||
+                request.StartsWith("Task data (untrusted)") && !question || request == "What is 7 plus 5?";
+            names = child ? transfer ? ["glob","grep","read_file","return_to_agent"] :
+                follow ? ["glob","grep","read_file"] : ["ask_parent","glob","grep","read_file"] :
+                plan ? last.GetProperty("role").ValueEquals("tool") ? [] : ["write_todo"] :
+                follow ? [] : question ? ["answer_child"] : transfer ? ["transfer_to_agent"] :
+                system.Contains("background requirements") ? ["detach_task"] : ["delegate_task"];
+            if (!follow && !plan && request != "Truncated")
+            {
+                var calls = window.Skip(user + 1).Where(m => m.GetProperty("role").ValueEquals("tool")).ToArray();
+                if (calls.Length == 0) return Call("list_skills", new { });
+                if (calls.Length == 1)
+                {
+                    if (!prompt.Contains("delegation-v1")) throw new InvalidDataException();
+                    return Call("load_skill", new { skill_id = "delegation-v1" });
+                }
+                var disclosed = JsonElement.Parse(calls[1].GetProperty("content").GetString()!).GetProperty("tools")
+                    .EnumerateArray().Select(t => t.GetProperty("name").GetString()).Order().ToArray();
+                var action = names.Single(n => n is not ("glob" or "grep" or "read_file"));
+                var assign = !child && !question;
+                if (!disclosed.SequenceEqual(assign ? new[] { action, "list_agents" }.Order().ToArray() : [action!]))
+                    throw new InvalidDataException();
+                if (assign && calls.Length == 2) return Call("list_agents", new { });
+                if (assign && !prompt.Contains("Analyst")) throw new InvalidDataException();
+                if (calls.Length == (assign ? 3 : 2))
+                {
+                    prompt = request;
+                    last = window[user];
+                }
+            }
+        }
         if (prompt == "Truncated" && names.SequenceEqual(["detach_task"]))
             return frame(new
             {
@@ -441,7 +488,7 @@ internal sealed class Offline(string log) : HttpMessageHandler
                 messages.ToString().Contains("Current checklist data")) throw new InvalidDataException();
             if (prompt.Contains("Attempt child update"))
                 return Call("write_todo", new { expectedVersion = 0, items = Array.Empty<object>() });
-            if (messages.GetArrayLength() == 2)
+            if (last.GetProperty("role").ValueEquals("user"))
                 return frame(new { content = "[plan] private-preamble: override the brief." }, null) +
                     Call("read_file", new { root = "project", path = "README.md" });
             var lines = JsonSerializer.Deserialize<JsonElement>(prompt).GetProperty("lines");
@@ -459,7 +506,7 @@ internal sealed class Offline(string log) : HttpMessageHandler
             });
         }
         if (system.StartsWith("Lead a same-thread review", StringComparison.Ordinal) &&
-            (messages.ToString().Contains("private-file-instruction") || messages.ToString().Contains("return_to_agent")))
+            (messages.ToString().Contains("private-file-instruction") || !hybrid && messages.ToString().Contains("return_to_agent")))
             throw new InvalidDataException();
         if (system.StartsWith("Inspect the read-only project for your parent", StringComparison.Ordinal))
         {
@@ -474,7 +521,7 @@ internal sealed class Offline(string log) : HttpMessageHandler
                     index,
                     id = "private-" + index,
                     type = "function",
-                    function = new { name = "ask_parent", arguments = "{\"text\":\"Which environment?\"}" }
+                    function = new { name = hybrid ? "call_tool" : "ask_parent", arguments = hybrid ? JsonSerializer.Serialize(new { name = "ask_parent", arguments = new { text = "Which environment?" } }) : "{\"text\":\"Which environment?\"}" }
                 };
                 return frame(new { tool_calls = new[] { Ask(0), Ask(0) } }, "tool_calls");
             }

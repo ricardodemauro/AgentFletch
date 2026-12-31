@@ -44,9 +44,9 @@ internal sealed class DirectoryProfile : ITool<DirectoryProfile.Entry, string>
 internal sealed class ToolTurn(ThreadSnapshot? checklist, bool inspecting, ReviewStage? stage = null)
 {
     private string? name;
-    private bool Allowed(string? tool) => stage != null ? stage.Known(tool) : checklist == null ? tool == DirectoryProfile.Lookup :
+    private bool Allowed(string? tool) => stage != null ? stage.Wire(tool) : checklist == null ? tool == DirectoryProfile.Lookup :
         tool == TodoTool.ToolName || inspecting && WorkspaceProfile.Reader(tool);
-    private bool Offered(string? tool) => stage != null ? stage.Offers(tool) : Allowed(tool) && (!inspecting || tool != TodoTool.ToolName ||
+    private bool Offered(string? tool) => stage is { Hybrid: true } ? stage.Wire(tool) : stage != null ? stage.Offers(tool) : Allowed(tool) && (!inspecting || tool != TodoTool.ToolName ||
         checklist?.Thread.ActiveRunId is Guid run && WorkspaceProfile.CanPlan(checklist, run));
     private string? call;
     private string arguments = "";
@@ -60,7 +60,8 @@ internal sealed class ToolTurn(ThreadSnapshot? checklist, bool inspecting, Revie
             tools.DistinctBy(t => t.Name).Count() != tools.Length)
             throw new InvalidDataException();
         payload["stream_options"] = new { include_usage = true };
-        var offered = tools.Where(t => Offered(t.Name)).ToArray();
+        var offered = tools.Where(t => Offered(t.Name) && (stage is not { Hybrid: true } ||
+            t.Name != TodoTool.ToolName || stage.Plan)).ToArray();
         HasOffers = offered.Length != 0;
         if (HasOffers) payload["tools"] = offered.Select(tool => new
         {
@@ -85,7 +86,29 @@ internal sealed class ToolTurn(ThreadSnapshot? checklist, bool inspecting, Revie
                     result.Result is not string content)
                     throw new InvalidDataException();
                 if (checklist != null)
+                {
+                    if (stage is { Hybrid: true })
+                    {
+                        if (remaining < 1 || remaining > checklist.Invocations.Length) throw new InvalidDataException();
+                        var receipt = checklist.Invocations[^remaining];
+                        if (pendingName == "call_tool" && receipt.Call.Name != pendingName)
+                        {
+                            if (args.EnumerateObject().Count() != 2 || !args.GetProperty("name").ValueEquals(receipt.Call.Name) ||
+                                receipt.Call.Name != "list_agents" && !stage.Known(receipt.Call.Name) ||
+                                WorkspaceProfile.Reader(receipt.Call.Name) || receipt.Call.Name == TodoTool.ToolName)
+                                throw new InvalidDataException();
+                            pendingName = receipt.Call.Name;
+                            args = args.GetProperty("arguments");
+                        }
+                        if (receipt.RunId != checklist.Thread.ActiveRunId && (receipt.Result?.IsError == true ||
+                            pendingName is "list_skills" or "load_skill"))
+                        {
+                            if (content != "{}" || receipt.Result == null) throw new InvalidDataException();
+                            content = receipt.Result.Text;
+                        }
+                    }
                     content = ChecklistContent(checklist, pending, args, content, pendingName!, remaining--);
+                }
                 else if (content != JsonSerializer.Serialize(DirectoryProfile.Answer))
                     throw new InvalidDataException();
                 history.Add(new { role, tool_call_id = pending, content });
@@ -150,7 +173,7 @@ internal sealed class ToolTurn(ThreadSnapshot? checklist, bool inspecting, Revie
             if (call is not { Length: > 0 and <= 128 } || call.Contains(key, StringComparison.Ordinal) ||
                 call.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-')) ||
                 !item.GetProperty("type").ValueEquals("function") ||
-                !Offered(name))
+                !Offered(name) || stage is { Hybrid: true } && name == TodoTool.ToolName && !stage.Offers(name))
                 throw new InvalidDataException();
         }
         else if (item.TryGetProperty("id", out _) || function.TryGetProperty("name", out _))

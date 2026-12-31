@@ -104,7 +104,7 @@ internal sealed class Reviews
     private ReviewStep[] Timeline(ThreadSnapshot state)
     {
         var changes = state.Handoffs!.Changes.ToDictionary(c => c.RunId);
-        var calls = state.Invocations.ToLookup(i => i.RunId);
+        var calls = state.Invocations.Where(i => !(Edge?.Hybrid == true && ReviewStage.Auxiliary(i))).ToLookup(i => i.RunId);
         var messages = state.Messages.ToLookup(m => m.RunId);
         var steps = new List<ReviewStep>();
         string? request = null;
@@ -144,7 +144,7 @@ internal sealed class Reviews
             }
             else if (phase == 2 && run.Status == RunStatus.Completed)
             {
-                if (messages[run.Id].Single() is not { Role: MessageRole.Assistant, Content: [TextBlock text] } ||
+                if ((Edge?.Hybrid == true ? messages[run.Id].Last() : messages[run.Id].Single()) is not { Role: MessageRole.Assistant, Content: [TextBlock text] } ||
                     Edge == null && text.Text != ReviewClient.Report(request!))
                     throw new InvalidDataException();
                 result = text.Text;

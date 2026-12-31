@@ -19,6 +19,9 @@ internal static class AgentSkills
         var effective = original;
         if (!agent.AllowedSkills.IsEmpty || agent.OnDemand != null)
         {
+            if (agent.OnDemand is { } menu && (menu.AlwaysInclude.IsDefault ||
+                menu.AlwaysInclude.Any(id => !agent.AllowedSkills.Contains(id, StringComparer.Ordinal))))
+                throw new ArgumentException("Only selected instructions may be included.");
             var remaining = original.Limits.MaxContextBytes - Utf8.GetByteCount(original.SystemInstructions);
             var text = new StringBuilder(original.Instructions);
             var recipes = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -34,13 +37,14 @@ internal static class AgentSkills
                 var file = Find(directory, "SKILL.md")
                     ?? throw new InvalidDataException($"Missing SKILL.md for '{id}'.");
                 var body = Read(file, ref remaining);
-                if (agent.OnDemand == null)
+                if (agent.OnDemand == null || agent.OnDemand.AlwaysInclude.Contains(id, StringComparer.Ordinal))
                     text.Append(header).Append(body);
                 else
                     recipes.Add(id, body);
             }
-            effective = agent.OnDemand == null ? new AgentDefinition(original, text.ToString())
-                : new AgentDefinition(original, new SkillDiscovery(agent.OnDemand, recipes));
+            effective = new AgentDefinition(original, text.ToString());
+            if (agent.OnDemand != null)
+                effective = new AgentDefinition(effective, new SkillDiscovery(agent.OnDemand, recipes));
             // An initially empty prompt gains a separator before the identity.
             if (Utf8.GetByteCount(effective.SystemInstructions) > original.Limits.MaxContextBytes)
                 throw new InvalidDataException("Skill instructions exceed the context limit.");
