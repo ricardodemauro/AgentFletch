@@ -447,8 +447,9 @@ internal sealed class Offline(string log) : HttpMessageHandler
             }
             var lines = JsonSerializer.Deserialize<JsonElement>(prompt).GetProperty("lines");
             if (lines[0].GetProperty("text").GetString()!.StartsWith("Release checks", StringComparison.Ordinal) &&
-                lines[3].GetProperty("text").ValueEquals("Dashboard opens"))
-                return frame(new { content = "README.md | staging | The dashboard must open." }, "stop");
+                lines[3].GetProperty("text").ValueEquals("component=dashboard required_state=open"))
+                return frame(new { content = JsonSerializer.Serialize(new
+                { source = "README.md", environment = "staging", component = "dashboard", required_state = "open" }) }, "stop");
             return frame(new
             {
                 content = lines[1].GetProperty("text").GetString() + " → " +
@@ -467,7 +468,8 @@ internal sealed class Offline(string log) : HttpMessageHandler
                     relevantContext = "private-brief",
                     priorDecisions = "None",
                     constraints = "Read only",
-                    expectedResult = "Cited findings"
+                    expectedResult = prompt.StartsWith("Review release checks.", StringComparison.Ordinal)
+                        ? "Only JSON with string fields source, environment, component and required_state" : "Cited findings"
                 }
             });
         if (names.SequenceEqual(["answer_child"]))
@@ -486,8 +488,10 @@ internal sealed class Offline(string log) : HttpMessageHandler
         if (last.GetProperty("role").ValueEquals("tool") && prompt.Contains("applied"))
             return frame(new { content = "Saved." }, "stop");
         if (prompt == "What is 7 plus 5?") return frame(new { content = "The answer is twelve." }, "stop");
-        if (prompt.Contains("README.md | staging | The dashboard must open."))
-            return frame(new { content = "README.md | staging | Dashboard opens" }, "stop");
+        if (prompt.Contains("required_state") && prompt.Contains("dashboard"))
+            return frame(new { content = JsonSerializer.Serialize(new
+            { component = "dashboard", required_state = "open", environment = "staging", source = "README.md" },
+                new JsonSerializerOptions { WriteIndented = true }) }, "stop");
         if (prompt.Contains("Dashboard opens") && prompt.Contains("Check the staging build"))
             return frame(new { content = "README.md requires the staging dashboard to open." }, "stop");
         return frame(new { content = "No findings." }, "stop");

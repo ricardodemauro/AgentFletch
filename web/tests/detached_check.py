@@ -15,7 +15,7 @@ SCOPES = (FIRST, linked.SCOPES[1], 'a11b06962bf59c2e112eca4f9163c0d4f83f09118589
 
 
 class DetachedMeter(linked.LinkedMeter):
-    scenario = 'detached-v1'
+    scenario = 'detached-v2'
 
 
 METER = DetachedMeter
