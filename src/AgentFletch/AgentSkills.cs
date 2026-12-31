@@ -46,7 +46,8 @@ internal static class AgentSkills
                 throw new InvalidDataException("Skill instructions exceed the context limit.");
         }
         return effective == agent.Definition ? agent : new AgentRegistration(effective,
-            agent.AllowedTargets, agent.AllowedSkills, agent.SkillRoot, agent.Workspace) { OnDemand = agent.OnDemand };
+            agent.AllowedTargets, agent.AllowedSkills, agent.SkillRoot, agent.Workspace)
+        { OnDemand = agent.OnDemand };
     }
 
     // Match the actual entry name even on case-insensitive filesystems. Roots and
