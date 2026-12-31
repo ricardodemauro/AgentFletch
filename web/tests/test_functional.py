@@ -375,6 +375,7 @@ class LinkedPanel(unittest.TestCase):
             (dict(secret='private'),'assignment-fields'),(brief(constraints='x'*1200),'brief-length'),
             (brief(relevantContext='Private: STAGING'),'brief-environment-disclosure'),
             (brief(priorDecisions='PreView'),'brief-environment-disclosure'),
+            (brief(objective='The dashboard must open'),'brief-finding-disclosure'),
             (brief(expectedResult='Dashboard  opens'),'brief-finding-disclosure'),
             (brief(constraints='[PLAN] private'),'brief-plan-marker'),
             (brief(objective='Check ../README.md'),'brief-source'),
@@ -383,12 +384,34 @@ class LinkedPanel(unittest.TestCase):
                 with linked.h.gate(0,'offline-response'):
                     linked.validate('delegate_task',assign|change,saved)
             self.assertEqual(error.exception.args, ('exchange',1,'offline-response',code))
-        for i in (4,5):
-            raw = mock('lookup').replace(b'HARBOR-47',linked.REPORT.encode())
-            self.assertIsNone(linked.proposal(raw,i,saved))
-            for bad in (b'Banner visible',b'Dashboard opens, but this is not required'):
-                with self.assertRaisesRegex(ValueError,'full-report'):
-                    linked.proposal(raw.replace(b'Dashboard opens',bad),i,saved)
+    def test_only_grounded_report_fields_pass_and_rejected_text_is_withheld(self):
+        import linked_check as linked
+        def frame(text):
+            return mock('lookup').replace(b'"HARBOR-47"',json.dumps(text).encode())
+
+        state = linked.State('parent', [], 'child', 'task', 'question', [])
+        prefix = 'README.md | staging | '
+        for i,text in enumerate((prefix+'Dashboard opens', 'README.md|staging|The dashboard must open.'),4):
+            with redirect_stdout(StringIO()) as evidence:
+                self.assertEqual(linked.proposal(frame(text),i,state),text)
+            self.assertIn('README.md | staging | dashboard opens' if i == 4 else
+                          'README.md | staging | the dashboard must open',evidence.getvalue())
+            for bad,field in [
+                ('other.md | staging | Dashboard opens','source'),
+                ('README.md | preview | Dashboard opens','environment'),
+                (prefix+'Dashboard opens | private','shape'),
+                (prefix+'Dashboard opens\nprivate','line'),
+                (prefix+'Dаshboard opens','line'),  # Cyrillic a
+                (prefix+'x'*100,'line'),
+                *((prefix+phrase,'finding') for phrase in (
+                    'Banner visible','Dashboard does not open','The dashboard must not open',
+                    'Dashboard opens, but this is not required','Dashboard opens in two seconds',
+                    'Dashboard opens. [plan] private','Dashboard opens and a banner appears'))]:
+                with redirect_stdout(StringIO()) as log, self.assertRaises(linked.ResponseError) as error:
+                    linked.proposal(frame(bad),i,state)
+                self.assertEqual(error.exception.args,('full-report-'+field,))
+                self.assertEqual(log.getvalue(),'')
+            state = state._replace(reports=state.reports+(text,))
 
     def test_worker_assignment_and_manifest_are_not_linked(self):
         import detached_check as background

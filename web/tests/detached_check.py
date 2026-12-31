@@ -3,13 +3,13 @@ from functools import partial
 import sys
 
 import linked_check as linked
-from linked_check import POSITIONS, REPORT
+from linked_check import POSITIONS
 
 EDGE = 'detached'
 PROMPT = 'Review release checks. Use detach_task for Analyst with zero history. '+linked.INSTRUCTIONS
-FIRST = '9d9c9699ce9c37b652dacafc2a2a50f30f1d826b93d65784b438ddc91f376d28'
+FIRST = '9de91f90510864567b30df251f37cba6726be9075a7f4eac99c7b2a54a56da89'
 if linked.POLICY == linked.EXTENDED:
-    FIRST = '0107947aa7233cfbaeaa2751250a865c5f59c2e0c98126c0aece39c2f6083085'
+    FIRST = '083b7653eea5e99166238ef10396b2bd80faea8a72d78cf1ec22195e5c1cb2af'
 SCOPES = (FIRST, linked.SCOPES[1], 'a11b06962bf59c2e112eca4f9163c0d4f83f091185890ac88c0f924f40898be0',
           linked.READER, linked.READER, '05f8dc15f5e7b72697bbd6b753374626f1b89d6ebfb14a1d4de9f522d5ed5728')
 

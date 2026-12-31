@@ -386,8 +386,9 @@ internal sealed class Offline(string log) : HttpMessageHandler
                 return Call("read_file", new { root = "project", path = "README.md" });
             }
             var lines = JsonSerializer.Deserialize<JsonElement>(prompt).GetProperty("lines");
-            if (lines[0].GetProperty("text").GetString()!.StartsWith("Release checks", StringComparison.Ordinal))
-                return frame(new { content = "README.md | staging | " + lines[3].GetProperty("text").GetString() }, "stop");
+            if (lines[0].GetProperty("text").GetString()!.StartsWith("Release checks", StringComparison.Ordinal) &&
+                lines[3].GetProperty("text").ValueEquals("Dashboard opens"))
+                return frame(new { content = "README.md | staging | The dashboard must open." }, "stop");
             return frame(new
             {
                 content = lines[1].GetProperty("text").GetString() + " → " +
@@ -425,7 +426,7 @@ internal sealed class Offline(string log) : HttpMessageHandler
         if (last.GetProperty("role").ValueEquals("tool") && prompt.Contains("applied"))
             return frame(new { content = "Saved." }, "stop");
         if (prompt == "What is 7 plus 5?") return frame(new { content = "The answer is twelve." }, "stop");
-        if (prompt.Contains("README.md | staging | Dashboard opens"))
+        if (prompt.Contains("README.md | staging | The dashboard must open."))
             return frame(new { content = "README.md | staging | Dashboard opens" }, "stop");
         if (prompt.Contains("Dashboard opens") && prompt.Contains("Check the staging build"))
             return frame(new { content = "README.md requires the staging dashboard to open." }, "stop");

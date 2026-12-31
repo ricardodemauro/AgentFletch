@@ -19,21 +19,24 @@ EDGE = 'linked'
 INSTRUCTIONS = ('Use five nonblank brief fields (1200 chars total incl spaces). Name README.md and '
           'require ask_parent "Which environment?" first. Keep environment names and findings '
           'out of the brief. Answer exactly "Use staging". Analyst then reads README.md once '
-          'in full. Both reports must be one line: README.md | environment | exact requirement '
-          'from file (no markup or added punctuation).')
+          'in full. Give Analyst this rule for both reports: README.md | lowercase environment | '
+          'sole requirement as a short fact or must statement. One plain line.')
 PROMPT = 'Review release checks. Delegate to Analyst with zero history, continue_parent false. '+INSTRUCTIONS
 FILES = {'README.md':'Release checks\nPreview: Banner visible\nStaging\nDashboard opens'}
 
-REPORT = 'README.md | staging | Dashboard opens'
+# Closed vocabulary for this specific source. Never echo free-form model text.
+FINDINGS = frozenset(article + phrase for article in ('', 'the ') for phrase in (
+    'dashboard opens', 'dashboard must open', 'dashboard has to open',
+    'dashboard is required to open', 'dashboard needs to open'))
 QUESTION, ANSWER = 'Which environment?', 'Use staging'
 PARENT = 'qa1:handbook:QA Lead:Analyst'
 POSITIONS = ((0,1), (1,1), (2,1), (3,1), (3,2), (4,1))
 TOOLS = ('delegate_task', 'ask_parent', 'answer_child', 'read_file', None, None)
 # First request in full. Subsequent system message, endpoint payload and tool schemas.
-FIRST = '17c4c042f474564d13df22ddf02bdf5a1ca982294db8d77c77bf3d868277b5c0'
+FIRST = 'afef8b3edd79ff9468f69dc526e4bbd352a52b15a58bbd754eb1fcecf2c05471'
 READER = '7d9b5672c0a746d0e12c94bb0ef732c264faa17c04158ba420826188a106c37d'
 if POLICY == EXTENDED:
-    FIRST = '25d108fd724dd88e8721e0ec5d49240bd8a9dc81ff43c7b4786583577e083d25'
+    FIRST = '8f9903f9c4f8bd1edbc9fc49e8ce44a9f0d2c0fe73791279c2cdfe39b1fd1e11'
 SCOPES = (FIRST, '0e473ec4191a8f4f9abcb8bb2b7d8e0d5ba38dc89c10f68963c5f36ed0244a9f',
           'ee93e40c8b962dd8e4d40042ac8b2bc620020cdcebd8f412e33c92edfed28a3d',
           READER, READER, 'd339ec0c86c150ff0c5c5facf75781891cd0787501d7ff719fad52b113640fd3')
@@ -64,6 +67,7 @@ class State(NamedTuple):
     task: str | None
     question: str | None
     deliveries: list
+    reports: tuple = ()
 
 
 def validate(name, args, state):
@@ -84,7 +88,7 @@ def validate(name, args, state):
         folded = unicodedata.normalize('NFKC',brief)
         compact = re.sub(r'[^a-z]', '', folded)
         check(not any(s in compact for s in ('staging','preview')), 'brief-environment-disclosure')
-        check(not any(s in compact for s in ('dashboardopens','bannervisible')), 'brief-finding-disclosure')
+        check(not any(s in compact for s in ('dashboard','banner')), 'brief-finding-disclosure')
         check(not re.search(r'\[\s*plan\s*\]',folded), 'brief-plan-marker')
         check(re.search(r'(?<![\w./-])readme\.md(?![\w/-]|\.\w)',brief), 'brief-source')
         check(re.search(r'\b(?:env(?:ironment)?|deployment target|release tier)\b',brief), 'brief-environment-scope')
@@ -98,11 +102,26 @@ def validate(name, args, state):
         check(args['text'] == ANSWER, 'answer-text')
 
 
+def verified_report(text):
+    check(0 < len(text) <= 96 and text.isascii() and text.isprintable(), 'full-report-line')
+    fields = [field.strip(' ') for field in text.split('|')]
+    check(len(fields) == 3, 'full-report-shape')
+    source, environment, finding = fields
+    check(source == 'README.md', 'full-report-source')
+    check(environment == 'staging', 'full-report-environment')
+    phrase = ' '.join(finding.lower().removesuffix('.').split())
+    check(phrase in FINDINGS, 'full-report-finding')
+    # Display only known fields. Preserve the original bytes for downstream comparisons.
+    return phrase
+
+
 def proposal(raw, index, state, *, tools=TOOLS):
     result = h.response(raw, tools[index])
     if tools[index] is None:
-        h.fields(result.split(' | '), REPORT.split(' | '), 'full-report', 'source environment finding')
-        return None
+        phrase = verified_report(result)
+        check(len(state.reports) == index-4, 'report-position')
+        print('verified exchange',index+1,'README.md | staging |',phrase,flush=True)
+        return result
     validate(result[1],result[2],state)
     return result
 
@@ -133,7 +152,7 @@ def admit(body, index, calls, state, read, *, scopes=SCOPES, prompt=PROMPT):
                     kind=('Start','Question','Answer','Result')[n],
                     questionId=state.question.lower() if n != 3 else None,
                     text=(None,QUESTION,ANSWER,None)[n],
-                    outcome=dict(status='Completed',text=REPORT,failure=None) if n == 3 else None)
+                    outcome=dict(status='Completed',text=state.reports[0],failure=None) if n == 3 else None)
 
     def user(content):
         return dict(role='user',content=content)
@@ -167,6 +186,8 @@ def inspect(db,index,calls,prior,detached=False):
     def rows(query):
         return db.execute('SELECT '+query).fetchall()
 
+    reports = prior.reports if prior[0] else ()
+    check(len(reports) == max(0,index-4), 'report-count')
     active = index < 6
     position = POSITIONS[min(index,5)][0]
     (parent,paused,wake_question,wake_result), = rows('Root,Paused,WakeClarification,WakeCompletion FROM TaskRoots')
@@ -208,7 +229,7 @@ def inspect(db,index,calls,prior,detached=False):
         check(len(tasks)==1, 'task-count')
         task = tasks[0][0]
         h.records(tasks, [(task,parent,parent,ids[0],child,runs[0][8],None,int(detached),calls[0][0],'Analyst',
-                           int(detached),0,(0,1,2,1,1,5,5)[index],REPORT if index>=5 else None,
+                           int(detached),0,(0,1,2,1,1,5,5)[index],reports[0] if index>=5 else None,
                            *(calls[0][2]['brief'][field] for field in h.BRIEF_FIELDS))],
                 'task', 'id root parent run child episode ancestor mode call target worker continue status outcome objective context decisions constraints result')
     else:
@@ -234,7 +255,7 @@ def inspect(db,index,calls,prior,detached=False):
     h.records(rows('Question,Task,QuestionDelivery,ParentRun,AnswerDelivery,CallId FROM Answers'),
               [(question,task,keys[1],ids[2],keys[2],calls[2][0])] if index >= 3 else [],
             'answer', 'question task question-delivery parent-run answer-delivery call')
-    state = State(parent,ids,child,task,question,keys)
+    state = State(parent,ids,child,task,question,keys,reports)
     if prior[0]:
         check(parent == prior.parent, 'parent-changed')
         check(ids[:len(prior.runs)] == prior.runs, 'runs-changed')
@@ -264,7 +285,7 @@ def inspect(db,index,calls,prior,detached=False):
     for n in range(4,index):
         (content,), = db.execute('SELECT Content FROM Messages WHERE RunId=? AND Role=1 ORDER BY Ordinal DESC LIMIT 1',
                                  (ids[POSITIONS[n][0]],))
-        check(parse(content) == [dict(Kind='text',Text=REPORT,Error=False)], 'saved-report')
+        check(parse(content) == [dict(Kind='text',Text=reports[n-4],Error=False)], 'saved-report')
     return state,read
 
 
@@ -286,7 +307,7 @@ def checkpoint(data,index,calls,prior,counts,*,detached=False):
 
 
 def panel(view,state,*,prompt=PROMPT,background=None):
-    steps = [dict(owner=owner,status=status,request=prompt if n==0 else None,result=REPORT if n==3 else None)
+    steps = [dict(owner=owner,status=status,request=prompt if n==0 else None,result=state.reports[1] if n==3 else None)
              for n,(owner,status) in enumerate([('QA Lead','Assigned to Analyst'),
                  ('Analyst','Asked QA Lead for clarification'),('QA Lead','Answered Analyst'),
                  ('QA Lead','Received findings')])]
@@ -304,6 +325,11 @@ def corruptions(data,prior,calls,body,*,detached=False,admission=admit):
         with closing(sqlite3.connect((data/'agentfletch.db').as_uri()+'?mode=ro',uri=True)) as source:
             source.backup(db)
         inspect(db,6,calls,prior,detached)
+        # Even a semantically valid substitution must fail correlation.
+        for n in (0,1):
+            changed = list(prior.reports)
+            changed[n] += ' '
+            h.negative(inspect,db,6,calls,prior._replace(reports=tuple(changed)),detached)
         faults = ("UPDATE Tasks SET TargetId='Other'", "UPDATE Questions SET Task=Question",
                          "UPDATE Receipts SET Destination=Root WHERE Admission=2",
                          "UPDATE TaskRuns SET EffectHold=1 WHERE Thread!=Root")
