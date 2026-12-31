@@ -19,7 +19,7 @@ interface Entry {
 }
 interface Detail {
   draft: Draft; threadId: string; version: number; revision: number; state: string;
-  script: {now:string; permit:string|null; expires:string|null; valid:boolean}|null;
+  script: {blocked:boolean; now:string; permit:string|null; expires:string|null; valid:boolean}|null;
   rehearsal: boolean; available: boolean; history: Entry[]; earlier: number;
 }
 interface Run {

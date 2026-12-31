@@ -17,10 +17,13 @@ def create(tab, title, agent, instruction, minutes):
     tab.get_by_label("Title", exact=True).fill(title)
     tab.get_by_label("Assigned agent").select_option(agent)
     tab.get_by_label("Instructions").fill(instruction)
+    tab.get_by_role("combobox", name="Repeat", exact=True).select_option("elapsed")
     if agent == "Echo":
-        tab.get_by_role("combobox", name="Repeat", exact=True).select_option("elapsed")
         tab.get_by_label("First time (UTC)").fill("2026-01-01T00:00")
         tab.get_by_label("Every (minutes)").fill("1")
+    else:
+        # Keep cancellation-only schedules away from a daily trigger.
+        tab.get_by_label("First time (UTC)").fill("2099-01-01T00:00")
     button(tab, "Preview times").click()
     button(tab, "Save draft").click()
     expect(tab.get_by_text("Paused · Revision 1")).to_be_visible()
@@ -109,11 +112,42 @@ def exercise(site, fixture, browser):
     context.close()
 
 
+def interrupted(site, fixture, browser):
+    context = browser.new_context(ignore_https_errors=True)
+    tab = context.new_page()
+    with site.running(fixture, lab="init"):
+        tab.goto(site.origin)
+        pair(tab, site)
+        button(tab, "Schedules").click()
+        link = create(tab, "Interrupted sample", "Outline", "Review the synthetic bulletin. " * 6, 30)
+        button(tab, "Enable schedule").click()
+        button(tab, "Run now").click()
+        expect(button(tab, "Cancel this run")).to_be_visible()
+        site.crash()
+    with site.running(fixture, lab="reopen"):
+        tab.goto(link)
+        pair(tab, site)
+        expect(tab.get_by_text("Recovery review required", exact=False).first).to_be_visible()
+        expect(button(tab, "Cancel this run")).to_have_count(0)
+        expect(button(tab, "Run now")).to_have_count(0)
+        expect(button(tab, "Enable schedule")).to_have_count(0)
+        button(tab, "Revoke grant").click()
+        expect(button(tab, "Revoke grant")).to_have_count(0)
+        expect(button(tab, "Grant scripted access")).to_have_count(0)
+        tab.get_by_role("link", name="View run").click()
+        expect(tab.get_by_text("Recovery review required", exact=True)).to_be_visible()
+        with sqlite3.connect(site.data / "agentfletch.db") as db:
+            assert db.execute("SELECT count(*), count(EndedUtc) FROM Runs").fetchone() == (1, 0)
+    context.close()
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Assertions required")
     with TemporaryDirectory() as folder, sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.environ.get("CHROMIUM") or shutil.which("chromium"))
         exercise(Site(Path(sys.argv[1]), folder), Path(sys.argv[2]).resolve(), browser)
+        with TemporaryDirectory() as crash:
+            interrupted(Site(Path(sys.argv[1]), crash), Path(sys.argv[2]).resolve(), browser)
         print("PASS scripted schedule", browser.version)
         browser.close()

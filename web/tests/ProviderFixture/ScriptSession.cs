@@ -14,6 +14,9 @@ internal sealed class ScriptSession(string directory, bool create) : IScheduleSa
     private DateTimeOffset Now => Clock.GetUtcNow();
     private readonly SemaphoreSlim gate = new(1);
     private readonly Dictionary<Guid, Active> active = [];
+    // Captured once under the exclusive directory lock, before starting any new work.
+    private readonly Dictionary<Guid, Guid> interrupted = [];
+    public Guid? Interrupted(Guid schedule) => interrupted.TryGetValue(schedule, out var run) ? run : null;
     private readonly AgentRegistry agents = new([Registration("Echo", new EchoClient()), Registration("Outline", new OutlineClient())]);
     private TimerStore? timers;
     private Projection projection = null!;
@@ -52,9 +55,11 @@ internal sealed class ScriptSession(string directory, bool create) : IScheduleSa
                 var address = new ScheduleAddress(owner, row.Id);
                 var plan = await ledger.ReadAsync(address);
                 if (!Supported(plan)) throw new InvalidOperationException("Use a dedicated script directory.");
+                if ((await store.ReadAsync(plan.Root.ThreadId, CancellationToken.None)).Thread.ActiveRunId is Guid run)
+                    interrupted.Add(address.Schedule, run);
                 catalog.Add(address);
                 if (plan.State != ScheduleState.Planning) continue;
-                if (!Approved(plan))
+                if (!Approved(plan) || interrupted.ContainsKey(address.Schedule))
                     await ledger.ApplyAsync(address, plan.Version, Guid.NewGuid(), new PausePlanning(), Now);
                 else if (plan.Manual != null || plan.Waiting is { } slot && (plan.Definition.CatchUpMinutes == 0 ||
                     Now - slot.Resolved > TimeSpan.FromMinutes(plan.Definition.CatchUpMinutes)))
@@ -84,6 +89,7 @@ internal sealed class ScriptSession(string directory, bool create) : IScheduleSa
             if (closing || !Supported(plan) || body.Operation == Guid.Empty || body.Version != plan.Version ||
                 body.Permit != plan.Permit?.Id || (action == "cancel") != body.Run.HasValue ||
                 (action == "approve") != body.Minutes.HasValue) return Results.Conflict();
+            if (interrupted.ContainsKey(address.Schedule) && action != "revoke") return Results.Conflict();
             if (action == "cancel")
             {
                 if (!active.TryGetValue(address.Schedule, out var item) ||
