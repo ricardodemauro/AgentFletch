@@ -1,7 +1,7 @@
 # AgentFletch v2 design and milestones
 
 T01 implementation for #42 and #43 on accepted v1 main `f4fb879cf6e0c902fdc277871d458cc9c53e4641`.
-T01 and [T02](t02-handoff.md) are merged. [T03](t03-linked-delegation.md) is merged. [T04](t04-detached-workers.md) is merged. [T05](t05-durable-tasks.md) is under implementation review. T06 remains a proposal.
+T01 and [T02](t02-handoff.md) are merged. [T03](t03-linked-delegation.md) is merged. [T04](t04-detached-workers.md) is merged. [T05](t05-durable-tasks.md) and [T06](t06-package-cli.md) are implemented. See the [local handoff](v2-handoff.md) for current evidence.
 [V1 architecture](architecture.md) remains the contract for existing callers.
 
 ## Product roadmap

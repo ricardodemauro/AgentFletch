@@ -1,0 +1,57 @@
+# V2 local handoff
+
+**Recommendation — accept the local, single-owner workflows with the limits below.** Keep full live multi-agent delivery and external retrieval open. This is a development handoff. It makes no release or remote-hosting claim.
+
+## Run one private conversation
+
+From a trusted Linux checkout with .NET 10, Node 24.22.3 and npm, use a fresh directory on a private local disk. The build needs the locked dependencies. Start without cloud credentials or optional grants.
+
+```sh
+set -eu
+umask 077
+(cd web/Client && npm ci --ignore-scripts && npm run build)
+output="$(mktemp -d)"
+data="$HOME/agentfletch-local"
+mkdir -m 700 "$data"
+dotnet publish web/Host -c Release -o "$output" -warnaserror
+dotnet dev-certs https --trust
+cd "$output"
+dotnet AgentFletch.Web.dll "$data"
+```
+
+Open https://localhost:7246 in a trusted browser profile and enter the one-use code from `pairing.txt` in the data directory. Choose **Echo**, send a sentence, reload, then stop the host and rerun only the last command from the published folder with the same data path. Pair again and open the saved conversation. Inspect history and the queue before repeating anything with a missing acknowledgement.
+
+Keep the app on loopback. Localhost cookies span ports. Avoid untrusted local HTTPS services, shared storage, sync clients and concurrent external writers. Stop the host before copying **the entire private directory** for backup. A database-only restore loses authorization and effect records. See [operator recovery](../web/README.md#operator-guide-for-unresolved-effects) before touching an interrupted operation.
+
+## Which agent can do what?
+
+| Choice | Authority and first useful action |
+| --- | --- |
+| Echo, Outline, Checklist and local workshop agents | Offline practice for chat, lists and the three task modes. Assistant and Editor are separate, tool-free cloud text profiles. |
+| [Personal and named agents](../web/README.md#give-named-agents-different-skills) | Personal can maintain a thread checklist. File inspection needs its own read-only export. Ask a granted agent to inspect requirements with glob, grep and read_file. Skill text confers no permissions. Named delegation needs an explicit edge. A reviewer cannot edit the parent's checklist. |
+| [Workspace Editor](../web/README.md#workspace-editor-opt-in-local-linux) | Separate Linux grant for named public notes, up to 2 KiB printable ASCII with LF. Start with **List**. Inspect both versions and approve only the intended digest. The model has no write tool. The owner can authorize one native create or revision-checked edit. |
+| [Skill Author](../web/README.md#skill-author-local-linux-only) | Reserve a dedicated DDGS draft folder. Offline proposals are dry runs. Only the exact first command `Draft ddgs-docs` in a fresh offline chat requests creation. Cloud proposals require separate owner approval of the digest. Both modes share one create attempt. The draft never runs or activates itself. |
+| [Researcher](../web/README.md#offline-documentation-lookup) | Enable the offline profile and ask what limits results. A search hit is a lead. A typed refusal remains **Not retrieved** even when the tool invocation succeeded. The approved citation uses synthetic metadata. |
+
+Keep provider keys server-side. Send only public material to cloud profiles, including workspace content and prior context. A profile change can make old conversations read-only. Sign-out blocks further admission. It does not undo accepted work. Use Stop for the parent and explicitly cancel detached work by task ID.
+
+## Evidence and limits
+
+Baseline [71aa9689](https://github.com/ricardodemauro/AgentFletch/commit/71aa9689c7d61976c40190e28edeb4cb04061564) passed [CI](https://github.com/ricardodemauro/AgentFletch/actions/runs/52902959763). The audit used an isolated Release publish. Chromium showed all three newer profile guides and the composer at 1280×820 and 390×844 without page-width overflow. This was viewport evidence only. [#151](https://github.com/ricardodemauro/AgentFletch/pull/151) closes the delayed thread-creation admission gap identified in that baseline.
+
+| Path | Verified | Limit |
+| --- | --- | --- |
+| Library and packages | Isolated consumers, durable SQLite recovery, ordered Pi parity across stdio and WebSocket. [#56](https://github.com/ricardodemauro/AgentFletch/issues/56) records live CLI C1–C3 and compound filesystem work. | CLI success cannot certify Angular delivery or other database providers. |
+| Local chat and tools | Scripted browser sessions cover queues, cancellation, restart, consent and denied grants. Live Directory recall, checklist completion and a disposable Workspace Editor edit passed bounded checks. | Historical estimate discrepancies remain open. The revised Skill Author semantic fields have scripted coverage only. |
+| Named agents | Live Analyst read-only brief with citation typography and restart wording caveats. DeepSeek same-thread transfer and return passed four settled exchanges, three runs and reopen. | Metered responses were buffered. Interactive streaming latency remains unmeasured by those runs. |
+| Linked and detached | Scripted panels cover complete delivery and reopen. Linked live admitted the child and stopped before its tool dispatch. Detached live reached clarification, wake and read. | Neither full live path passed. The discarded linked array shape is unknown. A synthetic report refusal alone establishes no runtime defect. |
+| Retrieval | Offline package and web provenance, destination checks and refusal handling. | [#84](https://github.com/ricardodemauro/AgentFletch/issues/84) requires independently verified egress. The DDGS challenge and unexpected search HTML remain separate blockers. |
+
+Use the [delivery gate and historical stops](../web/README.md#v2-delivery-acceptance-record) for any stronger claim. Keep the linked gate open until the scripted budgets and a separately authorized complete live delivery satisfy it. Evaluate detached delivery separately. Do not repeat paid trials to optimize wording.
+
+## Maintenance priorities
+
+- Reuse the core runner and registry APIs. Keep archived inspection separate from live worker dispatch. The host binds the owner catalog, provider adapters and worker lifecycle. The protocol adapter owns Pi mapping. EF Core and SQLite-specific transactions stay in Storage.Sqlite. Keep the thread marker, durable task lineage and run plus call receipts distinct.
+- Preserve the separate pre-effect decision record. Unknown writes stay held until reconciled. Process-restart tests provide no guarantee against disk loss or rollback of a stale backup.
+- Keep crash, concurrency, scope-denial, transport parity and package tests. Regular CI exercises the published HTTP and upgrade boundary. Record [actual browser journeys](../web/README.md#automated-browser-check) separately when changing profiles. Reuse the existing scripted providers instead of copying entire conversations for each stream shape.
+- Watch display labels shared by Angular and host selection logic. If another profile makes those drift, expose display metadata from the existing catalog. A parallel policy registry would add a second authority. Ordinary text chat checks grants before waiting for provider capacity. A stricter cancellation policy for already admitted text would need a queued-dispatch revocation test.
