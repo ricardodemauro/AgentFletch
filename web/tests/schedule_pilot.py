@@ -85,6 +85,7 @@ def pilot(folder, live):
             tokens = usage(raw,len(body),os.environ['OLLAMA_API_KEY'])
             check(0 < tokens['Output'] <= OUTPUT, 'output-limit')
             meter.settle((tokens['Input'], tokens['Cached'], tokens['Output']))
+            durable(folder/"usage", json.dumps(dict(run=run, tokens=tokens, debit=str(meter.spent))))
             answer = response(raw,None).strip()
             check(answer == '9','answer')
         else:

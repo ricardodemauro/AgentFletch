@@ -70,8 +70,15 @@ public sealed partial class ScheduleLedgerTests
         var grantFile = Path.Combine(directory, "grant");
         await File.WriteAllTextAsync(grantFile, JsonSerializer.Serialize(new
         {
-            _address.Owner, _address.Schedule, root.ThreadId, root.Binding, slot.Revision,
-            Occurrence = slot.Id, Expires = expires, Calls = 1, Tools = 0
+            _address.Owner,
+            _address.Schedule,
+            root.ThreadId,
+            root.Binding,
+            slot.Revision,
+            Occurrence = slot.Id,
+            Expires = expires,
+            Calls = 1,
+            Tools = 0
         }), Token);
         bool current = true;
         bool Valid() => current && clock.GetUtcNow() < expires && clock.GetElapsedTime(started) < TimeSpan.FromMinutes(10);
