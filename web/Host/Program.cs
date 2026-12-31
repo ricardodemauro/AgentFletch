@@ -99,6 +99,13 @@ internal static class WebEntry
         app.MapGet("/api/threads", threads.List);
         app.MapPost("/api/threads", threads.Create);
         app.MapGet("/api/threads/{id:guid}/queue", threads.Queue);
+        app.MapPost("/api/threads/{id:guid}/draft-review", async (Guid id, HttpContext context) =>
+        {
+            if (!owner.Authorized(context, out var expiry)) return Results.Unauthorized();
+            using var admission = CancellationTokenSource.CreateLinkedTokenSource(stopping, context.RequestAborted, expiry);
+            var result = await threads.ReviewDraft(id, admission.Token);
+            return owner.Authorized(context, out _) ? result : Results.Unauthorized();
+        });
         MapPanel("review", (id, action, request, token) => threads.ReviewPanel(id).Handle(id, action, request, token));
         MapPanel("plan", (id, action, request, token) => threads.Panel(id, false).Handle(id, action, request, token));
         MapPanel("background", (id, action, request, token) => threads.Panel(id, true).Handle(id, action, request, token));

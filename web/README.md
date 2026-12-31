@@ -55,7 +55,12 @@ shell, checklist or registration tools are granted.
 
 The host checks the correlated native receipt and runs the fixed, isolated
 standard-library validator against that draft. The saved status records validation
-at creation time. It grants no trust to later edits. If interrupted or unconfirmed,
+at creation time. **Review draft** in the creating conversation rechecks the
+one-use reservation, receipt, file structure and SHA-256. Only a matching
+snapshot is shown, as plain text from the embedded template. A changed,
+missing or unsafe draft is withheld. Close or recheck the snapshot after any
+changes. This is a point-in-time comparison, not a file monitor or proof
+that identical bytes were never replaced. If interrupted or unconfirmed,
 stop the app and reconcile the receipt, claim and file before any further work.
 Never remove the claim to force another attempt. Recheck manually with
 `/usr/bin/python3 -ISB Creator/draft.py validate "$data/drafts" ddgs-docs`.

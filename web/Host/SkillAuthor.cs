@@ -86,19 +86,12 @@ internal sealed class SkillAuthor(string? answer = null) : IChatClient
                 next(new SkillAuthor(Available() ? null : Blocked));
                 return;
             }
-            if (state.Invocations is not [
-                {
-                    Status: InvocationStatus.Succeeded, Result:
-                    { CallId: "draft", Name: "write_file", IsError: false, Details: { } details }
-                } item] ||
-                item.RunId != context.Run.RunId || !Approved(item.Call) ||
-                details.GetProperty("error").ValueKind != JsonValueKind.Null ||
-                !details.GetProperty("path").ValueEquals("SKILL.md") || !details.GetProperty("revision").ValueEquals(Digest))
+            if (ConfirmedRun(state) != context.Run.RunId)
             {
                 next(new SkillAuthor(Blocked));
                 return;
             }
-            var validated = await Validate(parent, token);
+            var validated = await Validate(parent, token) == Digest;
             if (Granted(id))
                 next(new SkillAuthor($"Created `{Artifact}`. **Draft only · not active.** " +
                     (validated ? "Validation passed at creation. Review before registration." :
@@ -113,9 +106,41 @@ internal sealed class SkillAuthor(string? answer = null) : IChatClient
             .Get(Label).Definition;
     }
 
+    internal static Guid? ConfirmedRun(ThreadSnapshot state)
+    {
+        if (state.Thread.AgentId != Label || state.Runs.FirstOrDefault() is not
+            { Input: Command, ContinuationOf: null, DeliveryId: null } run ||
+            state.Invocations is not [
+            {
+                Status: InvocationStatus.Succeeded,
+                Result: { CallId: "draft", Name: "write_file", IsError: false, Details: { } details }
+            } item] ||
+            item.RunId != run.Id || !Approved(item.Call) || details.ValueKind != JsonValueKind.Object ||
+            !details.TryGetProperty("error", out var error) || error.ValueKind != JsonValueKind.Null ||
+            !details.TryGetProperty("path", out var path) || path.ValueKind != JsonValueKind.String || !path.ValueEquals("SKILL.md") ||
+            !details.TryGetProperty("revision", out var revision) || revision.ValueKind != JsonValueKind.String || !revision.ValueEquals(Digest))
+            return null;
+        return run.Id;
+    }
+
+    // Return the pinned snapshot only. Even structurally valid replacements are untrusted.
+    internal static async Task<IResult> Review(string directory, Guid run, CancellationToken token)
+    {
+        var result = await Validate(Path.TrimEndingDirectorySeparator(directory), token, run);
+        if (result == Digest)
+            return Results.Ok(new { status = "validated", digest = Digest, content = Template });
+        var status = result switch
+        {
+            "missing" or "invalid" or "unconfirmed" => result,
+            { Length: 64 } when result.All(char.IsAsciiHexDigitLower) => "changed",
+            _ => "unavailable"
+        };
+        return Results.Ok(new { status });
+    }
+
     // Host-only, after settlement and consumption of the one-shot write grant.
     // The validator reads data. No draft is imported, executed or registered.
-    private static async Task<bool> Validate(string parent, CancellationToken token)
+    private static async Task<string?> Validate(string parent, CancellationToken token, Guid? run = null)
     {
         var start = new ProcessStartInfo("/usr/bin/python3")
         {
@@ -123,8 +148,13 @@ internal sealed class SkillAuthor(string? answer = null) : IChatClient
             WorkingDirectory = Creator,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            ArgumentList = { "-ISB", "draft.py", "validate", parent, "ddgs-docs" }
+            ArgumentList = { "-ISB", "draft.py", run == null ? "validate" : "review", parent, "ddgs-docs" }
         };
+        if (run.HasValue)
+        {
+            start.ArgumentList.Add("--claim");
+            start.ArgumentList.Add(Convert.ToHexStringLower(run.Value.ToByteArray()));
+        }
         start.Environment.Clear();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
@@ -134,17 +164,17 @@ internal sealed class SkillAuthor(string? answer = null) : IChatClient
             try
             {
                 await process.WaitForExitAsync(deadline.Token);
-                return process.ExitCode == 0 && await process.StandardOutput.ReadToEndAsync(deadline.Token) == Digest + "\n";
+                return process.ExitCode == 0 ? (await process.StandardOutput.ReadToEndAsync(deadline.Token)).TrimEnd('\n') : null;
             }
             catch (OperationCanceledException)
             {
                 if (!process.HasExited) process.Kill();
                 await process.WaitForExitAsync(CancellationToken.None);
                 token.ThrowIfCancellationRequested();
-                return false;
+                return null;
             }
         }
-        catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception) { return false; }
+        catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception) { return null; }
     }
 
     public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,

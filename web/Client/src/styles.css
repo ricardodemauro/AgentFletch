@@ -153,3 +153,10 @@ af-markdown th { background:#edf5f2; text-align:inherit }
 af-markdown :is(th,td) { padding:.45em .8em; border-bottom:1px solid #dae5e1; max-width:24em }
 af-markdown [data-align=center] { text-align:center }
 af-markdown [data-align=right] { text-align:right }
+
+af-draft-review dialog { color:inherit; border:1px solid #d1ded7; border-radius:18px; width:min(94vw,700px); max-height:90dvh; padding:0 20px 20px; overflow-wrap:anywhere }
+af-draft-review dialog::backdrop { background:#142e2766 }
+.draft-controls { position:sticky; top:0; background:white; display:flex; align-items:center; justify-content:space-between; border-bottom:1px solid #d1ded7 }
+.draft-controls h2 { font-size:18px; font-weight:550 }
+af-draft-review .recheck { color:#126556; background:#ecf7f2; margin-block:12px }
+af-draft-review pre { padding:14px; border-radius:10px; background:#f4f7f6; white-space:pre-wrap; font:14px/1.6 monospace; margin:0 }

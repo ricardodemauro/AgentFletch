@@ -148,6 +148,11 @@
             }
           </article>
         }
+        @if (agent() === 'Skill Author · ddgs-docs' && state() === 'Ready' && active()) {
+          @for (thread of [active()!]; track thread.id) {
+            <af-draft-review [id]="thread.id" (locked)="lock()" />
+          }
+        }
         @if (queue().directoryUsage; as usage) {
           @if (usage.receipts || usage.reported || !usage.complete) {
             <div class="receipt">
