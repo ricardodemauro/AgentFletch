@@ -55,7 +55,7 @@ class Site:
         if research:
             env['AGENTFLETCH_RESEARCH'] = 'offline-ddgs-v1'
         extra = ['--research', research] if isinstance(research, str) else []
-        process = subprocess.Popen(['dotnet', executable, *mode, self.data, str(self.port), *extra],
+        process = subprocess.Popen(['dotnet', executable, *mode, str(self.data) + ("/" if author else ""), str(self.port), *extra],
                                    cwd=self.output, stdout=subprocess.DEVNULL, env=env)
         try:
             for _ in range(150):

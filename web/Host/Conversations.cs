@@ -269,6 +269,25 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             ? Results.StatusCode(StatusCodes.Status202Accepted) : Results.Conflict();
     }
 
+    private readonly SemaphoreSlim _draftReview = new(1, 1);
+
+    public async Task<IResult> ReviewDraft(Guid id, CancellationToken token)
+    {
+        if (await Authorized(id, token) is not { Thread.AgentId: SkillAuthor.Label } state)
+            return Results.NotFound();
+        if (SkillAuthor.ConfirmedRun(state) is not Guid run)
+            return SkillAuthor.Proposed(state) ?? Results.Ok(new { status = "unconfirmed" });
+        if (!await _draftReview.WaitAsync(0, token)) return Results.Conflict();
+        try
+        {
+            var result = await SkillAuthor.Review(directory, run, token);
+            if (await Authorized(id, token) is not { } current || SkillAuthor.ConfirmedRun(current) != run ||
+                CatalogAgent(directory, id) != SkillAuthor.Label) return Results.NotFound();
+            return result;
+        }
+        finally { _draftReview.Release(); }
+    }
+
     // Without a credential there is no execution session or socket.
     public async Task<IResult> History(Guid id, CancellationToken token)
     {

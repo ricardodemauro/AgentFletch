@@ -1205,6 +1205,22 @@ def verify_author(site, browser):
     def reply(tab):
         return tab.locator("article:not(.user,.stream) af-markdown").last
 
+    def review(tab):
+        button(tab, "Review draft").click()
+        panel = tab.get_by_role("dialog", name="SKILL.md")
+        expect(panel).to_be_visible()
+        return panel
+
+    def preview(tab):
+        panel = review(tab)
+        expect(panel).to_contain_text("Validated snapshot")
+        expect(panel).to_contain_text("Inactive")
+        expect(panel).to_contain_text(hashlib.sha256(approved).hexdigest())
+        assert panel.locator("pre").text_content().encode() == approved
+        expect(panel.locator("a,script,img,af-markdown")).to_have_count(0)
+        assert panel.evaluate("p => p.scrollWidth <= p.clientWidth && p.offsetWidth <= innerWidth")
+        button(tab, "Close").click()
+
     def confirmed():
         with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
             return db.execute("""SELECT lower(r.ThreadId), t.RunId, t.CallId, t.Name FROM ToolInvocations t
@@ -1215,9 +1231,37 @@ def verify_author(site, browser):
         pair(desktop, site)
         start(desktop, "Echo")
         expect(reply(desktop)).to_have_text(command)
+        echo = desktop.url.split("/")[-1]
         state(desktop, "Ready")
+        assert desktop.evaluate("""async path => {
+          const xsrf = document.cookie.split('; ').find(x => x.startsWith('__Host-XSRF-TOKEN=')).split('=')[1];
+          return (await fetch(path, {method:'POST', headers:{'X-XSRF-TOKEN':xsrf}})).status;
+        }""", "/api/threads/" + echo + "/draft-review") == 404
         for tab in (desktop, mobile):
             tab.on("websocket", lambda ws: ws.on("framereceived", lambda data: wire.append(str(data))))
+        button(desktop, "＋ New chat").click()
+        for request in ("Propose metadata only for public docs", "Propose a skill for private docs"):
+            start(desktop, text=request)
+            expect(reply(desktop)).to_contain_text("No approved proposal")
+            state(desktop, "Ready")
+            panel = review(desktop)
+            expect(panel).to_contain_text("No matching write")
+            expect(panel.locator("pre")).to_have_count(0)
+            button(desktop, "Close").click()
+            button(desktop, "＋ New chat").click()
+        start(desktop, text="Propose a test plan for search challenges")
+        expect(reply(desktop)).to_contain_text("blocked HTTP 202")
+        state(desktop, "Ready")
+        desktop.reload()
+        state(desktop, "Ready")
+        panel = review(desktop)
+        expect(panel).to_contain_text("Proposal only")
+        assert panel.locator("pre").text_content().encode() == approved
+        button(desktop, "Close").click()
+        editor(desktop).fill(command)
+        button(desktop, "Send").click()
+        expect(reply(desktop)).to_contain_text("No write requested")
+        assert not (site.data / "ddgs-docs-v1.claim").exists()
         button(desktop, "＋ New chat").click()
         start(desktop, text="Draft ../escape")
         expect(reply(desktop)).to_contain_text("No write requested")
@@ -1236,6 +1280,15 @@ def verify_author(site, browser):
         expect(reply(winner)).to_contain_text("not active")
         link = winner.url
         thread = link.split("/")[-1]
+        endpoint = "/api/threads/" + thread + "/draft-review"
+        site.request(endpoint, 401, "POST")
+        assert desktop.request.post(site.origin + endpoint).status == 403
+        loser = mobile if winner == desktop else desktop
+        other = review(loser)
+        expect(other).to_contain_text("No matching write")
+        expect(other.locator("pre")).to_have_count(0)
+        button(loser, "Close").click()
+        preview(winner)
         rows = confirmed()
         assert rows == [(thread, rows[0][1], "draft", "write_file")]
         assert file.read_bytes() == approved and list(root.iterdir()) == [file]
@@ -1243,6 +1296,7 @@ def verify_author(site, browser):
         winner.reload()
         state(winner, "Ready")
         expect(reply(winner)).to_contain_text("Validation passed")
+        preview(winner)
         assert confirmed() == rows
     assert validator("validate") == hashlib.sha256(approved).hexdigest()
 
@@ -1251,22 +1305,55 @@ def verify_author(site, browser):
         pair(desktop, site)
         state(desktop, "Ready")
         expect(reply(desktop)).to_contain_text("Validation passed")
+        preview(desktop)
+        mobile.goto(link)
+        state(mobile, "Ready")
+        preview(mobile)
         button(desktop, "＋ New chat").click()
         start(desktop)
         expect(reply(desktop)).to_contain_text("No new draft confirmed")
         assert file.stat().st_ino == original.st_ino and file.read_bytes() == approved
         assert confirmed() == rows and sibling.read_bytes() == b"unchanged"
+    claim = site.data / "ddgs-docs-v1.claim"
+    original_claim = claim.read_bytes()
+    claim.write_bytes(bytes(16))
+    with site.running(author=root.name):
+        desktop.goto(link)
+        pair(desktop, site)
+        state(desktop, "Ready")
+        panel = review(desktop)
+        expect(panel).to_contain_text("No matching write")
+        expect(panel.locator("pre")).to_have_count(0)
+    claim.write_bytes(original_claim)
+    # Valid structure with an unreviewed instruction and hostile markup.
+    file.write_bytes(approved + b"\n<img src=x onerror=alert(1)> PRIVATE_CANARY\n")
+    with site.running(author=root.name):
+        desktop.goto(link)
+        pair(desktop, site)
+        state(desktop, "Ready")
+        panel = review(desktop)
+        expect(panel).to_contain_text("digest no longer matches")
+        expect(panel.locator("pre,img")).to_have_count(0)
+        assert "PRIVATE_CANARY" not in panel.inner_text()
+        button(desktop, "Close").click()
     # An operator moving the file while stopped must not re-arm the write.
     file.rename(parent / "review-copy")
     with site.running(author=root.name):
-        desktop.goto(site.origin)
+        desktop.goto(link)
         pair(desktop, site)
+        state(desktop, "Ready")
+        panel = review(desktop)
+        expect(panel).to_contain_text("draft is missing")
+        expect(panel.locator("pre")).to_have_count(0)
+        button(desktop, "Close").click()
+        button(desktop, "＋ New chat").click()
         start(desktop)
         expect(reply(desktop)).to_contain_text("No new draft confirmed")
         assert not list(root.iterdir()) and confirmed() == rows
     with site.running():
         site.request("/api/session", 204, "POST", {"code": site.code()})
         assert label not in json.loads(site.request("/api/agents"))
+        site.request(endpoint, 404, "POST")
         site.request("/api/threads", 400, "POST", {"agentId": label})
         site.request("/ws/" + thread, 404, upgrade=True)
         site.request("/api/threads/" + thread + "/queue", 404)

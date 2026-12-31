@@ -1,3 +1,4 @@
+import { DraftReview } from './draft-review';
 import { Markdown } from './markdown';
 import { ReviewPanel } from './review';
 import { afterNextRender, Component, HostListener, inject, Injector, signal } from '@angular/core';
@@ -28,7 +29,7 @@ type Event =
 
 @Component({
   selector: 'af-chat',
-  imports: [DatePipe, ReviewPanel, Markdown],
+  imports: [DatePipe, ReviewPanel, Markdown, DraftReview],
   templateUrl: './chat.html'
 })
 class Chat {
