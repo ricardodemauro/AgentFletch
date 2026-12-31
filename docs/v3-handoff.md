@@ -79,3 +79,5 @@ var effective = registry.Get(planner.Id).Definition;
 ```
 
 A shared root may instead be supplied as globalSkillRoot. Each registration still needs the explicit skill name. Here drafts is the caller-bound DraftTools instance. Give the planner a fresh binding and conversation. The model lists skills, loads scheduling-v1 and invokes the disclosed operations through call_tool. A new run needs a new load. Draft operations reject direct model calls even if installed without a menu. Recipe text alone cannot authorize an operation.
+
+Revocation stops new access. It does not erase successful results from the transcript. Never reassign a previous conversation to a different owner or a narrower visibility scope. Start a new thread and use a distinct caller ID for the new scope.
