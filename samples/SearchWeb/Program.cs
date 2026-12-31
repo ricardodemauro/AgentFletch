@@ -28,10 +28,14 @@ if (ollamaFixture)
 var fixture = ollamaFixture ? new OllamaFixture(query) : null;
 using var ollama = fixture == null ? null : new OllamaSearchTool(query, fixture);
 SearchTool tool = ollama is null ? new DdgsSearchTool(query, transport) : ollama;
-using var researcher = new MockChat(new AgentIdentity("researcher", "researcher").Compose($"Research\n\n## Skill: search-web\n{skill}"), true);
+using var researcher = new MockChat(skill, true);
 using var guest = new MockChat(new AgentIdentity("guest", "guest").Compose("Research"), false);
 var registry = new AgentRegistry([
-    new(new("researcher", "Research", researcher, [tool], limits: new(maxToolCalls: 1)), allowedSkills: ["search-web"]),
+    new(new("researcher", "Research", researcher, [tool], limits: new(maxToolCalls: 2)), allowedSkills: ["search-web"])
+    {
+        OnDemand = new([new("search-web", "Public documentation") { DeferredTools = ["search_web"] }])
+        { MayDisclose = (_, _) => true }
+    },
     new(new("guest", "Research", guest))
 ], root);
 var runner = new AgentRunner(new InMemoryAgentStore());
@@ -50,7 +54,7 @@ if (args.Length == 0)
     researcher.Repeat = true;
     var thread = await runner.CreateThreadAsync("researcher");
     var repeat = await runner.RunAsync(registry.Get("researcher").Definition, thread.Id, query);
-    if (repeat.Run.Failure != RunFailure.Limit || repeat.Run.ModelCalls != 2 || tool.Calls != 1)
+    if (repeat.Run.Failure != RunFailure.Limit || repeat.Run.ModelCalls != 3 || tool.Calls != 1)
         throw new InvalidOperationException("Repeated search was not stopped before dispatch.");
     researcher.Repeat = false;
     Console.WriteLine("Repeat blocked after one dispatch.");
@@ -84,7 +88,7 @@ async Task<string> Run(string id, string text, string? expected, int limit = 3)
     var result = await runner.RunAsync(agent, thread.Id, text, stop.Token);
     if (result.Run.Status == RunStatus.Cancelled && stop.IsCancellationRequested)
         return "";
-    if (result.Run.Status != RunStatus.Completed || result.Run.ModelCalls != 2 ||
+    if (result.Run.Status != RunStatus.Completed || result.Run.ModelCalls != (id == "guest" ? 2 : 3) ||
         result.Messages[^1].Content.Single() is not TextBlock final ||
         (expected != null && final.Text != expected))
         throw new InvalidOperationException($"Unexpected {id} run: {result.Run.Status}");
@@ -103,20 +107,40 @@ internal sealed class MockChat(string expectedSystem, bool allowed) : IChatClien
         ChatOptions? options = null, CancellationToken cancellationToken = default)
     {
         var history = messages.ToArray();
-        if (history.Single(m => m.Role == ChatRole.System).Text != expectedSystem ||
-            !(options?.Tools ?? []).Select(t => t.Name).SequenceEqual(allowed ? ["search_web"] : Array.Empty<string>()))
+        var system = history.Single(m => m.Role == ChatRole.System).Text;
+        if ((allowed ? system.Contains(expectedSystem, StringComparison.Ordinal) : system != expectedSystem) ||
+            !(options?.Tools ?? []).Select(t => t.Name).SequenceEqual(allowed ? ["list_skills", "load_skill", "call_tool"] : Array.Empty<string>()))
             throw new InvalidOperationException("Unexpected skill or tool grant.");
 
-        if (history[^1].Role == ChatRole.User || Repeat)
-        {
-            var call = new FunctionCallContent(history[^1].Role == ChatRole.User ? "lookup" : "again", "search_web",
-                new Dictionary<string, object?> { ["query"] = history.Single(m => m.Role == ChatRole.User).Text, ["limit"] = Limit });
-            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, [call]))
+        static Task<ChatResponse> Call(FunctionCallContent call) =>
+            Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, [call]))
             { FinishReason = ChatFinishReason.ToolCalls });
-        }
+        if (allowed && history[^1].Role == ChatRole.User)
+            return Call(new("recipe", "load_skill", new Dictionary<string, object?> { ["skill_id"] = "search-web" }));
 
-        var result = (FunctionResultContent)history[^1].Contents.Single();
+        var result = history[^1].Contents.Single() as FunctionResultContent;
+        if (result?.CallId == "recipe")
+        {
+            var recipe = JsonElement.Parse((string)result.Result!);
+            if (!recipe.GetProperty("instructions").ValueEquals(expectedSystem) ||
+                !recipe.GetProperty("tools").EnumerateArray().Single().GetProperty("name").ValueEquals("search_web"))
+                throw new InvalidOperationException("Unexpected disclosure.");
+        }
+        if (result == null || result.CallId == "recipe" || Repeat)
+            return Call(new(result?.CallId == "lookup" ? "again" : "lookup", "call_tool",
+                new Dictionary<string, object?>
+                {
+                    ["name"] = "search_web",
+                    ["arguments"] = new { query = history.Single(m => m.Role == ChatRole.User).Text, limit = Limit }
+                }));
+
         var text = (string)result.Result!;
+        if (allowed && JsonElement.Parse(text).TryGetProperty("code", out var code))
+        {
+            if (!code.ValueEquals("invalid_arguments") || JsonElement.Parse(text).GetProperty("executed").GetBoolean())
+                throw new InvalidOperationException("Incorrect refusal.");
+            text = "Tool request rejected.";
+        }
         if (text != "Tool request rejected.")
         {
             var reply = JsonSerializer.Deserialize<SearchResult>(text, JsonSerializerOptions.Web)!;

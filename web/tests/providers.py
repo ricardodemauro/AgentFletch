@@ -1164,7 +1164,8 @@ def verify_research(site, fixture, browser):
         link = tab.url
         root = link.split("/")[-1]
         saved = receipts()
-        assert saved == [(root, saved[0][1], "search", "search_web", 3),
+        assert saved == [(root, saved[0][1], "recipe", "load_skill", 3),
+                         (root, saved[0][1], "search", "search_web", 3),
                          (root, saved[0][1], "fetch", "fetch_page", 3)]
         tab.reload()
         state(tab, "Ready")
@@ -1195,7 +1196,7 @@ def verify_research(site, fixture, browser):
             assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
             now = receipts()
             assert now[:len(saved)] == saved and now[-1][1] != saved[-1][1]
-            assert now[len(saved):] == [(root, now[-1][1], *r[2:]) for r in saved[:calls]]
+            assert now[len(saved):] == [(root, now[-1][1], *r[2:]) for r in saved[:calls + 1]]
             saved = now
             if failure == "route":
                 tab.reload()

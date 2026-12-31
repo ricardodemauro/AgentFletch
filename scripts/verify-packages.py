@@ -103,9 +103,10 @@ def consumer(work, name, references, sources):
         subprocess.run(["python3", "-ISB", str(root / "verify.py"), str(output / "SkillCreator.dll")],
                        check=True, timeout=120)
         return
+    if name in ("SearchWeb", "Retrieval"):
+        shutil.copytree(ROOT / "samples/SearchWeb/skills", project / "bin/Release/net10.0/skills")
     if name == "SearchWeb":
         from search_web_test import verify_process
-        shutil.copytree(ROOT / "samples/SearchWeb/skills", project / "bin/Release/net10.0/skills")
         dotnet(project, "run", "-c", "Release", "--no-build")
         dotnet(project, "run", "-c", "Release", "--no-build", "--", "--ollama-fixture")
         verify_process(project / "bin/Release/net10.0")
