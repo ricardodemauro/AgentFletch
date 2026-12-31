@@ -157,7 +157,7 @@
         }
         @if ((agent() === 'Skill Author · ddgs-docs' || agent() === 'Skill Author · Ollama GPT-OSS 120B') && state() === 'Ready' && active()) {
           @for (thread of [active()!]; track thread.id) {
-            <af-draft-review [id]="thread.id" (locked)="lock()" />
+            <af-draft-review [id]="thread.id" (written)="refreshDraft($event)" (locked)="lock()" />
           }
         }
         @if (queue().directoryUsage; as usage) {

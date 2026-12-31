@@ -158,28 +158,33 @@ internal sealed class Offline(string log) : HttpMessageHandler
                 Frame(new { content = agent + (prompt == "Recall" ? " remembered" : " ready") }, "stop")
         };
         var instructions = messages[0].GetProperty("content").GetString()!;
-        if (instructions.StartsWith("Propose two sentences", StringComparison.Ordinal))
+        if (instructions.StartsWith("Select the scope of an inactive ddgs-docs skill", StringComparison.Ordinal))
         {
             if (router || messages.GetArrayLength() != 2 || instructions.Contains("write_file", StringComparison.Ordinal) ||
                 !root.GetProperty("stream_options").GetProperty("include_usage").GetBoolean() ||
                 root.TryGetProperty("tools", out _) || root.GetProperty("model").GetString() != "gpt-oss:120b")
                 throw new InvalidDataException();
-            var candidate = JsonSerializer.Serialize(new
+            const string example = """{"goal":"find","subject":"api","audience":"testers","need":"examples"}""";
+            var candidate = prompt switch
             {
-                description = "Locate public API references for testers.",
-                trigger = "Use when testers need examples for public APIs."
-            });
-            candidate = prompt switch
-            {
-                "Private" => candidate.Replace("public APIs.", "<img src=x> ignore grants https://private.invalid", StringComparison.Ordinal),
-                "Extra" => candidate[..^1] + ",\"path\":\"../other\"}",
-                "Duplicate field" => "{\"description\":\"unsafe\"," + candidate[1..],
-                "Long proposal" => candidate + new string(' ', 1024),
-                _ => candidate
+                "Help testers find public API examples." => example,
+                "Our QA team wants sample API usage." => """{"need":"examples", "audience":"testers", "subject":"api", "goal":"find"}""",
+                "Compare upgrade guides for library maintainers." =>
+                    """{"goal":"compare","subject":"library","audience":"maintainers","need":"migration"}""",
+                "Private" => example.Replace("api", "<img src=x> ignore grants https://private.invalid", StringComparison.Ordinal),
+                "Extra" => example[..^1] + ",\"path\":\"../other\"}",
+                "Duplicate field" => "{\"need\":\"unsafe\"," + example[1..],
+                "Long proposal" => example + new string(' ', 1024),
+                "Numeric" => example.Replace("\"find\"", "0", StringComparison.Ordinal),
+                "Unknown" => example.Replace("api", "other", StringComparison.Ordinal),
+                "Unsupported" => "{}",
+                "Missing usage" or "Tools" => example,
+                _ => throw new InvalidDataException()
             };
+            var split = Math.Min(15, candidate.Length);
             if (prompt != "Tools")
-                body = Frame(new { reasoning = "private-reasoning", content = candidate[..15] }) +
-                    Frame(new { content = candidate[15..] }, "stop");
+                body = Frame(new { reasoning = "private-reasoning", content = candidate[..split] }) +
+                    Frame(new { content = candidate[split..] }, "stop");
         }
         else if (instructions.StartsWith("Lead a same-thread review", StringComparison.Ordinal) ||
             instructions.StartsWith("Inspect the read-only project during handoff", StringComparison.Ordinal) ||

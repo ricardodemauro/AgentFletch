@@ -311,7 +311,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         if (state.Thread.AgentId == SkillProposal.Label)
         {
             proposal = SkillProposal.Read(state);
-            if (proposal == null) return Results.Ok(new { status = "unconfirmed" });
+            if (proposal == null) return SkillProposal.Refusal(state);
             var decision = proposal.Decision(directory, id);
             if (decision == "pending" && Fresh(state))
                 return Results.Ok(new { status = "pending", proposal.Run, proposal.Content, proposal.Digest });

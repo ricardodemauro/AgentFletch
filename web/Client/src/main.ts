@@ -365,6 +365,15 @@ class Chat {
     else void this.start();
   }
 
+  // The local owner-approved writer settles outside the chat socket. Read only,
+  // without entering Connecting (which would dismiss the review dialog).
+  refreshDraft(id: string) {
+    if (id !== this.active()?.id || this.state() !== 'Ready' || this.pending() || this.uncertain() ||
+        this.socket?.readyState !== WebSocket.OPEN) return;
+    this.command('get_messages');
+    void this.readQueue();
+  }
+
   private sync() {
     this.queueRead++;
     this.verifying.set(true);

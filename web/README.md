@@ -92,9 +92,13 @@ database and draft together.
    sends the first message and a fixed proposal brief, with no tools or
    prior history. The standard 1,536 completion limit and 90-second timeout
    apply. No automatic retry or fallback.
-2. Open **Review draft**. The model composes a description and a trigger
-   in a restricted vocabulary. Only two JSON strings in at most 1,024 UTF-8
-   bytes pass. The host fixes the name, destination, safeguards, pins,
+2. Open **Review draft**. The model chooses a goal (find or compare),
+   public subject, audience and information need. For example, it can
+   request migration guides for library maintainers. The host composes the
+   description and trigger from these four choices. Only exact string
+   options within 1,024 UTF-8 bytes of JSON pass. An unsupported request
+   or malformed selection produces a refusal with a reason code and no
+   approval button. The host fixes the name, destination, safeguards, pins,
    instructions, examples and tests. Read the full proposed file as plain
    text and check the SHA-256. A follow-up makes a pending decision stale.
 3. **Reject** ends the proposal without writing. **Approve this digest and
@@ -103,7 +107,7 @@ database and draft together.
    decision against this thread, proposal run and digest before starting
    the local native write. Activation and registration remain separate.
 4. Reopen **Review draft** to check the durable receipt and current file.
-   Reload for updated conversation history. On an uncertain decision,
+   A verified write refreshes the ready chat. On an uncertain decision,
    check again and reconcile offline before further action. A recorded
    decision is never replayed, even if interrupted before writing. Never
    remove a decision or claim to retry. Omitting the operator setting on
