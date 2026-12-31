@@ -205,13 +205,13 @@ def verify(temp):
     consumer(work, "Standalone", [CORE], [
         "samples/Standalone/Program.cs", "samples/AgentFletch.Stdio/EchoClient.cs"])
     consumer(work, "SkillCreator", [FS], ["samples/SkillCreator/Program.cs", "samples/SkillCreator/Authoring.cs"])
-    consumer(work, "FetchPage", [CORE], ["samples/FetchPage/Program.cs", "samples/FetchPage/FetchPage.cs"])
+    consumer(work, "FetchPage", [CORE], ["samples/FetchPage/Program.cs", "samples/FetchPage/FetchPage.cs", "samples/FetchPage/Standalone.cs"])
     consumer(work, "SearchWeb", [CORE], [
         "samples/SearchWeb/Program.cs", "samples/SearchWeb/SearchTool.cs",
         "samples/SearchWeb/OllamaSearchTool.cs", "samples/SearchWeb/OllamaRetrieval.cs", "samples/SearchWeb/OllamaFixture.cs"])
     consumer(work, "Retrieval", [CORE], [
         "tests/RetrievalConsumer/Program.cs", "samples/SearchWeb/SearchTool.cs",
-        "samples/SearchWeb/OllamaSearchTool.cs", "samples/FetchPage/FetchPage.cs"])
+        "samples/SearchWeb/OllamaSearchTool.cs", "samples/FetchPage/FetchPage.cs", "samples/FetchPage/Standalone.cs"])
     consumer(work, "Sqlite", [SQL], [
         "samples/Sqlite/Program.cs", "samples/AgentFletch.Stdio/EchoClient.cs",
         "samples/Todo/TodoTool.cs", "samples/Todo/ChecklistClient.cs"])

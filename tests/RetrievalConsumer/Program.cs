@@ -31,7 +31,9 @@ static async Task Check(string scenario, string? searchError = null, string? pag
     var post = new Fixture(scenario, search: true);
     var get = new Fixture(scenario, search: false);
     using var search = new OllamaSearchTool(Fixture.Query, post);
-    using var page = new FetchPage(get, () => scenario != "unverified", 2, Metadata);
+    using var page = scenario == "unverified"
+        ? Direct(() => false, (_, _) => false, 2, Metadata)
+        : new FetchPage(get, () => true, 2, Metadata);
     using var model = new Reader();
     var store = new InMemoryAgentStore();
     var runner = new AgentRunner(store);
