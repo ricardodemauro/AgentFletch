@@ -91,6 +91,22 @@ public sealed class ScheduleLedgerTests : IDisposable
     }
 
     [Fact]
+    public async Task LateSignalCoalescesEvenWithRecoveryDisabledAndEditAccountsForBoundary()
+    {
+        var ledger = new SqliteScheduleLedger(await Open());
+        var plan = await Plan(ledger, Daily with { Cadence = new Elapsed(Start, 1), CatchUpMinutes = 0 });
+        var first = await Apply(ledger, 3, new AdvancePlan(plan.Generation, plan.Next!.Id, false), Start.AddMinutes(1));
+        var late = await Apply(ledger, 4, new AdvancePlan(first.TimerGeneration!.Value, first.Next!.Id, false), Start.AddMinutes(3));
+        Assert.Equal(Start.AddMinutes(3), (await ledger.ReadAsync(_address, Token)).Waiting!.Resolved);
+        Assert.Equal(plan.Next.Id, Assert.Single(late.Changes, s => s.State == SlotState.Superseded).Id);
+        var recovery = await Apply(ledger, 5, new AdvancePlan(late.TimerGeneration!.Value, late.Next!.Id, true), Start.AddMinutes(5));
+        Assert.DoesNotContain(recovery.Changes, x => x.State == SlotState.Waiting);
+        var edit = await Apply(ledger, 6, new EditSchedule(Daily), Start.AddMinutes(8));
+        Assert.Equal(new SkippedRange(1, Start.AddMinutes(6), Start.AddMinutes(8), true), edit.Misses);
+        Assert.Equal(Start.AddHours(8), edit.Next!.Resolved);
+    }
+
+    [Fact]
     public async Task LatestOnlyReconciliationRetainsManualReceiptAndRollsBackFailedOutbox()
     {
         var store = await Open();
@@ -114,7 +130,7 @@ public sealed class ScheduleLedgerTests : IDisposable
         using (var db = reopened.OpenContext())
             await db.Database.ExecuteSqlRawAsync("DROP TRIGGER FailHistory", Token);
         var updated = await Apply(other, 5, late, later);
-        Assert.Equal(new SkippedRange(waiting.Next.Resolved, later.AddMinutes(-60)), updated.Misses);
+        Assert.Equal(new SkippedRange(1, waiting.Next.Resolved, later.AddMinutes(-60), false), updated.Misses);
         Assert.Equal(initial.Next.Id, Assert.Single(updated.Changes, s => s.State == SlotState.Superseded).Id);
         Assert.Equal(updated.Replacement, (await ledger.ReadAsync(_address, Token)).Waiting!.Id);
         var replay = await Apply(other, 3, new ManualWake(), later, manual.Operation);

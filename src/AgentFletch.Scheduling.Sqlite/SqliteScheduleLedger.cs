@@ -250,7 +250,7 @@ public sealed class SqliteScheduleLedger(SqliteAgentStore store) : IScheduleLedg
             if (waiting != null) Change(waiting, "Skipped");
             if (next == null) return;
             Change(next, "Skipped");
-            if (next.Resolved < now) _misses = new(next.Resolved, now);
+            if (next.Resolved < now) _misses = new(next.Revision, next.Resolved, now, IncludeEnd: true);
         }
 
         private async Task Advance(ScheduleDefinition definition, bool recovering, OccurrenceRow next, OccurrenceRow? waiting)
@@ -260,11 +260,11 @@ public sealed class SqliteScheduleLedger(SqliteAgentStore store) : IScheduleLedg
             if (expected.Key.Slot != next.Slot || !expected.Resolved.EqualsExact(next.Resolved))
                 throw new InvalidOperationException("Zone rules changed. Review the schedule.");
             var latest = rule.LatestMissed(row.Cursor, now, TimeSpan.MaxValue) ?? throw new InvalidDataException();
-            var eligible = (!recovering && latest.Key.Slot == next.Slot) || (definition.CatchUpMinutes > 0 &&
+            var eligible = !recovering || (definition.CatchUpMinutes > 0 &&
                 now - latest.Resolved <= TimeSpan.FromMinutes(definition.CatchUpMinutes));
             if (latest.Key.Slot != next.Slot)
             {
-                _misses = new(next.Resolved, latest.Resolved);
+                _misses = new(next.Revision, next.Resolved, latest.Resolved, IncludeEnd: false);
                 Change(next, "Skipped");
             }
             if (eligible && waiting != null) Change(waiting, "Superseded");

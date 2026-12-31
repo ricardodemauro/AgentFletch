@@ -333,7 +333,9 @@ with an old writer unaware of schedule ownership.
 2. BeginPlanning exercises planning state only. No host invokes it automatically.
    A trusted simulator can advance the persisted next slot by ID and generation.
    Recovery checks an explicit 0–1440 minute window. Offline selection is
-   latest-only with half-open skipped ranges. A paused interval generates no
+   latest-only. Late live signals coalesce regardless of that window.
+   Skipped ranges exclude the latest separately recorded due slot. Cutovers
+   include the old revision through the edit, pause or archive instant. A paused interval generates no
    work. Resume from the new cursor. Revisions record the entire definition
    (including 1–1440 minute execution limit) and retain old forecasts in history.
 3. Read history in ascending version pages. Replay an operation with its

@@ -36,9 +36,11 @@ public sealed record ScheduleSnapshot(ScheduleAddress Address, ScheduleRoot Root
     long Version, long Revision, ScheduleDefinition Definition, DateTimeOffset Cursor,
     long Generation, ScheduleSlot? Next, ScheduleSlot? Waiting);
 
-public sealed record SkippedRange(DateTimeOffset From, DateTimeOffset Until);
+/// <summary>Skipped slots of the indicated revision from From (inclusive) up to the stated boundary.</summary>
+public sealed record SkippedRange(long Revision, DateTimeOffset From, DateTimeOffset Until, bool IncludeEnd);
+
 /// <summary>Only non-null timer generations are outbox entries. Null Next removes the timer.
-/// Skipped ranges include From and exclude Until. Changes retain the original plan across edits.</summary>
+/// Changes retain the original plan across edits.</summary>
 public sealed record ScheduleReceipt(Guid Operation, long Version, long Revision, string Action,
     DateTimeOffset Recorded, ScheduleState State, long? TimerGeneration, ScheduleSlot? Next,
     ImmutableArray<ScheduleSlot> Changes, SkippedRange? Misses, Guid? Replacement);
