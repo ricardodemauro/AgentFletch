@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Quartz;
 
 [assembly: InternalsVisibleTo("AgentFletch.IntegrationTests")]
+[assembly: InternalsVisibleTo("ProviderFixture")]
 
 namespace AgentFletch.Scheduling.Timers;
 

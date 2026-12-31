@@ -35,7 +35,7 @@ internal sealed record Admission(ScheduleReceipt Receipt, RunResult? Execution);
 public sealed partial class SqliteScheduleLedger
 {
     internal async Task<Admission> AdmitAsync(Wake wake, AgentRegistry registry,
-        WakeGrant? grant, TimeProvider clock, CancellationToken token)
+        WakeGrant? grant, TimeProvider clock, CancellationToken token, TaskCompletionSource? admitted = null)
     {
         var definition = await RevisionAsync(wake.Address, wake.Revision, token);
         var digest = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
@@ -112,7 +112,10 @@ public sealed partial class SqliteScheduleLedger
                     () => Authorized(null), grant?.Permit, budget, done.Token, token);
                 receipt = outcome.Receipt;
                 if (outcome.Claim != null)
+                {
                     monitor = ObserveTimeoutAsync(candidate.Id, budget, stop);
+                    admitted?.TrySetResult();
+                }
                 return outcome.Claim;
             }
             catch

@@ -109,6 +109,7 @@ def verify(site, fixture, browser):
         for action in ("run", "resume", "activate"):
             site.request(endpoint + "/" + action, 400, "POST", {"operation": request["operation"], "version": 3})
         site.request(endpoint + "/sample/run", 404, "POST", {})
+        site.request(endpoint + "/script/approve", 404, "POST", {})
         site.request(api + "/runs", 403, "POST", {}, xsrf=False)
         site.request(api + "/runs", 400, "POST", {"owner": "foreign"})
         site.request(api + "/preview", 400, "POST", {**request["draft"], "catchUp": 1441})
