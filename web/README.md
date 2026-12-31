@@ -956,7 +956,15 @@ uses the same root. After an unconfirmed save check the list before resubmitting
 Automatic scheduling, Run now, catch-up, resume, and real agents are disabled.
 A preview makes no reservation. Pause planning stops future planning only.
 The app cannot start Quartz, cancel a worker or clear an uncertain tool effect.
-History pages show 20 ledger entries at a time. Their filter applies to the
+
+Use **Run history** for all your schedules or **Find runs** for one schedule.
+Search by exact agent ID, UTC admission date and manual or scheduled cause.
+Each page lists up to 20 admitted runs, newest first. The outcome filter
+applies to this page. Use **Older runs** even if no outcomes match here.
+The title comes from the revision that ran. To see changes and missed slots,
+return to the individual schedule.
+
+Schedule history pages show 20 ledger entries at a time. Their filter applies to the
 current page. **View run** links to the schedule's own read-only evidence.
 An unsettled timeout request still holds the lease. Even a settled timeout
 may show a separate unresolved effect blocking future runs. Never replay an

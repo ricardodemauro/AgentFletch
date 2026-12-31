@@ -5,9 +5,43 @@
   @if (error()) { <p role="alert">{{error()}}</p> }
   @if (busy()) { <p role="status">Updating…</p> }
   @if (catalog(); as catalog) {
-    @if (!id && !creating()) {
+    @if (executions(); as page) {
+      <div class="bar">
+        <h1>Run history</h1>
+        <button (click)="executions.set(null)">{{id ? 'Back to schedule' : 'Back to list'}}</button>
+      </div>
+      <p>{{detail()?.draft?.title || 'All schedules'}} · Scripted runs only. Draft changes and skipped times appear on each schedule.</p>
+      <fieldset [disabled]="busy()">
+        <label>Agent ID<input maxlength="128" placeholder="All agents" #agent></label>
+        <label>Admission date (UTC)<input type="date" #day></label>
+        <label>Cause<select #cause>
+          <option value="">All causes</option><option value="manual">Manual</option><option value="planned">Scheduled</option>
+        </select></label>
+        <label>Outcome on this page<select [value]="outcome()" (change)="outcome.set($any($event.target).value)">
+          <option value="">All outcomes</option>
+          @for (status of outcomes; track status) { <option [value]="status[0]">{{status[1]}}</option> }
+        </select></label>
+        <button class="primary" (click)="search(agent.value, day.value, cause.value)">Search runs</button>
+      </fieldset>
+      <p>{{criteria.agent || 'All agents'}} · {{criteria.day || 'All dates'}} · {{criteria.manual == null ? 'All causes' : criteria.manual ? 'Manual' : 'Scheduled'}}</p>
+      @for (item of visibleRuns(); track item.run.run) {
+        <div class="entry">
+          <div>{{item.title}} · {{item.agent}} · {{status(item.run)}}
+            @if (item.run.effectHold) { <small>Tool effect unresolved · Later runs blocked</small> }
+            <small>{{item.manual ? 'Requested' : 'Planned'}} {{item.planned | date:'medium':'UTC'}} UTC</small>
+            <small>Admitted {{item.run.admitted | date:'medium':'UTC'}} UTC · Revision {{item.run.revision}}</small>
+          </div>
+          <a [href]="'/schedules/'+item.schedule+'/runs/'+item.run.run">View run</a>
+        </div>
+      } @empty { <p>{{page.rows.length ? 'No matching outcome on this page.' : 'No admitted runs found.'}}</p> }
+      <div class="actions">
+        @if (older) { <button [disabled]="busy()" (click)="browse()">Latest runs</button> }
+        @if (page.before) { <button [disabled]="busy()" (click)="browse(page.before)">Older runs</button> }
+      </div>
+    } @else if (!id && !creating()) {
       <div class="bar">
         <h1>Your schedules</h1>
+        <button [disabled]="busy()" (click)="search()">Run history</button>
         <button class="primary" (click)="creating.set(true)">＋ New schedule</button>
       </div>
       <p>Drafts are local. Automatic runs and Run now are disabled.</p>
@@ -128,6 +162,7 @@
       }
       @if (s) {
         <div class="bar"><h2>History</h2>
+          <button [disabled]="busy() || dirty()" (click)="search()">Find runs</button>
           <select aria-label="History filter" (change)="filter.set($any($event.target).value)">
             <option>All</option><option>Runs</option><option>Changes</option>
           </select>

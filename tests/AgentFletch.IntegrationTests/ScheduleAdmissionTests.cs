@@ -33,6 +33,39 @@ public sealed partial class ScheduleLedgerTests
     }
 
     [Fact]
+    public async Task AdmissionHistoryIsOwnerScopedAndStableAcrossNewerRunsAndEdits()
+    {
+        var ledger = new SqliteScheduleLedger(await Open());
+        var plan = await Plan(ledger, Daily);
+        using var model = new ScriptedChatClient(Reply("First"), Reply("Second"), Reply("Third"));
+        var registry = Registry(model);
+        var midnight = Start.AddDays(1);
+        async Task<Guid> Admit(DateTimeOffset now)
+        {
+            var state = await ledger.ReadAsync(_address, Token);
+            var request = await Apply(ledger, state.Version, new ManualWake(), now);
+            var snapshot = await (await Open()).ReadAsync(plan.Root.ThreadId, Token);
+            var wake = new Wake(_address, plan.Root, request.Changes.Single().Id, 1, request.Version, snapshot.Thread.Revision);
+            var result = await ledger.AdmitAsync(wake, registry, Grant(wake, registry), new Clock(now), Token);
+            return result.Receipt.RunId!.Value;
+        }
+        var first = await Admit(midnight.AddTicks(-1));
+        var second = await Admit(midnight.AddTicks(-1));
+        var page = await ledger.RunsAsync(_address.Owner, null, null, null, null, null, 1, Token);
+        Assert.Equal(second, Assert.Single(page).Run);
+        var third = await Admit(midnight);
+        var version = (await ledger.ReadAsync(_address, Token)).Version;
+        await Apply(ledger, version, new PausePlanning(), midnight);
+        await Apply(ledger, version + 1, new EditSchedule(Daily with { Title = "Updated" }), midnight);
+        await Apply(ledger, version + 2, new ArchiveSchedule(), midnight);
+        var older = await ledger.RunsAsync(_address.Owner, _address.Schedule, "News", new(2026, 1, 1), true, second, 10, Token);
+        Assert.Equal(first, Assert.Single(older).Run);
+        Assert.Equal(third, Assert.Single(await ledger.RunsAsync(_address.Owner, null, null, new(2026, 1, 2), null, null, 10, Token)).Run);
+        Assert.Empty(await ledger.RunsAsync(Guid.NewGuid(), _address.Schedule, null, null, null, null, 10, Token));
+        Assert.Empty(await ledger.RunsAsync(_address.Owner, null, null, null, false, null, 10, Token));
+    }
+
+    [Fact]
     public async Task OneWinningLeaseAndBoundedContextOnTheNextDate()
     {
         var store = await Open();
