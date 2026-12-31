@@ -141,6 +141,7 @@ public sealed partial class AgentRunner(IAgentStore store)
         public HandoffHistory? History { get; } = history;
         public string? HostInput { get; init; }
         public Func<string?, bool>? HostAllows { get; init; }
+        public Func<bool>? HostExpired { get; init; }
         public LinkedTurn? Linked { get; set; }
         public HandoffChange? Proposal { get; set; }
     }
@@ -148,16 +149,17 @@ public sealed partial class AgentRunner(IAgentStore store)
     // Host-only roots have no queued user inputs. Only the transaction winner
     // receives a claim. Observing a receipt must never enter StreamCoreAsync.
     internal async IAsyncEnumerable<AgentEvent> StreamHostAsync(AgentDefinition agent, ThreadSnapshot snapshot,
-        string input, Func<Run, Task<InputClaim?>> reserve, Func<string?, bool> allows,
+        string input, Func<Run, Task<InputClaim?>> reserve, Func<string?, bool> allows, Func<bool> expired,
         [EnumeratorCancellation] CancellationToken token)
     {
         if (_policy != null || _linked != null)
             throw new InvalidOperationException("Dedicated host root required.");
         ArgumentNullException.ThrowIfNull(allows);
+        ArgumentNullException.ThrowIfNull(expired);
         Validate(snapshot, agent);
         InputQueue.Validate(input, agent.Limits);
         token.ThrowIfCancellationRequested();
-        var turn = new Turn(null) { HostInput = input, HostAllows = allows };
+        var turn = new Turn(null) { HostInput = input, HostAllows = allows, HostExpired = expired };
         var claim = await reserve(new Run(Guid.NewGuid(), snapshot.Thread.Id, input, RunStatus.Created));
         if (claim != null)
             await foreach (var item in StreamCoreAsync(agent, snapshot, claim, false, turn, token))
@@ -307,15 +309,17 @@ public sealed partial class AgentRunner(IAgentStore store)
     {
         var run = claim.Run;
         var lease = claim.Lease;
-        using var deadline = new CancellationTokenSource(agent.Limits.Timeout);
+        // A host admission owns a single tighter clock, including commit latency.
+        using var deadline = turn.HostExpired == null ? new CancellationTokenSource(agent.Limits.Timeout) : null;
+        var timeout = deadline?.Token ?? CancellationToken.None;
         using var watching = turn.Linked != null && _store is IPersistentTaskStore ? new CancellationTokenSource() : null;
         var observer = watching == null ? Task.CompletedTask :
             turn.Linked!.Tree.WatchStopAsync(turn.Linked, token, watching.Token);
         using var cancellation = _store is not IPersistentTaskStore && turn.Linked is { } owned
             ? token.Register(() => owned.Tree.CancelRun(owned)) : default;
         using var stop = turn.Linked == null
-            ? CancellationTokenSource.CreateLinkedTokenSource(token, deadline.Token)
-            : CancellationTokenSource.CreateLinkedTokenSource(token, deadline.Token, turn.Linked.Stop.Token);
+            ? CancellationTokenSource.CreateLinkedTokenSource(token, timeout)
+            : CancellationTokenSource.CreateLinkedTokenSource(token, timeout, turn.Linked.Stop.Token);
         var events = Channel.CreateBounded<AgentEvent>(1);
         List<AgentEvent> settlement = [];
         Task<RunResult>? execution = null;
@@ -332,7 +336,7 @@ public sealed partial class AgentRunner(IAgentStore store)
             if (!stop.IsCancellationRequested)
                 yield return new MessageStarted(run.Id, MessageRole.Assistant);
 
-            execution = ExecuteAsync(agent, snapshot, claim, turn, events.Writer, settlement, stop.Token, deadline.Token);
+            execution = ExecuteAsync(agent, snapshot, claim, turn, events.Writer, settlement, stop.Token, timeout);
             // Keep draining after caller cancellation so the committed outcome is observable.
             await foreach (var item in events.Reader.ReadAllAsync())
                 yield return item;
@@ -566,8 +570,9 @@ public sealed partial class AgentRunner(IAgentStore store)
             events.Complete();
         }
 
-        if (stop.IsCancellationRequested)
-            run = deadline.IsCancellationRequested
+        var expired = deadline.IsCancellationRequested || turn.HostExpired?.Invoke() == true;
+        if (expired || stop.IsCancellationRequested)
+            run = expired
                 ? run with { Status = RunStatus.Failed, Failure = RunFailure.Timeout }
                 : run with { Status = RunStatus.Cancelled, Failure = null };
 

@@ -732,6 +732,16 @@ namespace AgentFletch.Storage.Sqlite.Migrations
                         });
                 });
 
+            modelBuilder.Entity("AgentFletch.Storage.Sqlite.ScheduleTimeoutRow", b =>
+                {
+                    b.Property<Guid>("RunId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("RunId");
+
+                    b.ToTable("ScheduleTimeouts");
+                });
+
             modelBuilder.Entity("AgentFletch.Storage.Sqlite.StampRow", b =>
                 {
                     b.Property<Guid>("Operation")
@@ -1158,6 +1168,15 @@ namespace AgentFletch.Storage.Sqlite.Migrations
                     b.HasOne("AgentFletch.Storage.Sqlite.ThreadRow", null)
                         .WithOne()
                         .HasForeignKey("AgentFletch.Storage.Sqlite.ScheduleRow", "ThreadId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AgentFletch.Storage.Sqlite.ScheduleTimeoutRow", b =>
+                {
+                    b.HasOne("AgentFletch.Storage.Sqlite.RunRow", null)
+                        .WithOne()
+                        .HasForeignKey("AgentFletch.Storage.Sqlite.ScheduleTimeoutRow", "RunId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

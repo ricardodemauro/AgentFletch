@@ -57,16 +57,29 @@ public sealed partial class SqliteScheduleLedger
             agent.Tools.Length != toolCount || agent.ToolRegistry.Count != toolCount ||
             toolCount == 1 && (!ReferenceEquals(agent.Tools[0], grant!.Tool) || agent.AllowTool == null) ||
             agent.Limits.MaxToolCalls != toolCount || agent.Limits.MaxModelCalls != toolCount + 1 ||
-            !agent.Middleware.Model.IsEmpty || !agent.Middleware.Tool.IsEmpty ||
-            agent.Limits.Timeout > TimeSpan.FromMinutes(definition.TimeoutMinutes))
+            !agent.Middleware.Model.IsEmpty || !agent.Middleware.Tool.IsEmpty)
             throw new InvalidOperationException("Unsupported unattended registration.");
 
         var snapshot = await store.ReadAsync(wake.Root.ThreadId, token);
         ScheduleReceipt? receipt = null;
         RunResult? result = null;
         var runner = new AgentRunner(store);
-        await foreach (var item in runner.StreamHostAsync(agent, snapshot, definition.Instruction, Reserve, Authorized, token))
-            if (item is RunEnded ended) result = ended.Result;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        using var done = new CancellationTokenSource();
+        var budget = new WakeBudget(clock, definition.TimeoutMinutes, agent.Limits.Timeout);
+        Task monitor = Task.CompletedTask;
+        bool Allows(string? tool) => Authorized(tool) && !stop.IsCancellationRequested && !budget.Expired();
+        try
+        {
+            await foreach (var item in runner.StreamHostAsync(agent, snapshot, definition.Instruction,
+                Reserve, Allows, budget.Expired, stop.Token))
+                if (item is RunEnded ended) result = ended.Result;
+        }
+        finally
+        {
+            done.Cancel();
+            await monitor;
+        }
         return new(receipt ?? throw new InvalidOperationException("Unconfirmed admission."), result);
 
         async Task<InputClaim?> Reserve(Run candidate)
@@ -74,8 +87,10 @@ public sealed partial class SqliteScheduleLedger
             try
             {
                 var outcome = await ClaimAsync(wake, snapshot, candidate, definition, digest,
-                    () => Authorized(null), clock, token);
+                    () => Authorized(null), budget, done.Token, token);
                 receipt = outcome.Receipt;
+                if (outcome.Claim != null)
+                    monitor = ObserveTimeoutAsync(candidate.Id, budget, stop);
                 return outcome.Claim;
             }
             catch
@@ -103,7 +118,8 @@ public sealed partial class SqliteScheduleLedger
     }
 
     private async Task<(ScheduleReceipt Receipt, InputClaim? Claim)> ClaimAsync(Wake wake, ThreadSnapshot snapshot,
-        Run candidate, ScheduleDefinition definition, string digest, Func<bool> authorized, TimeProvider clock, CancellationToken token)
+        Run candidate, ScheduleDefinition definition, string digest, Func<bool> authorized,
+        WakeBudget budget, CancellationToken done, CancellationToken token)
     {
         using var db = store.OpenContext();
         using var tx = await db.Database.BeginTransactionAsync(token);
@@ -130,7 +146,7 @@ public sealed partial class SqliteScheduleLedger
 
         var next = await Current(db, root.Id, "Planned", token) ?? throw new InvalidDataException();
         var last = await db.ScheduleChanges.SingleAsync(c => c.Schedule == root.Id && c.Version == root.Version, token);
-        var now = clock.GetUtcNow();
+        var now = budget.Start(done);
         // Timer delivery can lag behind the clock. Reconcile the newer due
         // slot before claiming an older scheduled wake, even at equal instants.
         if (slot.State == "Waiting" && now >= next.Resolved)
@@ -144,7 +160,7 @@ public sealed partial class SqliteScheduleLedger
         slot.State = "Admitted";
         var receipt = new ScheduleReceipt(Guid.NewGuid(), root.Version, slot.Revision, "Admit", now,
             ScheduleState.Planning, null, Snapshot(next), [Snapshot(slot)], null, null,
-            candidate.Id, now.AddMinutes(definition.TimeoutMinutes));
+            candidate.Id, now.AddMinutes(definition.TimeoutMinutes), now.Add(budget.Limit));
         db.ScheduleChanges.Add(new ScheduleChangeRow
         {
             Schedule = root.Id,
