@@ -76,7 +76,7 @@ internal sealed class SkillAuthor(string? answer = null, bool propose = false) :
             var id = context.Run.ThreadId;
             var state = await store.ReadAsync(id, token);
             if (!Granted(id)) return;
-            if (state.Runs is [{ Input: string input, ContinuationOf: null, DeliveryId: null }] &&
+            if (context.CallNumber == 1 && state.Runs is [{ Input: string input, ContinuationOf: null, DeliveryId: null }] &&
                 input.StartsWith("Propose ", StringComparison.OrdinalIgnoreCase))
             {
                 next(new SkillAuthor(propose: true));
