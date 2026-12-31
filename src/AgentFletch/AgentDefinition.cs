@@ -93,8 +93,8 @@ public sealed class AgentDefinition
 
     internal SkillDiscovery? Discovery { get; }
     internal IEnumerable<AIFunctionDeclaration> Declarations => Discovery == null
-        ? ToolRegistry.Values.Select(t => t.Declaration)
-        : ToolRegistry.Values.Select(t => t.Declaration)
+        ? ToolRegistry.Values.Where(t => !t.DeferredOnly).Select(t => t.Declaration)
+        : ToolRegistry.Values.Where(t => !t.DeferredOnly).Select(t => t.Declaration)
             .Where(t => SkillDiscovery.Direct(t.Name) || SkillDiscovery.IsDiscovery(t.Name))
             .OrderBy(t => t.Name, StringComparer.Ordinal).Append(SkillDiscovery.Proxy);
 

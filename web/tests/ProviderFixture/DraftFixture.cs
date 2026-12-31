@@ -28,37 +28,56 @@ internal static class DraftFixture
         var json = JsonSerializerOptions.Web;
         const string intent = "Draft a weekly Monday 09:00 Europe/Lisbon outline of the supplied status points. Do not enable.";
         var skills = Path.Combine(AppContext.BaseDirectory, "Skills");
-        AgentDefinition Resolve(AgentDefinition definition, bool enabled) =>
-            new AgentRegistry([new AgentRegistration(definition, allowedSkills: enabled ? ["scheduling-v1"] : [], skillRoot: skills)])
-                .Get(definition.Id).Definition;
+        const string skill = "scheduling-v1";
+        VerifyExamples(File.ReadAllText(Path.Combine(skills, skill, "SKILL.md")), tools.Tools);
+        static ChatScript Invoke(string id, string name, Dictionary<string, object?> args) =>
+            new([new ChatResponseUpdate(ChatRole.Assistant, [new FunctionCallContent(id, name, args)]) { FinishReason = ChatFinishReason.ToolCalls }]);
+        static ChatScript Finish() => new([new ChatResponseUpdate(ChatRole.Assistant, "Checked") { FinishReason = ChatFinishReason.Stop }]);
 
-        static bool HasRecipe(ChatRequest request) => request.Messages.Single(m => m.Role == ChatRole.System)
-            .Text.Contains("## Skill: scheduling-v1", StringComparison.Ordinal);
-
-        using (var advice = new ScriptedChatClient(new ChatScript([new ChatResponseUpdate(ChatRole.Assistant, "Ask the owner")
-            { FinishReason = ChatFinishReason.Stop }])))
+        // Even installing the native objects without the skill menu exposes no direct operation.
+        using (var advice = new ScriptedChatClient(Invoke("guess", "list_agents", []), Finish()))
         {
-            var adviser = Resolve(new AgentDefinition("Other", "Explain only", advice), true);
-            await runner.RunAsync(adviser, wrong.Id, intent);
-            var request = advice.Requests.Single();
-            if (!HasRecipe(request) || request.Options?.Tools?.Count > 0) throw new InvalidOperationException();
+            var adviser = new AgentDefinition("Other", "Explain only", advice, tools.Tools);
+            var outcome = await runner.RunAsync(adviser, wrong.Id, intent);
+            if (advice.Requests.Any(r => r.Options?.Tools?.Count > 0) ||
+                outcome.Messages.SelectMany(m => m.Content).OfType<ToolResultBlock>().Single() is not { IsError: true })
+                throw new InvalidOperationException();
         }
 
-        async Task<Reply> Call(string name, object args, string expected = "ok", DraftTools? scope = null, AgentThread? other = null)
+        async Task<Reply> Call(string name, object args, string expected = "ok", DraftTools? scope = null, AgentThread? other = null, bool blocked = false)
         {
-            var data = JsonSerializer.SerializeToElement(args, json).Deserialize<Dictionary<string, object?>>()!;
+            scope ??= tools;
             using var model = new ScriptedChatClient(
-                new([new ChatResponseUpdate(ChatRole.Assistant, [new FunctionCallContent("call", name, data)]) { FinishReason = ChatFinishReason.ToolCalls }]),
-                new([new ChatResponseUpdate(ChatRole.Assistant, "Checked") { FinishReason = ChatFinishReason.Stop }]));
+                Invoke("list", "list_skills", []),
+                Invoke("load", "load_skill", new() { ["skill_id"] = skill }),
+                Invoke("call", "call_tool", new() { ["name"] = name, ["arguments"] = JsonSerializer.SerializeToElement(args, json) }),
+                Finish());
             var target = other ?? thread;
-            var agent = Resolve(new AgentDefinition(target.AgentId, "Plan only", model, (scope ?? tools).Tools), other == null);
+            var planner = new AgentDefinition(target.AgentId, "Plan only", model, scope.Tools);
+            var agent = new AgentRegistry([new AgentRegistration(planner, allowedSkills: [skill], skillRoot: skills)
+                { OnDemand = scope.Menu }]).Get(planner.Id).Definition;
             var events = await runner.StreamAsync(agent, target.Id, intent).ToListAsync();
-            if (model.Requests.Any(r => HasRecipe(r) != (other == null)) ||
-                events.OfType<ToolEnded>().SingleOrDefault() is not { IsError: false } result ||
-                events.Last() is not RunEnded { Result.Run.Status: RunStatus.Completed } ||
-                result.Result.Contains("PRIVATE") || result.Result.Contains("HIDDEN"))
+            if (model.Requests.Length != 4 || model.Requests.Any(r =>
+                !r.Options!.Tools!.Select(t => t.Name).SequenceEqual(["list_skills", "load_skill", "call_tool"])) ||
+                events.Last() is not RunEnded { Result.Run.Status: RunStatus.Completed } end)
                 throw new InvalidOperationException(name);
-            var reply = JsonSerializer.Deserialize<Reply>(result.Result, json)!;
+            var outputs = end.Result.Messages.SelectMany(m => m.Content).OfType<ToolResultBlock>().ToArray();
+            if (blocked)
+            {
+                if (outputs is not [{ Text: "[]" }, { IsError: true }, { IsError: true }] ||
+                    events.OfType<ToolStarted>().Any(e => e.CallId != "list"))
+                    throw new InvalidOperationException("Unexpected disclosure");
+                return new("blocked");
+            }
+            if (outputs is not [{ IsError: false }, { IsError: false }, { IsError: false, CallId: "call" } result] ||
+                result.Name != name || result.Text.Contains("PRIVATE") || result.Text.Contains("HIDDEN"))
+                throw new InvalidOperationException(name);
+            var disclosure = JsonElement.Parse(outputs[1].Text);
+            if (!disclosure.GetProperty("instructions").GetString()!.Contains("What is a schedule?") ||
+                !disclosure.GetProperty("tools").EnumerateArray().Any(t => t.GetProperty("name").ValueEquals(name) &&
+                    t.GetProperty("jsonSchema").ValueEquals(agent.ToolRegistry[name].Declaration.JsonSchema.GetRawText())))
+                throw new InvalidOperationException("Missing tool contract");
+            var reply = JsonSerializer.Deserialize<Reply>(result.Text, json)!;
             if (reply.Code != expected) throw new InvalidOperationException(name + " " + reply.Code);
             return reply;
         }
@@ -71,8 +90,8 @@ internal static class DraftFixture
         var create = new Create(Guid.NewGuid(), "Outline", plan);
         await Call("create_schedule", create with { Agent = "Echo" }, denied);
         await Call("create_schedule", create with { Plan = plan with { Days = [7] } }, "invalid_check_plan");
-        await Call("create_schedule", create, denied, other: wrong);
-        await Call("create_schedule", create, denied, Tools(owner, DateTimeOffset.UtcNow));
+        await Call("create_schedule", create, denied, other: wrong, blocked: true);
+        await Call("create_schedule", create, denied, Tools(owner, DateTimeOffset.UtcNow), blocked: true);
         var first = (await Call("create_schedule", create)).Draft!;
         var id = first.Id;
         if ((await Call("create_schedule", create)).Draft!.Id != id ||
@@ -93,7 +112,7 @@ internal static class DraftFixture
         var second = (await Call("create_schedule", create with { Operation = Guid.NewGuid() })).Draft!;
         var archive = new Archive(Guid.NewGuid(), second.Id, second.Version);
         authorized = false;
-        await Call("archive_schedule", archive, denied);
+        await Call("archive_schedule", archive, denied, blocked: true);
         authorized = true;
         await Call("archive_schedule", archive);
         await Call("archive_schedule", archive);
@@ -101,5 +120,31 @@ internal static class DraftFixture
         if ((await ledger.ReadAsync(address)) is not { State: ScheduleState.Archived, Version: 3, Permit: null } ||
             (await ledger.RevisionAsync(new(owner, id), 1)).Title != plan.Title ||
             (await ledger.HistoryAsync(address, 0, 10)).Count != 3) throw new InvalidOperationException();
+    }
+
+    private static void VerifyExamples(string recipe, IReadOnlyList<ITool> tools)
+    {
+        var contracts = tools.ToDictionary(t => t.Name, t => t.InputType);
+        var strict = new JsonSerializerOptions(JsonSerializerDefaults.Web)
+        {
+            AllowDuplicateProperties = false,
+            PropertyNameCaseInsensitive = false,
+            NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.Strict,
+            RespectNullableAnnotations = true,
+            RespectRequiredConstructorParameters = true,
+            UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow
+        };
+        var examples = recipe.Split("`call_tool(").Skip(1).Select(s => s.Split(")`")[0])
+            .Concat(recipe.Split("```json").Skip(1).Select(s => s.Split("```")[0]));
+        foreach (var example in examples)
+        {
+            var envelope = JsonElement.Parse(example.Replace("<fresh UUID>", Guid.NewGuid().ToString())
+                .Replace("<schedule UUID>", Guid.NewGuid().ToString()), new JsonDocumentOptions { AllowDuplicateProperties = false });
+            if (envelope.EnumerateObject().Count() != 2 ||
+                !contracts.Remove(envelope.GetProperty("name").GetString()!, out var type) ||
+                envelope.GetProperty("arguments").Deserialize(type, strict) == null)
+                throw new InvalidDataException("Invalid scheduling example.");
+        }
+        if (contracts.Count != 0) throw new InvalidDataException("Missing scheduling example.");
     }
 }

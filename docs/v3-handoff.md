@@ -56,7 +56,7 @@ See the [design and implementation record](v3-scheduling.md) and [V2 evidence li
 
 ## Native draft tools for consuming applications
 
-The host may explicitly give an ordinary planner some or all of [DraftTools.Tools](../src/AgentFletch.Scheduling.Sqlite/DraftTools.cs) in its AgentDefinition. See the [scripted consumer](../web/tests/ProviderFixture/DraftFixture.cs). No web conversation receives them automatically. Bind a fresh instance to the authenticated schedule owner, ordinary thread, caller ID, expiry, registry and a small allowlist of public target labels and descriptions. Supply live, synchronous, nonblocking checks for caller authority and the current target registration. Invalidate them on revocation or registration replacement. Do not derive these values from the model. Access covers this owner's drafts by this caller ID across its authorized conversations, including owner revisions. Use separate caller IDs for separate scopes.
+The host may explicitly give an ordinary planner the deferred operations in [DraftTools.Tools](../src/AgentFletch.Scheduling.Sqlite/DraftTools.cs) in its AgentDefinition. See the [scripted consumer](../web/tests/ProviderFixture/DraftFixture.cs). No web conversation receives them automatically. Bind a fresh instance to the authenticated schedule owner, ordinary thread, caller ID, expiry, registry and a small allowlist of public target labels and descriptions. Supply live, synchronous, nonblocking checks for caller authority and the current target registration. Invalidate them on revocation or registration replacement. Do not derive these values from the model. Access covers this owner's drafts by this caller ID across its authorized conversations, including owner revisions. Use separate caller IDs for separate scopes.
 
 - `list_agents {}` returns only permitted tool-free planning candidates in ID order. No execution or delegation permission follows from discovery. Use `list_schedules` with offset zero and follow each non-null next offset, including on empty filtered pages. Use `get_schedule` with an ID to see the current plan, state, version and revision.
 - `create_schedule` takes a fresh operation UUID, agent ID and plan. Supply title, instruction, IANA zone, HH:mm time and unique days (Sunday 0 through Saturday 6). Timeout defaults to 20 minutes, catchUp to 60. Gaps move to the first valid minute and repeats use the earlier instant. `update_schedule` requires ID, current version, fresh operation and complete replacement plan. `archive_schedule` requires ID, version and fresh operation and retains history. Only paused drafts without a planning or run history can change. Archived drafts are read-only.
@@ -70,10 +70,14 @@ The web build includes [scheduling-v1](../web/Host/Skills/scheduling-v1/SKILL.md
 
 ```csharp
 var root = Path.Combine(AppContext.BaseDirectory, "Skills");
+var planner = new AgentDefinition("Planner", "Plan only", model, drafts.Tools);
 var registry = new AgentRegistry([
     new AgentRegistration(planner, allowedSkills: ["scheduling-v1"], skillRoot: root)
+        { OnDemand = drafts.Menu }
 ]);
 var effective = registry.Get(planner.Id).Definition;
 ```
 
-A shared root may instead be supplied as globalSkillRoot. Each registration still needs the explicit skill name. Configure any permitted native tools separately on the original planner definition. The recipe itself can explain scheduling even with no tools.
+A shared root may instead be supplied as globalSkillRoot. Each registration still needs the explicit skill name. Here drafts is the caller-bound DraftTools instance. Give the planner a fresh binding and conversation. The model lists skills, loads scheduling-v1 and invokes the disclosed operations through call_tool. A new run needs a new load. Draft operations reject direct model calls even if installed without a menu. Recipe text alone cannot authorize an operation.
+
+Revocation stops new access. It does not erase successful results from the transcript. Never reassign a previous conversation to a different owner or a narrower visibility scope. Start a new thread and use a distinct caller ID for the new scope.
