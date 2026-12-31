@@ -362,10 +362,8 @@ run. A missing proof propagates failure. Do not retry automatically.
 
 The host supplies the trusted owner, binding fingerprint, clock, registry
 and a fast local grant check. It must authenticate the caller even for
-observation. The fixture excludes skills, workspaces, tools, delegation,
-model middleware and multi-call budgets. It does not sandbox arbitrary
-client or middleware implementations. The schedule deadline is recorded.
-Unattended grants and deadline enforcement remain S04 gates before exposure.
+observation. This internal test seam does not sandbox arbitrary client,
+tool or middleware implementations. No application host enables it.
 
 The runner invokes run middleware with `IsHostInitiated` and projects a
 labeled, unprivileged model input for this and retained earlier runs.
@@ -377,6 +375,23 @@ Exercise the boundary using
 ### [S04 · Authorization, deadlines and recovery](https://github.com/ricardodemauro/AgentFletch/issues/156)
 
 Revalidate the approved registration and default-deny unattended grants before dispatch and effects. Apply configurable 20-minute default from admission with tighter operation limits. Fake-clock tests cover held operations, restart, expiry and no new effects. Keep unsupported roots disabled. Distinguish cancelling a run from pausing a schedule and preserve outstanding task IDs.
+
+The internal scripted path binds approval to one wake, owner, profile
+and exact registration. It requires a current host policy before admission,
+every model dispatch and each tool effect. Only a separately approved
+synthetic tool with its own native permission may run once, followed by
+at most one continuation. Skills, workspaces, delegation, model and tool
+middleware are excluded. Role or grant changes require fresh approval.
+
+The receipt records both deadlines. During execution a monotonic clock
+fences dispatch even with delayed cancellation. A run-scoped stop never
+cancels other tasks. Pausing affects planning only. A separate forward-only
+SQLite table records timeout requests while work is still running. A
+pending signal cannot release a live lease. After restart an overdue
+unsettled run without a confirmed signal needs explicit recovery. Unknown
+tool effects take precedence over a terminal timeout and block later
+admission. Neither reads nor recovery replay the run. Dedicated roots
+cannot yet own child tasks. The descendant policy above is a future gate.
 
 ### [S05 · Quartz timer projection and reconciliation](https://github.com/ricardodemauro/AgentFletch/issues/157)
 

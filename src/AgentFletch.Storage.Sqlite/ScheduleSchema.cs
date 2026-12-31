@@ -22,8 +22,14 @@ internal sealed partial class ConversationDb
     internal DbSet<OccurrenceRow> Occurrences => Set<OccurrenceRow>();
     internal DbSet<ScheduleChangeRow> ScheduleChanges => Set<ScheduleChangeRow>();
 
+    internal DbSet<ScheduleTimeoutRow> ScheduleTimeouts => Set<ScheduleTimeoutRow>();
+
     private static void ConfigureSchedules(ModelBuilder model)
     {
+        var timeout = model.Entity<ScheduleTimeoutRow>();
+        timeout.HasKey(t => t.RunId);
+        timeout.HasOne<RunRow>().WithOne().HasForeignKey<ScheduleTimeoutRow>(t => t.RunId).OnDelete(DeleteBehavior.Restrict);
+
         var root = model.Entity<ScheduleRow>();
         root.HasOne<ThreadRow>().WithOne().HasForeignKey<ScheduleRow>(r => r.ThreadId).OnDelete(DeleteBehavior.Restrict);
         root.HasIndex(r => new { r.Owner, r.Id });
@@ -101,4 +107,9 @@ internal sealed class ScheduleChangeRow
     public long? TimerGeneration { get; init; }
     public DateTimeOffset Recorded { get; init; }
     public required string Receipt { get; init; }
+}
+
+internal sealed class ScheduleTimeoutRow
+{
+    public Guid RunId { get; init; }
 }

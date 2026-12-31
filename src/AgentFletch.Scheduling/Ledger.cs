@@ -43,7 +43,8 @@ public sealed record SkippedRange(long Revision, DateTimeOffset From, DateTimeOf
 /// Changes retain the original plan across edits.</summary>
 public sealed record ScheduleReceipt(Guid Operation, long Version, long Revision, string Action,
     DateTimeOffset Recorded, ScheduleState State, long? TimerGeneration, ScheduleSlot? Next,
-    ImmutableArray<ScheduleSlot> Changes, SkippedRange? Misses, Guid? Replacement, Guid? RunId = null, DateTimeOffset? Deadline = null);
+    ImmutableArray<ScheduleSlot> Changes, SkippedRange? Misses, Guid? Replacement, Guid? RunId = null, DateTimeOffset? Deadline = null,
+    DateTimeOffset? EffectiveDeadline = null);
 
 public abstract record ScheduleCommand;
 public sealed record Provision(string Agent, string Binding, ScheduleDefinition Definition) : ScheduleCommand;
