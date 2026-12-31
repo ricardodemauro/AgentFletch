@@ -9,6 +9,9 @@ public interface ITool
     Type OutputType { get; }
 }
 
+/// <summary>Never advertise or dispatch this operation by direct model name.</summary>
+public interface IDeferredTool : ITool { }
+
 /// <summary>Register a concrete instance in AgentDefinition.tools. The caller owns
 /// its lifetime and concurrency. Wrap an existing service or factory in a tool to
 /// create and dispose call-scoped dependencies inside ExecuteAsync.</summary>

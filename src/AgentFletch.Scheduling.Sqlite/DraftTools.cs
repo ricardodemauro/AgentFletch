@@ -94,6 +94,14 @@ public sealed class DraftTools
                 (q,token) => Change(q.Id,q.Version,q.Operation,new ArchiveSchedule(),token))
         ];
 
+        Menu = new SkillMenu([new("scheduling-v1", "Discover planning agents and manage inactive weekly drafts.")
+        {
+            DeferredTools = [.. Tools.Select(t => t.Name)]
+        }], (context, _) => context.ThreadId == thread && allowed(""))
+        {
+            MayDisclose = (context, name) => context.ThreadId == thread && allowed("") && Tools.Any(t => t.Name == name)
+        };
+
         ITool Tool<T>(string name, string description, Func<T, CancellationToken, Task<Reply>> run) =>
             new Native<T>(name, description, async (request, context, token) =>
             {
@@ -115,8 +123,9 @@ public sealed class DraftTools
     }
 
     public IReadOnlyList<ITool> Tools { get; }
+    public SkillMenu Menu { get; }
 
-    private sealed class Native<T>(string name, string description, Func<T, ToolContext, CancellationToken, Task<Reply>> execute) : ITool<T, Reply>
+    private sealed class Native<T>(string name, string description, Func<T, ToolContext, CancellationToken, Task<Reply>> execute) : ITool<T, Reply>, IDeferredTool
     {
         public string Name => name;
         public string Description => description;
