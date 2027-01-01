@@ -13,8 +13,8 @@ import time
 import handoff_check as h
 import linked_check as linked
 import detached_check as detached
-from functional import digest, process, require
-from functional_meter import DEEPSEEK, EXTENDED, check, parse
+from functional import MODEL, digest, process, require
+from functional_meter import DEEPSEEK, EXTENDED, check, parse, completion_limit
 from reopen import usage
 from rubric import Outcome, review
 
@@ -66,6 +66,10 @@ def verified_report(text):
 MENUS = {'linked':'da11ca682611d1a41c00c37232a8d37f7813f08c2c7f2bae79e5327feef42034',
          'detached':'0410f27d85588b09c28e0a3bb98b431405426ac3b8b6a93edfcfee3122049e37',
          'child':'02e07eff287e45c0b431ff76b3dff418c1f5ed5f06d54f3ccbdc0df900d6b0f7'}
+# Both captured GPT envelopes match the corresponding linked/child menus
+# above apart from the pinned model and completion budget.
+GPT_MENUS = {'linked':'7b591aca77b79851e090c3801763ed088b7a1f0bdf5757a94d7a6d50e424a8c8',
+             'child':'c79362845de6eb6f92f24c869b7a95ea6b46016b318f99d1a66b7a457577d3fe'}
 SKILLS = '2763339ee2104d24aab1fd12319911c37f2927b955a92f5553c29a0985eaea1e'
 GRANTS = {'linked':['9a01e7dae3d8817d0a87e6054d01e7201fbe3a2b366ce9c54ff3cea3bfed1a89',
                     'b451651d8023a5ac755289acbf7851b1775d9f58b257d35c32d156fbb4da2421'],
@@ -108,13 +112,25 @@ def pair(call, text=None):
             dict(role='tool',tool_call_id=cid,content=text)]
 
 
-def admit(body,case,step,state,calls,discovery,texts,read):
+def budget(model, case):
+    if model == MODEL:
+        check(case is linked and linked.POLICY is None, 'gpt-linked-profile')
+        return None
+    check(model == DEEPSEEK and case in (linked,detached) and linked.POLICY == EXTENDED, 'deepseek-profile')
+    return EXTENDED
+
+
+def admit(body,case,step,state,calls,discovery,texts,read,*,model=DEEPSEEK):
     check(0 < len(body) <= 16384,'request-size')
     run,_ = linked.POSITIONS[step]
     obj = parse(body)
+    cap = obj.get('max_completion_tokens')
+    check(obj.get('model') == model, 'request-model')
+    check(type(cap) is int and cap == completion_limit(model,budget(model,case)), 'request-budget')
     messages = obj['messages']
+    menus = GPT_MENUS if model == MODEL else MENUS
     menu = obj | dict(messages=messages[:1])
-    check(digest(json.dumps(menu,sort_keys=True).encode())==MENUS['child' if run%2 else case.EDGE],'menu')
+    check(digest(json.dumps(menu,sort_keys=True).encode())==menus['child' if run%2 else case.EDGE],'menu')
     prompt = request(case.EDGE)
     def prior(n, text=None):
         if text is not None:
@@ -137,14 +153,14 @@ def admit(body,case,step,state,calls,discovery,texts,read):
         linked.check_history(messages,step,calls,state,prompt,read,prior)
 
 
-def checkpoint(data,case,step,calls,discovery,prior,counts,positions):
+def checkpoint(data,case,step,calls,discovery,prior,counts,positions,*,model):
     texts=[[] for _ in STEPS]
     loads=[GRANTS[case.EDGE][0],
            '8700fe6dce58bfb143b449d47842d5f8deb1269d44add22ee2da6fd0f966c699',
            'ddfced397919f5cacac393e80691e0dc36a147bbcf2b5ae35d8cc54e74ce10f9']
     with closing(sqlite3.connect((data/'agentfletch.db').as_uri()+'?mode=ro',uri=True)) as db:
         db.execute('BEGIN')
-        state,read=linked.inspect(db,step,calls,prior,case is detached,discovery=discovery)
+        state,read=linked.inspect(db,step,calls,prior,case is detached,discovery=discovery,model=model)
         for run,steps in enumerate(discovery):
             for pos,(cid,name,args) in enumerate(steps):
                 row,=db.execute('SELECT Name,CallId,Arguments,Status,Result,StartedUtc,EndedUtc FROM ToolInvocations WHERE RunId=? AND Position=?',
@@ -222,7 +238,7 @@ def validate(raw,name,state,previous=()):
     return cid,name,args
 
 
-def script(step, name, data, *, call_id=None):
+def script(step, name, data, *, call_id=None, model=DEEPSEEK):
     args = {}
     if name == 'load_skill':
         args = dict(skill_id=SKILL)
@@ -245,19 +261,23 @@ def script(step, name, data, *, call_id=None):
     else:
         delta = dict(content='In staging, the dashboard must be open (README.md).' if step == 4 else
                      'README.md: In staging, the dashboard must be open.')
-    frame = dict(id='test',model=DEEPSEEK,choices=[dict(index=0,delta=delta,
+    frame = dict(id='test',model=model,choices=[dict(index=0,delta=delta,
                  finish_reason='tool_calls' if name else 'stop')],
                  usage=dict(prompt_tokens=400,completion_tokens=30,total_tokens=430,
                             prompt_tokens_details=dict(cached_tokens=64)))
     return ('data: '+json.dumps(frame)+'\n\ndata: [DONE]\n\n').encode()
 
 
-def exercise(build, case, transport=None, *, direct_runs=(), correction=False):
-    require(__debug__ and linked.POLICY == EXTENDED and case in (linked,detached))
+def exercise(build, case, transport=None, *, direct_runs=(), correction=False, model=DEEPSEEK):
+    require(__debug__)
+    policy = budget(model,case)
     env = {k:os.environ[k] for k in ('PATH','HOME','DOTNET_ROOT') if k in os.environ}
-    env.update(TEST_REVIEW=case.EDGE, TEST_DEEPSEEK='1', TEST_HYBRID='1')
+    env.update(TEST_REVIEW=case.EDGE, TEST_HYBRID='1')
     settings=dict(AGENTFLETCH_PERSONAL='1',AGENTFLETCH_WORKSPACE='handbook',
-                  OLLAMA_API_KEY='fixture-ollama-secret',AGENTFLETCH_REVIEW_BUDGET=EXTENDED)
+                  OLLAMA_API_KEY='fixture-ollama-secret')
+    if model == DEEPSEEK:
+        env['TEST_DEEPSEEK']='1'
+        settings['AGENTFLETCH_REVIEW_BUDGET']=policy
     with tempfile.TemporaryDirectory() as tmp:
         data=Path(tmp)
         folder=data/'workspaces/handbook'
@@ -294,24 +314,28 @@ def exercise(build, case, transport=None, *, direct_runs=(), correction=False):
                         name=next_action(case,step,discovery)
                         with h.gate(i,'preflight'):
                             body=h.packet(rx,16384)
-                            prior,read,texts=checkpoint(data,case,step,calls,discovery,prior,counts,positions)
-                            admit(body,case,step,prior,calls,discovery,texts,read)
+                            prior,read,texts=checkpoint(data,case,step,calls,discovery,prior,counts,positions,model=model)
+                            admit(body,case,step,prior,calls,discovery,texts,read,model=model)
                             if step == 2 and discovery[2] and discovery[2][0][1]=='call_tool' and n==2:
                                 print('verified skill_not_loaded, no answer',flush=True)
                             check(alive() and deadline-time.monotonic()>=(MAX_REQUESTS-i)*80,'deadline')
                             check(source.read_bytes()==linked.FILES[source.name].encode() and
                                   (data/'agents.json').read_text()==catalog,'fixture')
                         if transport:
-                            raw,count=transport(i,body,deadline,
+                            raw,settled=transport(i,body,deadline,
                                 lambda: alive() and prior.release_by-time.monotonic()>=(STEPS[run]-n+1)*80)
                         else:
                             choice=name[1 if run in direct_runs else 0] if isinstance(name,tuple) else name
                             if correction and name == FIRST_ANSWER:
-                                raw=script(step,'answer_child',data,call_id='early')
+                                raw=script(step,'answer_child',data,call_id='early',model=model)
                             else:
-                                raw=script(step,choice,data)
-                            count=usage(raw,len(body),model=DEEPSEEK)
+                                raw=script(step,choice,data,model=model)
                         with h.gate(i,'response'):
+                            count=usage(raw,len(body),model=model)
+                            if transport:
+                                check(count == settled,'settled-usage')
+                            check(0 < count['Input'] <= 8192 and
+                                  0 < count['Output'] <= completion_limit(model,policy),'usage-budget')
                             value=validate(raw,name,prior,discovery[run])
                             if name is None:
                                 prior=prior._replace(reports=prior.reports+(value,))
@@ -335,7 +359,7 @@ def exercise(build, case, transport=None, *, direct_runs=(), correction=False):
                             while reply:
                                 reply=reply[os.write(tx,reply):]
                     require(browser.wait(timeout=30)==0)
-                    checkpoint(data,case,step,calls,discovery,prior,counts,positions)
+                    checkpoint(data,case,step,calls,discovery,prior,counts,positions,model=model)
                     thread,view=parse((data/'ui.json').read_bytes())
                     check(thread==prior.parent.lower(),'thread')
                     case.panel(view,prior,prompt=request(case.EDGE))
@@ -343,9 +367,9 @@ def exercise(build, case, transport=None, *, direct_runs=(), correction=False):
                         print('verified corrected answer and delivery',flush=True)
                     if transport is None:
                         def final_request(packet, index, tools, state, _):
-                            admit(packet,case,index,state,tools,discovery,texts,read)
+                            admit(packet,case,index,state,tools,discovery,texts,read,model=model)
                         linked.corruptions(data,prior,calls,body,detached=case is detached,
-                                           admission=final_request,discovery=discovery)
+                                           admission=final_request,discovery=discovery,model=model)
         finally:
             os.close(rx)
             os.close(tx)
@@ -355,7 +379,7 @@ def exercise(build, case, transport=None, *, direct_runs=(), correction=False):
             with process(ui+[thread],env,data) as browser:
                 require(browser.wait(timeout=40)==0)
             require(not (data/'dispatches').exists())
-            checkpoint(data,case,step,calls,discovery,prior,counts,positions)
+            checkpoint(data,case,step,calls,discovery,prior,counts,positions,model=model)
             require(source.read_bytes()==linked.FILES[source.name].encode())
             print('reopened, no redispatch',flush=True)
             return len(positions)
@@ -364,5 +388,6 @@ def exercise(build, case, transport=None, *, direct_runs=(), correction=False):
 if __name__ == '__main__':
     require(not {'OLLAMA_API_KEY','OPENROUTER_API_KEY'}.intersection(os.environ))
     require(sys.argv[3:] in ([],['--direct'],['--correction']))
-    exercise(Path(sys.argv[1]).resolve(), dict(linked=linked,detached=detached)[sys.argv[2]],
+    exercise(Path(sys.argv[1]).resolve(), {'linked':linked,'detached':detached,'gpt-linked':linked}[sys.argv[2]],
+             model=MODEL if sys.argv[2]=='gpt-linked' else DEEPSEEK,
              direct_runs=range(3) if '--direct' in sys.argv else (), correction='--correction' in sys.argv)

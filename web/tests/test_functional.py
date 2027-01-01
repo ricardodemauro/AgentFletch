@@ -141,6 +141,35 @@ class Accounting(unittest.TestCase):
 
 
 class Workspace(unittest.TestCase):
+    def test_gpt_linked_model_and_accounting_are_not_interchangeable(self):
+        import hybrid_check as hybrid
+        from functional_meter import ResponseError, DEEPSEEK, EXTENDED, MODEL, estimate
+        with patch.object(hybrid.linked, 'POLICY', None):
+            self.assertIsNone(hybrid.budget(MODEL, hybrid.linked))
+            with self.assertRaisesRegex(ResponseError, 'gpt-linked-profile'):
+                hybrid.budget(MODEL, hybrid.detached)
+            for name,limit,reason in [(DEEPSEEK,1536,'request-model'), (MODEL,3072,'request-budget'),
+                                      (MODEL,1536,'menu')]:
+                body = json.dumps(dict(model=name,max_completion_tokens=limit,messages=[])).encode()
+                with self.assertRaisesRegex(ResponseError, reason):
+                    hybrid.admit(body,hybrid.linked,0,None,[],[],[],None,model=MODEL)
+        with patch.object(hybrid.linked, 'POLICY', EXTENDED):
+            with self.assertRaisesRegex(ResponseError, 'gpt-linked-profile'):
+                hybrid.budget(MODEL, hybrid.linked)
+        with self.assertRaisesRegex(ResponseError, 'model'):
+            usage(hybrid.script(1,'ask_parent',None,model=DEEPSEEK),100,model=MODEL)
+
+        tokens = (8192,4096,1536)
+        self.assertEqual(estimate(8192,0,1536,model=MODEL),D('.0021504'))
+        settled = state([tokens],'.00160')
+        self.assertEqual(reconcile(BEFORE,[settled]*2,[tokens],model=MODEL)[:2],
+                         (D('.00160'),D('.001593344')))
+        with self.assertRaisesRegex(ResponseError, 'debit-rate'):
+            reconcile(BEFORE,[state([tokens],'.00160','.00161')],[tokens],model=MODEL)
+        for oversized in ((8193,0,1),(1,0,1537)):
+            with self.assertRaises(ValueError):
+                reconcile(BEFORE,[],[oversized],model=MODEL)
+
     def test_hybrid_envelope_and_disclosure_order(self):
         import hybrid_check as hybrid
         from functional_meter import ResponseError

@@ -1160,6 +1160,16 @@ python3 web/tests/hybrid_check.py "$build/ProviderFixture" linked
 python3 web/tests/hybrid_check.py "$build/ProviderFixture" detached
 ```
 
+For the separate GPT-OSS 120B linked comparison, use `--gpt-linked` **instead**
+of `--hybrid` when extracting the disposable fixture. Build and publish that
+tree in a fresh directory. It retains the ordinary GPT-OSS binding and budget,
+with its own parent and child request fingerprints and durable root identity.
+
+```bash
+unset AGENTFLETCH_REVIEW_BUDGET OLLAMA_API_KEY OPENROUTER_API_KEY
+python3 web/tests/hybrid_check.py "$build/ProviderFixture" gpt-linked
+```
+
 The CLI is offline. Append `--direct` to script direct loading in each coordination
 run. Each run can list once before loading or load the explicitly known
 `delegation-v1` immediately. Both paths require the matching same-run receipt
@@ -1216,8 +1226,12 @@ The initial scripted peaks of 11,402 and 11,432 bytes motivated a 16,384-byte
 fixture ceiling. The independent host limits remain 65,536 serialized bytes
 and 32,768 context bytes in the runner. The [model card](https://ollama.com/library/deepseek-v4.1-flash)
 lists 1M context tokens. Bytes do not measure tokens. For a separately authorized
-metered comparison reject more than 8,192 reported input or 3,072 completion
-tokens per exchange. Reserve $0.025 locally per request ($0.325 per case),
+metered comparison reject more than 8,192 reported input tokens per
+exchange. Completion limits are 3,072 for DeepSeek and 1,536 for GPT-OSS.
+Use only the selected model's matching tariff, usage and account deltas.
+Compare the two profiles descriptively because the completion budgets differ.
+Keep fresh skill disclosure, valid correlated answer, report facts and length,
+parent delivery and reopen as separate observations. Reserve $0.025 locally per request ($0.325 per case),
 with a new durable single-use reservation before each send. These are admission
 bounds, not a guarantee of actual charges. Preserve the exact rate window, model,
 stable per-call usage and balance checks, no retry or fallback, and per-run maxima
