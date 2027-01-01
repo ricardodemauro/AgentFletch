@@ -4,6 +4,8 @@ One ASP.NET Core 10 process serves the Angular browser build, a same-origin API 
 
 For optional local troubleshooting, see [structured operational logs](../docs/operational-logs.md) and [local metrics and traces](../docs/telemetry.md).
 
+For guided **Ollama Cloud** setup on Linux use [the opt-in session walkthrough](Demo/START-HERE.md#optional-ollama-cloud-session). This is a separate local owner session. It has no persistent key store or automatic connection test. Developer environment settings below remain separate.
+
 ## Run the published app
 
 For a complete private Linux x86-64 publish folder, follow [START-HERE.md](Demo/START-HERE.md) and use `./start-demo`. This starts a separate demo under `~/.agentfletch-demo`. Use the developer path below to build the folder or configure optional profiles.
@@ -38,6 +40,8 @@ Use a trusted workstation and browser profile without untrusted local HTTPS serv
 1. Select **Echo**, send a sentence and reload. Reopen the chat and check for one reply. Schedules are planning-only.
 2. Stop the host with Ctrl+C. In the same shell run `start_local_chat` again, pair with the new code and reopen the saved chat. Check history and pending input before resending anything with a missing acknowledgement.
 3. **Sign out** and check that pairing is required again. Stop the host before enabling optional profiles. For the commands below, use the published directory (`cd "$output"`) when running the DLL.
+
+**Offline settings checks.** From the checkout, run `python3 web/tests/ollama_setup.py "$output"` for the real host admission checks. For the Chromium journey publish `web/tests/ProviderFixture` to a separate directory with `dotnet publish web/tests/ProviderFixture -c Release -o "$fixture"` and pass that folder as the second argument. It replaces the terminal HTTP handler with an offline script. Use only disposable fixture keys.
 
 **Optional developer check.** From the checkout root run `python3 web/tests/published.py "$output"` to exercise isolated test hosts. This uses temporary data and filters profile settings. It does not check your personal configuration or need to run before each launch.
 

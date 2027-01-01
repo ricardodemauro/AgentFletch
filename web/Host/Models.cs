@@ -24,6 +24,7 @@ internal sealed class Models
         .. Standard,
         .. Environment.GetEnvironmentVariable("AGENTFLETCH_DIRECTORY") == "1" ? new[] { DirectoryProfile.Agent } : Array.Empty<string>(),
         .. Environment.GetEnvironmentVariable("AGENTFLETCH_CHECKLIST") == "1" ? new[] { CloudList } : Array.Empty<string>()];
+    public SessionOllama? Session { get; }
     public List<ModelOption> Options { get; } = [];
     public Dictionary<string, Binding> Bindings { get; } = new();
 
@@ -31,7 +32,7 @@ internal sealed class Models
 
     public RunTelemetryMiddleware? LocalTelemetry { get; }
 
-    public Models(SqliteAgentStore store, string directory, Func<HttpMessageHandler> transport, TimeSpan? workspaceFixtureTimeout, ResearchSample? research, OperationalLog operations)
+    public Models(SqliteAgentStore store, string directory, Func<HttpMessageHandler> transport, TimeSpan? workspaceFixtureTimeout, ResearchSample? research, OperationalLog operations, SessionOllama? session = null)
     {
         LocalTelemetry = operations.Local;
         if (Environment.GetEnvironmentVariable("AGENTFLETCH_EDITOR") == null)
@@ -83,17 +84,23 @@ internal sealed class Models
             new PiModel("local", "mock", checklist))));
 
         var slots = new SemaphoreSlim(2);
+        Session = session;
+        if (session != null)
+        {
+            Add("Ollama", SessionOllama.Model, "GPT-OSS 120B", "session-ollama", null);
+            return;
+        }
         Add("Ollama", "kimi-k2.7-code", "Kimi K2.7 Code", "ollama", "OLLAMA_API_KEY");
         Add("Ollama", "gpt-oss:120b", "GPT-OSS 120B", "ollama", "OLLAMA_API_KEY");
         Add("OpenRouter", "openai/gpt-oss-120b", "GPT-OSS 120B", "openrouter/coreweave/fp4", "OPENROUTER_API_KEY");
 
-        void Add(string provider, string model, string label, string route, string variable)
+        void Add(string provider, string model, string label, string route, string? variable)
         {
-            var key = Environment.GetEnvironmentVariable(variable);
+            var key = variable == null ? null : Environment.GetEnvironmentVariable(variable);
             var configured = key is { Length: > 0 and <= 4096 } && key.All(c => c is >= '!' and <= '~');
             var option = new ModelOption($"v1/{route}/{model}", provider, model, label, configured);
             Options.Add(option);
-            var client = configured ? new ProviderClient(option, key!, slots, transport) : null;
+            var client = configured || session != null ? new ProviderClient(option, key, slots, transport) : null;
             Bind(Assistant, "Answer the user's questions clearly and accurately. State important uncertainties.");
             Bind(Editor, "Edit the user's writing for clarity. Preserve facts and voice. Return the revision first.");
 
@@ -187,6 +194,12 @@ internal sealed class Models
                             var number = context.CallNumber;
                             var thread = context.Run.ThreadId;
                             if (!Granted(thread)) return;
+                            if (session != null)
+                            {
+                                if (session.Client(thread, option, slots, transport,
+                                    reason => Stops.Record(run, number, reason)) is { } current) next(current);
+                                return;
+                            }
                             if (!lookup && !todo)
                             {
                                 next(new ProviderClient(option, key!, slots, transport, onStop: reason => Stops.Record(run, number, reason)));

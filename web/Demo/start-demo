@@ -1,10 +1,10 @@
 #!/bin/bash
-# Local Linux preview. Never install, trust certificates or enable providers here.
+# Local Linux preview. Never install, trust certificates or send a provider request here.
 set -eu
 umask 077
 fail() { printf '%s\n' "$1" >&2; exit 1; }
-[[ $# == 0 && $OSTYPE == linux* && $(uname -m) == x86_64 ]] ||
-    fail 'Run ./start-demo without arguments on Linux x86-64.'
+[[ ($# == 0 || ($# == 1 && $1 == --ollama)) && $OSTYPE == linux* && $(uname -m) == x86_64 ]] ||
+    fail 'Run ./start-demo with no arguments or --ollama on Linux x86-64.'
 [[ $EUID != 0 && ${HOME:-} == /* && -d $HOME && -O $HOME ]] ||
     fail 'Use your normal account and a private local home directory.'
 unset CDPATH
@@ -20,7 +20,9 @@ clean=(env -i HOME="$HOME" PATH="$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOL
 "${clean[@]}" dotnet dev-certs https --check --quiet >/dev/null ||
     fail 'No usable development certificate. Follow the HTTPS step in START-HERE.md.'
 
-data="$HOME/.agentfletch-demo"
+folder=.agentfletch-demo
+if [[ $# == 1 ]]; then folder=.agentfletch-ollama; fi
+data="$HOME/$folder"
 marker="$data/.demo-v1"
 if [[ ! -e $data && ! -L $data ]]; then
     mkdir -m 700 -- "$data"
@@ -30,7 +32,19 @@ fi
    -f $marker && ! -L $marker && -O $marker && $(head -c 32 -- "$marker") == 'AgentFletch demo v1' ]] ||
     fail 'Refusing an unrecognized or insecure demo folder. See START-HERE.md before moving or restoring data.'
 
-printf '%s\n' 'Private demo · No cloud model or scheduled execution enabled.' \
-    'Open https://localhost:7246 and enter the one-use code from ~/.agentfletch-demo/pairing.txt.' \
-    'Choose Outline, insert the example and press Send. Stop with Ctrl+C.'
+printf 'Open https://localhost:7246 and enter the one-use code from ~/%s/pairing.txt.\n' "$folder"
+echo 'Try Outline for a local demo. Stop with Ctrl+C.'
+if [[ $# == 1 ]]; then
+    echo 'Optional Ollama Cloud · Pair and open Ollama Cloud settings. No key loaded.'
+    # Preserve operator proxy and CA settings without placing proxy credentials on argv.
+    while IFS= read -r name; do
+        case "$name" in
+            HOME|PATH|HTTPS_PROXY|https_proxy|HTTP_PROXY|http_proxy|ALL_PROXY|all_proxy|NO_PROXY|no_proxy|SSL_CERT_FILE|SSL_CERT_DIR) ;;
+            *) export -n "$name" ;;
+        esac
+    done < <(compgen -e)
+    export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=true
+    exec dotnet AgentFletch.Web.dll --ollama "$data"
+fi
+echo 'Private demo · No cloud model or scheduled execution enabled.'
 exec "${clean[@]}" dotnet AgentFletch.Web.dll "$data"

@@ -35,6 +35,10 @@
       } @empty { <p>Your chats will appear here.</p> }
     </nav>
     @if (signOutWarning) { <p role="alert">{{signOutWarning}}</p> }
+    @if (sessionModel(); as cloud) {
+      <af-ollama-settings [configured]="cloud.configured" [revision]="cloud.revision!"
+        (changed)="providerChanged()" (expired)="accessEnded()" />
+    }
     <footer><i>O</i>Owner
       <button (click)="logout()" [disabled]="signOutState() === 'pending'">{{signOutState() === 'pending' ? 'Signing out…' : 'Sign out'}}</button>
     </footer>
@@ -58,6 +62,7 @@
       }
     </header>
     @if (signOutWarning && !drawer()) { <p class="mobile column" role="alert">{{signOutWarning}}</p> }
+    @if (providerStale()) { <p class="notice" role="alert">Ollama settings changed. Copy unsent work and reload before using cloud chat.</p> }
     @if (schedulePath()) {
       @for (path of [schedulePath()]; track path) {
         <af-schedules [path]="path" (open)="schedules($event)" (locked)="accessEnded()" />
@@ -126,7 +131,14 @@
                   }
                 </select>
               </label>
-              @if (hasSkill('Test plan v1') && hasSkill('Project brief v1') && configured()) {
+              @if (sessionModel()) {
+                @if (configured()) {
+                  <p>Select GPT-OSS 120B. To test access, insert a sample, then press Send. One request, up to 1,536 completion tokens and 90 seconds. Charges may apply.</p>
+                  <button class="primary" [disabled]="!!draft() || !target()" (click)="draft.set('Reply with a short greeting.')">Insert test message</button>
+                } @else {
+                  <p>Open Ollama Cloud in the conversations menu to set a session key, or choose Outline for a local demo.</p>
+                }
+              } @else if (hasSkill('Test plan v1') && hasSkill('Project brief v1') && configured()) {
                 <p>Try “<code>[plan]</code> Brief me on the README, flag open questions and save acceptance checks with expected results.”</p>
               } @else if (hasSkill('Test plan v1') && configured()) {
                 <p>Test plan turns documented requirements into checks with expected results. Try “<code>[plan]</code> Read the README and add acceptance checks to my checklist.”</p>
@@ -233,7 +245,9 @@
       @let count = queue().steering.length + queue().followUp.length;
       @let blocked = !!pending() || uncertain();
       @if (active()?.archived) {
-        @if (planning()) {
+        @if (sessionModel() && active()?.model) {
+          <p class="notice">Read-only cloud history. The key or session changed. Start a new chat to send.</p>
+        } @else if (planning()) {
           @if (active()?.plannerRecovery || active()?.status === 'Interrupted') {
             <p class="notice">Interrupted planner. A draft change may already be saved. Inspect Schedules and its history before making another request.</p>
             @if (active()?.plannerRecovery && state() === 'Read only') {
@@ -333,7 +347,7 @@
           <textarea rows="2" aria-label="Message" [attr.maxlength]="planning() ? 1024 : 4000" [placeholder]="'Message ' + agent() + '…'" [value]="draft()"
             (input)="draft.set($any($event.target).value)" (keydown)="key($event)" [readOnly]="pending() === 'prompt' || pending() === 'steer' || pending() === 'follow_up' || state() === 'Connecting' || (!active() && state() !== 'Ready')"></textarea>
           @if (!busy) {
-            <button aria-label="Send" [disabled]="blocked || (remote() && !target()?.configured) || !draft().trim() || state() !== 'Ready'" (click)="send()">
+            <button aria-label="Send" [disabled]="blocked || (remote() && (providerStale() || !target()?.configured)) || !draft().trim() || state() !== 'Ready'" (click)="send()">
               <svg class="icon" viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></svg>
             </button>
           }
