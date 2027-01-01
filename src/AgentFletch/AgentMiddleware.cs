@@ -39,6 +39,8 @@ public sealed class AgentMiddleware(IEnumerable<RunMiddleware>? run = null,
 {
     public ImmutableArray<RunMiddleware> Run { get; } = Snapshot(run);
     public ImmutableArray<ModelMiddleware> Model { get; } = Snapshot(model);
+    public RunTelemetryMiddleware? Telemetry { get; init; }
+    public SensitiveDataMiddleware? SensitiveData { get; init; }
     public ToolPolicyMiddleware? ToolPolicy { get; init; }
     public ToolErrorMiddleware? ToolErrors { get; init; }
     public LoopDetectionMiddleware? LoopDetection { get; init; }

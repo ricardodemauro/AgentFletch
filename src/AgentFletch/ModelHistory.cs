@@ -36,7 +36,20 @@ internal static class ModelHistory
         var brief = frames?.PendingInput is { } input ? Label(input.Text, input.Target == null) : linked?.Mandatory;
         if (hostInput != null) brief = HostLabel(hostInput);
         var limit = agent.Middleware.ToolResultLimit;
-        if (limit != null) current = current.ConvertAll(limit.Project);
+        if (limit != null) current = current.ConvertAll(message => Inspect(message, limit.Project(message)));
+
+        AgentMessage Inspect(AgentMessage source, AgentMessage projected)
+        {
+            if (source != projected && agent.Middleware.SensitiveData is { } guard &&
+                source.Content.Any(block => block switch
+                {
+                    ToolResultBlock result => !guard.Allowed(result),
+                    TextBlock text => !guard.Allowed(text.Text),
+                    _ => false
+                }))
+                throw new SensitiveDataMiddleware.Blocked();
+            return projected;
+        }
         var remaining = Available(agent, brief) - current.Sum(Size);
         if (remaining < 0)
             return null;
@@ -107,7 +120,7 @@ internal static class ModelHistory
             if (remaining < 0)
                 break;
             for (int i = turn.Length - 1; i >= 0; i--)
-                selected.Push(Project(turn[i], true));
+                selected.Push(Project(Inspect(history[start + i], turn[i]), true));
             end = start;
             if (prior != null)
                 selected.Push(new(ChatRole.User, prior));

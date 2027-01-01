@@ -129,6 +129,8 @@ internal sealed class ToolPlan(ToolCallBlock original, ToolContext context, Canc
         if (session != null && (session.Denial(context, call.Name, Proxy) != null ||
             !agent.Discovery!.Permits(context, call)))
             throw new UnauthorizedAccessException();
+        if (agent.Middleware.SensitiveData?.Allowed(call) == false)
+            throw new UnauthorizedAccessException();
         var descriptor = agent.ToolRegistry[call.Name];
         if (!Proxy && descriptor.DeferredOnly)
             throw new UnauthorizedAccessException();

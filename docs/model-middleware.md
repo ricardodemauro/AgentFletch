@@ -33,3 +33,27 @@ For example, `ContextBudget = new ContextBudgetMiddleware(8192, 1536, 3)` estima
 Set `ToolPolicy = new ToolPolicyMiddleware(["edit_file"], lookup)`. Use effective native names, including those behind the proxy. The host owns the authenticated decision store. In a final tool callback, match a single-use owner-approved change against the exact operation, atomically bind that decision to the newly assigned thread/run/call, and save `ToolApproval.For(owner, grantRevision, agent.Id, context)`. Alternatively obtain explicit confirmation during that callback. A model proposal, tool output or digest alone cannot approve anything.
 
 The lookup receives only the receipt key. It must return null for a different owner, expired or revoked decision, stale resource revision or unavailable evidence. It must be fast, safe to repeat and independent of user/model claims. The runner compares the exact effective JSON digest and binding before the executing checkpoint and checks again immediately before invocation. A late change retains uncertainty and blocks further ordinary runs with this policy on reopen. Keep native revision checks and effect fencing at the destination. No callback can atomically revoke an already dispatched operation.
+
+## Inspect sensitive boundaries
+
+`SensitiveData = new SensitiveDataMiddleware(containsSensitive)` uses a trusted local detector on core model inputs, assembled replies, call identifiers and names, and effective arguments including JSON keys and decoded values after rewrites. A positive match or detector exception denies passage. This opt-in buffers text within existing response limits and emits one delta per approved text block only after a complete valid response. Failed responses do not echo rejected IDs. Tool evidence and owner events remain private host data. A selected result is checked before shortening to avoid sending a partial marker.
+
+This is a per-field check, including fragments assembled within a text block. It cannot detect arbitrary encodings or secrets distributed across separate fields. Do not log detector inputs. Independently protect storage, owner event consumers and any data added inside provider adapters after the core check, such as web checklist augmentation.
+
+## Observe settlement
+
+Set `Telemetry = new RunTelemetryMiddleware(record => queue.TryWrite(record))` with a fast, local, nonblocking sink. After a runner execution settles, the callback receives internal thread and run IDs, status, counts, elapsed time and per-dispatch measurements. Attempt durations include model middleware exit. Estimated input comes from the optional context budget. Reported usage stays null when unavailable. No tool arguments, provider call IDs, labels, exception text or raw content are included. Treat correlation IDs as private metadata. Observation is best-effort and sink exceptions do not alter settlement. Disposal before execution, storage failure or process loss can leave a gap. Never authorize a replay from absent telemetry.
+
+## Compare repeatable cases
+
+Run `python3 scripts/verify-packages.py` on a restored checkout. The [package matrix](../tests/PackageConsumer/MiddlewareMatrix.cs) repeats each fixed script twice per configuration with a fresh store and agent. Both configurations measure the same estimated input and durations. The configured path adds result limiting, structured errors and loop detection. Compare native invocations with journaled proposals.
+
+| Script | Expected evidence |
+|---|---|
+| Wrong argument, correction, lookup, final answer | Zero executions for the invalid proposal, one corrected lookup, version survives compression, lower estimated input |
+| Repeated identical invocation and result | Baseline executes three, configured blocks the third and stops |
+| Lost completion after possible execution | Both stop after one invocation with an uncertain receipt |
+
+The sibling [SQLite parity cases](../tests/AgentFletch.IntegrationTests/DeferredToolTests.cs) cover direct and deferred correction, typed unavailability and uncertain settlement after reopen. These are scripted mechanics. No speed or model-quality claims follow from them.
+
+For a separate live comparison, pin the exact model revision and tariff, use synthetic data in fresh isolated threads and verify the tool schema and profile before each case. Compare one read-only lookup with the same fact near the beginning of a long result, baseline versus configured, once each. Limit each thread to two model requests, one local lookup, 8,192 input bytes and reported input tokens per request, 1,536 output tokens including reasoning, and 80 seconds per settled exchange. In the isolated controller allow 180 seconds per arm including account reconciliation. Keep ordinary profile timeouts unchanged. Reserve an estimated $0.10 for at most four requests per model after checking current prices and credit. Require quiet account snapshots and settle each request with the existing ledger, usage and rate checks before proceeding. Stop on ambiguity or mismatches. Do not automatically switch models. Score tool choice, correction when applicable, factual task completion, refusal handling, counts, elapsed time, actual reported tokens and reconciled charges separately from estimates. Keep only safe aggregate evidence. A different model requires its own preflight. No real side effects, recurring jobs or external tools.
