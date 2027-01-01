@@ -48,10 +48,10 @@
       <button #menu class="mobile" aria-label="Conversations" [attr.aria-expanded]="drawer()" (click)="toggleDrawer(newChat)">☰</button>
       @if (schedulePath()) { <b>Schedules</b><span class="tag">Local</span> }
       @else {
-      @if (active()) { <b>{{agent()}}</b> }
+      @if (active()) { <b>{{agentLabel()}}</b> }
       @else {
         <select aria-label="Agent" [disabled]="state() !== 'Ready'" (change)="choose($any($event.target).value)">
-          @for (item of agents(); track item.agent) { <option [selected]="agent() === item.agent">{{item.agent}}</option> }
+          @for (item of agents(); track item.agent) { <option [value]="item.agent" [selected]="agent() === item.agent">{{item.display ?? item.agent}}</option> }
         </select>
       }
       @if (remote()) {
@@ -100,7 +100,7 @@
           <svg class="large"><use href="#bird"/></svg>
           @if (projectReview()) {
             <h1>Review a project with two agents</h1>
-            <p>{{agent()}} · Test plan and Project brief</p>
+            <p>{{agentLabel()}} · Test plan and Project brief</p>
             <p>The reviewer can search and read project files. Messages, file excerpts and results go to Ollama. Charges may apply. Saving checks requires a separate request.</p>
             <button class="primary" [disabled]="state() !== 'Ready'" (click)="send()">New project review</button>
           } @else if (agent() === 'Background workshop') {
@@ -207,9 +207,9 @@
             <h1>Make a checklist</h1>
             <p>Start with Plan on its own line. Add one item per line, up to 20. A new plan replaces this chat’s list.</p>
           } @else {
-            <h1>{{agent() === 'Outline' ? 'Turn notes into a list' : 'Check a message'}}</h1>
+            <h1>{{agent() === 'Outline' || details()?.kind === 'custom' ? 'Turn notes into a list' : 'Check a message'}}</h1>
             <p>Local demo · No model or API key needed. Your conversation is saved on this computer.</p>
-            <p>{{agent() === 'Outline' ? 'Write one idea per line. Outline numbers each one.' : 'Echo repeats your message back to you.'}}</p>
+            <p>{{details()?.kind === 'custom' ? details()?.guidance : agent() === 'Outline' ? 'Write one idea per line. Outline numbers each one.' : 'Echo repeats your message back to you.'}}</p>
             @if (agent() === 'Outline' && !active()) {
               <button class="primary" [disabled]="!!draft()" (click)="draft.set('Choose a date\nBook the room\nInvite the team')">Insert example notes</button>
               <p>Edit your notes, then choose Send.</p>
@@ -220,7 +220,7 @@
       <div class="column" role="log" aria-label="Messages">
         @for (message of messages(); track $index) {
           <article [class.user]="message.role === 'user'">
-            @if (message.role === 'assistant') { <b><svg><use href="#bird"/></svg>{{agent()}}</b> }
+            @if (message.role === 'assistant') { <b><svg><use href="#bird"/></svg>{{agentLabel()}}</b> }
             @for (block of message.content; track $index) {
               @if (block.type === 'text') {
                 @if (message.role === 'assistant' && !editing() && !planning()) { <af-markdown [source]="block.text" /> }
@@ -257,7 +257,7 @@
             </div>
           }
         }
-        @if (partial()) { <article class="stream"><b><svg><use href="#bird"/></svg>{{agent()}}</b>@if (editing() || planning()) { <div>{{partial()}}</div> } @else { <af-markdown [source]="partial()" [streaming]="true" /> }</article> }
+        @if (partial()) { <article class="stream"><b><svg><use href="#bird"/></svg>{{agentLabel()}}</b>@if (editing() || planning()) { <div>{{partial()}}</div> } @else { <af-markdown [source]="partial()" [streaming]="true" /> }</article> }
         @else if (catchingUp() && state() === 'Working') { <p>Reconnected during a reply. Waiting for the saved conversation…</p> }
         @else if (state() === 'Working') { <p>Preparing reply…</p> }
       </div>
@@ -281,6 +281,8 @@
           } @else {
             <p class="notice">Read-only planner history. Start a new authorized planner chat to manage drafts.</p>
           }
+        } @else if (active()?.display) {
+          <p class="notice">Read-only history. This agent revision is unavailable. Start a new chat with a current agent.</p>
         } @else {
         <p class="notice">Read-only history. The editor grant changed. Start a new chat to use the currently approved files.</p>
         }
@@ -306,7 +308,7 @@
         @if (loopback()) {
           <div class="routing">Messages, instructions and history go to 127.0.0.1:11434. Locality unverified. The daemon could forward data.</div>
         } @else if (workspace()) {
-          <div class="routing">{{agent()}} · {{target()?.label}} · Find, search and read files only. Files, messages and checklist data may go to Ollama, appear in replies and be saved locally. Charges may apply. Use <code>[plan]</code> to allow a checklist replacement.</div>
+          <div class="routing">{{agentLabel()}} · {{target()?.label}} · Find, search and read files only. Files, messages and checklist data may go to Ollama, appear in replies and be saved locally. Charges may apply. Use <code>[plan]</code> to allow a checklist replacement.</div>
         } @else {
         <div class="routing">Messages{{agent() === 'Directory' ? ', synthetic lookup results' : cloudList() ? ', checklist items and changes' : ''}} and recent history go to {{target()?.provider}}{{target()?.provider === 'OpenRouter' ? ' via CoreWeave' : ''}}. Charges may apply.</div>
         }
@@ -370,7 +372,7 @@
         @if (!busy && !verifying()) { <p>{{queue().plannerReceipt}} Check Schedules for the saved state. Start a new chat for another request.</p> }
       } @else if (!recovery) {
         <div class="composer">
-          <textarea rows="2" aria-label="Message" [attr.maxlength]="planning() ? 1024 : 4000" [placeholder]="'Message ' + agent() + '…'" [value]="draft()"
+          <textarea rows="2" aria-label="Message" [attr.maxlength]="planning() ? 1024 : 4000" [placeholder]="'Message ' + agentLabel() + '…'" [value]="draft()"
             (input)="draft.set($any($event.target).value)" (keydown)="key($event)" [readOnly]="pending() === 'prompt' || pending() === 'steer' || pending() === 'follow_up' || state() === 'Connecting' || (!active() && state() !== 'Ready')"></textarea>
           @if (!busy) {
             <button aria-label="Send" [disabled]="blocked || (remote() && (providerStale() || !target()?.configured)) || !draft().trim() || state() !== 'Ready'" (click)="send()">

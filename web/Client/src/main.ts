@@ -11,11 +11,11 @@ import { bootstrapApplication } from '@angular/platform-browser';
 import { firstValueFrom } from 'rxjs';
 
 interface AgentDetails {
-  agent: string; kind: string; modelIds: string[]; fixedModel: string | null;
+  display?: string; agent: string; kind: string; modelIds: string[]; fixedModel: string | null;
   workspace: string | null; skills: {id: string; label: string; scope: string}[]; direct: string; deferred: string; guidance: string;
 }
 interface ModelOption {revision?: string; id: string; provider: string; model: string; label: string; configured: boolean}
-interface Thread { plannerRecovery?: string | null; archived?: boolean; model: ModelOption | null; kind: "chat" | "handoff" | "linked" | "detached"; id: string; agentId: string; title: string; updated: string; status: string | null }
+interface Thread { display?: string; plannerRecovery?: string | null; archived?: boolean; model: ModelOption | null; kind: "chat" | "handoff" | "linked" | "detached"; id: string; agentId: string; title: string; updated: string; status: string | null }
 interface Message { role: 'user' | 'assistant'; stopReason?: string; content: {type: string; text: string}[] }
 type Mutation = 'prompt' | 'steer' | 'follow_up' | 'abort' | 'clear_queue' | 'drain' | 'recover';
 interface Checklist { version: number; items: {id: string; title: string; status: 'pending' | 'in_progress' | 'completed'}[] }
@@ -129,6 +129,7 @@ class Chat {
   session = signal<'loading' | 'locked' | 'open'>('loading');
   files = signal<string[]>([]);
   agents = signal<AgentDetails[]>([]);
+  agentLabel() { return this.active()?.display ?? this.details()?.display ?? this.agent(); }
   details() { return this.agents().find(item => item.agent === this.agent()); }
   availability() {
     if (this.details()?.fixedModel) return this.details()?.fixedModel;

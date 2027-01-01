@@ -84,7 +84,9 @@ internal static class WebEntry
             throw new InvalidOperationException("The weekly planner requires local planning-only mode.");
         var models = new Models(store, directory, transport, workspaceFixtureTimeout, research, operations, ollama);
         var threads = new Conversations(store, models, directory, stopping);
-        await threads.InspectStartupAsync();
+        var definitions = hosted ? null : new OwnerDefinitions(store, models, owner);
+        if (definitions != null) await definitions.Map(app);
+        await threads.InspectStartupAsync(definitions);
         app.UseWebSockets();
         app.Use(async (context, next) =>
         {
@@ -125,7 +127,7 @@ internal static class WebEntry
         app.MapGet("/api/session", owner.Bootstrap);
         app.MapPost("/api/session", owner.Pair);
         app.MapDelete("/api/session", owner.Logout);
-        app.MapGet("/api/agents", () => models.Agents);
+        app.MapGet("/api/agents", () => models.Choices());
         app.MapGet("/api/agents/details", () => AgentDetails.List(models));
         app.MapGet("/api/editor/files", () => models.Notes?.Grant.Files ?? []);
         if (ollama == null) app.MapGet("/api/models", () => models.Options);
@@ -207,7 +209,10 @@ internal static class WebEntry
                 return Results.NotFound();
             using var revoked = SessionOllama.Managed(thread.Binding)
                 ? ollama!.Lifetime(id).Register(stop.Cancel) : default;
-            await using var connection = await threads.Attach(thread, stop.Token);
+            var selected = models.Bindings[thread.Binding];
+            using var retired = selected.Lifetime?.Token.Register(stop.Cancel);
+            if (!threads.StillAuthorized(thread)) return Results.NotFound();
+            await using var connection = await threads.Attach(thread, selected, stop.Token);
             using var socket = await context.WebSockets.AcceptWebSocketAsync();
             await SocketTransport.RunAsync(socket, connection, 32 * 1024, stop.Token, () => threads.StillAuthorized(thread),
                 models.Workspace?.HasBinding(thread.Binding) == true ? ChatProjection.Workspace :

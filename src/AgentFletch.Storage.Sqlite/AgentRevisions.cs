@@ -24,6 +24,14 @@ public sealed partial class SqliteAgentStore : IAgentRevisionStore
         db.AgentRevisions.AsNoTracking().Where(r => r.Id == id).OrderByDescending(r => r.Revision)
             .FirstOrDefaultAsync(token);
 
+    public async ValueTask<IReadOnlyList<AgentRevision>> ActiveAgentsAsync(CancellationToken token)
+    {
+        using var db = new ConversationDb(_options);
+        return await db.AgentRevisions.AsNoTracking().Where(r => !r.Archived &&
+            !db.AgentRevisions.Any(s => s.Id == r.Id && s.Revision > r.Revision))
+            .OrderBy(r => r.Id).ToListAsync(token);
+    }
+
     public async ValueTask<AgentRevision?> CurrentAgentAsync(Guid id, CancellationToken token)
     {
         using var db = new ConversationDb(_options);
