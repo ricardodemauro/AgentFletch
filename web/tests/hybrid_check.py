@@ -22,6 +22,9 @@ STEPS = (4, 3, 3, 2, 1)
 MAX_REQUESTS = sum(STEPS)
 DIRECT = ('list_skills','load_skill','read_file',None)
 SKILL = 'delegation-v1'
+FIRST_ANSWER = ('list_skills','load_skill','call_tool')
+REJECTION = dict(code='skill_not_loaded',executed=False,field=None,expected=None,
+                 hint='Load the permitted skill in this run first.')
 
 
 def request(edge):
@@ -74,7 +77,11 @@ def next_action(case,step,discovery):
         return linked.TOOLS[step]
     path = tuple(call[1] for call in discovery[step])
     if not path:
-        return ('list_skills','load_skill')
+        return FIRST_ANSWER if step == 2 else ('list_skills','load_skill')
+    # A pre-disclosure rejection spends the optional list slot, never an extra call.
+    if step == 2 and path[0] == 'call_tool':
+        check(path in (('call_tool',),('call_tool','load_skill')),'correction-path')
+        return 'load_skill' if len(path) == 1 else 'answer_child'
     if path == ('list_skills',):
         return 'load_skill'
     if path[0] == 'list_skills':
@@ -88,9 +95,12 @@ def next_action(case,step,discovery):
     return linked.TOOLS[step]
 
 
-def pair(call, text='Prior file result omitted. Read again if needed.'):
+def pair(call, text=None):
     cid,name,args = call
-    if name not in DIRECT:
+    if text is None:
+        text = ('Earlier read was not confirmed.' if name == 'call_tool'
+                else 'Prior file result omitted. Read again if needed.')
+    if name not in DIRECT and name != 'call_tool':
         name,args = 'call_tool',dict(name=name,arguments=args)
     return [dict(role='assistant',tool_calls=[dict(id=cid,type='function',function=dict(name=name,arguments=args))]),
             dict(role='tool',tool_call_id=cid,content=text)]
@@ -133,9 +143,14 @@ def checkpoint(data,case,step,calls,discovery,prior,counts,positions):
         state,read=linked.inspect(db,step,calls,prior,case is detached,discovery=discovery)
         for run,steps in enumerate(discovery):
             for pos,(cid,name,args) in enumerate(steps):
-                row,=db.execute('SELECT Name,CallId,Arguments,Status,Result FROM ToolInvocations WHERE RunId=? AND Position=?',
+                row,=db.execute('SELECT Name,CallId,Arguments,Status,Result,StartedUtc,EndedUtc FROM ToolInvocations WHERE RunId=? AND Position=?',
                                 (state.runs[run],pos))
-                check(row[:2]==(name,cid) and parse(row[2])==args and row[3]==3,'discovery-receipt')
+                check(row[:2]==(name,cid) and parse(row[2])==args,'discovery-receipt')
+                if name == 'call_tool':
+                    check((run,pos)==(2,0),'rejection-position')
+                    texts[run].append(rejected_text(row,cid))
+                    continue
+                check(row[3]==3,'discovery-status')
                 result=parse(row[4])
                 check(result['Name']==name and result['Id']==cid and result['Error'] is False,'discovery-result')
                 expected={'list_skills':SKILLS,'load_skill':loads[run],'list_agents':GRANTS[case.EDGE][1]}
@@ -164,13 +179,30 @@ def checkpoint(data,case,step,calls,discovery,prior,counts,positions):
     return state,read,texts
 
 
-def validate(raw,name,state):
+def rejected_text(row,cid):
+    _,_,_,status,raw,started,ended=row
+    check(started is None and ended is not None and raw is not None,'rejection-settlement')
+    result=parse(raw)
+    check(status == 2 and result['Name']=='call_tool' and result['Id']==cid
+          and result['Error'] is True,'rejection-receipt')
+    text = result['Text']
+    check(json.dumps(parse(text),sort_keys=True)==json.dumps(REJECTION,sort_keys=True),'rejection-result')
+    return text
+
+
+def validate(raw,name,state,previous=()):
     allowed = name if isinstance(name,tuple) else (name if name in DIRECT else 'call_tool',)
     proposal=h.response(raw,None if name is None else allowed)
     if name is None:
         verified_report(proposal)
         return proposal
     cid,wire,args=proposal
+    check(all(c[0]!=cid for c in previous),'duplicate-call-id')
+    if name == FIRST_ANSWER and wire == 'call_tool':
+        check(set(args)=={'name','arguments'} and args['name']=='answer_child','undisclosed-proxy')
+        check(isinstance(args['arguments'],dict),'proxy-arguments')
+        linked.validate('answer_child',args['arguments'],state)
+        return cid,wire,args
     if isinstance(name,tuple):
         name=wire
     if wire=='call_tool':
@@ -184,7 +216,7 @@ def validate(raw,name,state):
     return cid,name,args
 
 
-def script(step, name, data):
+def script(step, name, data, *, call_id=None):
     args = {}
     if name == 'load_skill':
         args = dict(skill_id=SKILL)
@@ -202,7 +234,7 @@ def script(step, name, data):
         args = dict(root='project',path='README.md')
     if name:
         wire,params = (name,args) if name in DIRECT else ('call_tool',dict(name=name,arguments=args))
-        delta = dict(tool_calls=[dict(index=0,id='case-'+name,type='function',
+        delta = dict(tool_calls=[dict(index=0,id=call_id or 'case-'+name,type='function',
                      function=dict(name=wire,arguments=json.dumps(params)))])
     else:
         delta = dict(content='In staging, the dashboard must be open (README.md).' if step == 4 else
@@ -214,7 +246,7 @@ def script(step, name, data):
     return ('data: '+json.dumps(frame)+'\n\ndata: [DONE]\n\n').encode()
 
 
-def exercise(build, case, transport=None, *, direct_runs=()):
+def exercise(build, case, transport=None, *, direct_runs=(), correction=False):
     require(__debug__ and linked.POLICY == EXTENDED and case in (linked,detached))
     env = {k:os.environ[k] for k in ('PATH','HOME','DOTNET_ROOT') if k in os.environ}
     env.update(TEST_REVIEW=case.EDGE, TEST_DEEPSEEK='1', TEST_HYBRID='1')
@@ -258,6 +290,8 @@ def exercise(build, case, transport=None, *, direct_runs=()):
                             body=h.packet(rx,16384)
                             prior,read,texts=checkpoint(data,case,step,calls,discovery,prior,counts,positions)
                             admit(body,case,step,prior,calls,discovery,texts,read)
+                            if step == 2 and discovery[2] and discovery[2][0][1]=='call_tool' and n==2:
+                                print('verified skill_not_loaded, no answer',flush=True)
                             check(alive() and deadline-time.monotonic()>=(MAX_REQUESTS-i)*80,'deadline')
                             check(source.read_bytes()==linked.FILES[source.name].encode() and
                                   (data/'agents.json').read_text()==catalog,'fixture')
@@ -266,16 +300,20 @@ def exercise(build, case, transport=None, *, direct_runs=()):
                                 lambda: alive() and prior.release_by-time.monotonic()>=(STEPS[run]-n+1)*80)
                         else:
                             choice=name[1 if run in direct_runs else 0] if isinstance(name,tuple) else name
-                            raw=script(step,choice,data)
+                            if correction and name == FIRST_ANSWER:
+                                raw=script(step,'answer_child',data,call_id='early')
+                            else:
+                                raw=script(step,choice,data)
                             count=usage(raw,len(body),model=DEEPSEEK)
                         with h.gate(i,'response'):
-                            value=validate(raw,name,prior)
-                            if name is not None:
-                                check(all(c[0]!=value[0] for c in discovery[run]),'duplicate-call-id')
+                            value=validate(raw,name,prior,discovery[run])
                             if name is None:
                                 prior=prior._replace(reports=prior.reports+(value,))
                                 step+=1
                                 category='verified report'
+                            elif value[1]=='call_tool':
+                                category='premature answer proposal'
+                                discovery[run].append(value)
                             elif value[1] in ('list_skills','load_skill','list_agents'):
                                 category='direct load' if value[1]=='load_skill' and n==1 else value[1]
                                 discovery[run].append(value)
@@ -295,6 +333,8 @@ def exercise(build, case, transport=None, *, direct_runs=()):
                     thread,view=parse((data/'ui.json').read_bytes())
                     check(thread==prior.parent.lower(),'thread')
                     case.panel(view,prior,prompt=request(case.EDGE))
+                    if discovery[2][0][1]=='call_tool':
+                        print('verified corrected answer and delivery',flush=True)
                     if transport is None:
                         def final_request(packet, index, tools, state, _):
                             admit(packet,case,index,state,tools,discovery,texts,read)
@@ -317,6 +357,6 @@ def exercise(build, case, transport=None, *, direct_runs=()):
 
 if __name__ == '__main__':
     require(not {'OLLAMA_API_KEY','OPENROUTER_API_KEY'}.intersection(os.environ))
-    require(sys.argv[3:] in ([],['--direct']))
+    require(sys.argv[3:] in ([],['--direct'],['--correction']))
     exercise(Path(sys.argv[1]).resolve(), dict(linked=linked,detached=detached)[sys.argv[2]],
-             direct_runs=range(3) if sys.argv[3:] else ())
+             direct_runs=range(3) if '--direct' in sys.argv else (), correction='--correction' in sys.argv)

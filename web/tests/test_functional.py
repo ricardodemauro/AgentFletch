@@ -177,6 +177,47 @@ class Workspace(unittest.TestCase):
             with self.assertRaisesRegex(ResponseError,'undisclosed-proxy'):
                 hybrid.validate(frame('ask_parent'),hybrid.next_action(hybrid.linked,2,discovery),None)
 
+    def test_only_one_exact_parent_correction_before_disclosure(self):
+        import hybrid_check as hybrid
+        from functional_meter import ResponseError
+        state = hybrid.linked.State('parent', [], 'child', 'task', 'question', [])
+        path = [[], [], []]
+        def offer():
+            return hybrid.next_action(hybrid.linked,2,path)
+        args = dict(taskId='task',questionId='question',text=hybrid.linked.ANSWER)
+        outer = dict(name='answer_child',arguments=args)
+        frame = json.loads(hybrid.script(1,'ask_parent',None).splitlines()[0][5:])
+        def packet(payload):
+            frame['choices'][0]['delta']['tool_calls'][0]['function']['arguments']=json.dumps(payload)
+            return ('data: '+json.dumps(frame)+'\n\ndata: [DONE]\n\n').encode()
+        for bad in [outer | dict(name='detach_task'),outer | dict(extra=1),
+                    outer | dict(arguments=args | dict(taskId='other')),
+                    outer | dict(arguments=args | dict(questionId='old')),
+                    outer | dict(arguments=args | dict(text='Use preview'))]:
+            with self.assertRaises(ResponseError):
+                hybrid.validate(packet(bad),offer(),state)
+        early = packet(outer)
+        path[2].append(hybrid.validate(early,offer(),state))
+        self.assertEqual(offer(),'load_skill')
+        with self.assertRaisesRegex(ResponseError,'undisclosed-proxy'):
+            hybrid.validate(early,offer(),state)
+        path[2].append(hybrid.validate(hybrid.script(2,'load_skill',None),offer(),state,path[2]))
+        with self.assertRaisesRegex(ResponseError,'duplicate-call-id'):
+            hybrid.validate(early,offer(),state,path[2])
+        self.assertEqual(13,hybrid.MAX_REQUESTS)
+
+    def test_correction_requires_settled_nonexecution(self):
+        import hybrid_check as hybrid
+        from functional_meter import ResponseError
+        def evidence(status=2,started=None,ended='done',code='skill_not_loaded',executed=False):
+            text=json.dumps(hybrid.REJECTION | dict(code=code,executed=executed))
+            result=json.dumps(dict(Name='call_tool',Id='early',Error=True,Text=text))
+            return hybrid.rejected_text(('call_tool','early',{},status,result,started,ended),'early')
+        for bad in (dict(status=4),dict(started='started'),dict(ended=None),dict(executed=0),
+                    dict(executed=True),dict(code='permission_denied')):
+            with self.assertRaises(ResponseError):
+                evidence(**bad)
+
     def test_hybrid_complete_reports_only(self):
         import hybrid_check as hybrid
         from functional_meter import ResponseError
