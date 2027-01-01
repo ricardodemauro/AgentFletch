@@ -1484,6 +1484,15 @@ curated summaries in [FILES](tests/readiness.py), frozen against these public so
 4. Restart without a key and reopen the review on a narrow screen. Check the same answer and empty checklist. The controller also compares run identities, three read receipts and source bytes.
 5. **Offline only**, after a successful review, carry the checked public note into a separate disposable Workspace Editor profile with only `report.txt` allowed. Use `Create report.txt Copy this reviewed public note exactly: ` followed by the note. The scripted provider copies the note. In **Review change**, check the target, full proposed text and digest before **Approve and save report.txt**. Stop on any difference. Reopen after restart and check the same historical receipt. The walkthrough independently reconstructs the digest and verifies one create, exact bytes and no second dispatch. The temporary folder is discarded. An ordinary configured Editor sends the brief to its provider and may incur charges.
 
+**Alternate reviewer, offline only.** For steps 1–4, use the [disposable DeepSeek build](#optional-deepseek-handoff-fixture)
+without `--hybrid`. In the original checkout run `python3 web/tests/readiness.py --deepseek-offline "$build"`
+before removing that build. This selects only `deepseek-v4.1-flash:1214` with the same excerpts,
+1,536 completion limit, separate request fingerprint and synthetic usage and debit checks.
+The offline fixture reopens the review because standalone startup is disabled in this copy.
+The scripted answer exercises the same privacy checks and factual example. It establishes
+neither model quality nor actual billing. This option has no live mode or Editor step.
+Keep the default GPT-OSS walkthrough for the owner-approved save.
+
 For a private dry run record how long it took to find the reply, whether the tester
 could tell proposal from saved receipt and which claims they could verify independently.
 Keep notes local. Omit transcripts, paths, identifiers and account details.

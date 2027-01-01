@@ -27,12 +27,12 @@ def continuation(first, current, receipt):
     require(current == prior)
 
 
-def mock(todo):
+def mock(todo, *, model=MODEL):
     delta = dict(content='Pack kit completed.' if todo == 'reply' else 'HARBOR-47')
     if todo == 'proposal':
         delta = dict(tool_calls=[dict(index=0,id='sample',type='function',
                                      function=dict(name='write_todo',arguments=json.dumps(UPDATE)))])
-    frame = dict(id='test',model=MODEL,choices=[dict(index=0,delta=delta,
+    frame = dict(id='test',model=model,choices=[dict(index=0,delta=delta,
                  finish_reason='tool_calls' if todo == 'proposal' else 'stop')],
                  usage=dict(prompt_tokens=400,completion_tokens=30,total_tokens=430,
                             prompt_tokens_details=dict(cached_tokens=64)))

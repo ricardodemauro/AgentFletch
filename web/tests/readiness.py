@@ -1,5 +1,5 @@
 """Owner-carried public excerpts. One independent tool-free review. No autonomous transfer."""
-from contextlib import closing
+from contextlib import closing, redirect_stdout
 import json
 import os
 from pathlib import Path
@@ -13,7 +13,7 @@ import sys
 import time
 
 from functional import MODEL, digest, process, require
-from functional_meter import Meter, RESERVE, ResponseError, check, parse
+from functional_meter import DEEPSEEK, D, Meter, RESERVE, ResponseError, check, parse, reconcile
 from handoff_check import gate, packet, response
 from reopen import mock, usage
 from workspace_check import run_case, start
@@ -43,7 +43,15 @@ ANSWER = ('#278 Offline Researcher cited synthetic metadata only for its support
           'each saved run result. Live model recurrence remains unverified. This proposal saves no report or '
           'checklist without exact owner approval.')
 REQUEST = '553d76fce478dec0ba57f388d0df3ea586ad9cab557888e8b65fda49af9900cf'
-ROUTE = 'v1/ollama/' + MODEL
+FINGERPRINTS = {
+    MODEL: REQUEST,
+    DEEPSEEK: '255e6f9e07bd3025bfc53507ad917f84300624b7e04bacfa774620a4b911bd21',
+}
+
+
+def route(model):
+    check(model in FINGERPRINTS, 'review-model')
+    return 'v1/ollama/' + model
 
 
 def guard_review(text):
@@ -55,16 +63,17 @@ def guard_review(text):
     check(not re.search(r'[A-Za-z0-9_-]{48}', text), 'review-long-token')
 
 
-def admission(body):
+def admission(body, model=MODEL):
+    check(model in FINGERPRINTS, 'review-model')
     check(0 < len(body) <= 8192, 'size')
-    expected = dict(model=MODEL, stream=True, max_completion_tokens=1536,
+    expected = dict(model=model, stream=True, max_completion_tokens=1536,
                     messages=[dict(role='system', content=SYSTEM), dict(role='user', content=PROMPT)])
     actual = parse(body)
     check(actual == expected and actual['stream'] is True and type(actual['max_completion_tokens']) is int, 'scope')
     # Only the private transport requests metering. No change to the app or model input.
     expected['stream_options'] = {'include_usage': True}
     payload = json.dumps(expected, separators=(',', ':')).encode()
-    check(len(payload) <= 8192 and digest(payload) == REQUEST, 'fingerprint')
+    check(len(payload) <= 8192 and digest(payload) == FINGERPRINTS[model], 'fingerprint')
     return payload
 
 
@@ -80,11 +89,26 @@ class ReviewMeter(Stages):
         self.metadata('api/tags', True)
 
 
-def ledger(data, active):
+def offline_usage(raw, size, model):
+    # Frozen synthetic usage in reopen.mock, with independently computed
+    # debits for 336 uncached, 64 cached and 30 output tokens. No account I/O.
+    count = usage(raw, size, model=model)
+    receipt = count['Input'], count['Cached'], count['Output']
+    check(receipt == (400, 64, 30), 'fixture-usage')
+    utc = time.gmtime(0)  # Thursday 00:00 UTC, off-peak
+    debit = D('0.000068592') if model == DEEPSEEK else D('0.000069296')
+    before = ('fixture', (0,)*5, {}, D(1))
+    after = ('fixture', (1, *receipt, debit), {}, D(1)-debit)
+    with redirect_stdout(None):  # Synthetic ledger samples aren't provider observations.
+        paid, predicted, _ = reconcile(before, [after, after], [receipt], model=model, utc=utc)
+    check(paid == predicted == debit and paid <= RESERVE, 'fixture-rate')
+
+
+def ledger(data, active, model):
     with closing(sqlite3.connect((data/'agentfletch.db').as_uri()+'?mode=ro', uri=True)) as db:
         rows = db.execute('SELECT AgentId,Id,ActiveRunId FROM Threads').fetchall()
         check(len(rows) == 2, 'threads')
-        (agent,tid,current), = [row for row in rows if row[0] == 'Assistant/'+ROUTE]
+        (agent,tid,current), = [row for row in rows if row[0] == 'Assistant/'+route(model)]
         (run,status,tools), = db.execute('SELECT Id,Status,ToolCalls FROM Runs WHERE ThreadId=?',(tid,))
         check(tools == 0 and (current,status) == ((run,1) if active else (None,2)), 'review-run')
         check(not db.execute('SELECT 1 FROM QueuedInputs').fetchone(), 'queue')
@@ -108,7 +132,8 @@ def ledger(data, active):
         return tid, run, calls
 
 
-def exercise(data, build, root, meter):
+def exercise(data, build, root, meter, model=MODEL):
+    check(model in FINGERPRINTS and (meter is None or meter.model == model == MODEL), 'review-model')
     env = {k:os.environ[k] for k in ('PATH','HOME','DOTNET_ROOT') if k in os.environ}
     revision = '1234567890abcdef1234567890abcdef'
     folder = data/'owner-exports'/revision/'manual'
@@ -120,7 +145,7 @@ def exercise(data, build, root, meter):
     with socket.socket() as sock:
         sock.bind(('127.0.0.1',0))
         port = sock.getsockname()[1]
-    ui = [sys.executable, Path(__file__).resolve(),'--browser','https://localhost:'+str(port)]
+    ui = [sys.executable, Path(__file__).resolve(),'--browser','https://localhost:'+str(port),model]
     rx,out = os.pipe()
     inp,tx = os.pipe()
     host = ['dotnet',build/'ProviderFixture/ProviderFixture.dll',data,str(port),'--private-pipe',str(out),str(inp)]
@@ -134,9 +159,9 @@ def exercise(data, build, root, meter):
             baseline = time.monotonic()
             with process(ui,env,data) as browser:
                 with gate(0,'admission'):
-                    body = admission(packet(rx,8192))
+                    body = admission(packet(rx,8192), model)
                     print('review bytes',len(body),'digest',digest(body),flush=True)
-                    before = ledger(data,True)
+                    before = ledger(data,True,model)
                     alive = lambda: server.poll() is None and browser.poll() is None
                     require(alive())
                 begin = time.monotonic()
@@ -144,8 +169,8 @@ def exercise(data, build, root, meter):
                     with gate(0,'meter'):
                         raw,counts = meter.send(root,0,body,baseline,meter.deadline,alive)
                 else:
-                    raw = mock('reply').replace(b'Pack kit completed.',ANSWER.encode())
-                    counts = usage(raw,len(body))
+                    raw = mock('reply', model=model).replace(b'Pack kit completed.',ANSWER.encode())
+                    offline_usage(raw,len(body),model)
                 with gate(0,'release'):
                     text = response(raw,None)
                     guard_review(text)
@@ -154,15 +179,19 @@ def exercise(data, build, root, meter):
                     while reply:
                         reply = reply[os.write(tx,reply):]
                     require(browser.wait(timeout=25)==0 and not select.select([rx],[],[],0)[0])
-                    require(ledger(data,False)==before)
+                    require(ledger(data,False,model)==before)
     finally:
         os.close(rx)
         os.close(tx)
-    with process(['dotnet',build/'Host/AgentFletch.Web.dll',data,str(port)],env | {'AGENTFLETCH_OWNER_EXPORT':settings['AGENTFLETCH_OWNER_EXPORT']},data) as server:
+    # The disposable DeepSeek build disables standalone WebEntry. Reopen
+    # without a credential through its offline transport and check for replay.
+    executable = 'ProviderFixture/ProviderFixture.dll' if model == DEEPSEEK else 'Host/AgentFletch.Web.dll'
+    with process(['dotnet',build/executable,data,str(port)],env | {'AGENTFLETCH_OWNER_EXPORT':settings['AGENTFLETCH_OWNER_EXPORT']},data) as server:
         start(server,port)
         with process(ui+['reopen' if meter else 'offline-reopen'],env,data) as browser:
             require(browser.wait(timeout=30)==0)
-        require(ledger(data,False)==before)
+        require(ledger(data,False,model)==before)
+    require(not (data/'dispatches').exists())
     require({p.name:p.read_text() for p in folder.iterdir()}==FILES)
     require((data/'thread').read_text().upper() == before[0].upper())
     visible = (data/'visible').read_text()
@@ -170,6 +199,9 @@ def exercise(data, build, root, meter):
     guard_review(visible)
     if meter:
         require(os.environ['OLLAMA_API_KEY'] not in visible)
+    elif model == DEEPSEEK:
+        # The alternate fixture is reviewer-only. Never rebind the GPT-only Editor.
+        require(visible == ANSWER)
     else:
         # Site and Chromium inherit the environment. Use the same clean child settings as above.
         from unittest.mock import patch
@@ -251,7 +283,7 @@ def save_offline(build, data, reviewed):
     print('offline owner-approved create, one saved receipt, unchanged after restart')
 
 
-def browser(origin,reopen=False):
+def browser(origin,model,reopen=False):
     from playwright.sync_api import expect,sync_playwright
     from browser import button,editor,state,snapshot
     require(re.fullmatch(r'https://localhost:[0-9]{1,5}',origin) and 'OLLAMA_API_KEY' not in os.environ)
@@ -283,7 +315,10 @@ def browser(origin,reopen=False):
                 state(tab,'Ready')
             tab.locator('aside .primary').click()
             agent.select_option('Assistant')
-            tab.get_by_label('Model',exact=True).select_option(ROUTE)
+            picker = tab.get_by_label('Model',exact=True)
+            picker.select_option(route(model))
+            expect(picker.locator('option:checked')).to_contain_text(
+                'DeepSeek V4.1 Flash 1214' if model == DEEPSEEK else 'GPT-OSS 120B')
             editor(tab).fill(PROMPT)
             button(tab,'Send').click()
             expect(answer).to_have_count(1,timeout=90000)
@@ -293,6 +328,7 @@ def browser(origin,reopen=False):
         else:
             tab.set_viewport_size({'width':320,'height':800})
             tab.goto(origin+'/t/'+Path('thread').read_text())
+            state(tab, 'Read only')
             expect(answer).to_have_text(Path('visible').read_text())
             if reopen == 'offline-reopen':
                 expect(answer).to_be_in_viewport(ratio=0.95)
@@ -310,6 +346,10 @@ if __name__=='__main__':
     try:
         if sys.argv[1:2]==['--browser']:
             browser(*sys.argv[2:])
+        elif sys.argv[1:2]==['--deepseek-offline']:
+            require(len(sys.argv)==3)
+            run_case('--offline',sys.argv[2],None,FINGERPRINTS[DEEPSEEK],FILES,ReviewMeter,
+                     lambda *args: exercise(*args,model=DEEPSEEK))
         else:
             require(len(sys.argv)==(4 if sys.argv[1]=='--live-once' else 3))
             run_case(sys.argv[1],sys.argv[2],sys.argv[3] if len(sys.argv)==4 else None,
