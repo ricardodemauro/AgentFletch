@@ -16,11 +16,15 @@ public sealed class AgentRegistry
         foreach (var agent in agents)
         {
             ArgumentNullException.ThrowIfNull(agent);
+            if (agent.Definition.Id.StartsWith(AgentRevision.Prefix, StringComparison.Ordinal) &&
+                (agent.Definition.RevisionStore == null || !agent.AllowedTargets.IsEmpty || !agent.AllowedSkills.IsEmpty ||
+                 agent.OnDemand != null || agent.Workspace != null || agent.SkillRoot != null))
+                throw new ArgumentException("Expected a tool-free agent revision.", nameof(agents));
             registrations.Add(agent.Definition.Id, agent);
         }
         foreach (var agent in registrations.Values)
             foreach (var target in agent.AllowedTargets)
-                if (!registrations.ContainsKey(target))
+                if (!registrations.ContainsKey(target) || target.StartsWith(AgentRevision.Prefix, StringComparison.Ordinal))
                     throw new ArgumentException($"Unknown target '{target}'.", nameof(agents));
 
         _agents = registrations.Values.ToFrozenDictionary(agent => agent.Definition.Id,

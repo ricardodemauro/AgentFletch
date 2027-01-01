@@ -50,6 +50,7 @@ public sealed class AgentDefinition
 
     // Keep re-registration independent of previously selected skills. Reusing the
     // descriptors also avoids running application tool metadata code a second time.
+    internal IAgentRevisionStore? RevisionStore { get; init; }
     internal AgentDefinition Original { get; }
 
     internal AgentDefinition(AgentDefinition source, string instructions)
