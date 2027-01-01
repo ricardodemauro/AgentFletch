@@ -475,6 +475,7 @@ public sealed partial class AgentRunner(IAgentStore store)
                         Fail(RunFailure.Rejected);
                         break;
                     }
+                    stop.ThrowIfCancellationRequested();
                     run = run with { ModelCalls = run.ModelCalls + 1 };
                     awaitingFirstUpdate = true;
                     await foreach (var update in attempt.Client.GetStreamingResponseAsync(context, attempt.Options, stop))
@@ -486,6 +487,12 @@ public sealed partial class AgentRunner(IAgentStore store)
                     awaitingFirstUpdate = false;
                     stop.ThrowIfCancellationRequested();
                     blocks = response.Finish();
+                }
+                catch (SensitiveDataMiddleware.Blocked)
+                {
+                    await attempt.Scope.ExitAsync(MiddlewareOutcome.Rejected);
+                    Fail(RunFailure.Rejected);
+                    break;
                 }
                 catch (Exception error)
                 {
@@ -511,9 +518,12 @@ public sealed partial class AgentRunner(IAgentStore store)
                 }
 
                 if (guard != null)
+                {
                     for (int i = 0; i < blocks.Count; i++)
                         if (blocks[i] is TextBlock text)
-                            await EmitAsync(new TextDelta(run.Id, text.Text) { ContentIndex = i, Usage = response.Usage });
+                            await events.WriteAsync(new TextDelta(run.Id, text.Text) { ContentIndex = i, Usage = response.Usage }, stop);
+                    stop.ThrowIfCancellationRequested();
+                }
                 remaining -= response.Characters;
                 if (response.ProposedIds.Count == 0)
                     final = Message(MessageRole.Assistant, blocks);

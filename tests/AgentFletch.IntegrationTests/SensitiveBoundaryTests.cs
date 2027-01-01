@@ -67,8 +67,17 @@ public sealed class SensitiveBoundaryTests : IDisposable
             return ValueTask.CompletedTask;
         }
         using var model = new ScriptedChatClient(new([Request("rewrite")]), new([Request("lookup")]));
+        int scans = 0;
         var agent = new AgentDefinition("reader", "", model, [lookup], middleware: new(tool: [Rewrite])
-        { SensitiveData = Guard, ToolResultLimit = new(192, ["lookup"]) });
+        {
+            SensitiveData = new(s =>
+        {
+            if (s.Length > 500 && s.Contains("private-marker", StringComparison.Ordinal) && scans++ == 0)
+                throw new InvalidOperationException();
+            return s == "private-marker";
+        }),
+            ToolResultLimit = new(192, ["lookup"])
+        });
         var store = await SqliteAgentStore.OpenAsync(_root.FullName, Token);
         var runner = new AgentRunner(store);
         var thread = await runner.CreateThreadAsync(agent.Id, Token);
@@ -76,8 +85,34 @@ public sealed class SensitiveBoundaryTests : IDisposable
         Assert.Equal(RunFailure.Rejected, result.Run.Failure);
         Assert.Equal(2, model.Requests.Length);
         Assert.Equal(1, lookup.Calls);
+        Assert.Equal(1, scans);
         var state = await store.ReadAsync(thread.Id, Token);
         Assert.Equal(InvocationStatus.Rejected, state.Invocations.Single(i => i.Call.CallId == "rewrite").Status);
         Assert.Contains("private-marker", state.Invocations.Single(i => i.Call.CallId == "lookup").Result!.Text);
+    }
+
+    [Fact]
+    public async Task CancellingDuringBufferedDeliveryDoesNotDispatchOrSettleProvisionalContent()
+    {
+        var lookup = new Lookup();
+        using var model = new ScriptedChatClient(new ChatScript([new ChatResponseUpdate(ChatRole.Assistant,
+            [new TextContent("first"), Request("a").Contents.Single(), new TextContent("second"),
+                Request("b").Contents.Single(), new TextContent("third"), Request("c").Contents.Single(),
+                new TextContent("fourth")]) { FinishReason = ChatFinishReason.ToolCalls }]));
+        var runner = new AgentRunner(await SqliteAgentStore.OpenAsync(_root.FullName, Token));
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        var agent = new AgentDefinition("reader", "", model, [lookup], middleware: new() { SensitiveData = Guard });
+        var thread = await runner.CreateThreadAsync(agent.Id, Token);
+        List<AgentEvent> events = [];
+        await foreach (var item in runner.StreamAsync(agent, thread.Id, "check", cancel.Token))
+        {
+            events.Add(item);
+            if (item is TextDelta) await cancel.CancelAsync();
+        }
+        var run = Assert.IsType<RunEnded>(events[^1]).Result.Run;
+        Assert.Equal(RunStatus.Cancelled, run.Status);
+        Assert.Equal(0, run.ToolCalls);
+        Assert.Equal(0, lookup.Calls);
+        Assert.DoesNotContain(events.OfType<TextDelta>(), d => d.Text == "fourth");
     }
 }

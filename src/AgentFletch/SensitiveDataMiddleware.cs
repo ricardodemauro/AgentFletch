@@ -7,6 +7,8 @@ namespace AgentFletch;
 /// The detector is trusted local code. It must never log its input.</summary>
 public sealed class SensitiveDataMiddleware(Func<string, bool> containsSensitive)
 {
+    internal sealed class Blocked : Exception;
+
     private readonly Func<string, bool> _detect = containsSensitive ?? throw new ArgumentNullException(nameof(containsSensitive));
 
     internal bool Allowed(string input)
@@ -31,6 +33,7 @@ public sealed class SensitiveDataMiddleware(Func<string, bool> containsSensitive
 
     internal bool Allowed(AgentDefinition agent, IEnumerable<ChatMessage> context)
     {
+        if (!Allowed(agent.Identity.Id) || !Allowed(agent.Identity.DisplayName)) return false;
         foreach (var tool in agent.Declarations)
             if (!Allowed(tool.Name) || !Allowed(tool.Description) || !Allowed(tool.JsonSchema.GetRawText()) ||
                 !Safe(tool.JsonSchema)) return false;

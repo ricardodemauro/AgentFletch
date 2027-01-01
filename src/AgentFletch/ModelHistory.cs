@@ -36,13 +36,18 @@ internal static class ModelHistory
         var brief = frames?.PendingInput is { } input ? Label(input.Text, input.Target == null) : linked?.Mandatory;
         if (hostInput != null) brief = HostLabel(hostInput);
         var limit = agent.Middleware.ToolResultLimit;
-        if (limit != null) current = current.ConvertAll(Limit);
-        AgentMessage Limit(AgentMessage message)
+        if (limit != null) current = current.ConvertAll(message => Inspect(message, limit.Project(message)));
+
+        AgentMessage Inspect(AgentMessage source, AgentMessage projected)
         {
-            var projected = limit!.Project(message);
-            if (projected != message && agent.Middleware.SensitiveData is { } guard &&
-                message.Content.OfType<ToolResultBlock>().Any(result => !guard.Allowed(result)))
-                return message;
+            if (source != projected && agent.Middleware.SensitiveData is { } guard &&
+                source.Content.Any(block => block switch
+                {
+                    ToolResultBlock result => !guard.Allowed(result),
+                    TextBlock text => !guard.Allowed(text.Text),
+                    _ => false
+                }))
+                throw new SensitiveDataMiddleware.Blocked();
             return projected;
         }
         var remaining = Available(agent, brief) - current.Sum(Size);
@@ -108,16 +113,14 @@ internal static class ModelHistory
             for (var i = start; i < end; i++)
             {
                 var projected = Previous(history[i]);
-                if (summarize && i == start + 1 && projected.Content is [TextBlock reply] &&
-                    agent.Middleware.SensitiveData?.Allowed(reply.Text) != false)
-                    projected = summary!.Project(projected);
+                if (summarize && i == start + 1) projected = summary!.Project(projected);
                 turn[i - start] = projected;
                 remaining -= Size(projected);
             }
             if (remaining < 0)
                 break;
             for (int i = turn.Length - 1; i >= 0; i--)
-                selected.Push(Project(turn[i], true));
+                selected.Push(Project(Inspect(history[start + i], turn[i]), true));
             end = start;
             if (prior != null)
                 selected.Push(new(ChatRole.User, prior));
@@ -164,7 +167,7 @@ internal static class ModelHistory
         AgentMessage Previous(AgentMessage message)
         {
             if (old is { Count: > 0 }) message = ClearOldToolResultsMiddleware.Project(message, old);
-            if (limit != null) message = Limit(message);
+            if (limit != null) message = limit.Project(message);
             if (dispatched == null || !message.Content.OfType<ToolCallBlock>().Any(IsInner))
                 return message;
             return new(message.ThreadId, message.RunId, message.Ordinal, message.CreatedUtc, message.Role,
