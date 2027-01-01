@@ -300,13 +300,15 @@
       }
       @if (error()) { <p role="alert">{{error()}}</p> }
       @if (state() === 'Disconnected') { <button class="primary" (click)="reconnect()">Reconnect</button> }
-      @if (state() === 'Ready' && ['Failed','Cancelled'].includes(queue().status || '')) {
+      @if (!verifying() && (paused || state() === 'Ready') && ['Failed','Cancelled'].includes(queue().status || '')) {
         @if (queue().toolAdvice; as advice) {
           <p role="alert">{{advice}}</p>
         } @else if (queue().completionLimited) {
           <p role="alert">The model reached its output limit. Check saved results before sending a smaller request. Nothing will retry automatically.</p>
+        } @else if (queue().status === 'Cancelled') {
+          <p role="alert">Last run cancelled without a complete reply. Check saved work before sending again.</p>
         } @else {
-          <p role="alert">Last run ended without a complete reply.{{remote() && queue().status === 'Failed' ? ' Check model access, limits and the connection. No fallback was used.' : ''}}</p>
+          <p role="alert">Last run ended without a complete reply.{{remote() ? ' Check model access, limits and the connection. No fallback was used.' : ''}}</p>
         }
       }
       @let clarify = cloudPlanner() && queue().canClarify && !verifying() && state() === 'Ready';

@@ -261,6 +261,9 @@ def verify(site, browser):
         state(desktop, "Paused")
         state(mobile, "Disconnected")
         expect(editor(mobile)).to_have_value("Keep this pending")
+        cancelled = desktop.get_by_role("alert").filter(has_text="Last run cancelled")
+        expect(cancelled).to_be_visible()
+        expect(desktop.locator("article.stream")).to_have_count(0)
 
         # Hold the real GET until the warning has been checked. No fabricated state.
         held = []
@@ -269,6 +272,7 @@ def verify(site, browser):
             button(mobile, "Reconnect").click()
         state(mobile, "Paused")
         expect(button(mobile, "Checking…")).to_be_disabled()
+        expect(mobile.get_by_text("Last run cancelled", exact=False)).to_have_count(0)
         assert len(held) == 1
         held[0].continue_()
         expect(queue(mobile)).to_have_count(1)
@@ -292,10 +296,14 @@ def verify(site, browser):
         desktop.goto(link)
         state(desktop, "Paused")
         expect(queue(desktop)).to_have_count(1)
+        expect(cancelled).to_be_visible()
+        expect(mobile.get_by_text("Last run cancelled", exact=False)).to_be_visible()
         button(mobile, "Resume queue").click()
         state(desktop, "Working")
         state(desktop, "Ready")
         expect(users).to_have_text([NOTES, "Check seating", "Send a recap", NOTES, "Keep this pending"])
+        expect(cancelled).to_have_count(0)
+        assert snapshot(desktop)["status"] == "Completed"
         start(desktop)
         state(mobile, "Working")
         enqueue(mobile, "Discard this", "Follow up")
