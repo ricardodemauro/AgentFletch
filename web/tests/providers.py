@@ -972,9 +972,22 @@ def verify(site, fixture, browser):
         assert len(cancelled) == 2 and cancelled[1][0] == 4 and cancelled[1][-1] == 2
         assert worker_turns(parent, result["taskId"]) == completed
 
-        waiting = assignment(tab, "Check the README", background, manual=True)
-        button(tab, "Wake QA Lead for question").click(timeout=TIMEOUT)
+        waiting = assignment(tab, "Check staging in the README", background, manual=True)
+        wake = button(tab, "Wake QA Lead for question")
+        expect(wake).to_be_visible(timeout=TIMEOUT)
+        pending = projection(tab, "/background")
+        endpoint = site.origin + "/api/threads/" + waiting.split("/")[-1] + "/background/question"
+        def request_wake(task):
+            return tab.evaluate("""async ([url,body]) => (await fetch(url,
+                {method:'POST',headers:{'Content-Type':'application/json','X-XSRF-TOKEN':document.cookie.split('__Host-XSRF-TOKEN=')[1].split(';')[0]},
+                body:JSON.stringify(body)})).status""", [endpoint,dict(snapshot=pending["snapshot"],taskId=task)])
+        assert request_wake(result["taskId"]) == 409
+        with tab.expect_response(endpoint) as accepted:
+            wake.click()
+        assert accepted.value.status == 202
+        assert request_wake(pending["taskId"]) == 409
         expect(button(tab, "Wake QA Lead for result")).to_be_visible(timeout=TIMEOUT)
+        assert not projection(tab, "/background")["checklist"]["items"]
         before = len(count())
 
     catalog.write_text(json.dumps(profiles | dict(linked=edge)))
