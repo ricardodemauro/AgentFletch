@@ -62,7 +62,8 @@ internal static class WebEntry
         });
         var app = builder.Build();
         var stopping = app.Lifetime.ApplicationStopping;
-        using var operations = new OperationalLog();
+        using var telemetry = new LocalTelemetry();
+        using var operations = new OperationalLog(telemetry.Enabled);
         var schedules = ScriptSession.Configure(directory, hosted, stopping, operations);
         if (sample != null && schedules != null) throw new InvalidOperationException("Conflicting schedule modes.");
         await using var session = sample ?? schedules;

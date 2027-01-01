@@ -89,7 +89,9 @@ public sealed partial class LinkedTests
         var wake = new ChatBarrier();
         using var a = new ScriptedChatClient(Detach(), Assign() with { Barrier = wake }, Say("followed"), Say("done"));
         using var b = new ScriptedChatClient(Say("detached"), Say("linked"));
-        await using var worker = await Workers(new("a", "", a), new("b", "", b));
+        using var spans = new SettlementSpans();
+        var policy = new AgentMiddleware { Telemetry = new(_ => { }) { EnableDiagnostics = true } };
+        await using var worker = await Workers(new("a", "", a, middleware: policy), new("b", "", b, middleware: policy));
         var waiting = _runner.WaitForHostWorkAsync(_root, Token).AsTask();
         await Prompt();
         await wake.Entered.WaitAsync(Deadline, Token);
@@ -113,6 +115,16 @@ public sealed partial class LinkedTests
         var idle = _runner.WaitForHostWorkAsync(_root, cancelled.Token).AsTask();
         cancelled.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => idle);
+        await worker.StopAsync(Token);
+        var deliveries = (await State()).Receipts;
+        Assert.Equal(4, deliveries.Length);
+        foreach (var receipt in deliveries)
+        {
+            var span = spans.Single(receipt.RunId);
+            Assert.Equal(receipt.Delivery.TaskId.ToString(), span.GetTagItem("task.id"));
+            Assert.Equal(receipt.Delivery.DeliveryId.ToString(), span.GetTagItem("delivery.id"));
+            Assert.Equal(receipt.Delivery.ToThreadId.ToString(), span.GetTagItem("thread.id"));
+        }
     }
 
     [Fact]

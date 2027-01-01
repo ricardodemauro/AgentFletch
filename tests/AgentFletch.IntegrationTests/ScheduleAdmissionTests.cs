@@ -186,8 +186,9 @@ public sealed partial class ScheduleLedgerTests
         var clock = new Clock(plan.Next!.Resolved);
         var gate = new ChatBarrier();
         using var model = new ScriptedChatClient(Reply("partial", gate));
+        using var spans = new SettlementSpans();
         List<RunMeasurement> records = [];
-        var registry = Registry(model, new() { Telemetry = new(records.Add) });
+        var registry = Registry(model, new() { Telemetry = new(records.Add) { EnableDiagnostics = true } });
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(Token);
         var active = ledger.AdmitAsync(wake, registry, Grant(wake, registry), clock, stop.Token);
         try
@@ -202,6 +203,10 @@ public sealed partial class ScheduleLedgerTests
             Assert.Equal(cancelled.Receipt.RunId, Assert.Single(state.Runs).Id);
             Assert.Null((await ledger.AdmitAsync(wake, registry, Grant(wake, registry), clock, Token)).Execution);
             Assert.Equal(RunStatus.Cancelled, Assert.Single(records).Status);
+            var span = spans.Single(records[0].RunId);
+            Assert.Equal("Cancelled", span.GetTagItem("outcome"));
+            Assert.Equal(wake.Address.Schedule.ToString(), span.GetTagItem("schedule.id"));
+            Assert.Equal(wake.Occurrence.ToString(), span.GetTagItem("occurrence.id"));
             Assert.Single(model.Requests);
         }
         finally { gate.Release(); }

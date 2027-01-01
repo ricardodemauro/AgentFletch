@@ -12,6 +12,12 @@ if (args is [_, _, "--schedule-lab" or "--schedule-fold"])
     return;
 }
 
+if (args is ["--telemetry"])
+{
+    await TelemetryCheck.Verify();
+    return;
+}
+
 if (args is ["--pipe-bounds"])
 {
     PrivatePipe.CheckSize(8192, false);

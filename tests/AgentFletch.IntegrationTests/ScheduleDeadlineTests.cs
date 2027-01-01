@@ -19,8 +19,9 @@ public sealed partial class ScheduleLedgerTests
         var gate = new ChatBarrier();
         using var model = new ScriptedChatClient(RequestProbe(gate));
         var probe = new Probe(_ => Task.CompletedTask);
+        using var spans = new SettlementSpans();
         List<RunMeasurement> records = [];
-        var registry = WithProbe(model, probe, telemetry: new(records.Add));
+        var registry = WithProbe(model, probe, telemetry: new(records.Add) { EnableDiagnostics = true });
         var grant = new WakeGrant(wake, registry.Get("News"), _ => true, probe);
         var pending = ledger.AdmitAsync(wake, registry, grant, clock, Token);
         try
@@ -36,6 +37,10 @@ public sealed partial class ScheduleLedgerTests
         var result = await pending;
         Assert.Equal(clock.GetUtcNow().AddMinutes(1), result.Receipt.EffectiveDeadline);
         Assert.Equal(RunFailure.Timeout, Assert.Single(records).Failure);
+        var span = spans.Single(records[0].RunId);
+        Assert.Equal("Timeout", span.GetTagItem("outcome"));
+        Assert.Equal(wake.Address.Schedule.ToString(), span.GetTagItem("schedule.id"));
+        Assert.Equal(wake.Occurrence.ToString(), span.GetTagItem("occurrence.id"));
         Assert.Equal(RunFailure.Timeout, result.Execution!.Run.Failure);
         Assert.Equal(WakeStatus.TimedOut, (await ledger.ReadRunAsync(_address, result.Receipt.RunId!.Value, clock, Token)).Status);
         Assert.Single(model.Requests);

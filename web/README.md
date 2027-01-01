@@ -2,7 +2,7 @@
 
 One ASP.NET Core 10 process serves the Angular browser build, a same-origin API and the existing Pi protocol over WSS. This is a private, single-owner desktop development host. Local demos work without credentials. Assistant and Editor support opt-in cloud text chat. Echo returns the input. Outline streams a numbered version of the nonempty lines.
 
-For optional local troubleshooting, see [structured operational logs](../docs/operational-logs.md).
+For optional local troubleshooting, see [structured operational logs](../docs/operational-logs.md) and [local metrics and traces](../docs/telemetry.md).
 
 ## Run the published app
 

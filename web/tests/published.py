@@ -76,8 +76,10 @@ class Site:
             assert fixture and not hosted and not extra
             extra = ["--schedule-fold" if lab == "fold" else "--schedule-lab"]
         env.pop("AGENTFLETCH_LOG", None)
+        env.pop("AGENTFLETCH_OTEL", None)
         if diagnostics is not None:
             env["AGENTFLETCH_LOG"] = "json"
+            env["AGENTFLETCH_OTEL"] = "local"
         process = subprocess.Popen(['dotnet', executable, *mode, str(self.data) + ("/" if author else ""), str(self.port), *extra],
                                    cwd=self.output, stdout=subprocess.DEVNULL, stderr=diagnostics, env=env)
         try:
@@ -196,6 +198,9 @@ def verify_notices(output):
     # DependencyModel 10.0.16 ships this notice with CRLF. Compare the original bytes.
     runtime = (notices / "THIRD-PARTY-NOTICES.TXT").read_bytes()
     assert hashlib.sha256(runtime).hexdigest() == "30223b42688d7bd349b4dcf0008ee14b4f2364a6a7fc504ee2e4276f873c7e20"
+    for name, digest in (("OpenTelemetry", "3e8336cb4ab3ad8ecd2433c871648df7da03a2a7d62311896b25a0226a309fd3"),
+                         ("DiagnosticSource", "e3a241a6cf35167d82bf7e081de9641c59d10d2dbd8824409817bed31980d407")):
+        assert hashlib.sha256((notices / f"{name}-Notices.txt").read_bytes()).hexdigest() == digest
     deps = json.loads((output / "AgentFletch.Web.deps.json").read_bytes())
     packages = {key for key, value in deps["libraries"].items() if value["type"] == "package"}
     inventory = (notices / "README.txt").read_text(encoding="utf-8")
