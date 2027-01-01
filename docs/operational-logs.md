@@ -4,7 +4,7 @@ The [published web app](../web/README.md#run-the-published-app) defaults to no o
 
 ```bash
 umask 077
-logs="$(mktemp -d)"
+logs="$(mktemp -d)" || exit 1
 printf 'Private log directory %s\n' "$logs"
 AGENTFLETCH_LOG=json dotnet AgentFletch.Web.dll "$data" 2>"$logs/operations.log"
 ```
