@@ -150,6 +150,8 @@ class Chat {
   state = signal<'Connecting' | 'Ready' | 'Working' | 'Disconnected' | 'Paused' | 'Recovery' | 'Read only'>('Connecting');
   error = signal('');
 
+  signOutState = signal<'idle' | 'pending' | 'unconfirmed'>('idle');
+  private sessionGeneration = 0;
   private sessionTimer?: number;
   private sessions = new BroadcastChannel('owner');
 
@@ -200,6 +202,7 @@ class Chat {
   }
 
   lock() {
+    this.signOutState.set('idle');
     window.clearTimeout(this.sessionTimer);
     this.clear();
     this.drafts.clear();
@@ -228,6 +231,7 @@ class Chat {
       this.files.set(files);
       this.models.set(models);
       this.agents.set(agents);
+      this.sessionGeneration++;
       this.session.set('open');
       await this.refresh(gen);
       if (gen === this.generation) this.route();
@@ -244,8 +248,25 @@ class Chat {
   }
 
   async logout() {
-    try { await firstValueFrom(this.http.delete('/api/session')); this.sessions.postMessage('logout'); this.lock(); }
-    catch { this.error.set('Sign out failed. Refresh to check your session.'); }
+    if (this.session() !== 'open' || this.signOutState() === 'pending') return;
+    const session = this.sessionGeneration;
+    this.signOutState.set('pending');
+    try {
+      const response = await firstValueFrom(this.http.delete('/api/session', {observe: 'response', timeout: 10000}));
+      if (session !== this.sessionGeneration) return;
+      if (response.status !== 204) {
+        if (this.session() === 'open') this.signOutState.set('unconfirmed');
+        return;
+      }
+      // Socket closure can lock this tab before the DELETE response arrives.
+      // Tabs without a socket still need the confirmation for this session.
+      if (this.session() === 'open') this.lock();
+      this.sessions.postMessage('logout');
+    } catch (error) {
+      if (session !== this.sessionGeneration || this.session() !== 'open') return;
+      if (error instanceof HttpErrorResponse && error.status === 401) this.lock();
+      else this.signOutState.set('unconfirmed');
+    }
   }
 
   private async refresh(gen: number) {
