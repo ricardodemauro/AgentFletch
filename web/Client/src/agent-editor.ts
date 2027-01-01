@@ -195,10 +195,17 @@ export class AgentEditor {
     this.focus('#agent-name');
   }
 
-  async save(archive: boolean) {
+  canRemoveReader() {
+    const agent = this.saved()?.agent;
+    // An ended reader has no visible alias or recipe left to deselect.
+    return agent?.retired && agent.profileId === profileId && !this.dirty();
+  }
+
+  async save(action: 'edit' | 'archive' | 'removeReader' = 'edit') {
+    const archive = action === 'archive';
     const base = this.saved()?.agent;
     if (this.busy() || this.conflict() || this.uncertain() || base?.archived ||
-        (archive ? !base || !this.confirming() || this.dirty() : !this.available() || !this.dirty())) return;
+        (archive ? !base || !this.confirming() || this.dirty() : !this.available() || (action === 'removeReader' ? !this.canRemoveReader() : !this.dirty()))) return;
     const body = base ? {expectedBinding: base.binding} : {};
     const url = api + (base ? '/' + base.id : '');
     const scoped = !archive && (this.access().alias || this.access().skill);

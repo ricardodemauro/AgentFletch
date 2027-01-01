@@ -41,6 +41,7 @@ def exercise(site, browser, start, *, direct=False):
     def create(page, name, recipe, read):
         modal = manage(page)
         page.get_by_label('Name', exact=True).fill(name)
+        page.get_by_label('Instructions', exact=True).fill('Local guide')
         expect(page.get_by_role('checkbox')).not_to_be_checked()
         expect(page.locator('#recipe')).to_have_value('')
         if read:
@@ -149,6 +150,29 @@ def exercise(site, browser, start, *, direct=False):
         expect(title).to_be_visible()
         expect(title).to_have_text('Read README.md')
         expect(desktop.locator('nav')).to_contain_text('Read README.md')
+        # A retired reader has no boxes left to clear. The owner can still
+        # remove the binding without editing the name or instructions.
+        button(phone, 'My agents').click()
+        modal = phone.get_by_role('dialog')
+        modal.locator('.entry').filter(has_text='Reporter').click()
+        expect(modal).to_contain_text('Access ended')
+        remove = button(phone, 'Remove reader access and save as Local Outline')
+        expect(remove).to_be_enabled()
+        assert modal.evaluate('d => d.scrollWidth <= d.clientWidth')
+        remove.focus()
+        remove.press('Enter')
+        expect(modal).to_contain_text('Saved.')
+        entry = modal.locator('.entry').filter(has_text='Reporter')
+        expect(entry).to_contain_text('r3')
+        expect(entry).not_to_contain_text('Access ended')
+        entry.click()
+        expect(modal).to_contain_text('No files, tools, skills or network')
+        expect(phone.get_by_label('Instructions', exact=True)).to_have_value('Local guide')
+        expect(phone.get_by_role('checkbox')).not_to_be_checked()
+        expect(phone.locator('#recipe')).to_have_value('')
+        phone.reload()
+        state(phone, 'Read only')
+        expect(phone.locator('article.user')).to_have_count(4)
     with sqlite3.connect(site.data / 'agentfletch.db') as db:
         assert db.execute('select count(*) from Runs').fetchone() == (6,)
         assert db.execute('select Name, count(*) from ToolInvocations where StartedUtc is not null '
