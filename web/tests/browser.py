@@ -850,12 +850,27 @@ def verify_background(site, browser):
     tab.bring_to_front()
     report = "Prepare 26 packs for 24 attendees, including 2 spares."
 
-    def launch(manual):
+    def launch(manual, *, switch=False):
         tab.get_by_label("Agent").select_option("Background workshop")
         button(tab, "New background check").click()
-        tab.get_by_label("Attendees").fill("24")
+        attendees = tab.get_by_label("Attendees")
+        attendees.fill("24")
+        questions = tab.get_by_label("Wake Organizer for questions")
+        result = tab.get_by_label("Wake Organizer for the result")
+        expect(questions).to_be_checked()
+        expect(result).to_be_checked()
         if manual:
             tab.get_by_label("Wake Organizer for " + manual).uncheck()
+        if switch:
+            pending = tab.url
+            tab.locator('nav button[aria-current="false"]').click()
+            expect(tab.get_by_text(report, exact=True)).to_be_visible()
+            tab.go_back()
+            expect(tab).to_have_url(pending)
+            expect(attendees).to_have_value("24")
+            expect(questions).to_be_checked()
+            expect(result).not_to_be_checked()
+            expect(tab.get_by_text(report, exact=True)).to_have_count(0)
         button(tab, "Start background check").click()
         expect(tab.locator(".supply")).to_contain_text("Running", timeout=TIMEOUT)
         return tab.url
@@ -939,7 +954,7 @@ def verify_background(site, browser):
 
         tab.bring_to_front()
         button(tab, "＋ New chat").click()
-        launch("the result")
+        launch("the result", switch=True)
         expect(wake).to_be_visible(timeout=TIMEOUT)
         held = view()
         assert held["background"]["wake"] == "result" and not held["delivered"]
