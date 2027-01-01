@@ -19,6 +19,7 @@ internal sealed partial class ConversationDb(DbContextOptions<ConversationDb> op
     {
         ConfigureTasks(model);
         ConfigureSchedules(model);
+        ConfigureRevisions(model);
         var thread = model.Entity<ThreadRow>();
         thread.Property(t => t.Revision).IsConcurrencyToken();
         thread.Property(t => t.ActiveRunId).IsConcurrencyToken();

@@ -22,6 +22,9 @@ public sealed partial class AgentRunner(IAgentStore store)
 
     private HandoffHistory? Validate(ThreadSnapshot snapshot, AgentDefinition? agent = null)
     {
+        if (agent != null && agent.Id.StartsWith(AgentRevision.Prefix, StringComparison.Ordinal) &&
+            (_policy != null || _linked != null || !ReferenceEquals(_store, agent.RevisionStore)))
+            throw new InvalidOperationException("Expected a resolved ordinary agent revision.");
         if (_linked != null && snapshot.LinkedRootId != null)
         {
             if (snapshot.Handoffs != null || snapshot.LinkedRootId != snapshot.Thread.Id || agent != null &&
@@ -154,7 +157,7 @@ public sealed partial class AgentRunner(IAgentStore store)
         (Guid Schedule, Guid Occurrence) wake,
         [EnumeratorCancellation] CancellationToken token)
     {
-        if (_policy != null || _linked != null)
+        if (_policy != null || _linked != null || agent.RevisionStore != null)
             throw new InvalidOperationException("Dedicated host root required.");
         ArgumentNullException.ThrowIfNull(allows);
         ArgumentNullException.ThrowIfNull(expired);

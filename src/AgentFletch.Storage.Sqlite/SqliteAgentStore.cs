@@ -91,10 +91,15 @@ public sealed partial class SqliteAgentStore : IHandoffStore
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(agentId);
         using var db = new ConversationDb(_options);
+        using var transaction = agentId.StartsWith(AgentRevision.Prefix, StringComparison.Ordinal)
+            ? await db.Database.BeginTransactionAsync(cancellationToken) : null;
+        if (transaction != null && marked) throw new InvalidOperationException("Ordinary chat required.");
+        await RequireCurrentAsync(db, agentId, cancellationToken);
         var now = DateTimeOffset.UtcNow;
         var row = new ThreadRow { Id = Guid.NewGuid(), AgentId = agentId, RootId = marked ? agentId : null, CreatedUtc = now, UpdatedUtc = now };
         db.Threads.Add(row);
         await db.SaveChangesAsync(cancellationToken);
+        if (transaction != null) await transaction.CommitAsync(cancellationToken);
         return row.Snapshot();
     }
 
@@ -254,6 +259,7 @@ public sealed partial class SqliteAgentStore : IHandoffStore
         DateTimeOffset started, CancellationToken cancellationToken)
     {
         var threadId = thread.Id;
+        await RequireCurrentAsync(db, thread.AgentId, cancellationToken);
         thread.ActiveRunId = run.Id;
         thread.Revision = checked(thread.Revision + 1);
         thread.UpdatedUtc = started;
@@ -317,6 +323,7 @@ public sealed partial class SqliteAgentStore : IHandoffStore
         using var transaction = await db.Database.BeginTransactionAsync(token);
         await RequireInteractiveAsync(db, threadId, token);
         var thread = await FindAsync(db, threadId, token);
+        await RequireCurrentAsync(db, thread.AgentId, token);
         if (thread.AgentId != agentId || thread.ActiveRunId == null)
             throw new InvalidOperationException("Expected an active thread for this agent.");
         var last = await db.QueuedInputs.Where(i => i.ThreadId == threadId).MaxAsync(i => (long?)i.Position, token);
