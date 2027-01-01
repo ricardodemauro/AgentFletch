@@ -42,6 +42,8 @@ internal static class ModelHistory
             return null;
 
         var history = snapshot.Messages;
+        var summary = frames == null && linked == null && hostInput == null && snapshot.LinkedRootId == null
+            ? agent.Middleware.ConversationSummary : null;
         var old = agent.Middleware.ClearOldToolResults?.Select(snapshot, frames);
         // Only previously dispatched inner calls are known to have used the proxy.
         // A rejected direct proposal must never look like a successful unwrap.
@@ -89,12 +91,24 @@ internal static class ModelHistory
                 prior = data;
                 remaining -= Bytes(prior);
             }
+            var summarize = summary != null && index < snapshot.Runs.Length - summary.KeepTurns &&
+                run is { Status: RunStatus.Completed, ToolCalls: 0, ContinuationOf: null, DeliveryId: null } &&
+                end - start == 2 && history[start] is { Role: MessageRole.User, Content: [TextBlock] } &&
+                history[start + 1].Role == MessageRole.Assistant &&
+                !snapshot.Invocations.Any(i => i.RunId == run.Id);
+            var turn = new AgentMessage[end - start];
             for (var i = start; i < end; i++)
-                remaining -= Size(Previous(history[i]));
+            {
+                var projected = Previous(history[i]);
+                if (summarize && i == start + 1) projected = summary!.Project(projected);
+                turn[i - start] = projected;
+                remaining -= Size(projected);
+            }
             if (remaining < 0)
                 break;
-            while (end > start)
-                selected.Push(Project(Previous(history[--end]), true));
+            for (int i = turn.Length - 1; i >= 0; i--)
+                selected.Push(Project(turn[i], true));
+            end = start;
             if (prior != null)
                 selected.Push(new(ChatRole.User, prior));
         }

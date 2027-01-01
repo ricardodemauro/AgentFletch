@@ -97,4 +97,33 @@ public sealed class ResultProjectionTests : IDisposable
         Assert.Equal(RunStatus.Completed, restored.Run.Status);
         Assert.Equal([original, original, original], Results());
     }
+
+    [Fact]
+    public async Task SummariesPreserveTheUserAndSourceLinesAndFallBackOnInvalidSelection()
+    {
+        var reply = "Decision: hold.\nFact: tests pass.\nPending: verify.\nUncertain: offline.\n" + new string('x', 400);
+        ChatScript Report() => new([new(ChatRole.Assistant, reply) { FinishReason = ChatFinishReason.Stop }]);
+        using var model = new ScriptedChatClient(Report(), Report(), Done(), Done());
+        var store = await SqliteAgentStore.OpenAsync(_root.FullName, Token);
+        var runner = new AgentRunner(store);
+        AgentDefinition Policy(bool invalid) => new("reader", "", model, middleware: new()
+        {
+            ConversationSummary = new(1, 192, lines => invalid ? [0, lines.Length] : [0, 1, 2, 3])
+        });
+        var agent = Policy(false);
+        var thread = await runner.CreateThreadAsync(agent.Id, Token);
+        const string user = "Do not publish.\nReport findings only.";
+        foreach (var input in new[] { user, "repeat", "review" })
+            Assert.Equal(RunStatus.Completed, (await runner.RunAsync(agent, thread.Id, input, Token)).Run.Status);
+        var projected = model.Requests[^1].Messages;
+        Assert.Equal(user, projected[1].Text);
+        Assert.Equal(ChatRole.Assistant, projected[2].Role);
+        Assert.Contains("message 1", projected[2].Text);
+        foreach (var line in reply.Split('\n').Take(4)) Assert.Contains(line, projected[2].Text);
+        Assert.DoesNotContain("xxx", projected[2].Text);
+        Assert.Equal(reply, projected[4].Text);
+        var reopened = new AgentRunner(await SqliteAgentStore.OpenAsync(_root.FullName, Token));
+        await reopened.RunAsync(Policy(true), thread.Id, "review", Token);
+        Assert.Equal(reply, model.Requests[^1].Messages[2].Text);
+    }
 }
