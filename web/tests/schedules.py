@@ -1,4 +1,4 @@
-"""Published local browser + separate scripted scheduling process, no timers or providers."""
+"""Published local browser + synthetic schedules, isolated timers and no live providers."""
 from pathlib import Path
 import json
 import os
@@ -11,6 +11,7 @@ from uuid import UUID
 
 from playwright.sync_api import expect, sync_playwright
 from browser import button, pair, editor, state
+from scripted import catchup
 from published import Site
 from rubric import Outcome, Evidence, facts, review
 
@@ -696,5 +697,7 @@ if __name__ == "__main__":
                 interrupted_planner(Site(Path(sys.argv[1]), data), Path(sys.argv[2]).resolve(), browser, approved)
         with TemporaryDirectory() as lab:
             rehearse(Site(Path(sys.argv[1]), lab), Path(sys.argv[2]).resolve(), browser)
+        with TemporaryDirectory() as data:
+            catchup(Site(Path(sys.argv[1]), data), Path(sys.argv[2]).resolve(), browser)
         print("PASS schedules", browser.version)
         browser.close()

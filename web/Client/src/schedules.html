@@ -74,6 +74,9 @@
             <p>Review the operation before taking further action. Do not replay it.</p>
           }
         </div>
+        @if (r.briefing) {
+          <section aria-label="Saved result"><h2>Result for this run</h2><p>{{r.briefing}}</p></section>
+        }
         <dl>
           <dt>Admitted</dt><dd>{{r.admitted | date:'medium':'UTC'}} UTC</dd>
           <dt>Configured timeout</dt><dd>{{minutes(r,r.deadline)}}</dd>
@@ -222,9 +225,14 @@
                 @if (s.rehearsal && entry.run?.status === 'Running' && entry.runId) {
                   <button [disabled]="busy()" (click)="change('sample/cancel', entry.runId)">Cancel sample</button>
                 }
-                <small>Revision {{entry.revision}} · {{entry.recorded | date:'medium':'UTC'}} UTC</small>
-                @for (slot of entry.slots; track $index) { <small>{{slot.state}} · {{slot.resolved | date:'medium':'UTC'}} UTC</small> }
-                @if (entry.misses) { <small>Skipped interval · {{entry.misses.from}} – {{entry.misses.until}}</small> }
+                <small>Revision {{entry.revision}} · Recorded {{entry.recorded | date:'medium':'UTC'}} UTC</small>
+                @for (slot of entry.slots; track $index) {
+                  <small>{{slot.state === 'Admitted' ? 'Original slot' : slot.state === 'Superseded' ? 'Replaced by a newer slot' : slot.state}} · {{slot.resolved | date:'medium':'UTC'}} UTC</small>
+                }
+                @if (entry.misses; as missed) {
+                  <small>Skipped slots from {{missed.from | date:'medium':'UTC'}} UTC
+                    {{missed.includeEnd ? 'through' : 'up to but excluding'}} {{missed.until | date:'medium':'UTC'}} UTC</small>
+                }
               </div>
               @if (entry.runId) { <a [href]="'/schedules/'+id+'/runs/'+entry.runId">View run</a> }
             </div>

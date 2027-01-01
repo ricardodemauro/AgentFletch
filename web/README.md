@@ -1179,10 +1179,22 @@ its grants, including paused ones. Re-adding it cannot restore them.
 Keep `timers.sqlite` with the other private files. Restore matching backups
 with the host stopped. Never replay an interrupted lease.
 
+After downtime, open **Schedules**, choose the schedule and **Refresh status**.
+History distinguishes the original slot from the time the ledger recorded the
+admission. A skipped interval ending **up to but excluding** a time leaves
+that slot outside the interval. Check its own entry for admission or a skip.
+**Through** includes the end. **View run** shows the exact completed result
+when the local agent is still available. Match the thread, occurrence, run and
+revision before relying on an older answer. An expired grant requires revocation
+and fresh approval before any further work.
+
 For the published Chromium walkthrough use
 `python3 web/tests/scripted.py /absolute/web`. The real Quartz timer runs
 against disposable SQLite state and the system UTC clock. The separate
 fixed-clock fixture remains for deadline and clock-change testing.
+The `schedules.py` exercise also restarts a disposable Echo store in ProviderFixture
+with UTC advanced 16 minutes. This checks missed-slot recovery and expiry using
+real Quartz and SQLite without changing the machine clock or the ordinary host.
 
 ### Hybrid browser delivery fixture
 

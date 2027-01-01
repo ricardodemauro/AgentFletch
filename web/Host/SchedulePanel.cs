@@ -100,7 +100,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
         routes.MapGet("/{id:guid}/history/{end:long}", (Guid id, long end, HttpContext c) =>
             panel.Detail(new(identity, id), end, c.RequestAborted));
         routes.MapGet("/{id:guid}/runs/{run:guid}", (Guid id, Guid run, HttpContext c) =>
-            panel.Evidence(new(identity, id), run, c.RequestAborted));
+            panel.RunDetail(new(identity, id), run, c.RequestAborted));
         routes.MapPost("/runs", (Search request, HttpContext c) => panel.Executions(request, c.RequestAborted));
         routes.MapPost("/preview", (Draft draft) => panel.Preview(draft)).WithMetadata(new ReviewBody());
         routes.MapPost("/save", (SaveDraft request, HttpContext c) => panel.Save(request, c.RequestAborted))
@@ -159,6 +159,32 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
         });
     }
 
+    private Task<string?> Briefing(ScheduleAddress address, ScheduleRoot root, RunEvidence? run, CancellationToken token) =>
+        run?.Status == WakeStatus.Completed && (sample?.Id == address.Schedule || (Scripts && Available(root)))
+            ? sample!.ResultAsync(run, token) : Task.FromResult<string?>(null);
+
+    private async Task<IResult> RunDetail(ScheduleAddress address, Guid id, CancellationToken token)
+    {
+        var run = await Evidence(address, id, token);
+        var state = await ledger.ReadAsync(address, token);
+        return Results.Ok(new
+        {
+            run.Thread,
+            run.Occurrence,
+            run.Run,
+            run.Revision,
+            run.Admitted,
+            run.Deadline,
+            run.EffectiveDeadline,
+            run.Status,
+            run.ToolPending,
+            run.EffectHold,
+            run.ModelCalls,
+            run.ToolCalls,
+            briefing = await Briefing(address, state.Root, run, token)
+        });
+    }
+
     private async Task<IResult> Detail(ScheduleAddress address, long end, CancellationToken token)
     {
         var state = await ledger.ReadAsync(address, token);
@@ -179,7 +205,7 @@ internal sealed class SchedulePanel(SqliteScheduleLedger ledger, Guid ownerId, M
                 e.RunId,
                 e.Version,
                 run,
-                briefing = (scripted || sample?.Id == address.Schedule) && run?.Status == WakeStatus.Completed ? await sample!.ResultAsync(run, token) : null,
+                briefing = await Briefing(address, state.Root, run, token),
                 slots = e.Changes.Select(s => new { state = s.State.ToString(), s.Resolved }),
                 e.Misses
             });
