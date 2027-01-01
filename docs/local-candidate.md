@@ -3,6 +3,10 @@
 This version identifies a disposable verification build for [#16](https://github.com/ricardodemauro/AgentFletch/issues/16).
 No public release, tag, package publication or deployment is part of this process.
 
+## Private browser demo
+
+The [web build](../web/README.md#run-the-published-app) produces a separate framework-dependent folder, including the [Linux launcher guide](../web/Demo/START-HERE.md). Keep this disposable artifact private. Verify it with `python3 web/tests/demo.py "$output"`. For the real Chromium journey add `--chromium` on a Linux workstation already equipped with Chromium, Playwright and NSS certutil. The browser check trusts a temporary localhost certificate only in a disposable profile. Both checks require port 7246 to be free. The NuGet checks below exercise separate library consumers.
+
 ## Run the quickstarts
 
 Use Linux, Python 3 and .NET SDK 10.0.405 with the .NET 10 and ASP.NET Core shared frameworks.

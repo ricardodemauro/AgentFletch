@@ -25,6 +25,7 @@
     <ProjectReference Include="../../src/AgentFletch.Scheduling.Sqlite/AgentFletch.Scheduling.Sqlite.csproj" />
     <Compile Include="../../samples/AgentFletch.Stdio/EchoClient.cs" Link="EchoClient.cs" />
     <Compile Include="../../samples/AgentFletch.WebSockets/SocketTransport.cs" Link="SocketTransport.cs" />
+    <None Include="../Demo/start-demo;../Demo/START-HERE.md" Link="%(Filename)%(Extension)" CopyToPublishDirectory="Always" />
     <None Include="$(Browser)/index.html;$(Browser)/main-*.js;$(Browser)/styles-*.css"
              Link="wwwroot/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
     <None Update="Skills/delegation-v1/SKILL.md;Skills/scheduling-v1/SKILL.md;Skills/test-plan-v1/SKILL.md;SharedSkills/project-brief-v1/SKILL.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

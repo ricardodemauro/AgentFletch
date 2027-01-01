@@ -1,0 +1,36 @@
+#!/bin/bash
+# Local Linux preview. Never install, trust certificates or enable providers here.
+set -eu
+umask 077
+fail() { printf '%s\n' "$1" >&2; exit 1; }
+[[ $# == 0 && $OSTYPE == linux* && $(uname -m) == x86_64 ]] ||
+    fail 'Run ./start-demo without arguments on Linux x86-64.'
+[[ $EUID != 0 && ${HOME:-} == /* && -d $HOME && -O $HOME ]] ||
+    fail 'Use your normal account and a private local home directory.'
+unset CDPATH
+cd -P -- "$(dirname -- "$0")"
+[[ -f AgentFletch.Web.dll && -f wwwroot/index.html ]] || fail 'Keep the entire published folder together.'
+command -v dotnet >/dev/null || fail 'Install the official .NET 10 SDK first. See START-HERE.md.'
+
+# A fresh environment also excludes keys, hosting hooks and optional execution grants.
+clean=(env -i HOME="$HOME" PATH="$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+       DOTNET_GENERATE_ASPNET_CERTIFICATE=false DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=true)
+"${clean[@]}" dotnet --list-sdks | grep -q '^10\.' ||
+    fail 'The .NET 10 SDK is required. See START-HERE.md.'
+"${clean[@]}" dotnet dev-certs https --check --quiet >/dev/null ||
+    fail 'No usable development certificate. Follow the HTTPS step in START-HERE.md.'
+
+data="$HOME/.agentfletch-demo"
+marker="$data/.demo-v1"
+if [[ ! -e $data && ! -L $data ]]; then
+    mkdir -m 700 -- "$data"
+    printf 'AgentFletch demo v1\n' > "$marker"
+fi
+[[ -d $data && ! -L $data && -O $data && $(stat -c %a -- "$data") == 700 &&
+   -f $marker && ! -L $marker && -O $marker && $(head -c 32 -- "$marker") == 'AgentFletch demo v1' ]] ||
+    fail 'Refusing an unrecognized or insecure demo folder. See START-HERE.md before moving or restoring data.'
+
+printf '%s\n' 'Private demo · No cloud model or scheduled execution enabled.' \
+    'Open https://localhost:7246 and enter the one-use code from ~/.agentfletch-demo/pairing.txt.' \
+    'Choose Outline, insert the example and press Send. Stop with Ctrl+C.'
+exec "${clean[@]}" dotnet AgentFletch.Web.dll "$data"

@@ -1,0 +1,139 @@
+"""Exercise only the published Linux demo in disposable homes. Optional local Chromium check."""
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+
+from published import Site
+
+
+@contextmanager
+def launch(site, env):
+    site.cookies.clear()
+    with socket.socket() as port:
+        port.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        port.bind(('127.0.0.1', site.port))
+    with subprocess.Popen([site.output / 'start-demo'], env=env, cwd=site.data.parent,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
+        try:
+            for _ in range(200):
+                assert process.poll() is None, 'Demo exited during startup'
+                try:
+                    site.request('/api/session')
+                    break
+                except ConnectionRefusedError:
+                    time.sleep(.1)
+            else:
+                raise TimeoutError('Demo startup')
+            code = site.code()
+            assert code and site.data.stat().st_mode & 0o777 == 0o700
+            assert (site.data / 'pairing.txt').stat().st_mode & 0o777 == 0o600
+            yield code
+        finally:
+            if process.poll() is None:
+                process.terminate()
+            assert process.wait(timeout=15) == 0
+        logs = process.stdout.read()
+        assert code.encode() not in logs and b'private-sentinel' not in logs
+        assert not (site.data / 'timers.sqlite').exists()
+
+
+def browser_check(site, env):
+    from playwright.sync_api import expect, sync_playwright
+    from browser import button, editor, pair, state
+
+    # Trust only this temporary certificate, only inside the disposable Chromium profile.
+    home = site.data.parent
+    nss = home / '.pki/nssdb'
+    nss.mkdir(parents=True, exist_ok=True)
+    for args in (['-N', '--empty-password'], ['-A', '-n', 'demo', '-t', 'P,,', '-i', str(home / 'demo.pem')]):
+        subprocess.run(['certutil', '-d', 'sql:' + str(nss), *args], check=True, env=env)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=shutil.which('chromium'), env=env)
+        tab = browser.new_page(viewport={'width': 1200, 'height': 800})
+        outside = []
+        tab.on('request', lambda r: outside.append(True) if not r.url.startswith(site.origin + '/') else None)
+        tab.on('websocket', lambda w: outside.append(True) if not w.url.startswith('wss://localhost:7246/') else None)
+        with launch(site, env):
+            tab.goto(site.origin)
+            pair(tab, site)
+            state(tab, 'Ready')
+            sample = button(tab, 'Insert example notes')
+            sample.click()
+            expect(editor(tab)).to_have_value('Choose a date\nBook the room\nInvite the team')
+            expect(sample).to_be_disabled()
+            expect(tab.locator('article')).to_have_count(0)
+            editor(tab).fill('Choose a date\nBook the room\nInvite guests')
+            button(tab, 'Send').click()
+            answers = tab.locator('article:not(.stream) ol li')
+            expect(answers).to_have_text(['Choose a date', 'Book the room', 'Invite guests'])
+            state(tab, 'Ready')
+            assert '/t/' in tab.url
+        backup = home / 'backup'
+        shutil.copytree(site.data, backup)
+        site.data.rename(home / 'stopped')
+        shutil.copytree(backup, site.data)
+        with launch(site, env):
+            tab.set_viewport_size({'width': 320, 'height': 720})
+            tab.reload()
+            pair(tab, site)
+            state(tab, 'Ready')
+            expect(tab.locator('article.user')).to_have_count(1)
+            expect(answers).to_have_text(['Choose a date', 'Book the room', 'Invite guests'])
+            button(tab, 'Conversations').click()
+            tab.locator('aside .primary').click()
+            expect(sample).to_be_in_viewport()
+            assert tab.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        browser.close()
+        assert not outside
+
+
+def verify(output, home, chromium):
+    env = dict(PATH=os.environ['PATH'], HOME=str(home), DOTNET_CLI_TELEMETRY_OPTOUT='1',
+               DOTNET_GENERATE_ASPNET_CERTIFICATE='false', DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE='true',
+               AGENTFLETCH_LOCAL_SCHEDULES='Echo,Outline', AGENTFLETCH_PERSONAL='1',
+               OLLAMA_API_KEY='private-sentinel', OPENROUTER_API_KEY='private-sentinel')
+    site = Site(output, home / '.agentfletch-demo')
+    site.port, site.origin = 7246, 'https://localhost:7246'
+    assert (site.output / 'START-HERE.md').is_file()
+    def refuse(reason):
+        result = subprocess.run([site.output / 'start-demo'], env=env, cwd=home, capture_output=True, timeout=15)
+        assert result.returncode and reason in result.stderr
+
+    refuse(b'certificate')
+    assert not site.data.exists()
+    subprocess.run(['dotnet', 'dev-certs', 'https', '-ep', home / 'demo.pem', '--format', 'PEM'],
+                   cwd=home, env=env, stdout=subprocess.DEVNULL, check=True)
+    site.data.symlink_to(home)
+    refuse(b'insecure')
+    site.data.unlink()
+    site.data.mkdir(mode=0o700)
+    refuse(b'unrecognized')
+    site.data.rmdir()
+    if chromium:
+        browser_check(site, env)
+    else:
+        with launch(site, env) as code:
+            site.request('/api/models', 401)
+            site.request('/api/session', 204, 'POST', {'code': code})
+            assert not any(m['configured'] for m in json.loads(site.request('/api/models')))
+            assert 'Personal assistant' not in json.loads(site.request('/api/agents'))
+            assert not json.loads(site.request('/api/schedules/page/0'))['scripts']
+        with launch(site, env) as new:
+            assert new != code
+            site.request('/api/session', 401, 'POST', {'code': code})
+            site.request('/api/session', 204, 'POST', {'code': new})
+    site.data.chmod(0o755)
+    refuse(b'insecure')
+
+
+if __name__ == '__main__':
+    with TemporaryDirectory(prefix='demo home ') as directory:
+        verify(Path(sys.argv[1]), Path(directory), sys.argv[2:] == ['--chromium'])
+    print('Private Linux demo passed.')
