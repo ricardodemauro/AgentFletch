@@ -265,6 +265,40 @@ class Workspace(unittest.TestCase):
             with self.assertRaisesRegex(ResponseError,'proxy-out-of-order'):
                 hybrid.validate(hybrid.script(0,'list_agents',None),action,None,case=case)
 
+    def test_missing_question_is_an_exact_scripted_fault_only(self):
+        import hybrid_check as hybrid
+        from functional_meter import ResponseError
+        transport = Mock()
+        with self.assertRaisesRegex(ResponseError, 'offline-only'):
+            hybrid.exercise(None,hybrid.linked,transport,missing_question=True)
+        transport.assert_not_called()
+
+        state = hybrid.linked.State('parent', [], 'child', 'task', 'question', [])
+        previous = [('loaded','load_skill',dict(skill_id=hybrid.SKILL))]
+        args = dict(taskId='task',text=hybrid.linked.ANSWER)
+        outer = dict(name='answer_child',arguments=args)
+        frame = json.loads(hybrid.script(1,'ask_parent',None,call_id='missing').splitlines()[0][5:])
+        def packet(payload):
+            frame['choices'][0]['delta']['tool_calls'][0]['function']['arguments']=json.dumps(payload)
+            return ('data: '+json.dumps(frame)+'\n\ndata: [DONE]\n\n').encode()
+        for bad in [outer | dict(name='ask_parent'), outer | dict(extra=True),
+                    outer | dict(arguments=args | dict(taskId='other')),
+                    outer | dict(arguments=args | dict(questionId='old')),
+                    outer | dict(arguments=args | dict(text='other'))]:
+            with self.assertRaisesRegex(ResponseError, 'fault-proposal'):
+                hybrid.missing_proposal(packet(bad),state,previous)
+        raw = packet(outer)
+        with self.assertRaisesRegex(ResponseError, 'answer-missing-question'):
+            hybrid.validate(raw,'answer_child',state,previous)
+        with self.assertRaisesRegex(ResponseError, 'fault-disclosure'):
+            hybrid.missing_proposal(raw,state,[])
+        rejected = hybrid.missing_proposal(raw,state,previous)
+        with self.assertRaisesRegex(ResponseError, 'fault-disclosure'):
+            hybrid.missing_proposal(raw,state,previous+[rejected])
+        with self.assertRaisesRegex(ResponseError, 'duplicate-call-id'):
+            hybrid.validate(packet(outer | dict(arguments=args | dict(questionId='question'))),
+                            'answer_child',state,previous+[rejected])
+
     def test_correction_requires_settled_nonexecution(self):
         import hybrid_check as hybrid
         from functional_meter import ResponseError
