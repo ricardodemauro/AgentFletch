@@ -42,14 +42,14 @@
     }
     <div class="row">
       <button id="back-to-agent" [disabled]="busy()" (click)="back()">Back to edit</button>
-      <button class="save" [disabled]="busy()" (click)="save(false)">Approve and save</button>
+      <button class="save" [disabled]="busy()" (click)="save()">Approve and save</button>
     </div>
   } @else if (confirming()) {
     <p>Archive {{saved()!.agent.name}} · revision {{saved()!.agent.revision}} · {{saved()!.agent.id.slice(0,8)}}?</p>
     <p>This is permanent. Previous chats remain readable, but you cannot send more messages to this agent.</p>
     <div class="row">
       <button id="keep-agent" [disabled]="busy()" (click)="confirm(false)">Keep agent</button>
-      <button class="archive" [disabled]="busy()" (click)="save(true)">Confirm archive</button>
+      <button class="archive" [disabled]="busy()" (click)="save('archive')">Confirm archive</button>
     </div>
   } @else {
     @if (saved(); as original) {
@@ -83,7 +83,7 @@
       </section>
     }
     @let frozen = busy() || !available() || saved()?.agent?.archived || conflict() || uncertain();
-    <form (submit)="$event.preventDefault(); save(false)" autocomplete="off">
+    <form (submit)="$event.preventDefault(); save()" autocomplete="off">
       <label for="agent-name">Name</label>
       <input #name id="agent-name" [value]="draft().name" [readOnly]="!!frozen" required maxlength="64"
         aria-describedby="name-rule" (input)="draft.set({name:name.value, instructions:draft().instructions})">
@@ -130,7 +130,9 @@
       @if (saved() && !saved()?.agent?.archived) { <p>Saving a revision makes earlier chats read-only.</p> }
       <div class="row">
         <button type="button" [disabled]="busy()" (click)="list()">{{dirty() || previous() ? 'Discard draft' : 'Back to agents'}}</button>
-        @if (!frozen) { <button class="save" type="submit" [disabled]="!dirty() || !profile()">{{assignment() || selected() || access().alias || access().skill ? 'Review permissions' : saved()?.agent?.linked ? 'Remove delegation and save' : saved() ? 'Save changes' : 'Save agent'}}</button> }
+        @if (!frozen && canRemoveReader()) {
+          <button class="save" type="button" (click)="save('removeReader')">Remove reader access and save as Local Outline</button>
+        } @else if (!frozen) { <button class="save" type="submit" [disabled]="!dirty() || !profile()">{{assignment() || selected() || access().alias || access().skill ? 'Review permissions' : saved()?.agent?.linked ? 'Remove delegation and save' : saved() ? 'Save changes' : 'Save agent'}}</button> }
       </div>
     </form>
     @if (saved() && !saved()?.agent?.archived && !dirty() && !conflict() && !uncertain()) {
