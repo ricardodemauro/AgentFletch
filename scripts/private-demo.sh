@@ -2,7 +2,7 @@
 # Private, offline Linux candidate from a trusted commit. No publication or trust changes.
 set -euo pipefail
 umask 077
-unset CDPATH
+unset CDPATH TAR_OPTIONS GZIP
 fail() { echo "$1" >&2; exit 1; }
 [[ $# == 1 && $OSTYPE == linux* && $(uname -m) == x86_64 && $EUID != 0 ]] ||
     fail 'Usage on Linux x64 as a normal user: bash scripts/private-demo.sh NEW_PRIVATE_DIRECTORY'
@@ -56,6 +56,8 @@ for path in app.rglob('*'):
         b'-----BEGIN PRIVATE KEY-----', b'-----BEGIN RSA PRIVATE KEY-----'))
 PY
 
+cd "$work"
+rm -rf -- "$src"
 tar --format=gnu --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner -C "$app" -cf - . |
     gzip -n > "$work/$name"
 mkdir -- "$out"
