@@ -398,6 +398,7 @@ public sealed partial class AgentRunner(IAgentStore store)
         ChannelWriter<AgentEvent> events, List<AgentEvent> settlement,
         CancellationToken stop, CancellationToken deadline)
     {
+        var trace = agent.Middleware.Telemetry is { } sink ? new RunTelemetryMiddleware.Trace(sink) : null;
         var lease = claim.Lease;
         var run = claim.Run;
         List<AgentMessage> current = [.. claim.Inputs];
@@ -456,13 +457,15 @@ public sealed partial class AgentRunner(IAgentStore store)
 
                 response = new(remaining, agent.Limits.MaxToolCalls - run.ToolCalls, seen, guard);
                 IReadOnlyList<MessageBlock>? blocks = null;
+                long? estimate = null;
                 bool awaitingFirstUpdate = false;
                 bool retry = false;
                 try
                 {
                     var context = ModelHistory.Select(agent, snapshot, current, turn.History, turn.Linked?.History, turn.HostInput);
-                    if (context == null || agent.Middleware.ContextBudget is { } budget &&
-                        budget.EstimateInputTokens(agent, context) > budget.WindowTokens - budget.ResponseReserve)
+                    var budget = agent.Middleware.ContextBudget;
+                    if (context != null) estimate = budget?.EstimateInputTokens(agent, context);
+                    if (context == null || budget != null && estimate > budget.WindowTokens - budget.ResponseReserve)
                     {
                         await attempt.Scope.ExitAsync(MiddlewareOutcome.Failed);
                         Fail(RunFailure.ContextLimit);
@@ -477,6 +480,7 @@ public sealed partial class AgentRunner(IAgentStore store)
                     }
                     stop.ThrowIfCancellationRequested();
                     run = run with { ModelCalls = run.ModelCalls + 1 };
+                    trace?.Start();
                     awaitingFirstUpdate = true;
                     await foreach (var update in attempt.Client.GetStreamingResponseAsync(context, attempt.Options, stop))
                     {
@@ -502,6 +506,7 @@ public sealed partial class AgentRunner(IAgentStore store)
 
                 var outcome = await attempt.Scope.ExitAsync(blocks == null
                     ? MiddlewareOutcome.Failed : MiddlewareOutcome.Succeeded);
+                trace?.End(run.ModelCalls, estimate, response.Usage, outcome);
                 if (retry && !attempt.Scope.CallbackFailed && !stop.IsCancellationRequested)
                 {
                     retrying = true;
@@ -607,7 +612,10 @@ public sealed partial class AgentRunner(IAgentStore store)
         if (requested != null && run.Status == RunStatus.Completed)
         {
             if (await Handoffs.TryCommitHandoffAsync(run, lease.Revision, requested, CancellationToken.None) != null)
+            {
+                trace?.Settled(run);
                 return new(run, [.. output]) { Usage = response?.Usage, Rejections = [.. rejected], Handoff = requested };
+            }
             Fail(RunFailure.Rejected);
         }
         if (turn.Linked is { } linked)
@@ -618,6 +626,7 @@ public sealed partial class AgentRunner(IAgentStore store)
             final = null;
         if (final != null)
             output.Add(final);
+        trace?.Settled(run);
         return new(run, [.. output]) { Usage = response?.Usage, Rejections = [.. rejected], DetachedTaskId = turn.Linked?.DetachedTaskId };
 
         async ValueTask<SteeringDecision> SteerAsync(IQueuedAgentStore queue)
