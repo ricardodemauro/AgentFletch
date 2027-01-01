@@ -206,6 +206,28 @@ from before grant stamps) retain read-only history and historical receipts.
 Restart without both editor variables to revoke access and hide the chats.
 Re-enabling starts a new grant. Never repurpose the old directory.
 
+### From a README check to a reviewed edit
+
+Use two separate grants. For example, keep a public README in the read-only
+`handbook` workspace and a short test note in the Editor folder with
+`test.txt` explicitly allowed. Never point both grants at the same tree.
+
+1. In a configured **QA Lead** chat with the Test plan recipe, send
+   `[plan] Turn the README into acceptance checks.` Verify the cited requirement
+   against the source. The checklist belongs to this conversation.
+2. Carry only the public fact you verified into a new **Workspace Editor** chat.
+   For example, send `Edit test.txt Change the expected result to Dashboard opens.`
+   The Editor cannot read the QA chat or README. Both profiles can send data to
+   the selected provider. Use only approved public material.
+3. Open **Review change**. Check the removed and added lines, full text and
+   approval digest. Reject unwanted edits and use a fresh chat for a new
+   proposal. Approve once. Check the historical receipt for the save run
+   and resulting file digest. Reopen the QA chat to review the checklist.
+   A saved edit does not mean the test passed.
+4. If the decision response is lost, choose **Check saved decision**.
+   This reads the recorded outcome without resending your decision or calling
+   a model. Do not repeat approval, even if another tab still shows it pending.
+
 On an uncertain save stop the host, preserve a consistent backup of the whole
 data directory and reconcile the file, invocation receipt and
 `edit-<alias>-<name>.hold` (thread UUID bytes) before further changes.

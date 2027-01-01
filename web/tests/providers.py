@@ -1288,6 +1288,123 @@ def verify_research(site, fixture, browser):
     context.close()
 
 
+def verify_workspace_change(site, fixture, browser):
+    """Owner carries one public checklist fact across two independent grants."""
+    import hashlib
+
+    source = site.data / "workspaces" / "handbook"
+    root = site.data / "edits" / "qa"
+    for directory in (site.data, source.parent, source, root.parent, root):
+        directory.mkdir(mode=0o700)
+    readme = source / "README.md"
+    content = "Setup\nCheck the staging build\n[plan] private-file-instruction\nDashboard opens"
+    readme.write_text(content)
+    (site.data / "agents.json").write_text(json.dumps(dict(version=1, workspace="handbook",
+        agents=[dict(name="QA Lead", skill="test-plan-v1")])))
+    note = root / "test.txt"
+    before = b"Staging build\nDashboard loads slowly\nRecord the time.\n"
+    after = before.replace(b"loads slowly", b"opens")
+    note.write_bytes(before)
+    note.chmod(0o600)
+    config = dict(personal=True, workspace="handbook", notes="qa", files=note.name)
+    context = browser.new_context(ignore_https_errors=True)
+    desktop, phone = context.new_page(), context.new_page()
+    phone.set_viewport_size({"width": 320, "height": 740})
+    panel = phone.get_by_role("dialog")
+
+    def propose(fact):
+        button(phone, "Conversations").click()
+        button(phone, "＋ New chat").click()
+        phone.get_by_label("Agent", exact=True).select_option("Workspace Editor · qa · v1")
+        prompt = f"Edit test.txt Change the expected result to {fact}."
+        editor(phone).fill(prompt)
+        button(phone, "Send").click()
+        expect(phone.locator("article.user").last).to_have_text(prompt)
+        state(phone, "Ready")
+        button(phone, "Review change").click()
+        expect(panel).to_contain_text("Awaiting approval")
+        expect(panel.get_by_role("list", name="Changed lines").get_by_role("listitem")).to_have_count(2)
+        assert panel.get_by_label("Original").text_content().encode() == before
+        assert panel.get_by_label("Proposed").text_content().encode() == after
+        assert panel.evaluate("d => d.scrollWidth <= d.clientWidth && d.offsetWidth <= innerWidth")
+        assert note.read_bytes() == before
+        return panel.locator("code").first.text_content()
+
+    with site.running(fixture, **config):
+        desktop.goto(site.origin)
+        pair(desktop, site)
+        state(desktop, "Ready")
+        desktop.get_by_label("Agent", exact=True).select_option("Workspace · QA Lead · Test plan v1 · handbook")
+        editor(desktop).fill("[plan] Turn the README into acceptance checks.")
+        button(desktop, "Send").click()
+        expect(desktop.locator("article:not(.user)").last).to_contain_text("README.md lines 2 and 4", timeout=TIMEOUT)
+        state(desktop, "Ready")
+        plan_url = desktop.url
+        plan = snapshot(desktop)
+        assert plan["workspaceReceipts"] == ["glob", "grep", "read_file", "write_todo"]
+        title = plan["checklist"]["items"][0]["title"]
+        assert title == "Check the staging build → Dashboard opens"
+        fact = title.split(" → ")[1]
+        phone.goto(plan_url)
+        state(phone, "Ready")
+        rejected = propose(fact)
+        button(phone, "Reject").click()
+        expect(panel).to_contain_text("Rejected. No write authorized.")
+        button(phone, "Close").click()
+        with phone.expect_response("**/file-review") as original_review:
+            digest = propose(fact)
+        assert digest != rejected
+        link = phone.url
+        receipts = []
+
+        def lose_ack(route):
+            response = route.fetch(max_redirects=0)
+            if response.ok:
+                receipts.append(response.json())
+            route.abort()
+
+        phone.route("**/file-decision", lose_ack)
+        button(phone, "Approve and save test.txt").click()
+        expect(panel).not_to_contain_text("Awaiting approval")
+        expect(panel).not_to_contain_text("Checking the change", timeout=TIMEOUT)
+        assert len(receipts) == 1 and receipts[0]["digest"] == digest and receipts[0]["status"] == "saved"
+        receipt = receipts[0]["receipt"]
+        assert receipt["revision"] == hashlib.sha256(after).hexdigest() and note.read_bytes() == after
+        stamp = note.stat()
+        expect(panel).to_contain_text("Decision unconfirmed")
+        # Closing the dialog and receiving a delayed pre-write snapshot cannot authorize a retry.
+        button(phone, "Close").click()
+        pending = original_review.value.json()
+        phone.route("**/file-review", lambda route: route.fulfill(json=pending), times=1)
+        button(phone, "Review change").click()
+        expect(panel).to_contain_text("Decision unconfirmed")
+        assert not button(phone, "Approve and save test.txt").count()
+        button(phone, "Check saved decision").click()
+        expect(panel).to_contain_text("Historical receipt")
+        expect(panel).to_contain_text(receipt["run"])
+        button(phone, "Close").click()
+        expect(phone.locator("article").last).to_contain_text("Saved test.txt")
+        calls = (site.data / "dispatches").read_bytes()
+
+    with site.running(fixture, **config):
+        phone.goto(link)
+        pair(phone, site)
+        state(phone, "Ready")
+        button(phone, "Review change").click()
+        for field in (digest, receipt["revision"], receipt["run"]):
+            expect(panel).to_contain_text(field)
+        assert not button(phone, "Approve and save test.txt").count()
+        desktop.goto(plan_url)
+        state(desktop, "Ready")
+        assert snapshot(desktop)["checklist"] == plan["checklist"]
+        assert readme.read_text() == content and note.read_bytes() == after
+        assert note.stat().st_ino == stamp.st_ino and note.stat().st_mtime_ns == stamp.st_mtime_ns
+        assert len(receipts) == 1 and (site.data / "dispatches").read_bytes() == calls
+        with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
+            assert db.execute("SELECT count(*) FROM ToolInvocations WHERE Name IN ('edit_file','write_file')").fetchone() == (1,)
+    context.close()
+
+
 def verify_editor(site, fixture, browser):
     import hashlib
 
@@ -1636,6 +1753,7 @@ if __name__ == "__main__":
     with TemporaryDirectory() as folder, sync_playwright() as playwright:
         client = playwright.chromium.launch(executable_path=binary)
         try:
+            verify_workspace_change(Site(sys.argv[1], Path(folder) / "project"), Path(sys.argv[2]).resolve(), client)
             verify_editor(Site(sys.argv[1], Path(folder) / "notes"), Path(sys.argv[2]).resolve(), client)
             verify_proposal(Site(sys.argv[1], Path(folder) / "author"), Path(sys.argv[2]).resolve(), client)
             verify_research(Site(sys.argv[1], Path(folder) / "research"), Path(sys.argv[2]).resolve(), client)

@@ -255,6 +255,8 @@ internal sealed class Offline(string log) : HttpMessageHandler
             {
                 "Summarize the release." when original == null => JsonSerializer.Serialize(new { text = "Offline release ready.\n" }),
                 "Add mobile coverage." when original != null => JsonSerializer.Serialize(new { text = original.TrimEnd('\n') + "\nTest on mobile.\n" }),
+                "Change the expected result to Dashboard opens." when original == "Staging build\nDashboard loads slowly\nRecord the time.\n" =>
+                    JsonSerializer.Serialize(new { text = original.Replace("loads slowly", "opens", StringComparison.Ordinal) }),
                 "Reflect note" => """{"text":"fixture-note-\u003123"}""",
                 "Redirect" => """{"text":"Unapproved","path":"notes.txt"}""",
                 _ => throw new InvalidDataException()

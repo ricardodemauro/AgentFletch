@@ -32,9 +32,16 @@ interface Snapshot {
             @case ('rejected') { <p>Rejected. No write authorized.</p> }
             @case ('denied') { <p>Editor access unavailable. Check the operator grant.</p> }
             @case ('unavailable') { <p>No proposal available. Check the request and connection.</p> }
+            @case ('disconnected') { <p>Could not check the change. Check your connection.</p> }
+            @case ('unconfirmed') {
+              <p>Decision unconfirmed. The file may already have changed. Do not resubmit. Check the saved decision or ask the operator to verify the file.</p>
+            }
             @default { <p>Change stale or uncertain. Check the file and receipt with the operator before taking any action.</p> }
           }
         </div>
+        @if (view.status === 'unconfirmed' || view.status === 'disconnected') {
+          <button (click)="check(panel)">Check saved decision</button>
+        }
         @if (view.path) {
           <p>{{view.operation}} {{view.path}} · Approval SHA-256 <code>{{view.digest}}</code></p>
           <h3>Changed lines</h3>
@@ -114,6 +121,7 @@ export class DraftReview {
   changes = computed(() => lineChanges(this.result().before ?? '', this.result().after ?? ''));
   private http = inject(HttpClient);
   private ticket = 0;
+  private decisionOutstanding = false;
 
   clear() {
     this.ticket++;
@@ -123,6 +131,10 @@ export class DraftReview {
   async check(panel: HTMLDialogElement, action?: 'approve' | 'reject') {
     const {status, digest, run} = this.result();
     if (action && (status !== 'pending' || !digest || !run)) return;
+    // After a lost acknowledgement only inspect the ledger. A pending snapshot
+    // may race the original decision, so it cannot settle the uncertainty.
+    if (this.file() && action) this.decisionOutstanding = true;
+    const inspecting = this.decisionOutstanding;
     this.clear();
     if (!panel.open) panel.showModal();
     const ticket = this.ticket;
@@ -130,13 +142,17 @@ export class DraftReview {
       const snapshot = await firstValueFrom(this.http.post<Snapshot>(
         '/api/threads/' + this.id() + (this.file() ? '/file' : '/draft') + (action ? '-decision' : '-review'),
         action ? {run, digest, action} : null, {timeout: action ? 40000 : 10000}));
-      if (ticket === this.ticket && panel.open) this.result.set(snapshot);
-      if (snapshot.status === 'validated' && snapshot.model || action && ['saved', 'blocked'].includes(snapshot.status)) this.written.emit(this.id());
+      if (ticket === this.ticket && panel.open) {
+        this.decisionOutstanding = inspecting && ['pending', 'unavailable'].includes(snapshot.status);
+        this.result.set(this.decisionOutstanding ? {status: 'unconfirmed'} : snapshot);
+      }
+      if (snapshot.status === 'validated' && snapshot.model || (action || inspecting) && ['saved', 'blocked'].includes(snapshot.status)) this.written.emit(this.id());
     } catch (e) {
       if (ticket !== this.ticket || !panel.open) return;
       if (e instanceof HttpErrorResponse && e.status === 401) return this.locked.emit();
       this.result.set({status: e instanceof HttpErrorResponse && e.status === 404 ? 'denied' :
-        e instanceof HttpErrorResponse && e.status === 409 ? 'stale' : 'unavailable'});
+        e instanceof HttpErrorResponse && e.status === 409 ? 'stale' :
+        this.file() ? (inspecting ? 'unconfirmed' : 'disconnected') : 'unavailable'});
     }
   }
 }
