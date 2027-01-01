@@ -86,7 +86,6 @@ def cloud_planner(site, fixture, browser):
     context = browser.new_context(ignore_https_errors=True, has_touch=True)
     tab = context.new_page()
     peer = context.new_page()
-    prompt = "Every Monday at 09:00 Europe/Lisbon outline team blockers"
 
     def count():
         return len((site.data / "dispatches").read_text().splitlines())
@@ -115,6 +114,19 @@ def cloud_planner(site, fixture, browser):
             headers:{'Content-Type':'application/json', 'X-XSRF-TOKEN':document.cookie.split('__Host-XSRF-TOKEN=')[1].split(';')[0]},
             body:'{}'})).json()).pending""", url)
 
+    def clarify():
+        ask("Outline team blockers every Monday")
+        answered("Which local time")
+        original = tab.url
+        tab.reload()
+        state(tab, "Ready")
+        expect(editor(tab)).to_be_visible()
+        editor(tab).fill("09:00 Europe/Lisbon, please")
+        button(tab, "Send").click()
+        expect(button(tab, "Approve draft change")).to_be_visible(timeout=12000)
+        assert tab.url == original
+        return original
+
     with site.running(fixture, planner="cloud"):
         tab.goto(site.origin)
         pair(tab, site)
@@ -125,12 +137,33 @@ def cloud_planner(site, fixture, browser):
         for bad in ("Other target", "Bad fields"):
             ask(bad)
             answered("refused")
-        ask(prompt)
-        expect(button(tab, "Approve draft change")).to_be_visible()
+            expect(editor(tab)).to_have_count(0)
+        # A new run cannot proxy on the strength of the prior skill receipt.
+        ask("Outline team blockers every Monday")
+        answered("Which local time")
+        editor(tab).fill("Skip discovery")
+        before = count()
+        button(tab, "Send").click()
+        answered("refused")
+        assert count() == before + 1
+        tab.set_viewport_size({"width":390,"height":844})
+        clarified = clarify()
+        assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
         with sqlite3.connect(site.data / "agentfletch.db") as db:
             assert db.execute("SELECT count(*) FROM Schedules").fetchone() == (0,)
         peer.goto(tab.url)
         expect(button(peer, "Approve draft change")).to_be_visible()
+        # A competing prompt cannot queue behind the owner decision.
+        assert peer.evaluate("""id => new Promise(resolve => {
+            const ws = new WebSocket('wss://' + location.host + '/ws/' + id);
+            setTimeout(() => {ws.close(); resolve(null);}, 5000);
+            ws.onopen = () => ws.send(JSON.stringify({type:'prompt',id:'late',message:'Tuesday'}));
+            ws.onmessage = e => {
+                const r=JSON.parse(e.data);
+                if (r.id==='late') {ws.close(); resolve(r.success);}
+            };
+            ws.onerror = () => resolve(null);
+        })""", clarified.split("/")[-1]) is False
         item = proposal()
         assert item["proposed"]["plan"]["time"] == "09:00" and item["action"] == "create_schedule"
         assert decide(tab, dict(item,digest="0"*64), "approve") == 409
@@ -139,6 +172,16 @@ def cloud_planner(site, fixture, browser):
         answered("Confirmed · Paused · Revision 1")
         expect(tab.get_by_text("Saved Paused · revision 1", exact=False)).to_be_visible()
         assert decide(peer, item, "approve") == 409 and count() == before
+        expect(editor(tab)).to_have_count(0)
+        with sqlite3.connect(site.data / "agentfletch.db") as db:
+            rows = db.execute("SELECT Id,ModelCalls FROM Runs WHERE ThreadId=? ORDER BY Position",
+                              (clarified.split("/")[-1].upper(),)).fetchall()
+            assert [n for _, n in rows] == [5, 6]  # Includes the local confirmation.
+            for run, calls in rows:
+                names = [row[0] for row in db.execute(
+                    "SELECT Name FROM ToolInvocations WHERE RunId=? AND Status=3 ORDER BY Position", (run,))]
+                assert names == ["list_skills", "load_skill", "list_agents", "list_schedules"] + (
+                    ["create_schedule"] if calls == 6 else [])
         peer.goto(site.origin + "/schedules")
         peer.get_by_role("main").get_by_role("button", name="Team review").click()
         expect(peer.get_by_text("Paused · Revision 1")).to_be_visible()
@@ -154,6 +197,7 @@ def cloud_planner(site, fixture, browser):
         ask("Show my draft " + key)
         button(tab, "Share with Ollama").click()
         answered("09:00")
+        expect(editor(tab)).to_have_count(0)
         tab.set_viewport_size({"width":390,"height":844})
         change = "Change the time to 10:30 on " + key
         ask(change)
@@ -184,8 +228,17 @@ def cloud_planner(site, fixture, browser):
         peer.reload()
         expect(peer.get_by_text("Draft edited", exact=False).first).to_be_visible()
         expect(peer.get_by_text("Archived · Revision 3")).to_be_visible()
-        ask(prompt)
-        expect(button(tab, "Approve draft change")).to_be_visible()
+        clarify()
+        button(tab, "Reject").tap()
+        answered("refused")
+        expect(editor(tab)).to_have_count(0)
+        clarify()
+        cancelled = proposal()
+        button(tab, "Stop").tap()
+        state(tab, "Ready")
+        assert decide(tab, cancelled, "approve") == 409
+        expect(editor(tab)).to_have_count(0)
+        clarify()
         before = count()
         button(peer, "Sign out").click()
         expect(tab.get_by_label("Pairing code")).to_be_visible()
@@ -194,6 +247,10 @@ def cloud_planner(site, fixture, browser):
         pair(tab, site)
         state(tab, "Read only")
         expect(tab.locator("article:not(.user)").last).to_contain_text("Confirmed · Archived")
+        tab.goto(clarified)
+        state(tab, "Read only")
+        expect(tab.locator("article.user")).to_have_count(2)
+        expect(editor(tab)).to_have_count(0)
         assert count() == before
         with sqlite3.connect(site.data / "agentfletch.db") as db:
             assert db.execute("SELECT count(*) FROM Schedules").fetchone() == (1,)

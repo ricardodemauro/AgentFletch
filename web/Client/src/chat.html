@@ -137,7 +137,7 @@
           } @else if (cloudPlanner()) {
             <h1>Draft a weekly Outline schedule</h1>
             <p>Try “Every Monday at 09:00 Europe/Lisbon, outline the supplied blockers for team review.” Or ask to list planner drafts. For details, edits or archive, include the cloud draft ID.</p>
-            <p>One request per chat. Review requests expire within 90 seconds. Only approval in the review panel can change an inactive draft.</p>
+            <p>One request and one optional clarification before draft access or changes. Review requests expire within 90 seconds. Only approval in the review panel can change an inactive draft.</p>
           } @else if (planning()) {
             <h1>Plan a weekly Outline draft</h1>
             <p>Local commands only. Start with <code>list</code> to check for existing drafts. Example for Mondays (0 Sunday to 6 Saturday)</p>
@@ -234,7 +234,7 @@
         <p class="notice">Saved history only. Restore the {{target()?.provider}} key{{workspace() ? ' and original workspace and skill grants' : agent() === 'Directory' ? ' and Directory grant' : personal() ? ' and Personal assistant grant' : cloudList() ? ' and checklist grant' : ''}} on the host and restart to continue this chat.</p>
       } @else {
       @if (cloudPlanner()) {
-        <div class="routing">Ollama receives your request, recipe and cloud draft IDs. Sharing an existing draft requires separate approval. Up to five paid calls. Verify changes in Schedules.</div>
+        <div class="routing">Ollama receives your request, recipe and cloud draft IDs. Sharing an existing draft requires separate approval. Up to five paid calls per send. Verify changes in Schedules.</div>
         @if ((busy || catchingUp()) && active()) {
           @for (thread of [active()!]; track thread.id) {
             <af-schedule-approval [id]="thread.id" (locked)="lock()" />
@@ -304,8 +304,12 @@
           <p role="alert">Last run ended without a complete reply.{{remote() && queue().status === 'Failed' ? ' Check model access, limits and the connection. No fallback was used.' : ''}}</p>
         }
       }
-      @if (cloudPlanner() && active() && (busy || messages().length)) {
-        @if (!busy) { <p>{{queue().plannerReceipt}} Check Schedules for the saved state. Start a new chat for another request.</p> }
+      @let clarify = cloudPlanner() && queue().canClarify && !verifying() && state() === 'Ready';
+      @if (clarify) {
+        <p>{{queue().plannerReceipt}} Clarify once here. Ollama receives your first request and reply again. Include the draft ID again for an existing draft. Sending never approves a change.</p>
+      }
+      @if (cloudPlanner() && active() && (busy || messages().length) && !clarify) {
+        @if (!busy && !verifying()) { <p>{{queue().plannerReceipt}} Check Schedules for the saved state. Start a new chat for another request.</p> }
       } @else if (!recovery) {
         <div class="composer">
           <textarea rows="2" aria-label="Message" [attr.maxlength]="planning() ? 1024 : 4000" [placeholder]="'Message ' + agent() + '…'" [value]="draft()"

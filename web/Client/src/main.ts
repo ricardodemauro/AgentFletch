@@ -15,6 +15,7 @@ interface Message { role: 'user' | 'assistant'; stopReason?: string; content: {t
 type Mutation = 'prompt' | 'steer' | 'follow_up' | 'abort' | 'clear_queue' | 'drain' | 'recover';
 interface Checklist { version: number; items: {id: string; title: string; status: 'pending' | 'in_progress' | 'completed'}[] }
 interface Queue {
+  canClarify?: boolean;
   plannerReceipt?: string | null;
   workspaceReceipts?: string[] | null;
   checklist?: Checklist | null;
