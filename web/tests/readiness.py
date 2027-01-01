@@ -151,7 +151,7 @@ def exercise(data, build, root, meter):
         os.close(tx)
     with process(['dotnet',build/'Host/AgentFletch.Web.dll',data,str(port)],env | {'AGENTFLETCH_OWNER_EXPORT':settings['AGENTFLETCH_OWNER_EXPORT']},data) as server:
         start(server,port)
-        with process(ui+['reopen'],env,data) as browser:
+        with process(ui+['reopen' if meter else 'offline-reopen'],env,data) as browser:
             require(browser.wait(timeout=30)==0)
         require(ledger(data,False)==before)
     require({p.name:p.read_text() for p in folder.iterdir()}==FILES)
@@ -171,7 +171,7 @@ def browser(origin,reopen=False):
     require(re.fullmatch(r'https://localhost:[0-9]{1,5}',origin) and 'OLLAMA_API_KEY' not in os.environ)
     with sync_playwright() as driver:
         client=driver.chromium.launch(executable_path='/usr/bin/chromium')
-        tab=client.new_page(ignore_https_errors=True)
+        tab=client.new_page(ignore_https_errors=True,has_touch=reopen == 'offline-reopen')
         tab.route('**/*',lambda r:r.continue_() if r.request.url.startswith(origin+'/') else r.abort())
         tab.goto(origin)
         tab.get_by_label('Pairing code').fill(Path('pairing.txt').read_text().strip())
@@ -208,6 +208,14 @@ def browser(origin,reopen=False):
             tab.set_viewport_size({'width':320,'height':800})
             tab.goto(origin+'/t/'+Path('thread').read_text())
             expect(answer).to_have_text(Path('visible').read_text())
+            if reopen == 'offline-reopen':
+                expect(answer).to_be_in_viewport(ratio=0.95)
+                history = tab.get_by_role('main', name='Conversation history')
+                history.focus()
+                history.press('Control+Home')
+                expect(tab.locator('article.user')).to_be_in_viewport()
+                tab.get_by_role('button',name='Latest reply').tap()
+                expect(answer).to_be_in_viewport(ratio=0.95)
         require(snapshot(tab)['status']=='Completed' and not snapshot(tab)['checklist'])
         client.close()
 

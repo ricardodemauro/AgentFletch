@@ -41,6 +41,9 @@ header b,select { min-width:0; overflow-wrap:anywhere; font-weight:620; font-siz
 .status:before { content:''; display:inline-block; width:7px; height:7px; margin-right:7px; border-radius:50%; background:#cf883b }
 .ready:before { background:#219570 }
 main { flex:1; overflow:auto; display:flex; flex-direction:column; padding:8px 0 20px }
+main[tabindex]:focus-visible { outline-offset:-3px }
+.reply { scroll-margin-top:8px }
+.latest { align-self:center; color:#126556; background:#e4f2ee; font-size:14px; min-height:44px; flex:none }
 .column { width:min(90%,720px); margin-inline:auto }
 article { margin:32px 0; font-size:16px; overflow-wrap:anywhere }
 article > div, af-markdown .literal { white-space:pre-wrap; line-height:1.75 }
