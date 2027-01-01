@@ -70,4 +70,31 @@ public sealed class ResultProjectionTests : IDisposable
         var saved = await reopened.ReadAsync(thread.Id, Token);
         Assert.All(saved.Invocations, i => Assert.Equal(original, i.Result!.Text));
     }
+
+    [Fact]
+    public async Task OnlyOlderCompletedPairsAreClearedAndTheTriggerIsRecomputedOnReopen()
+    {
+        using var model = new ScriptedChatClient(Call(), Done(), Call(), Done(), Call(), Done(), Done());
+        var document = new Document();
+        AgentDefinition Policy(int threshold) => new("reader", "", model, [document],
+            middleware: new() { ClearOldToolResults = new(threshold, 1, ["document"]) });
+        var runner = new AgentRunner(await SqliteAgentStore.OpenAsync(_root.FullName, Token));
+        var agent = Policy(1);
+        var thread = await runner.CreateThreadAsync(agent.Id, Token);
+        for (int i = 0; i < 3; i++)
+            Assert.Equal(RunStatus.Completed, (await runner.RunAsync(agent, thread.Id, $"read {i}", Token)).Run.Status);
+        var original = JsonSerializer.Serialize(document.Text);
+        string[] Results()
+        {
+            var contents = model.Requests[^1].Messages.SelectMany(m => m.Contents).ToArray();
+            var results = contents.OfType<FunctionResultContent>().ToArray();
+            Assert.Equal(contents.OfType<FunctionCallContent>().Select(c => c.CallId), results.Select(r => r.CallId));
+            return results.Select(r => Assert.IsType<string>(r.Result)).ToArray();
+        }
+        Assert.Equal(["{\"olderResultOmitted\":true}", original, original], Results());
+        var reopened = new AgentRunner(await SqliteAgentStore.OpenAsync(_root.FullName, Token));
+        var restored = await reopened.RunAsync(Policy(int.MaxValue), thread.Id, "review", Token);
+        Assert.Equal(RunStatus.Completed, restored.Run.Status);
+        Assert.Equal([original, original, original], Results());
+    }
 }

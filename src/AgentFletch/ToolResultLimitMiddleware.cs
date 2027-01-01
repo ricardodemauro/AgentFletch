@@ -17,10 +17,16 @@ public sealed class ToolResultLimitMiddleware
         ArgumentOutOfRangeException.ThrowIfLessThan(maxBytes, 160);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(maxBytes, 65_536);
         MaxBytes = maxBytes;
-        _tools = tools.ToFrozenSet(StringComparer.Ordinal);
-        if (_tools.Count == 0 || _tools.Any(t => string.IsNullOrWhiteSpace(t) || SkillDiscovery.IsDiscovery(t) ||
+        _tools = SelectTools(tools);
+    }
+
+    internal static FrozenSet<string> SelectTools(IEnumerable<string> tools)
+    {
+        var names = tools.ToFrozenSet(StringComparer.Ordinal);
+        if (names.Count == 0 || names.Any(t => string.IsNullOrWhiteSpace(t) || SkillDiscovery.IsDiscovery(t) ||
             t == "call_tool" || SkillDiscovery.IsControl(t)))
             throw new ArgumentException("Select ordinary text tools.", nameof(tools));
+        return names;
     }
 
     private bool Large(ToolResultBlock block) =>

@@ -42,6 +42,7 @@ internal static class ModelHistory
             return null;
 
         var history = snapshot.Messages;
+        var old = agent.Middleware.ClearOldToolResults?.Select(snapshot, frames);
         // Only previously dispatched inner calls are known to have used the proxy.
         // A rejected direct proposal must never look like a successful unwrap.
         var dispatched = agent.Discovery == null ? null : snapshot.Invocations
@@ -138,6 +139,7 @@ internal static class ModelHistory
 
         AgentMessage Previous(AgentMessage message)
         {
+            if (old is { Count: > 0 }) message = ClearOldToolResultsMiddleware.Project(message, old);
             if (limit != null) message = limit.Project(message);
             if (dispatched == null || !message.Content.OfType<ToolCallBlock>().Any(IsInner))
                 return message;
