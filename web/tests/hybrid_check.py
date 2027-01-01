@@ -21,6 +21,8 @@ from rubric import Outcome, review
 STEPS = (4, 3, 3, 2, 1)
 MAX_REQUESTS = sum(STEPS)
 DIRECT = ('list_skills','load_skill','read_file',None)
+# Classification only. Never offer additional actions through next_action.
+NATIVE = ('list_skills','load_skill','glob','grep','read_file','edit_file','write_file','write_todo')
 SKILL = 'delegation-v1'
 REPORT_LIMIT = 400
 REPORT_RULE = f'Report only filename, environment, component and required state in at most {REPORT_LIMIT} characters.'
@@ -223,9 +225,10 @@ def proxy_arguments(args, expected, case):
         # Only the assigning parent was shown two operations in the same load.
         assignment = 'detach_task' if case is detached else 'delegate_task'
         check({expected, target} != {'list_agents', assignment}, 'proxy-out-of-order')
-        check(target not in ('list_agents','delegate_task','detach_task','ask_parent','answer_child'),
+        check(target not in ('list_agents','delegate_task','detach_task','ask_parent','answer_child',
+                             'transfer_to_agent','return_to_agent'),
               'proxy-out-of-scope')
-        check(target not in DIRECT and target != 'call_tool', 'proxy-native-or-recursive')
+        check(target not in NATIVE and target != 'call_tool', 'proxy-native-or-recursive')
         raise ResponseError('proxy-unknown-target')
     return args['arguments']
 

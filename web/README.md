@@ -1188,7 +1188,8 @@ stops remain ambiguous.
 - `argument-json` or `argument-object` means decoding or object shape failed.
   `proxy-missing-*`, `proxy-unknown-field`, `proxy-name-type`, `proxy-name-blank`
   and `proxy-arguments-type` distinguish envelope errors.
-- `undisclosed-proxy` means the wire call itself was unavailable at this step.
+- `undisclosed-proxy` means the controller forbids the proxy at this step,
+  even though the fixed wire menu advertises `call_tool`.
   `proxy-out-of-order` means the assignment run disclosed both operations but
   the proposal skipped directory lookup or repeated it. `proxy-out-of-scope`
   identifies another known coordination target outside this step's disclosure.

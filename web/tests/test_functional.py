@@ -228,6 +228,7 @@ class Workspace(unittest.TestCase):
                 (outer | dict(name=' '),'proxy-name-blank'),
                 (outer | dict(name=private),'proxy-unknown-target'),
                 (outer | dict(name='call_tool'),'proxy-native-or-recursive'),
+                (outer | dict(name='grep'),'proxy-native-or-recursive'),
                 (outer | dict(name='detach_task'),'proxy-out-of-scope'),
                 (outer | dict(arguments=private),'proxy-arguments-type'),
                 (outer | dict(arguments=args | {private:1}),'answer-unknown-field'),
