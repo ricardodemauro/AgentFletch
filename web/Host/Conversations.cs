@@ -199,7 +199,8 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         var binding = models.Bindings[state.Thread.AgentId];
         var first = state.Messages.FirstOrDefault(m => m.Role == MessageRole.User)?
             .Content.OfType<TextBlock>().FirstOrDefault()?.Text;
-        var title = binding.Agent == ChecklistClient.Agent
+        var title = binding.Scope?.Alias != null ? OwnerExport.FileTitle(state)
+            : binding.Agent == ChecklistClient.Agent
             ? first?.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Skip(1).FirstOrDefault() ?? "Checklist"
             : first?.Split('\n')[0] ?? "New chat";
         if (title.Length > 70)
