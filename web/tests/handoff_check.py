@@ -214,7 +214,16 @@ def response(raw, expected):
     cid, name = parts[0].get('id'), parts[0]['function'].get('name')
     check(isinstance(cid, str), 'call-id-type')
     check(re.fullmatch('[a-zA-Z0-9_-]{1,128}', cid), 'call-id')
-    check(name == expected, 'unexpected-tool')
+    if isinstance(expected, tuple):
+        # Hybrid alternatives are exact wire names. Only fixed categories may escape.
+        check(isinstance(name, str) and name, 'malformed-name')
+        if name not in expected:
+            check(name != 'call_tool', 'undisclosed-proxy')
+            check(name not in ('list_skills','load_skill','read_file'), 'out-of-sequence')
+            check(name not in ('delegate_task','detach_task','ask_parent','answer_child','list_agents'), 'native-bypass')
+            raise ResponseError('unknown-tool')
+    else:
+        check(name == expected, 'unexpected-tool')
     try:
         args = parse(''.join(fragments))
     except (ValueError, RecursionError):

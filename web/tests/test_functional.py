@@ -108,12 +108,34 @@ class Workspace(unittest.TestCase):
             self.assertLessEqual(len(hybrid.request(edge)),500)
         with self.assertRaisesRegex(ResponseError,'request-size'):
             hybrid.admit(b' '*16385,None,0,None,[],[],[],None)
-        for name, proposed, reason in [('list_skills','load_skill','unexpected-tool'),
-                                        ('list_agents','delegate_task','proxy-target')]:
-            frame = hybrid.script(0,proposed,None)
-            with self.assertRaisesRegex(ResponseError,reason):
-                hybrid.validate(frame,name,None)
-        sample = hybrid.script(12,None,None)
+        discovery=[[],[],[]]
+        def allowed():
+            return hybrid.next_action(hybrid.linked,1,discovery)
+        def frame(name):
+            return hybrid.script(1,name,None)
+        for candidate,reason in [
+                (frame('ask_parent'),'undisclosed-proxy'),
+                (frame('load_skill').replace(b'delegation-v1',b'private'),'discovery-arguments'),
+                (frame('load_skill').replace(b'load_skill',b'private'),'unknown-tool'),
+                (frame('load_skill').replace(b'load_skill',b'ask_parent'),'native-bypass'),
+                (frame('read_file'),'out-of-sequence')]:
+            with self.assertRaisesRegex(ResponseError,reason) as error:
+                hybrid.validate(candidate,allowed(),None)
+            self.assertNotIn('private',str(error.exception))
+        for listed in (False,True):
+            discovery[1]=[]
+            if listed:
+                discovery[1].append(hybrid.validate(frame('list_skills'),allowed(),None))
+                with self.assertRaisesRegex(ResponseError,'undisclosed-proxy'):
+                    hybrid.validate(frame('ask_parent'),allowed(),None)
+            discovery[1].append(hybrid.validate(frame('load_skill'),allowed(),None))
+            self.assertEqual(hybrid.validate(frame('ask_parent'),allowed(),None)[1],'ask_parent')
+            with self.assertRaisesRegex(ResponseError,'proxy-target'):
+                hybrid.validate(frame('list_agents'),allowed(),None)
+            # The child load cannot authorize a parent answer in a later run.
+            with self.assertRaisesRegex(ResponseError,'undisclosed-proxy'):
+                hybrid.validate(frame('ask_parent'),hybrid.next_action(hybrid.linked,2,discovery),None)
+        sample = hybrid.script(5,None,None)
         with self.assertRaisesRegex(ResponseError,'report-component'):
             hybrid.validate(sample.replace(b'dashboard',b'banner'),None,None)
 

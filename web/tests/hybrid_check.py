@@ -18,16 +18,14 @@ from functional_meter import DEEPSEEK, EXTENDED, check, parse
 from reopen import usage
 
 STEPS = (4, 3, 3, 2, 1)
-POSITIONS = [(r,n) for r,length in enumerate(STEPS) for n in range(1,length+1)]
-TOOLS = ('list_skills','load_skill','list_agents','delegate_task','list_skills','load_skill',
-         'ask_parent','list_skills','load_skill','answer_child','read_file',None,None)
+MAX_REQUESTS = sum(STEPS)
 DIRECT = ('list_skills','load_skill','read_file',None)
 SKILL = 'delegation-v1'
 
 
 def request(edge):
     task = 'delegate_task' if edge == 'linked' else 'detach_task'
-    return (f'Review release checks. list_skills then load_skill delegation-v1 before coordination. '
+    return (f'Release checks. load_skill delegation-v1 before coordination (list_skills optional). '
             f'Use list_agents then {task} Analyst. Zero history, no continuation. '
             'Fill 5 brief fields (1200 chars total), omit environment names and findings. '
             'Require ask_parent "Which environment?" first then read_file README.md in full once. '
@@ -44,8 +42,26 @@ GRANTS = {'linked':['9a01e7dae3d8817d0a87e6054d01e7201fbe3a2b366ce9c54ff3cea3bfe
                     'b451651d8023a5ac755289acbf7851b1775d9f58b257d35c32d156fbb4da2421'],
           'detached':['eaa9a60bd767b93e625efd3490fd4389c2d9e4cd3a0ec9b2b4aa5a1aa77d69e3',
                       'ef753f3e013496798d2c6e2124abbc56102dc08c03c231c4a93239b06ae122bd']}
-# Index in the original six business exchanges, excluding discovery calls.
-BUSINESS = (3,6,9,10,11,12)
+
+
+def next_action(case,step,discovery):
+    """Business step advances only on assignment, question, answer, read or a report."""
+    if step >= 3:
+        return linked.TOOLS[step]
+    path = tuple(call[1] for call in discovery[step])
+    if not path:
+        return ('list_skills','load_skill')
+    if path == ('list_skills',):
+        return 'load_skill'
+    if path[0] == 'list_skills':
+        path = path[1:]
+    if step == 0:
+        if path == ('load_skill',):
+            return 'list_agents'
+        check(path == ('load_skill','list_agents'),'assignment-disclosure')
+        return 'detach_task' if case is detached else 'delegate_task'
+    check(path == ('load_skill',),'coordination-disclosure')
+    return linked.TOOLS[step]
 
 
 def pair(call, text='Prior file result omitted. Read again if needed.'):
@@ -56,9 +72,9 @@ def pair(call, text='Prior file result omitted. Read again if needed.'):
             dict(role='tool',tool_call_id=cid,content=text)]
 
 
-def admit(body,case,index,state,calls,discovery,texts,read):
+def admit(body,case,step,state,calls,discovery,texts,read):
     check(0 < len(body) <= 16384,'request-size')
-    run,_ = POSITIONS[index]
+    run,_ = linked.POSITIONS[step]
     obj = parse(body)
     messages = obj['messages']
     menu = obj | dict(messages=messages[:1])
@@ -80,15 +96,14 @@ def admit(body,case,index,state,calls,discovery,texts,read):
         h.history(messages[1:],[dict(role='user',content='Current checklist data: {"version":0,"items":[]}'),
                                 dict(role='user',content=prompt)])
     else:
-        linked.check_history(messages,len([x for x in BUSINESS if x<index]),calls,state,prompt,read,prior)
+        linked.check_history(messages,step,calls,state,prompt,read,prior)
 
 
-def checkpoint(data,case,index,calls,discovery,prior,counts):
-    step=sum(x<index for x in BUSINESS)
+def checkpoint(data,case,step,calls,discovery,prior,counts,positions):
     texts=[[] for _ in STEPS]
-    expected=[[SKILLS,*GRANTS[case.EDGE]],
-              [SKILLS,'8700fe6dce58bfb143b449d47842d5f8deb1269d44add22ee2da6fd0f966c699'],
-              [SKILLS,'ddfced397919f5cacac393e80691e0dc36a147bbcf2b5ae35d8cc54e74ce10f9']]
+    loads=[GRANTS[case.EDGE][0],
+           '8700fe6dce58bfb143b449d47842d5f8deb1269d44add22ee2da6fd0f966c699',
+           'ddfced397919f5cacac393e80691e0dc36a147bbcf2b5ae35d8cc54e74ce10f9']
     with closing(sqlite3.connect((data/'agentfletch.db').as_uri()+'?mode=ro',uri=True)) as db:
         db.execute('BEGIN')
         state,read=linked.inspect(db,step,calls,prior,case is detached,discovery=discovery)
@@ -99,10 +114,12 @@ def checkpoint(data,case,index,calls,discovery,prior,counts):
                 check(row[:2]==(name,cid) and parse(row[2])==args and row[3]==3,'discovery-receipt')
                 result=parse(row[4])
                 check(result['Name']==name and result['Id']==cid and result['Error'] is False,'discovery-result')
-                check(digest(result['Text'].encode())==expected[run][pos],'disclosure')
+                expected={'list_skills':SKILLS,'load_skill':loads[run],'list_agents':GRANTS[case.EDGE][1]}
+                check(digest(result['Text'].encode())==expected[name],'disclosure')
                 texts[run].append(result['Text'])
-        if index<len(POSITIONS):
-            run,n=POSITIONS[index]
+        if step<len(linked.POSITIONS):
+            run,n=linked.POSITIONS[step]
+            n+=len(discovery[run])
             now=time.monotonic()
             (age,),=db.execute("SELECT (julianday('now')-julianday(StartedUtc))*86400 FROM Runs WHERE Id=?",(state.runs[run],))
             check(0<=age<355,'run-age')
@@ -117,18 +134,21 @@ def checkpoint(data,case,index,calls,discovery,prior,counts):
                 check(0<=duration<360,'duration')
                 print('run seconds',round(duration,3),flush=True)
     receipts={state.runs[r].lower().replace('-','')+f'-{n}.usage':count
-              for (r,n),count in zip(POSITIONS[:index],counts,strict=True)}
+              for (r,n),count in zip(positions,counts,strict=True)}
     check(receipts=={p.name:parse(p.read_bytes()) for p in data.glob('*.usage')},'usage')
     check(not state.child or not (data/(state.child.lower()+'.thread')).exists(),'child-exposed')
     return state,read,texts
 
 
 def validate(raw,name,state):
-    proposal=h.response(raw,name if name in DIRECT else 'call_tool')
+    allowed = name if isinstance(name,tuple) else (name if name in DIRECT else 'call_tool',)
+    proposal=h.response(raw,None if name is None else allowed)
     if name is None:
         linked.verified_report(proposal)
         return proposal
     cid,wire,args=proposal
+    if isinstance(name,tuple):
+        name=wire
     if wire=='call_tool':
         check(set(args)=={'name','arguments'} and args['name']==name,'proxy-target')
         args=args['arguments']
@@ -140,28 +160,28 @@ def validate(raw,name,state):
     return cid,name,args
 
 
-def script(i, name, data):
+def script(step, name, data):
     args = {}
     if name == 'load_skill':
         args = dict(skill_id=SKILL)
-    if i == 3:
+    if name in ('delegate_task','detach_task'):
         args = dict(targetId='Analyst',brief=dict(objective='Ask which environment then read README.md',
             relevantContext='Release checks',priorDecisions='None',constraints='Read only',
             expectedResult='Only JSON with string fields source, environment, component and required_state'))
-    if i == 6:
+    if name == 'ask_parent':
         args = dict(text=linked.QUESTION)
-    if i == 9:
+    if name == 'answer_child':
         with closing(sqlite3.connect(data/'agentfletch.db')) as db:
             task,question = db.execute('SELECT Task,Question FROM Questions').fetchone()
         args = dict(taskId=task.lower(),questionId=question.lower(),text=linked.ANSWER)
-    if i == 10:
+    if name == 'read_file':
         args = dict(root='project',path='README.md')
     if name:
         wire,params = (name,args) if name in DIRECT else ('call_tool',dict(name=name,arguments=args))
         delta = dict(tool_calls=[dict(index=0,id='case-'+name,type='function',
                      function=dict(name=wire,arguments=json.dumps(params)))])
     else:
-        delta = dict(content=json.dumps(linked.FACTS,indent=2 if i==12 else None))
+        delta = dict(content=json.dumps(linked.FACTS,indent=2 if step==5 else None))
     frame = dict(id='test',model=DEEPSEEK,choices=[dict(index=0,delta=delta,
                  finish_reason='tool_calls' if name else 'stop')],
                  usage=dict(prompt_tokens=400,completion_tokens=30,total_tokens=430,
@@ -169,7 +189,7 @@ def script(i, name, data):
     return ('data: '+json.dumps(frame)+'\n\ndata: [DONE]\n\n').encode()
 
 
-def exercise(build, case, transport=None):
+def exercise(build, case, transport=None, *, direct_runs=()):
     require(__debug__ and linked.POLICY == EXTENDED and case in (linked,detached))
     env = {k:os.environ[k] for k in ('PATH','HOME','DOTNET_ROOT') if k in os.environ}
     env.update(TEST_REVIEW=case.EDGE, TEST_DEEPSEEK='1', TEST_HYBRID='1')
@@ -201,20 +221,27 @@ def exercise(build, case, transport=None):
                     calls,counts,prior=[],[],(None,[])
                     discovery=[[] for _ in STEPS]
                     deadline=time.monotonic()+1080
-                    for i,(run,n) in enumerate(POSITIONS):
-                        name='detach_task' if i==3 and case is detached else TOOLS[i]
+                    positions=[]
+                    step=0
+                    while step<len(linked.POSITIONS):
+                        i=len(positions)
+                        run,ordinal=linked.POSITIONS[step]
+                        n=ordinal+len(discovery[run])
+                        check(i<MAX_REQUESTS and n<=STEPS[run],'exchange-limit')
+                        name=next_action(case,step,discovery)
                         with h.gate(i,'preflight'):
                             body=h.packet(rx,16384)
-                            prior,read,texts=checkpoint(data,case,i,calls,discovery,prior,counts)
-                            admit(body,case,i,prior,calls,discovery,texts,read)
-                            check(alive() and deadline-time.monotonic()>=(13-i)*80,'deadline')
+                            prior,read,texts=checkpoint(data,case,step,calls,discovery,prior,counts,positions)
+                            admit(body,case,step,prior,calls,discovery,texts,read)
+                            check(alive() and deadline-time.monotonic()>=(MAX_REQUESTS-i)*80,'deadline')
                             check(source.read_bytes()==linked.FILES[source.name].encode() and
                                   (data/'agents.json').read_text()==catalog,'fixture')
                         if transport:
                             raw,count=transport(i,body,deadline,
                                 lambda: alive() and prior.release_by-time.monotonic()>=(STEPS[run]-n+1)*80)
                         else:
-                            raw=script(i,name,data)
+                            choice=name[1 if run in direct_runs else 0] if isinstance(name,tuple) else name
+                            raw=script(step,choice,data)
                             count=usage(raw,len(body),model=DEEPSEEK)
                         with h.gate(i,'response'):
                             value=validate(raw,name,prior)
@@ -222,18 +249,24 @@ def exercise(build, case, transport=None):
                                 check(all(c[0]!=value[0] for c in discovery[run]),'duplicate-call-id')
                             if name is None:
                                 prior=prior._replace(reports=prior.reports+(value,))
-                            elif i in BUSINESS:
-                                calls.append(value)
-                            else:
+                                step+=1
+                                category='verified report'
+                            elif value[1] in ('list_skills','load_skill','list_agents'):
+                                category='direct load' if value[1]=='load_skill' and n==1 else value[1]
                                 discovery[run].append(value)
+                            else:
+                                category=value[1]
+                                calls.append(value)
+                                step+=1
+                            positions.append((run,n))
                             counts.append(count)
                             check(alive() and time.monotonic()<min(prior.release_by,deadline),'late')
-                            print(case.EDGE,i+1,len(body),name or 'verified report',flush=True)
+                            print(case.EDGE,i+1,len(body),category,flush=True)
                             reply=memoryview(struct.pack('!I',len(raw))+raw)
                             while reply:
                                 reply=reply[os.write(tx,reply):]
                     require(browser.wait(timeout=30)==0)
-                    checkpoint(data,case,13,calls,discovery,prior,counts)
+                    checkpoint(data,case,step,calls,discovery,prior,counts,positions)
                     thread,view=parse((data/'ui.json').read_bytes())
                     check(thread==prior.parent.lower(),'thread')
                     case.panel(view,prior,prompt=request(case.EDGE))
@@ -246,11 +279,14 @@ def exercise(build, case, transport=None):
             with process(ui+[thread],env,data) as browser:
                 require(browser.wait(timeout=40)==0)
             require(not (data/'dispatches').exists())
-            checkpoint(data,case,13,calls,discovery,prior,counts)
+            checkpoint(data,case,step,calls,discovery,prior,counts,positions)
             require(source.read_bytes()==linked.FILES[source.name].encode())
             print('reopened, no redispatch',flush=True)
+            return len(positions)
 
 
 if __name__ == '__main__':
     require(not {'OLLAMA_API_KEY','OPENROUTER_API_KEY'}.intersection(os.environ))
-    exercise(Path(sys.argv[1]).resolve(), dict(linked=linked,detached=detached)[sys.argv[2]])
+    require(sys.argv[3:] in ([],['--direct']))
+    exercise(Path(sys.argv[1]).resolve(), dict(linked=linked,detached=detached)[sys.argv[2]],
+             direct_runs=range(3) if sys.argv[3:] else ())

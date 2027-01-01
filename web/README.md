@@ -1057,7 +1057,12 @@ python3 web/tests/hybrid_check.py "$build/ProviderFixture" linked
 python3 web/tests/hybrid_check.py "$build/ProviderFixture" detached
 ```
 
-The CLI is offline. Both agents use the normal hybrid menu and the controller
+The CLI is offline. Append `--direct` to script direct loading in each coordination
+run. Each run can list once before loading or load the explicitly known
+`delegation-v1` immediately. Both paths require the matching same-run receipt
+and exact scoped disclosure before any proxy call. Only the assigning parent
+uses `list_agents` and must do so before assignment. Discovery never carries
+over to a new run. Both agents use the normal hybrid menu and the controller
 checks complete serialized requests including repeated disclosures, task notices,
 paired calls, the four factual fields and exact approval scope. The synthetic
 owner gets the result in Chromium and reopens the same thread after host replacement.
@@ -1074,8 +1079,8 @@ metered comparison reject more than 8,192 reported input or 3,072 completion
 tokens per exchange. Reserve $0.025 locally per request ($0.325 per case),
 with a new durable single-use reservation before each send. These are admission
 bounds, not a guarantee of actual charges. Preserve the exact rate window, model,
-stable per-call usage and balance checks, no retry or fallback, and the sequence
-4/3/3/2/1 with 80 seconds per exchange including settlement. Leave five seconds
+stable per-call usage and balance checks, no retry or fallback, and per-run maxima
+4/3/3/2/1 (10–13 exchanges total) with 80 seconds per exchange including settlement. Leave five seconds
 per run for release and checkpointing. Allow at most 1,080 seconds for the
 exchange loop and 1,200 seconds overall inside one UTC hour. Test only one linked
 journey first. Require review of its outcome before detached. Report buffered
