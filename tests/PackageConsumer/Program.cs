@@ -45,6 +45,7 @@ CheckApi(typeof(SqliteAgentStore), ["AgentFletch", "Microsoft.Data.Sqlite", "Mic
     "Microsoft.EntityFrameworkCore.Abstractions", "Microsoft.EntityFrameworkCore.Relational",
     "Microsoft.EntityFrameworkCore.Sqlite"]);
 
+await CatalogComparison.VerifyAsync(token);
 await MiddlewareMatrix.VerifyAsync(token);
 
 const int repetitions = 10;
