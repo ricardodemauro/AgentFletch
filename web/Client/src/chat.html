@@ -200,7 +200,8 @@
             <p>20 minute timeout · 60 minute catch-up. Drafts stay inactive. Repeating a create command finds the same draft, even after archive. Sign out to revoke chat access.</p>
           } @else if (agent() === 'Researcher · DDGS 9.16.1 (offline)') {
             <h1>Check a documentation source</h1>
-            <p>Try “What limits the number of results?” This local demo searches synthetic DDGS metadata and cites the approved PyPI link. No live lookup.</p>
+            <p>This offline demo answers “What limits the number of results?” using synthetic DDGS metadata. No live lookup.</p>
+            <button [disabled]="!!draft()" (click)="draft.set('What limits the number of results?')">Insert example question</button>
           } @else if (editing()) {
             <h1>Review a change before saving</h1>
             <p>Try “Create {{files()[0]}} Write a short release summary” or “Edit {{files()[0]}} Add a reminder to test offline”.

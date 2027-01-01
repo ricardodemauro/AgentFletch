@@ -1225,7 +1225,12 @@ def verify_research(site, fixture, browser):
         state(tab, "Ready")
         tab.get_by_label("Agent", exact=True).select_option(agent)
         expect(tab.get_by_text("Local mock")).to_be_visible()
-        send()
+        insert = button(tab, "Insert example question")
+        insert.click()
+        expect(editor(tab)).to_have_value("What limits the number of results?")
+        expect(insert).to_be_disabled()
+        assert not receipts()
+        button(tab, "Send").click()
         expect(cited).to_have_attribute("href", url)
         expect(tab.locator("article af-markdown code").last).to_have_text("max_results")
         state(tab, "Ready")
@@ -1241,7 +1246,7 @@ def verify_research(site, fixture, browser):
         expect(cited).to_have_count(1)
         assert receipts() == saved
 
-    tab.set_viewport_size({"width": 390, "height": 844})
+    tab.set_viewport_size({"width": 320, "height": 844})
     # Same conversation and call IDs. A previous receipt must never authorize the next turn.
     for failure, reason, calls in [
         ("outside", "No approved DDGS", 1), ("challenge", "did not return HTTP 200", 1),
@@ -1274,6 +1279,37 @@ def verify_research(site, fixture, browser):
                 expect(reply).to_contain_text(reason)
                 expect(reply.locator("a")).to_have_count(0)
                 assert receipts() == saved
+
+    with site.running(fixture, research="hold-fetch"):
+        tab.goto(link)
+        pair(tab, site)
+        state(tab, "Ready")
+        editor(tab).fill("What is the PyPI upload size limit?")
+        button(tab, "Send").click()
+        expect(tab.locator("article:not(.user,.stream) af-markdown").last).to_contain_text("No search or fetch")
+        state(tab, "Ready")
+        expect(cited).to_have_count(1)
+        assert receipts() == saved
+        send()
+        deadline = time.monotonic() + 10
+        # Cancel an executing fetch, after the recipe and search settled.
+        while len(now := receipts()) < len(saved) + 3 or now[-1][-1] != 1:
+            assert time.monotonic() < deadline, "fetch did not enter Executing"
+            time.sleep(0.05)
+        button(tab, "Stop").click()
+        expect(tab.get_by_role("alert")).to_contain_text("Last run cancelled")
+        assert snapshot(tab)["status"] == "Cancelled"
+        stopped = receipts()
+        assert stopped[:-1] == now[:-1] and stopped[-1] == (*now[-1][:-1], 4)  # Uncertain
+        assert stopped[-1][2:4] == ("fetch", "fetch_page")
+        saved = stopped
+
+    with site.running(research=True):
+        tab.goto(link)
+        pair(tab, site)
+        expect(tab.get_by_role("alert")).to_contain_text("Last run cancelled")
+        expect(cited).to_have_count(1)
+        assert receipts() == saved
 
     assert not external and not any(s in json.dumps(wire) for s in
         ["search_web", "fetch_page", "toolResult", "toolCall", "canary", "verification required",

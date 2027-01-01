@@ -331,7 +331,9 @@ HTTP responses and disposable data. It does not verify live model quality.
 
 Start the published host with `AGENTFLETCH_RESEARCH=offline-ddgs-v1`. In a new chat choose
 **Researcher · DDGS 9.16.1 (offline)** and ask “What limits the number of results?”
-This deterministic example recognizes `limit` or `max_results` and answers one question.
+Use **Insert example question** to fill the composer, then **Send**. The shortcuts
+`limit` and `max_results` also work on their own. Other questions get a scope
+notice without a lookup or citation, even if they contain the same keywords.
 It uses synthetic search and version metadata, even when provider keys exist. Opening
 the cited PyPI link yourself leaves the app. The app never visits it.
 
