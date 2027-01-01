@@ -75,6 +75,7 @@ def run(site, fixture, browser):
             assert count() == index + 1
         link = phone.url
         # Two editors open the same revision. The losing tab retains its exact unsent draft.
+        editor(desktop).fill('Local draft only')
         other = context.new_page()
         other.goto(site.origin)
         for tab, guide in ((desktop, 'revised'), (other, 'preserve me')):
@@ -89,6 +90,9 @@ def run(site, fixture, browser):
         expect(other.get_by_role('dialog')).to_contain_text('Nothing was overwritten')
         expect(other.get_by_label('Instructions', exact=True)).to_have_value('preserve me')
         expect(other.get_by_label('Agent model')).to_have_value('owner-ollama-gpt-oss-120b-v1')
+        state(desktop, 'Read only')
+        expect(desktop.locator('#retired-text')).to_have_value('Local draft only')
+        expect(button(desktop, 'Send')).to_have_count(0)
         other.close()
         assert count() == 2
         editor(phone).fill('Hold')

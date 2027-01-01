@@ -281,7 +281,7 @@
       @let count = queue().steering.length + queue().followUp.length;
       @let blocked = !!pending() || uncertain();
       @if (active()?.archived) {
-        @if (active()?.destination) { <p class="notice">Read-only history. Review the current model in My agents before starting a new chat.</p> } @else if (sessionModel() && active()?.model) {
+        @if (sessionModel() && active()?.model) {
           <p class="notice">Read-only Ollama history. The configuration or session changed. Start a new chat to send.</p>
         } @else if (planning()) {
           @if (active()?.plannerRecovery || active()?.status === 'Interrupted') {
@@ -294,7 +294,7 @@
             <p class="notice">Read-only planner history. Start a new authorized planner chat to manage drafts.</p>
           }
         } @else if (active()?.display) {
-          <p class="notice">Read-only history. This agent revision is unavailable. Start a new chat with a current agent.</p>
+          <p class="notice">Read-only history. {{active()?.destination ? 'Review the current model in My agents before starting a new chat.' : 'This agent revision is unavailable. Start a new chat with a current agent.'}}</p>
           @if (uncertain()) {
             <p role="alert">Delivery unconfirmed. Check saved history before sending anything again.</p>
           }
