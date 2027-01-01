@@ -132,6 +132,11 @@ def verify(output, home, chromium):
             model, = json.loads(site.request('/api/models'))
             assert not model['configured'] and model['revision']
             assert site.data != demo and demo.exists()
+        site.data = home / ".agentfletch-loopback"
+        with launch(site, env, "--loopback") as local:
+            site.request("/api/session", 204, "POST", {"code": local})
+            model, = json.loads(site.request("/api/models"))
+            assert not model["configured"] and model["id"] == "v1/loopback-ollama/llama3.2:1b"
         site.data = demo
         with launch(site, env) as new:
             assert new != code

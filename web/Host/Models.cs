@@ -87,7 +87,8 @@ internal sealed class Models
         Session = session;
         if (session != null)
         {
-            Add("Ollama", SessionOllama.Model, "GPT-OSS 120B", "session-ollama", null);
+            if (session.Loopback) Add("Ollama", LoopbackOllama.Model, "Loopback · Llama 3.2 1B", "loopback-ollama", null);
+            else Add("Ollama", SessionOllama.Model, "GPT-OSS 120B", "session-ollama", null);
             return;
         }
         Add("Ollama", "kimi-k2.7-code", "Kimi K2.7 Code", "ollama", "OLLAMA_API_KEY");

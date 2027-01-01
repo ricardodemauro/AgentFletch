@@ -127,6 +127,7 @@ class Chat {
   agents = signal<string[]>([]);
   agent = signal('');
   models = signal<ModelOption[]>([]);
+  loopback() { return this.sessionModel()?.id === 'v1/loopback-ollama/llama3.2:1b'; }
   sessionModel() { return this.models().find(m => m.revision); }
   providerStale = signal(false);
   providerChanged() {

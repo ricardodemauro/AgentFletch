@@ -8,7 +8,7 @@ using Microsoft.Extensions.AI;
 
 // Text by default. Only host-granted profiles admit fixed tools. No client-supplied URL, headers, routing parameters or tools.
 internal sealed class ProviderClient(ModelOption target, string? key, SemaphoreSlim slots,
-    Func<HttpMessageHandler> transport, Action<DirectoryUsage>? observe = null, Func<bool>? granted = null, int number = 0, AgentFletch.ThreadSnapshot? checklist = null, bool inspecting = false, ReviewStage? stage = null, Action<CompletionStop>? onStop = null, CompletionBudget? budget = null, bool meteredText = false, CancellationToken revocation = default) : IChatClient
+    Func<HttpMessageHandler> transport, Action<DirectoryUsage>? observe = null, Func<bool>? granted = null, int number = 0, AgentFletch.ThreadSnapshot? checklist = null, bool inspecting = false, ReviewStage? stage = null, Action<CompletionStop>? onStop = null, CompletionBudget? budget = null, bool meteredText = false, CancellationToken revocation = default, string? loopbackDigest = null) : IChatClient
 {
     private readonly CompletionBudget _budget = budget ?? CompletionBudget.Standard;
     private const int MaxBytes = 1024 * 1024;
@@ -21,12 +21,15 @@ internal sealed class ProviderClient(ModelOption target, string? key, SemaphoreS
     };
 
     // Match the acceptance transport's one-dial rule. Keep the platform proxy and TLS policy.
-    internal static HttpMessageHandler Transport()
+    internal static HttpMessageHandler Transport() => Transport(false);
+
+    internal static HttpMessageHandler Transport(bool loopback)
     {
         var dials = 0;
         return new SocketsHttpHandler
         {
             AllowAutoRedirect = false,
+            UseProxy = !loopback,
             UseCookies = false,
             ConnectCallback = async (context, token) =>
             {
@@ -35,7 +38,12 @@ internal sealed class ProviderClient(ModelOption target, string? key, SemaphoreS
                 var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
                 try
                 {
-                    await socket.ConnectAsync(context.DnsEndPoint, token);
+                    if (loopback)
+                    {
+                        if (context.DnsEndPoint is not { Host: "127.0.0.1", Port: 11434 }) throw new IOException();
+                        await socket.ConnectAsync(IPAddress.Loopback, 11434, token);
+                    }
+                    else await socket.ConnectAsync(context.DnsEndPoint, token);
                     return new NetworkStream(socket, ownsSocket: true);
                 }
                 catch { socket.Dispose(); throw; }
@@ -70,7 +78,7 @@ internal sealed class ProviderClient(ModelOption target, string? key, SemaphoreS
         var body = JsonSerializer.SerializeToUtf8Bytes(payload);
         if (body.Length > 65536)
             throw new InvalidDataException();
-        var request = new HttpRequestMessage(HttpMethod.Post, Router ?
+        var request = new HttpRequestMessage(HttpMethod.Post, loopbackDigest != null ? LoopbackOllama.Chat : Router ?
             "https://openrouter.ai/api/v1/chat/completions" : "https://ollama.com/v1/chat/completions")
         {
             Version = HttpVersion.Version11,
@@ -78,7 +86,7 @@ internal sealed class ProviderClient(ModelOption target, string? key, SemaphoreS
             Content = new ByteArrayContent(body)
         };
         request.Headers.ConnectionClose = true;
-        request.Headers.Authorization = new("Bearer", key ?? throw new InvalidOperationException());
+        if (loopbackDigest == null) request.Headers.Authorization = new("Bearer", key ?? throw new InvalidOperationException());
         request.Headers.Accept.ParseAdd("text/event-stream");
         request.Content.Headers.ContentType = new("application/json");
         return request;
@@ -88,7 +96,12 @@ internal sealed class ProviderClient(ModelOption target, string? key, SemaphoreS
         ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         // The session profile has no default key. Only the per-call middleware supplies one.
-        if (key == null) throw new InvalidOperationException();
+        if (loopbackDigest != null)
+        {
+            if (target.Id != LoopbackOllama.Route || target.Model != LoopbackOllama.Model || key != null ||
+                !revocation.CanBeCanceled || observe != null) throw new InvalidOperationException();
+        }
+        else if (key == null) throw new InvalidOperationException();
         using var lifetime = revocation.CanBeCanceled
             ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, revocation) : null;
         cancellationToken = lifetime?.Token ?? cancellationToken;
@@ -98,6 +111,8 @@ internal sealed class ProviderClient(ModelOption target, string? key, SemaphoreS
         await slots.WaitAsync(cancellationToken);
         try
         {
+            if (loopbackDigest != null && await LoopbackOllama.Inventory(cancellationToken) != loopbackDigest)
+                throw new InvalidDataException();
             using var client = new HttpMessageInvoker(transport());
             var turn = observe == null || meteredText ? null : new ToolTurn(checklist, inspecting, stage);
             using var request = Request(messages, options, turn);
@@ -140,7 +155,7 @@ internal sealed class ProviderClient(ModelOption target, string? key, SemaphoreS
                     if (held != null)
                     {
                         pending = held.ToString();
-                        if (pending.Contains(key, StringComparison.Ordinal))
+                        if (key != null && pending.Contains(key, StringComparison.Ordinal))
                             throw new InvalidDataException();
                     }
                     // A proposal can immediately incur another request. Do not
@@ -148,7 +163,7 @@ internal sealed class ProviderClient(ModelOption target, string? key, SemaphoreS
                     if ((meteredText || turn?.Planning == true || turn?.Proposed == true) && usage == null) throw new InvalidDataException();
                     if (usage != null) observe!(usage);
                     var final = turn?.Proposed == true
-                        ? new ChatResponseUpdate(ChatRole.Assistant, [turn.Complete(key)]) { FinishReason = ChatFinishReason.ToolCalls }
+                        ? new ChatResponseUpdate(ChatRole.Assistant, [turn.Complete(key!)]) { FinishReason = ChatFinishReason.ToolCalls }
                         : new ChatResponseUpdate(ChatRole.Assistant, pending) { FinishReason = ChatFinishReason.Stop };
                     if (usage != null)
                         final.Contents.Add(new UsageContent(new UsageDetails
@@ -193,7 +208,7 @@ internal sealed class ProviderClient(ModelOption target, string? key, SemaphoreS
                         if (calls.GetArrayLength() != 1) throw Reject(CompletionStop.MultipleCalls);
                         if (turn == null || held == null || number > (turn.Planning ? 5 : inspecting ? 4 : 1) || held.Length > MaxToolText)
                             throw new InvalidDataException();
-                        turn.Append(calls[0], key, Reject);
+                        turn.Append(calls[0], key!, Reject);
                     }
                 }
                 if (choice.TryGetProperty("finish_reason", out var reason) && reason.ValueKind != JsonValueKind.Null)
@@ -218,9 +233,9 @@ internal sealed class ProviderClient(ModelOption target, string? key, SemaphoreS
                 }
                 // Withhold a possible fragmented reflection of the Authorization credential.
                 pending += text;
-                if (pending.Contains(key, StringComparison.Ordinal))
+                if (key != null && pending.Contains(key, StringComparison.Ordinal))
                     throw new InvalidDataException();
-                var keep = Math.Min(key.Length - 1, pending.Length);
+                var keep = key == null ? 0 : Math.Min(key.Length - 1, pending.Length);
                 while (keep > 0 && !pending.AsSpan().EndsWith(key.AsSpan(0, keep), StringComparison.Ordinal))
                     keep--;
                 if (pending.Length > keep)

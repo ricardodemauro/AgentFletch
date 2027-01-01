@@ -2,8 +2,10 @@ using System.Text.Json;
 
 // One paired owner's in-memory credential. Never put a key into a catalog entry,
 // persistent binding, settings response, exception or long-lived dispatcher.
-internal sealed class SessionOllama
+internal sealed class SessionOllama(bool loopback)
 {
+    internal bool Loopback { get; } = loopback;
+    private string? digest;
     internal const string Route = "v1/session-ollama/gpt-oss:120b";
     internal const string Model = "gpt-oss:120b";
     private readonly object gate = new();
@@ -14,7 +16,8 @@ internal sealed class SessionOllama
     private CancellationTokenSource? lease;
 
     internal static bool Managed(string binding) =>
-        binding is Models.Assistant + "/" + Route or Models.Editor + "/" + Route;
+        binding is Models.Assistant + "/" + Route or Models.Editor + "/" + Route or
+            Models.Assistant + "/" + LoopbackOllama.Route or Models.Editor + "/" + LoopbackOllama.Route;
 
     internal object Catalog(ModelOption option)
     {
@@ -22,7 +25,7 @@ internal sealed class SessionOllama
             return new { option.Id, option.Provider, option.Model, option.Label, configured = Active, revision };
     }
 
-    private bool Active => key != null && !session.IsCancellationRequested;
+    private bool Active => (Loopback ? digest != null : key != null) && !session.IsCancellationRequested;
 
     internal bool Allows(Guid thread)
     {
@@ -51,6 +54,7 @@ internal sealed class SessionOllama
         {
             var previous = lease;
             key = null;
+            digest = null;
             lease = null;
             threads.Clear();
             revision = Guid.NewGuid();
@@ -72,7 +76,18 @@ internal sealed class SessionOllama
                 return Results.BadRequest();
 
             string? replacement = null;
-            if (action.ValueEquals("enable"))
+            string? localDigest = null;
+            if (Loopback && action.ValueEquals("enable"))
+            {
+                if (root.EnumerateObject().Count() != 4 || !root.GetProperty("route").ValueEquals(LoopbackOllama.Route) ||
+                    root.GetProperty("consent").ValueKind != JsonValueKind.True) return Results.BadRequest();
+                if (!owner.Authorized(context, out var current)) return Results.Unauthorized();
+                lock (gate) if (expected != revision) return Results.Conflict();
+                using var check = CancellationTokenSource.CreateLinkedTokenSource(current, context.RequestAborted);
+                localDigest = await LoopbackOllama.Inventory(check.Token);
+                if (localDigest == null) return Results.UnprocessableEntity();
+            }
+            else if (action.ValueEquals("enable"))
             {
                 if (root.EnumerateObject().Count() != 5 || !root.TryGetProperty("route", out var route) ||
                     !route.ValueEquals(Route) || !root.TryGetProperty("consent", out var consent) ||
@@ -93,15 +108,17 @@ internal sealed class SessionOllama
                     return Results.Unauthorized();
                 if (expected != revision) return Results.Conflict();
                 Clear();
-                if (replacement != null)
+                if (replacement != null || localDigest != null)
                 {
                     lease = new();
                     session = lifetime;
                     key = replacement;
+                    digest = localDigest;
                 }
                 return Results.NoContent();
             }
         }
+        catch (KeyNotFoundException) { return Results.BadRequest(); }
         catch (JsonException) { return Results.BadRequest(); }
         catch (InvalidOperationException) { return Results.BadRequest(); }
     }
@@ -111,10 +128,10 @@ internal sealed class SessionOllama
     {
         lock (gate)
         {
-            if (!Allows(thread) || option.Id != Route) return null;
+            if (!Allows(thread) || option.Id != (Loopback ? LoopbackOllama.Route : Route)) return null;
             var token = lease!.Token;
-            return new ProviderClient(option, key!, slots, () => new Fence(this, thread, token, transport()),
-                onStop: stopped, revocation: token);
+            return new ProviderClient(option, key, slots, () => new Fence(this, thread, token, Loopback ? ProviderClient.Transport(true) : transport()),
+                onStop: stopped, revocation: token, loopbackDigest: digest);
         }
     }
 
