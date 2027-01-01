@@ -291,6 +291,13 @@
           }
         } @else if (active()?.display) {
           <p class="notice">Read-only history. This agent revision is unavailable. Start a new chat with a current agent.</p>
+          @if (uncertain()) {
+            <p role="alert">Delivery unconfirmed. Check saved history before sending anything again.</p>
+          }
+          @if (draft()) {
+            <label for="retired-text">{{uncertain() ? 'Local copy' : 'Unsent draft'}} · copy before leaving</label>
+            <div class="composer"><textarea id="retired-text" rows="2" readonly [value]="draft()"></textarea></div>
+          }
         } @else {
         <p class="notice">Read-only history. The editor grant changed. Start a new chat to use the currently approved files.</p>
         }

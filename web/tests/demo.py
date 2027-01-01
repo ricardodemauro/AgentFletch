@@ -166,6 +166,7 @@ def browser_check(site, env):
             expect(answers).to_have_text(['New revision'])
             state(tab, 'Ready')
             second = tab.url
+            editor(tab).fill('Keep this unsent line')
             assert first != second
             desktop.get_by_role('button').filter(has_text='Review helper').click()
             button(other, 'Archive agent').click()
@@ -179,6 +180,10 @@ def browser_check(site, env):
             other.close()
             state(tab, 'Read only')
             expect(tab.locator('.notice')).to_contain_text('This agent revision is unavailable')
+            copy = tab.get_by_label('Unsent draft')
+            expect(copy).to_have_value('Keep this unsent line')
+            expect(copy).not_to_be_editable()
+            expect(button(tab, 'Send')).to_have_count(0)
         with launch(site, env):
             tab.set_viewport_size({'width': 1200, 'height': 800})
             tab.reload()
