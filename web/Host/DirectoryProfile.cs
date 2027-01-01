@@ -44,7 +44,8 @@ internal sealed class DirectoryProfile : ITool<DirectoryProfile.Entry, string>
 internal sealed class ToolTurn(ThreadSnapshot? checklist, bool inspecting, ReviewStage? stage = null)
 {
     private string? name;
-    private bool Allowed(string? tool) => stage != null ? stage.Wire(tool) : checklist == null ? tool == DirectoryProfile.Lookup :
+    internal bool Planning => checklist?.Thread.AgentId == CloudPlanner.Label;
+    private bool Allowed(string? tool) => Planning ? tool is "list_skills" or "load_skill" or "call_tool" : stage != null ? stage.Wire(tool) : checklist == null ? tool == DirectoryProfile.Lookup :
         tool == TodoTool.ToolName || inspecting && WorkspaceProfile.Reader(tool);
     private bool Offered(string? tool) => stage is { Hybrid: true } ? stage.Wire(tool) : stage != null ? stage.Offers(tool) : Allowed(tool) && (!inspecting || tool != TodoTool.ToolName ||
         checklist?.Thread.ActiveRunId is Guid run && WorkspaceProfile.CanPlan(checklist, run));
@@ -56,7 +57,7 @@ internal sealed class ToolTurn(ThreadSnapshot? checklist, bool inspecting, Revie
     public void Configure(Dictionary<string, object> payload, IEnumerable<ChatMessage> messages, ChatOptions? options)
     {
         var tools = options?.Tools?.Cast<AIFunctionDeclaration>().ToArray();
-        if (tools == null || (stage == null && tools.Length != (inspecting ? 4 : 1)) || tools.Any(t => !Allowed(t.Name)) ||
+        if (tools == null || (stage == null && tools.Length != (Planning ? 3 : inspecting ? 4 : 1)) || tools.Any(t => !Allowed(t.Name)) ||
             tools.DistinctBy(t => t.Name).Count() != tools.Length)
             throw new InvalidDataException();
         payload["stream_options"] = new { include_usage = true };
@@ -72,7 +73,7 @@ internal sealed class ToolTurn(ThreadSnapshot? checklist, bool inspecting, Revie
         string? pending = null;
         string? pendingName = null;
         JsonElement args = default;
-        var current = checklist == null || stage?.Child == true ? null : TodoTool.Read(checklist);
+        var current = Planning || checklist == null || stage?.Child == true ? null : TodoTool.Read(checklist);
         // Plain chat history selects a contiguous suffix of runs. Tool call IDs
         // are unique only within a run, so match receipts by position too.
         var window = messages.ToArray();
@@ -87,14 +88,14 @@ internal sealed class ToolTurn(ThreadSnapshot? checklist, bool inspecting, Revie
                     throw new InvalidDataException();
                 if (checklist != null)
                 {
-                    if (stage is { Hybrid: true })
+                    if (Planning || stage is { Hybrid: true })
                     {
                         if (remaining < 1 || remaining > checklist.Invocations.Length) throw new InvalidDataException();
                         var receipt = checklist.Invocations[^remaining];
                         if (pendingName == "call_tool" && receipt.Call.Name != pendingName)
                         {
                             if (args.EnumerateObject().Count() != 2 || !args.GetProperty("name").ValueEquals(receipt.Call.Name) ||
-                                receipt.Call.Name != "list_agents" && !stage.Known(receipt.Call.Name) ||
+                                (Planning ? receipt.Call.Name is not ("list_agents" or "get_schedule" or "list_schedules") : receipt.Call.Name != "list_agents" && !stage!.Known(receipt.Call.Name)) ||
                                 WorkspaceProfile.Reader(receipt.Call.Name) || receipt.Call.Name == TodoTool.ToolName)
                                 throw new InvalidDataException();
                             pendingName = receipt.Call.Name;

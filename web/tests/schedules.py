@@ -13,6 +13,127 @@ from browser import button, pair, editor, state
 from published import Site
 
 
+def cloud_planner(site, fixture, browser):
+    label = "Schedule planner · Ollama GPT-OSS 120B"
+    context = browser.new_context(ignore_https_errors=True, has_touch=True)
+    tab = context.new_page()
+    peer = context.new_page()
+    prompt = "Every Monday at 09:00 Europe/Lisbon outline team blockers"
+
+    def count():
+        return len((site.data / "dispatches").read_text().splitlines())
+
+    def ask(message):
+        tab.goto(site.origin)
+        state(tab, "Ready")
+        tab.get_by_label("Agent", exact=True).select_option(label)
+        editor(tab).fill(message)
+        button(tab, "Send").click()
+        expect(tab.locator("article.user")).to_have_count(1)
+
+    def answered(text):
+        expect(tab.locator("article:not(.user):not(.stream)").last).to_contain_text(text, timeout=12000)
+        state(tab, "Ready")
+
+    def decide(page, item, action):
+        url = "/api/threads/" + page.url.split("/")[-1] + "/schedule-decision"
+        return page.evaluate("""async ([url, item, action]) => (await fetch(url, {method:'POST',
+            headers:{'Content-Type':'application/json', 'X-XSRF-TOKEN':document.cookie.split('__Host-XSRF-TOKEN=')[1].split(';')[0]},
+            body:JSON.stringify({run:item.run, digest:item.digest, action})})).status""", [url,item,action])
+
+    def proposal():
+        url = "/api/threads/" + tab.url.split("/")[-1] + "/schedule-review"
+        return tab.evaluate("""async url => (await (await fetch(url, {method:'POST',
+            headers:{'Content-Type':'application/json', 'X-XSRF-TOKEN':document.cookie.split('__Host-XSRF-TOKEN=')[1].split(';')[0]},
+            body:'{}'})).json()).pending""", url)
+
+    with site.running(fixture, planner="cloud"):
+        tab.goto(site.origin)
+        pair(tab, site)
+        state(tab, "Ready")
+        ask("Remind me next week")
+        answered("Which days")
+        expect(tab.get_by_text("No draft change recorded", exact=False)).to_be_visible()
+        for bad in ("Other target", "Bad fields"):
+            ask(bad)
+            answered("refused")
+        ask(prompt)
+        expect(button(tab, "Approve draft change")).to_be_visible()
+        with sqlite3.connect(site.data / "agentfletch.db") as db:
+            assert db.execute("SELECT count(*) FROM Schedules").fetchone() == (0,)
+        peer.goto(tab.url)
+        expect(button(peer, "Approve draft change")).to_be_visible()
+        item = proposal()
+        assert item["proposed"]["plan"]["time"] == "09:00" and item["action"] == "create_schedule"
+        assert decide(tab, dict(item,digest="0"*64), "approve") == 409
+        before = count()
+        button(tab, "Approve draft change").click()
+        answered("Confirmed · Paused · Revision 1")
+        expect(tab.get_by_text("Saved Paused · revision 1", exact=False)).to_be_visible()
+        assert decide(peer, item, "approve") == 409 and count() == before
+        peer.goto(site.origin + "/schedules")
+        peer.get_by_role("main").get_by_role("button", name="Team review").click()
+        expect(peer.get_by_text("Paused · Revision 1")).to_be_visible()
+        key = peer.url.split("/")[-1]
+        ask("List my drafts")
+        answered(key)
+        ask("Show my draft " + key)
+        expect(button(tab, "Share with Ollama")).to_be_visible()
+        before = count()
+        button(tab, "Reject").click()
+        answered("not shared")
+        assert count() == before
+        ask("Show my draft " + key)
+        button(tab, "Share with Ollama").click()
+        answered("09:00")
+        tab.set_viewport_size({"width":390,"height":844})
+        change = "Change the time to 10:30 on " + key
+        ask(change)
+        button(tab, "Share with Ollama").tap()
+        expect(button(tab, "Approve draft change")).to_be_visible()
+        peer.get_by_label("Title",exact=True).fill("Owner revision")
+        button(peer,"Preview times").click()
+        button(peer,"Save draft").click()
+        expect(peer.get_by_text("Paused · Revision 2")).to_be_visible()
+        button(tab, "Approve draft change").tap()
+        answered("conflict")
+        ask(change)
+        button(tab, "Share with Ollama").tap()
+        expect(tab.get_by_text("Proposed",exact=False).last).to_contain_text("10:30")
+        assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        button(tab, "Approve draft change").tap()
+        answered("Confirmed · Paused · Revision 3")
+        ask("Archive draft " + key)
+        button(tab, "Share with Ollama").tap()
+        expect(button(tab, "Approve draft change")).to_be_visible()
+        button(tab, "Reject").tap()
+        answered("refused")
+        ask("Archive draft " + key)
+        button(tab, "Share with Ollama").tap()
+        button(tab, "Approve draft change").tap()
+        answered("Confirmed · Archived · Revision 3")
+        saved = tab.url
+        peer.reload()
+        expect(peer.get_by_text("Draft edited", exact=False).first).to_be_visible()
+        expect(peer.get_by_text("Archived · Revision 3")).to_be_visible()
+        ask(prompt)
+        expect(button(tab, "Approve draft change")).to_be_visible()
+        before = count()
+        button(peer, "Sign out").click()
+        expect(tab.get_by_label("Pairing code")).to_be_visible()
+    with site.running(fixture, planner="cloud"):
+        tab.goto(saved)
+        pair(tab, site)
+        state(tab, "Read only")
+        expect(tab.locator("article:not(.user)").last).to_contain_text("Confirmed · Archived")
+        assert count() == before
+        with sqlite3.connect(site.data / "agentfletch.db") as db:
+            assert db.execute("SELECT count(*) FROM Schedules").fetchone() == (1,)
+            assert db.execute("SELECT count(*) FROM ToolInvocations WHERE Name='create_schedule' AND Status=3").fetchone() == (1,)
+        assert not (site.data / "timers.sqlite").exists()
+    context.close()
+
+
 def planner(site, browser):
     label = "Schedule planner · local"
     context = browser.new_context(ignore_https_errors=True, has_touch=True)
@@ -359,6 +480,8 @@ if __name__ == "__main__":
             drafts(Site(Path(sys.argv[1]), data), Path(sys.argv[2]).resolve(), browser)
         with TemporaryDirectory() as data:
             planner(Site(Path(sys.argv[1]), data), browser)
+        with TemporaryDirectory() as data:
+            cloud_planner(Site(Path(sys.argv[1]), data), Path(sys.argv[2]).resolve(), browser)
         with TemporaryDirectory() as lab:
             rehearse(Site(Path(sys.argv[1]), lab), Path(sys.argv[2]).resolve(), browser)
         print("PASS schedules", browser.version)

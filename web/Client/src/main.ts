@@ -1,3 +1,4 @@
+import { ScheduleApproval } from './schedule-approval';
 import { Schedules } from './schedules';
 import { DraftReview } from './draft-review';
 import { Markdown } from './markdown';
@@ -14,6 +15,7 @@ interface Message { role: 'user' | 'assistant'; stopReason?: string; content: {t
 type Mutation = 'prompt' | 'steer' | 'follow_up' | 'abort' | 'clear_queue' | 'drain' | 'recover';
 interface Checklist { version: number; items: {id: string; title: string; status: 'pending' | 'in_progress' | 'completed'}[] }
 interface Queue {
+  plannerReceipt?: string | null;
   workspaceReceipts?: string[] | null;
   checklist?: Checklist | null;
   directoryUsage?: {receipts: number; reported: number; complete: boolean; input: number; output: number; cached: number | null} | null;
@@ -30,7 +32,7 @@ type Event =
 
 @Component({
   selector: 'af-chat',
-  imports: [Schedules, DatePipe, ReviewPanel, Markdown, DraftReview],
+  imports: [ScheduleApproval, Schedules, DatePipe, ReviewPanel, Markdown, DraftReview],
   templateUrl: './chat.html'
 })
 class Chat {
@@ -120,7 +122,8 @@ class Chat {
   models = signal<ModelOption[]>([]);
   modelId = signal('');
   completed(list: Checklist) { return list.items.filter(item => item.status === 'completed').length; }
-  planning() { return this.agent() === 'Schedule planner · local'; }
+  cloudPlanner() { return this.agent() === 'Schedule planner · Ollama GPT-OSS 120B'; }
+  planning() { return this.cloudPlanner() || this.agent() === 'Schedule planner · local'; }
   editing() { return this.agent().startsWith("Workspace Editor · "); }
   workspace() { return this.agent().startsWith('Workspace · '); }
   hasSkill(name: string) { return this.workspace() && this.agent().split(' · ').at(-2)?.split(' + ').includes(name); }

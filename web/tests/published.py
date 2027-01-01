@@ -68,7 +68,7 @@ class Site:
             assert fixture and personal and workspace and not extra and not hosted
             extra = ["--prior-reviews"]
         if planner:
-            env["AGENTFLETCH_PLANNER"] = "weekly-v1"
+            env["AGENTFLETCH_PLANNER"] = "weekly-ollama-v1" if planner == "cloud" else "weekly-v1"
         if schedules:
             assert not hosted and not fixture
             env['AGENTFLETCH_LOCAL_SCHEDULES'] = schedules
