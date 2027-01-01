@@ -1400,12 +1400,18 @@ In the Linux session launcher, configure **Ollama Cloud** or **Ollama loopback**
 
 The list API returns `provider` only as a choice for an eligible session, otherwise null. Use its exact `profileId` and `generation` with the name, instructions and edit binding at the review endpoint, then submit those fields with the ticket. Do not send alias, skill, key or model overrides. Only the latest review is valid for two minutes. Replacement, revocation, sign-out, expiry and restart end access. Earlier chats are read-only. Reconfigure, review a fresh revision and start a new chat. Never assume cancellation retracts a request already sent.
 
-### Saved agent delegation (library only)
+### Saved agent delegation
 
-**My agents** does not enable delegation yet. The built-in task profiles retain their own controls. No existing saved agent acquires a target on upgrade.
+Delegation starts off. To offer one scripted local target, set `AGENTFLETCH_OWNER_LINK=outline-v1` before starting the direct local host with custom agents enabled. Leave it unset to remove the export. Restart rotates the export generation. The demo launcher clears these settings. Built-in task profiles keep their own controls.
+
+1. Pair and open **My agents → Create agent**. Enter a name and instructions. Choose **Linked task · Outline** under **Agent model**. To switch from a reader or session model, first save plain **Local Outline** without permissions.
+2. **Review permissions** shows the target name and ID (both Outline), export generation and data flow. **Approve and save** within two minutes. Only the reviewed revision and paired session can use that export.
+3. Choose **New chat**, select the saved agent and **Open linked task**. Enter up to 400 characters, one item per line. **Assign to Outline** sends the trimmed notes in a fixed numbering brief to one local child. The scripts ignore saved instructions. The child receives zero previous exchanges and has no tools or nested assignments. There are no provider, workspace, scheduling, background or handoff operations.
+4. Check the numbered lines, task and run IDs. One assignment per chat. Notes and results stay in local history. If delivery is unconfirmed, inspect the saved steps before doing anything else. Do not resubmit uncertain work.
+5. To remove permission, choose **Local Outline → Remove delegation and save**. Revision changes, archive, sign-out, session expiry and restart retire earlier access. Already dispatched work can settle. Reopen the old chat to inspect stored results without restarting work. Copy unsent notes before leaving. Authorize a fresh revision to use the export again.
+
+#### Library integration
 
 For a private scripted integration, see [RevisionLinkTests](../tests/AgentFletch.IntegrationTests/RevisionLinkTests.cs). A trusted host constructs a [RevisionLink](../src/AgentFletch/RevisionLink.cs) from its permitted target alias and fresh registry generation. Use its profile ID for the reviewed tool-free revision. After explicit owner approval, resolve that exact binding with the packaged skill root, local scripted clients and two independent cancellable grants. Reject an unmatched binding in the owner callback. Cancel the owner grant on logout, expiry or removal and the target grant before replacing the target, clients or recipe. Never recreate permission from stored data.
 
 The parent must load delegation-v1 this run and use the existing proxy for one linked assignment. Only the five brief fields go to the target as task input, up to 4,096 serialized characters. Include only necessary information. No prior exchanges, files, tools, questions, nested work or provider access for the child. The child returns up to 2,048 characters. Inspect pending tasks and receipts with `ReadTasksAsync` after restart. Never resubmit an uncertain assignment.
-
-The next editor increment needs a server-filtered local target, a review of the exact brief scope, mode, revision, session and generation, and a removal option. It must keep past tasks read-only and test competing reviews, session expiry and mobile layout before enabling the route.

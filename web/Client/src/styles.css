@@ -233,3 +233,4 @@ af-agent-editor button:disabled { cursor:default; background:#eef2f0; color:#526
 af-agent-editor fieldset { margin:12px 0; min-width:0; border:1px solid #bdd3ca; border-radius:12px }
 af-agent-editor input[type=checkbox] { display:inline-block; width:20px; height:20px; vertical-align:middle }
 af-agent-editor select { width:100%; min-height:44px; font-size:16px }
+.report.outline { white-space:pre-wrap }

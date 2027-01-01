@@ -33,6 +33,19 @@ internal sealed class Plans
     // Archived and live actions share one gate, including worker enrollment.
     private readonly ConcurrentDictionary<Guid, Session> _sessions = new();
 
+    private readonly bool _local;
+    internal Plans(SqliteAgentStore store, string directory, Func<Guid, bool> allowed, CancellationToken stopping,
+        AgentRunner runner, AgentDefinition parent)
+    {
+        _local = true;
+        _store = store;
+        _directory = directory;
+        _allowed = allowed;
+        _stopping = stopping;
+        _runner = runner;
+        _parent = parent;
+    }
+
     public Plans(SqliteAgentStore store, string directory, Func<Guid, bool> allowed, CancellationToken stopping, bool detached = false,
         ReviewEdge? edge = null, AgentRegistry? namedRegistry = null, CompletionStops? stops = null, Func<Guid, bool>? archived = null, RunTelemetryMiddleware? telemetry = null)
     {
@@ -180,6 +193,14 @@ internal sealed class Plans
         await session.Gate.WaitAsync(token);
         try
         {
+            if (_local)
+            {
+                if (request is not { Extra: null, TaskId: null, WakeOnQuestion: true, WakeOnResult: true } ||
+                    action != "wait" || request.Message?.Trim() is not { Length: > 0 and <= 400 } note ||
+                    session.Blocked || await Read(id, token) is not { } root || !root.Runs.IsEmpty ||
+                    request.Snapshot != Conversations.Snapshot(root) || !_allowed(id)) return Results.Conflict();
+                return await Start(session, id, _runner.StreamAsync(_parent, id, OwnerLink.Input + note, _stopping, token));
+            }
             if (await View(id, token) is not { } view)
                 return Results.NotFound();
             session.Blocked |= _background is { Running: false };

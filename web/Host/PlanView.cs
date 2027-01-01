@@ -2,7 +2,7 @@ using AgentFletch;
 using AgentFletch.Tools.Todo;
 using static Plans;
 
-internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnapshot? child, bool detached, ReviewEdge? edge = null, CompletionStops? stops = null)
+internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnapshot? child, bool detached, ReviewEdge? edge = null, CompletionStops? stops = null, string? localOwner = null)
 {
     private LinkedState Tree => state.Tree;
     private LinkedTask? Assignment => Tree.Tasks.SingleOrDefault();
@@ -118,6 +118,8 @@ internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnaps
                 run.DeliveryId != item.DeliveryId || run.Status != receipt.Status)
                 throw new InvalidDataException();
         }
+        if (localOwner != null)
+            return Local(snapshot, blocked);
         if (edge != null)
             return ProjectReview(edge, blocked, held, snapshot, recovery);
         foreach (var run in root.Runs)
@@ -271,8 +273,54 @@ internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnaps
         };
     }
 
+    private object Local(string snapshot, bool retired)
+    {
+        var initial = root.Runs.FirstOrDefault();
+        if (root.Runs.Length > 2 || child?.Runs.Length > 1 ||
+            initial != null && !initial.Input.StartsWith(OwnerLink.Input, StringComparison.Ordinal) ||
+            Assignment != null && (Assignment.Brief.RelevantContext != initial!.Input[OwnerLink.Input.Length..] ||
+                !root.Invocations.Any(i => i.RunId == initial.Id && i.Call.Name == "load_skill" && i.Status == InvocationStatus.Succeeded)))
+            throw new InvalidDataException();
+        var start = Tree.Receipts.SingleOrDefault(r => r.Delivery.Kind == DeliveryKind.Start);
+        var result = Tree.Receipts.SingleOrDefault(r => r.Delivery.Kind == DeliveryKind.Result);
+        var steps = new List<ReviewStep>();
+        if (initial != null)
+            steps.Add(new(localOwner!, Assignment == null ? initial.Status.ToString() : "Assigned via delegation-v1",
+                initial.Input[OwnerLink.Input.Length..], null));
+        if (start != null)
+            steps.Add(new(OwnerLink.Target, start.Status.ToString(), null, null));
+        string? report = null;
+        if (Delivered && Assignment?.Outcome is { Status: DelegationStatus.Completed, Text: { } text })
+        {
+            if (start?.Status != RunStatus.Completed || result?.Delivery.Outcome != Assignment.Outcome)
+                throw new InvalidDataException();
+            CheckReply(child!.Messages.Where(m => m.RunId == start.RunId), text);
+            CheckReply(root.Messages.Where(m => m.RunId == result.RunId), text);
+            report = text;
+        }
+        if (result != null)
+            steps.Add(new(localOwner!, report == null ? "No confirmed result" : "Received outline", null, report));
+        return new
+        {
+            snapshot,
+            owner = localOwner,
+            local = true,
+            retired,
+            steps,
+            taskId = TaskId,
+            childThread = child?.Thread.Id,
+            parentRun = initial?.Id,
+            childRun = start?.RunId,
+            resultRun = result?.RunId,
+            delivered = report != null,
+            status = Assignment?.Status.ToString(),
+            canStart = Empty && !retired,
+            phase = retired ? "Read only" : Interrupted ? "Blocked" : Running ? "Working" : "Ready"
+        };
+    }
+
     private bool Succeeded(ThreadSnapshot journal, Guid run, string? call, string name) =>
-        journal.Invocations.SingleOrDefault(i => i.RunId == run && !(edge?.Hybrid == true && ReviewStage.Auxiliary(i))) is { Status: InvocationStatus.Succeeded } item &&
+        journal.Invocations.SingleOrDefault(i => i.RunId == run && !((edge?.Hybrid == true || localOwner != null) && ReviewStage.Auxiliary(i))) is { Status: InvocationStatus.Succeeded } item &&
         item.Call.Name == name && (call == null || item.Call.CallId == call);
 
     private static void CheckReply(IEnumerable<AgentMessage> messages, string expected)

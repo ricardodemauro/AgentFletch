@@ -4,9 +4,10 @@ import { firstValueFrom } from 'rxjs';
 
 interface Menu { alias: string; skills: string[]; generation: string }
 interface Access { alias: string; skill: string }
+interface Link { profileId: string; generation: string; target: string }
 interface Provider { profileId: string; destination: string; generation: string; loopback: boolean }
-interface Review extends Access { provider: Provider | null; ticket: string }
-interface Summary { destination: string | null; alias: string | null; skill: string | null; retired: boolean; id: string; name: string; revision: number; binding: string; profileId: string; archived: boolean }
+interface Review extends Access { link: Link | null; provider: Provider | null; ticket: string }
+interface Summary { linked: boolean; destination: string | null; alias: string | null; skill: string | null; retired: boolean; id: string; name: string; revision: number; binding: string; profileId: string; archived: boolean }
 interface Detail { agent: Summary; instructions: string }
 interface Draft { name: string; instructions: string }
 const api = '/api/definitions';
@@ -24,6 +25,8 @@ export class AgentEditor {
   private injector = inject(Injector);
   private destroy = inject(DestroyRef);
   private modal = viewChild.required<ElementRef<HTMLDialogElement>>('modal');
+  link = signal<Link | null>(null);
+  assignment() { return this.profile() === this.link()?.profileId ? this.link() : null; }
   provider = signal<Provider | null>(null);
   profile = signal(profileId);
   selected() { return this.profile() === this.provider()?.profileId ? this.provider() : null; }
@@ -57,6 +60,7 @@ export class AgentEditor {
   }
 
   describe(value?: (Access & {destination?: string}) | Summary) {
+    if (value && 'linked' in value && value.linked) return 'Linked Outline';
     return value?.destination || [value?.alias && 'Read files in ' + value.alias,
       value?.skill && 'Load ' + value.skill].filter(Boolean).join(' · ') || 'None';
   }
@@ -132,10 +136,11 @@ export class AgentEditor {
     this.agents.set([]);
     this.menu.set(null);
     this.available.set(false);
-    const result = await this.request<{profiles: string[]; agents: Summary[]; menu: Menu | null; provider: Provider | null}>(api);
+    const result = await this.request<{profiles: string[]; agents: Summary[]; menu: Menu | null; link: Link | null; provider: Provider | null}>(api);
     if (!result) return;
     this.agents.set(result.agents);
     this.menu.set(result.menu);
+    this.link.set(result.link);
     this.provider.set(result.provider);
     this.available.set(result.profiles.includes(profileId));
     this.notice.set(message);
@@ -149,7 +154,7 @@ export class AgentEditor {
   }
 
   private initial(detail: Detail | null) {
-    if (!detail?.agent.destination) return profileId;
+    if (!detail?.agent.destination && !detail?.agent.linked) return profileId;
     return detail.agent.retired ? '' : detail.agent.profileId;
   }
 
@@ -176,7 +181,7 @@ export class AgentEditor {
   }
 
   reload() {
-    this.previous.set({...this.draft(), ...this.access(), destination:this.selected()?.destination});
+    this.previous.set({...this.draft(), ...this.access(), destination:this.assignment() ? 'Linked Outline' : this.selected()?.destination});
     this.begin(this.latest()!);
   }
 
@@ -198,11 +203,13 @@ export class AgentEditor {
     const url = api + (base ? '/' + base.id : '');
     const scoped = !archive && (this.access().alias || this.access().skill);
     const provider = this.selected();
+    const link = this.assignment();
     if (!archive && !this.profile()) return;
     const fields = {...body, ...this.draft(), profileId:this.profile(),
+      ...(link ? {generation:link.generation, target:link.target} : {}),
       ...(provider ? {generation:provider.generation} : {}),
       ...(scoped ? {...this.access(), generation:this.menu()?.generation} : {})};
-    if ((scoped || provider) && !archive && !this.review()) {
+    if ((scoped || provider || link) && !archive && !this.review()) {
       const preview = await this.request<Review>(url + '/review', fields);
       if (preview) {
         this.review.set(preview);

@@ -16,6 +16,10 @@ internal sealed record AgentDetails(string Agent, string Kind, string[] ModelIds
     {
         if (models.Bindings.TryGetValue(agent, out var binding) && binding.DefinitionId.HasValue)
         {
+            if (binding.LocalLink)
+                return new AgentDetails(agent, "local-link", [], "Local scripted", null, [Skill("delegation-v1", "Parent")],
+                    "None", "delegate_task → Outline", "One linked assignment. Only your notes and a fixed brief are shared. No history, files or network.")
+                { Display = binding.Display };
             if (binding.Destination != null)
                 return new AgentDetails(agent, "session", [], binding.Destination, null, [], "None", "None",
                     "Tool-free. Sends this agent’s identity, instructions, messages and recent history. Session approval only.")

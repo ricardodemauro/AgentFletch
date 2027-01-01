@@ -1,11 +1,20 @@
 <div class="column actions review-status">
-  <b>{{review()?.reviewer ? 'Project review' : detached() ? 'Background check' : linked() ? 'Workshop packs' : 'Ownership review'}}</b>
+  <b>{{!review() ? 'Task' : review()?.local ? 'Local linked task' : review()?.reviewer ? 'Project review' : detached() ? 'Background check' : linked() ? 'Workshop packs' : 'Ownership review'}}</b>
   <span role="status" class="status" [class.ready]="review()?.phase === 'Ready' && !offline()">{{offline() ? 'Reconnecting…' : review() ? review()!.owner + ' · ' + (detached() && review()!.canNote && review()!.phase === 'Working' ? 'Available' : review()!.phase) : 'Opening…'}}</span>
 </div>
 <main #timeline>
   <section class="column audit">
     @if (review(); as view) {
-      @if (linked() && view.taskId) {
+      @if (view.local) {
+        @if (view.taskId) {
+          <p role="note">Outline · {{view.status}} · {{view.delivered ? 'Delivered to parent' : 'Delivery unconfirmed'}}</p>
+          <details><summary>Task and run IDs</summary>
+            Task {{view.taskId}}<br>Parent run {{view.parentRun}}<br>Child thread {{view.childThread}}
+            @if (view.childRun) { <br>Child run {{view.childRun}} }
+            @if (view.resultRun) { <br>Return run {{view.resultRun}} }
+          </details>
+        }
+      } @else if (linked() && view.taskId) {
         <div class="supply">
           <b>{{view.reviewer || 'Supplies'}}</b>
           <span>{{view.status === 'WaitingForParent' ? 'Waiting for ' + view.owner : view.status}}</span>
@@ -20,9 +29,12 @@
         } @else if (step.completionLimited) {
           <p class="hint" role="status">The model reached its output limit. Check saved steps and the checklist before asking for a smaller review.</p>
         }
-        @if (step.result) { <p class="report">{{step.result}}</p> }
+        @if (step.result) { <p class="report" [class.outline]="view.local">{{step.result}}</p> }
       } @empty {
-        @if (view.reviewer) {
+        @if (view.local) {
+          <h1>Number a list</h1>
+          <p>Outline receives only these notes and a fixed brief. One local task, no shared history, tools or nesting. Saved instructions are ignored.</p>
+        } @else if (view.reviewer) {
           <h1>What should {{view.reviewer}} inspect?</h1>
           @if (view.handoffLead) {
             <p>{{view.handoffLead}} passes this conversation to {{view.reviewer}} with a brief and no prior exchanges. Files are read-only. Charges may apply.</p>
@@ -56,7 +68,16 @@
     </div>
   }
   @if (review(); as view) {
-    @if (view.recovery; as recovery) {
+    @if (view.local) {
+      @if (view.canStart) {
+        <label for="outline-notes">Notes for Outline · up to 400 characters</label>
+        <div class="composer"><textarea id="outline-notes" rows="3" maxlength="400" [value]="draft()" [readOnly]="disabled" (input)="draft.set($any($event.target).value)"></textarea></div>
+        <button class="primary" [disabled]="disabled || !draft().trim() || draft().trim().length > 400" (click)="act('wait')">Assign to Outline</button>
+      } @else {
+        @if (view.retired) { <p>Read-only history. No work will restart.</p> }
+        @if (draft()) { <label for="saved-note">Local copy · copy before leaving</label><div class="composer"><textarea id="saved-note" readonly [value]="draft()"></textarea></div> }
+      }
+    } @else if (view.recovery; as recovery) {
       @if (view.queued) { <section class="queue" [attr.aria-label]="'Queued for ' + view.owner"><p>{{view.queued}}</p></section> }
       <div class="notice">
         <span role="alert">{{recovery.detail}}</span>
