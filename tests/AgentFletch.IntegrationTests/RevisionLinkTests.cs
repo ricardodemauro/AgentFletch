@@ -147,6 +147,28 @@ public sealed class RevisionLinkTests : IDisposable
     }
 
     [Fact]
+    public async Task RevocationLeavesSteeringPendingWhileAlreadySentReplySettles()
+    {
+        var (store, row) = await Setup();
+        var gate = new ChatBarrier();
+        using var parent = new ScriptedChatClient(Say("already sent") with { Barrier = gate });
+        using var child = new ScriptedChatClient();
+        var (runner, agent) = await _link.ResolveAsync(store, row.Binding, parent, child, _folder.FullName,
+            _ => _owner.Token, _target.Token, Token);
+        var root = (await runner.CreateThreadAsync(agent.Id, Token)).Id;
+        var running = runner.RunAsync(agent, root, "go", Token);
+        await gate.Entered.WaitAsync(TimeSpan.FromSeconds(10), Token);
+        var pending = await runner.EnqueueAsync(agent, root, QueuedInputKind.Steering, "later", cancellationToken: Token);
+        _target.Cancel();
+        gate.Release();
+        var result = await running;
+        Assert.Equal(pending, Assert.Single((await store.ReadAsync(root, Token)).PendingInputs));
+        Assert.Equal(RunStatus.Completed, result.Run.Status);
+        Assert.Single(parent.Requests);
+        Assert.Empty(child.Requests);
+    }
+
+    [Fact]
     public async Task RevocationWhileModelIsRunningStopsAssignment()
     {
         var (store, row) = await Setup();

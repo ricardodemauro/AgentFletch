@@ -218,7 +218,12 @@ public sealed partial class AgentRunner(IAgentStore store)
             if (_linked != null && snapshot.LinkedRootId != null)
             {
                 Validate(snapshot, agent);
-                await _linked.Registry.Get(snapshot.Thread.AgentId).Definition.RequireCurrentReadScopeAsync(startToken);
+                var rootOwner = _linked.Registry.Get(snapshot.Thread.AgentId).Definition;
+                if (rootOwner.RevisionAuthorized != null && !await rootOwner.RevisionAuthorized(startToken))
+                {
+                    if (previous != null) yield break;
+                    throw new InvalidOperationException("Agent revision unavailable.");
+                }
                 fromQueue = input == null && delivery == null;
                 if (fromQueue)
                     queued--;
@@ -643,7 +648,13 @@ public sealed partial class AgentRunner(IAgentStore store)
 
         async ValueTask<SteeringDecision> SteerAsync(IQueuedAgentStore queue)
         {
-            ValueTask<InputClaim?> Claim() => queue.SteerAsync(run, lease.Revision, final, Modes.Steering, agent.Limits, stop);
+            async ValueTask<InputClaim?> Claim()
+            {
+                // Check after entering the tree's queue gate. A reply already in flight
+                // can settle, but retirement must leave additional input pending.
+                if (agent.LinkedOnly && !await agent.RevisionAuthorized!(stop)) return null;
+                return await queue.SteerAsync(run, lease.Revision, final, Modes.Steering, agent.Limits, stop);
+            }
             return turn.Linked is { } owner && _store is IPersistentTaskStore && owner.Tree.Root.Id == run.ThreadId
                 ? await owner.Tree.SteerAsync(Claim, final != null, stop) : new(true, await Claim());
         }
