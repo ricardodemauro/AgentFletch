@@ -1044,3 +1044,40 @@ For the published Chromium walkthrough use
 `python3 web/tests/scripted.py /absolute/web`. The real Quartz timer runs
 against disposable SQLite state and the system UTC clock. The separate
 fixed-clock fixture remains for deadline and clock-change testing.
+
+### Hybrid browser delivery fixture
+
+Use the [disposable DeepSeek build](#optional-deepseek-handoff-fixture) above
+with `--hybrid` appended to the `deepseek_fixture.py` command. Keep the published
+ProviderFixture directory private. With provider credentials unset run
+
+```bash
+export AGENTFLETCH_REVIEW_BUDGET=deepseek-1214-3072-v1
+python3 web/tests/hybrid_check.py "$build/ProviderFixture" linked
+python3 web/tests/hybrid_check.py "$build/ProviderFixture" detached
+```
+
+The CLI is offline. Both agents use the normal hybrid menu and the controller
+checks complete serialized requests including repeated disclosures, task notices,
+paired calls, the four factual fields and exact approval scope. The synthetic
+owner gets the result in Chromium and reopens the same thread after host replacement.
+The two modes have distinct first-party grants. The legacy controller remains
+separate. Only the extracted build accepts the 13-exchange pipe and has a
+360-second hybrid delegation deadline. Ordinary linked and background runs keep
+90 seconds. No browser input or production configuration selects this allowance.
+
+The initial scripted peaks of 11,402 and 11,432 bytes motivated a 16,384-byte
+fixture ceiling. The independent host limits remain 65,536 serialized bytes
+and 32,768 context bytes in the runner. The [model card](https://ollama.com/library/deepseek-v4.1-flash)
+lists 1M context tokens. Bytes do not measure tokens. For a separately authorized
+metered comparison reject more than 8,192 reported input or 3,072 completion
+tokens per exchange. Reserve $0.025 locally per request ($0.325 per case),
+with a new durable single-use reservation before each send. These are admission
+bounds, not a guarantee of actual charges. Preserve the exact rate window, model,
+stable per-call usage and balance checks, no retry or fallback, and the sequence
+4/3/3/2/1 with 80 seconds per exchange including settlement. Leave five seconds
+per run for release and checkpointing. Allow at most 1,080 seconds for the
+exchange loop and 1,200 seconds overall inside one UTC hour. Test only one linked
+journey first. Require review of its outcome before detached. Report buffered
+HTTPS time separately from settlement and durable run duration. This fixture
+cannot certify production latency.

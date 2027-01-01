@@ -12,6 +12,29 @@ if (args is [_, _, "--schedule-lab" or "--schedule-fold"])
     return;
 }
 
+if (args is ["--pipe-bounds"])
+{
+    PrivatePipe.CheckSize(8192, false);
+    PrivatePipe.CheckSize(16384, true);
+    foreach (var hybrid in new[] { false, true })
+    {
+        try { PrivatePipe.CheckSize(hybrid ? 16385 : 8193, hybrid); throw new InvalidOperationException(); }
+        catch (InvalidDataException) { }
+    }
+    // A syntactically valid oversized text input must still stop before SendAsync.
+    using var slots = new SemaphoreSlim(1);
+    using var provider = new ProviderClient(new("test", "Ollama", "gpt-oss:120b", "Test", true),
+        "fixture-ollama-secret", slots, () => new NoDispatch());
+    try
+    {
+        await provider.GetResponseAsync([new Microsoft.Extensions.AI.ChatMessage(
+            Microsoft.Extensions.AI.ChatRole.User, new string('x', 65536))]);
+        throw new InvalidOperationException();
+    }
+    catch (InvalidDataException) { }
+    return;
+}
+
 if (args is ["--draft-fixture", var draftDirectory])
 {
     await DraftFixture.Run(draftDirectory);
@@ -89,8 +112,9 @@ if (args is [_, _, var mode, var output, var input])
         _ => throw new InvalidDataException()
     };
     var capture = mode.EndsWith("-offline", StringComparison.Ordinal) ? Path.Combine(args[0], "dispatches") : null;
-    var pipe = new PrivatePipe(output, input, maximum, capture);
-    await WebEntry.Run(args[..2], () => new PrivatePipe.Handler(pipe), maximum > 2 ? TimeSpan.FromSeconds(450) : null);
+    var hybrid = mode == "--hybrid-pipe";
+    var pipe = new PrivatePipe(output, input, maximum, capture, hybrid);
+    await WebEntry.Run(args[..2], () => new PrivatePipe.Handler(pipe), !hybrid && maximum > 2 ? TimeSpan.FromSeconds(450) : null);
     return;
 }
 

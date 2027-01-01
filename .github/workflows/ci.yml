@@ -56,6 +56,7 @@ jobs:
       - run: dotnet publish web/tests/ProviderFixture -c Release -o "$RUNNER_TEMP/fixture" -warnaserror -p:NuGetAuditMode=all
       - run: cmp "$RUNNER_TEMP/web/AgentFletch.Web.dll" "$RUNNER_TEMP/fixture/AgentFletch.Web.dll"
       - run: dotnet "$RUNNER_TEMP/fixture/ProviderFixture.dll" --draft-fixture "$(mktemp -d)"
+      - run: dotnet "$RUNNER_TEMP/fixture/ProviderFixture.dll" --pipe-bounds
       - run: dotnet format web/tests/ProviderFixture --verify-no-changes --no-restore
       - run: dotnet format web/Host --verify-no-changes --no-restore
       - run: dotnet dev-certs https

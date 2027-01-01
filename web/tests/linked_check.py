@@ -144,6 +144,10 @@ def admit(body, index, calls, state, read, *, scopes=SCOPES, prompt=PROMPT):
         return [dict(role='assistant',tool_calls=[dict(id=cid,type='function',function=dict(name=name,arguments=args))]),
                 dict(role='tool',tool_call_id=cid,content=result)]
 
+    check_history(messages, index, calls, state, prompt, read, pair)
+
+
+def check_history(messages, index, calls, state, prompt, read, pair):
     def notice(n):
         return dict(deliveryId=state.deliveries[n].lower(),taskId=state.task.lower(),
                     toThreadId=(state.parent if n != 2 else state.child).lower(),position=n,
@@ -180,7 +184,7 @@ def admit(body, index, calls, state, read, *, scopes=SCOPES, prompt=PROMPT):
     h.history(messages[1:], expected)
 
 
-def inspect(db,index,calls,prior,detached=False):
+def inspect(db,index,calls,prior,detached=False, *, discovery=None):
     def rows(query):
         return db.execute('SELECT '+query).fetchall()
 
@@ -195,6 +199,8 @@ def inspect(db,index,calls,prior,detached=False):
         check(not rows('1 FROM Deliveries WHERE Requested != 0'), 'manual-wake')
     marker = 'qa-bg1:handbook:QA Lead:Analyst' if detached else PARENT
     marker = (POLICY or 'deepseek-1214-1536-v1') + ':' + marker
+    if discovery is not None:
+        marker = 'h2/' + marker
     check(not paused, 'root-paused')
     threads = dict(rows('AgentId,Id FROM Threads'))
     child = threads.get('Analyst')
@@ -213,7 +219,8 @@ def inspect(db,index,calls,prior,detached=False):
         current = active and i == position
         actor = child if i%2 else parent
         completed = sum(1 for n,_ in POSITIONS[:index] if n == i)
-        h.fields(row[1:], (actor,i//2,1 if current else 2,completed,int(i < min(index,4)),
+        extra = len(discovery[i]) if discovery is not None else 0
+        h.fields(row[1:], (actor,i//2,1 if current else 2,completed+extra,int(i < min(index,4))+extra,
                             parent,actor,runs[0][8],0,0),
                 'run', 'thread position status models tools root actor episode stop hold')
     check(rows('Id,ActiveRunId FROM Threads WHERE ActiveRunId IS NOT NULL') ==
@@ -261,11 +268,13 @@ def inspect(db,index,calls,prior,detached=False):
         for key in ('child','task','question'):
             old = getattr(prior,key)
             check(not old or old == getattr(state,key), key+'-changed')
-    check(len(calls) == min(index,4) == rows('count(*) FROM ToolInvocations')[0][0], 'tool-count')
+    extras = sum(map(len,discovery)) if discovery is not None else 0
+    check(len(calls) == min(index,4) == rows('count(*) FROM ToolInvocations')[0][0]-extras, 'tool-count')
     read = None
     for n,(cid,name,args) in enumerate(calls):
         (tool,call,arguments,status,result), = db.execute(
-            'SELECT Name,CallId,Arguments,Status,Result FROM ToolInvocations WHERE RunId=?',(ids[n],))
+            'SELECT Name,CallId,Arguments,Status,Result FROM ToolInvocations WHERE RunId=? AND Position=?',
+            (ids[n],len(discovery[n]) if discovery is not None else 0))
         h.fields((tool,call,parse(arguments),status), (name,cid,args,3),
                 'tool', 'name call arguments status')
         result = parse(result)
