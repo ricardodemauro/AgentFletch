@@ -383,7 +383,7 @@ class Chat {
   }
 
   projectReview() { return this.details()?.kind === 'review'; }
-  panel() { return this.projectReview() || this.details()?.kind === 'panel'; }
+  panel() { return this.projectReview() || this.details()?.kind === 'local-link' || this.details()?.kind === 'panel'; }
 
   async send() {
     if (!this.active() && !this.details()) return;

@@ -68,4 +68,10 @@ Accepted for the library only. The existing registry refused every edge from a s
 
 The sole deferred operation is a blocking linked assignment after a fresh delegation-v1 load. One child per episode, depth one, zero shared exchanges and a tool-free child. The explicit brief is data, stored locally with the result and task receipts. Current access is checked on input, queue, delivery and dispatch. SQLite checks the root revision inside root creation and run claim transactions, including child claims. Already dispatched work can settle. Revocation blocks new work and restart permits inspection through the store only. No automatic reattachment or replay.
 
-[Scripted SQLite tests](../../tests/AgentFletch.IntegrationTests/RevisionLinkTests.cs) cover correlation, denied assignments, independent retirement and restart. The [web approval follow-up](../../web/README.md#saved-agent-delegation-library-only) remains separate.
+[Scripted SQLite tests](../../tests/AgentFletch.IntegrationTests/RevisionLinkTests.cs) cover correlation, denied assignments, independent retirement and restart. The web approval decision follows.
+
+### Session-bound local assignment in My agents
+
+Accepted for [one optional Outline export](../../web/README.md#saved-agent-delegation). A general target picker would risk inheriting unrelated registrations or sharing history. The host instead binds the exact alias and startup generation with the existing two-minute single-use owner ticket and expected revision. A separate host lifetime retires the target at shutdown. The parent loses access on session or revision retirement. Neither recipe discovery nor reopening the catalog grants permission.
+
+The fixed scripts send up to 400 characters of notes in a numbering brief, using the existing linked task panel and proxy. No queue or second assignment is offered. The historical view follows the parent ledger to the child and requires matching completed deliveries and messages before showing a returned result. Reopening never attaches a runner to retired work. This trades free-form delegation for a bounded, inspectable data flow. [Published checks](../../web/tests/owner_link.py) cover forged selections, competing edits, return correlation, removal and restart.

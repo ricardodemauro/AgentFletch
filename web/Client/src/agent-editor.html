@@ -22,7 +22,11 @@
   } @else if (review(); as proposal) {
     <p>{{draft().name}} · {{saved() ? 'replacing revision ' + saved()!.agent.revision : 'new agent'}}</p>
     <p>Current access<br>{{describe(saved()?.agent)}}</p>
-    @if (proposal.provider; as route) {
+    @if (proposal.link; as assignment) {
+      <section>Linked task · {{assignment.target}}<br>Export {{assignment.generation}}</section>
+      <p>One assignment per chat. Only the notes you submit and a fixed numbering brief go to the local scripted target. No prior exchanges, files, other agents or provider. The target has no tools and cannot delegate.</p>
+      <p>Saved instructions are ignored. Notes and results remain in local history. Editing, removal, sign-out, expiry or restart ends access. Review expires in two minutes.</p>
+    } @else if (proposal.provider; as route) {
       <section>Send to {{route.destination}}<pre>{{draft().instructions}}</pre></section>
       <p>When you send, the agent name, ID, instructions, messages and recent chat history go to
         {{route.loopback ? '127.0.0.1:11434. Locality unverified. The daemon could forward data to the cloud.' : 'Ollama Cloud. Its privacy policy applies.'}}
@@ -49,7 +53,10 @@
       <p>Revision {{original.agent.revision}} · {{original.agent.id.slice(0,8)}}{{original.agent.archived ? ' · Archived' : ''}}</p>
     }
     @if (saved()?.agent?.destination) { <p>Saved model · {{saved()?.agent?.destination}}</p> }
-    @if (selected(); as route) {
+    @if (saved()?.agent?.linked) { <p>Saved target · Outline. Choose Local Outline to remove delegation.</p> }
+    @if (assignment(); as task) {
+      <p>Linked {{task.target}} · Scripted numbering only. No prior exchanges, files or network. Ignores saved instructions.</p>
+    } @else if (selected(); as route) {
       <p>{{route.destination}} · Paired session only. No tools, files or skills. Review before saving.</p>
     } @else if (access().alias || access().skill) {
       <p class="hint">Local reader · Scripted commands only. Ignores saved instructions. No network or writes.</p>
@@ -83,17 +90,20 @@
         aria-describedby="instruction-rule" spellcheck="false" maxlength="8192"
         (input)="draft.set({name:draft().name, instructions:instructions.value})"></textarea>
       <p id="instruction-rule">Stored locally, up to 8192 UTF-8 bytes. Leave out secrets.</p>
-      @if ((provider() || saved()?.agent?.destination) && !saved()?.agent?.alias && !saved()?.agent?.skill && !(saved()?.agent?.retired && !saved()?.agent?.destination)) {
+      @if ((link() || provider() || saved()?.agent?.destination || saved()?.agent?.linked) && !saved()?.agent?.alias && !saved()?.agent?.skill && !(saved()?.agent?.retired && !saved()?.agent?.destination && !saved()?.agent?.linked)) {
         <label for="saved-model">Agent model</label>
         <select id="saved-model" [disabled]="!!frozen || !!access().alias || !!access().skill" (change)="profile.set($any($event.target).value)">
           @if (!profile()) { <option value="" disabled selected>Choose a model</option> }
           <option value="outline-v1" [selected]="profile()==='outline-v1'">Local Outline</option>
-          @if (provider(); as route) {
+          @if (!saved()?.agent?.destination && link(); as task) {
+            <option [value]="task.profileId" [selected]="profile()===task.profileId">Linked task · {{task.target}}</option>
+          }
+          @if (!saved()?.agent?.linked && provider(); as route) {
             <option [value]="route.profileId" [selected]="profile()===route.profileId">{{route.destination}}</option>
           }
         </select>
       }
-      @if (!saved()?.agent?.destination && !selected() && menu(); as options) {
+      @if (!saved()?.agent?.destination && !selected() && !assignment() && !saved()?.agent?.linked && menu(); as options) {
         <fieldset [disabled]="!!frozen">
           <legend>Session permissions</legend>
           <label><input type="checkbox" [checked]="!!access().alias"
@@ -111,7 +121,7 @@
       @if (saved() && !saved()?.agent?.archived) { <p>Saving a revision makes earlier chats read-only.</p> }
       <div class="row">
         <button type="button" [disabled]="busy()" (click)="list()">{{dirty() || previous() ? 'Discard draft' : 'Back to agents'}}</button>
-        @if (!frozen) { <button class="save" type="submit" [disabled]="!dirty() || !profile()">{{selected() || access().alias || access().skill ? 'Review permissions' : saved() ? 'Save changes' : 'Save agent'}}</button> }
+        @if (!frozen) { <button class="save" type="submit" [disabled]="!dirty() || !profile()">{{assignment() || selected() || access().alias || access().skill ? 'Review permissions' : saved()?.agent?.linked ? 'Remove delegation and save' : saved() ? 'Save changes' : 'Save agent'}}</button> }
       </div>
     </form>
     @if (saved() && !saved()?.agent?.archived && !dirty() && !conflict() && !uncertain()) {

@@ -3,6 +3,12 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 
 interface Review {
+  local?: boolean;
+  retired?: boolean;
+  childThread?: string;
+  parentRun?: string;
+  childRun?: string;
+  resultRun?: string;
   snapshot: string;
   recovery?: {detail: string; action: 'interrupt' | 'reopen' | 'resume' | null};
   owner: string;
@@ -10,7 +16,7 @@ interface Review {
   handoffLead?: string;
   canStart?: boolean;
   checklist?: {items: {title: string; status: string}[]};
-  phase: 'Working' | 'Paused' | 'Ready' | 'Blocked';
+  phase: 'Read only' | 'Working' | 'Paused' | 'Ready' | 'Blocked';
   steps: {owner: string; status: string; completionLimited?: boolean; toolAdvice?: string | null; request: string | null; result: string | null}[];
   canQueue: boolean;
   taskId?: string;

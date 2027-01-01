@@ -6,7 +6,7 @@ using AgentFletch.Storage.Sqlite;
 
 // One local owner and one writer process. Bindings are dispatcher projections of the
 // canonical revisions. Admission and model middleware still consult the store.
-internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Owner owner, string directory)
+internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Owner owner, string directory, CancellationToken stopping)
 {
     private const string Profile = "outline-v1", Cloud = "owner-ollama-gpt-oss-120b-v1", Loop = "owner-loopback-llama32-1b-v1";
 
@@ -18,7 +18,9 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
     };
 
     private static bool Known(AgentRevision row) => row.ProfileId == Profile ||
-        row.ReadScope == null && row.ProfileId is Cloud or Loop;
+        row.ReadScope == null && (row.ProfileId is Cloud or Loop || OwnerLink.Known(row.ProfileId));
+
+    private readonly OwnerLink? link = OwnerLink.Configure();
 
     private sealed record Choice(string ProfileId, string Destination, Guid Generation, bool Loopback);
 
@@ -47,12 +49,22 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
     public async Task IncludeHistory(string binding)
     {
         if (!models.Bindings.ContainsKey(binding) && await store.ReadAgentAsync(binding, CancellationToken.None) is { } old && Known(old))
-            models.Bindings.Add(binding, new(binding, binding, null, null, DefinitionId: old.Id, Display: Display(old), Scope: old.ReadScope, Destination: Destination(old.ProfileId)));
+            models.Bindings.Add(binding, new(binding, binding, null, null, DefinitionId: old.Id, Display: Display(old), Scope: old.ReadScope, Destination: Destination(old.ProfileId), LocalLink: OwnerLink.Known(old.ProfileId)));
     }
 
-    private async Task Register(AgentRevision row, CancellationToken session = default, Choice? choice = null)
+    private async Task Register(AgentRevision row, CancellationToken session = default, Choice? choice = null, bool linked = false)
     {
         if (!enabled || row.Archived || !Known(row)) return;
+        if (OwnerLink.Known(row.ProfileId))
+        {
+            if (!linked || link?.Route.ProfileId != row.ProfileId || !session.CanBeCanceled || session.IsCancellationRequested)
+                return;
+            var access = CancellationTokenSource.CreateLinkedTokenSource(session, stopping);
+            var panel = await link.Bind(store, row, directory, access.Token, stopping);
+            models.Bindings.Add(row.Binding, new(row.Binding, row.Binding, null, null, DefinitionId: row.Id,
+                Display: Display(row), Lifetime: access, LocalLink: true, Panel: panel));
+            return;
+        }
         if (row.ProfileId != Profile)
         {
             // A persisted profile identifies historical routing only. Never restore a lease.
@@ -106,6 +118,7 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
             row.ProfileId,
             row.Archived,
             retired = (row.ReadScope != null || row.ProfileId != Profile) && !active,
+            linked = OwnerLink.Known(row.ProfileId),
             destination = Destination(row.ProfileId),
             alias = active ? row.ReadScope?.Alias : null,
             skill = active ? row.ReadScope?.Skills.SingleOrDefault() : null
@@ -121,6 +134,7 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
         routes.MapGet("", async (HttpContext http, CancellationToken token) => Results.Ok(new
         {
             provider = owner.Authorized(http, out var currentSession) ? Eligible(currentSession) : null,
+            link = enabled ? link?.Menu : null,
             profiles = enabled ? new[] { Profile } : [],
             menu = enabled && export != null ? new { export.Alias, export.Skills, export.Generation } : null,
             agents = (await store.ActiveAgentsAsync(token)).Where(Known).Select(Summary)
@@ -158,15 +172,16 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
             if (body.ValueKind != JsonValueKind.Object) return Results.BadRequest();
             var profile = archive ? Profile : Field("profileId");
             var remote = profile is Cloud or Loop;
-            if (!remote && profile != Profile) return Results.BadRequest();
+            var linked = OwnerLink.Known(profile);
+            if (!linked && !remote && profile != Profile) return Results.BadRequest();
             var scoped = !archive && body.TryGetProperty("generation", out _);
             if (review && !scoped || body.EnumerateObject().Count() !=
-                (archive ? 1 : id.HasValue ? 4 : 3) + (scoped ? (remote ? 1 : 3) + (review ? 0 : 1) : 0))
+                (archive ? 1 : id.HasValue ? 4 : 3) + (scoped ? (linked ? 2 : remote ? 1 : 3) + (review ? 0 : 1) : 0))
                 return Results.BadRequest();
             var expected = id.HasValue ? Field("expectedBinding") : "";
             var name = archive ? "" : Field("name");
             var instructions = archive ? "" : Field("instructions");
-            if (remote && !scoped) return Results.BadRequest();
+            if ((remote || linked) && !scoped) return Results.BadRequest();
             if (!archive && !enabled) return Results.Conflict(new { code = "profile_unavailable" });
 
             await writes.WaitAsync(token);
@@ -187,9 +202,15 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
                     var menu = Field("generation");
                     var alias = "";
                     var skill = "";
-                    if (remote)
+                    var target = linked ? Field("target") : null;
+                    if (linked)
                     {
-                        if (current?.ReadScope != null) return Results.BadRequest();
+                        if (current?.ReadScope != null || current?.ProfileId is Cloud or Loop) return Results.BadRequest();
+                        if (link?.Matches(profile, menu, target!) != true) return Results.Conflict();
+                    }
+                    else if (remote)
+                    {
+                        if (current?.ReadScope != null || current != null && OwnerLink.Known(current.ProfileId)) return Results.BadRequest();
                         choice = Eligible(expiry);
                         if (choice == null || choice.ProfileId != profile || choice.Generation.ToString() != menu)
                             return Results.Conflict();
@@ -204,11 +225,11 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
                     }
                     var ticket = review ? RandomNumberGenerator.GetHexString(64) : Field("ticket");
                     var digest = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-                        new { id, expected, name, instructions, profile, alias, skill, menu, ticket })));
+                        new { id, expected, name, instructions, profile, target, alias, skill, menu, ticket })));
                     if (review)
                     {
                         pending = new(digest, expiry, Environment.TickCount64);
-                        return Results.Ok(new { ticket, alias, skill, provider = choice });
+                        return Results.Ok(new { ticket, alias, skill, provider = choice, link = linked ? link!.Menu : null });
                     }
                     if (pending is not { } prior || prior.Session != expiry || prior.Digest != digest ||
                         Environment.TickCount64 - prior.Started > 120000)
@@ -224,7 +245,7 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
                 if (current != null)
                 {
                     next = archive ? await store.ArchiveAgentAsync(current.Id, expected, token)
-                        : remote || current.ProfileId != Profile
+                        : linked || remote || current.ProfileId != Profile
                         ? await store.ReviseModelAsync(current.Id, expected, name, instructions, profile, commit)
                         : await store.ReviseAccessAsync(current.Id, expected, name, instructions, scope, token);
                     if (models.Bindings.TryGetValue(expected, out var old))
@@ -236,7 +257,7 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
                 else next = await store.CreateAgentAsync(name, instructions, profile, scope, commit);
 
                 // Finish projecting a committed write even if the browser disconnects.
-                await Register(next, expiry, choice);
+                await Register(next, expiry, choice, linked);
                 return Results.Ok(Summary(next));
             }
             finally { writes.Release(); }

@@ -84,7 +84,7 @@ internal static class WebEntry
             throw new InvalidOperationException("The weekly planner requires local planning-only mode.");
         var models = new Models(store, directory, transport, workspaceFixtureTimeout, research, operations, ollama);
         var threads = new Conversations(store, models, directory, stopping);
-        var definitions = hosted ? null : new OwnerDefinitions(store, models, owner, directory);
+        var definitions = hosted ? null : new OwnerDefinitions(store, models, owner, directory, stopping);
         if (definitions != null) await definitions.Map(app);
         await threads.InspectStartupAsync(definitions);
         app.UseWebSockets();
@@ -174,7 +174,7 @@ internal static class WebEntry
             });
         }
         MapPanel("review", (id, action, request, token) => threads.ReviewPanel(id).Handle(id, action, request, token));
-        MapPanel("plan", (id, action, request, token) => threads.Panel(id, false).Handle(id, action, request, token));
+        MapPanel("plan", threads.LinkedPanel);
         MapPanel("background", (id, action, request, token) => threads.Panel(id, true).Handle(id, action, request, token));
         void MapPanel(string path, Func<Guid, string, ReviewRequest?, CancellationToken, Task<IResult>> handle)
         {

@@ -36,6 +36,17 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
     public Reviews ReviewPanel(Guid id) => _handoff != null && _handoff.Edge!.Recognizes(CatalogAgent(directory, id))
         ? _handoff : Coordinator;
 
+    public async Task<IResult> LinkedPanel(Guid id, string action, ReviewRequest? request, CancellationToken token)
+    {
+        if (CatalogAgent(directory, id) is { } key && models.Bindings.TryGetValue(key, out var binding) && binding.LocalLink)
+        {
+            if (request == null) return await OwnerLink.Project(store, id, binding, token);
+            if (!binding.Available) return Results.Conflict();
+            return await binding.Panel!.Handle(id, action, request, token);
+        }
+        return await Panel(id, false).Handle(id, action, request, token);
+    }
+
     public Plans Panel(Guid id, bool detached)
     {
         var marker = CatalogAgent(directory, id);
@@ -153,6 +164,14 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
 
     public async Task<Summary?> Find(Guid id, CancellationToken token)
     {
+        if (CatalogAgent(directory, id) is { } key && models.Bindings.TryGetValue(key, out var saved) && saved.LocalLink)
+        {
+            var root = await store.ReadAsync(id, token);
+            if (root.LinkedRootId != id || root.Thread.AgentId != key || root.Handoffs != null) return null;
+            return new(id, key, saved.Display!, root.Messages.LastOrDefault()?.CreatedUtc ?? File.GetLastWriteTimeUtc(Marker(id)),
+                root.Runs.LastOrDefault()?.Status.ToString(), "linked", Archived: !saved.Available)
+            { Display = saved.Display };
+        }
         foreach (var (edge, panel) in _named)
         {
             if (await panel.Read(id, token) is not { } named) continue;
@@ -226,7 +245,8 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         {
             try
             {
-                var created = await store.CreateThreadAsync(target, token);
+                var created = definition!.LocalLink ? await definition.Panel!.Create(token)
+                    : await store.CreateThreadAsync(target, token);
                 if (definition!.Destination != null &&
                     (!definition.Available || models.Session?.Bind(created.Id, definition.ProviderRevision, session) != true))
                     return Results.Conflict();
@@ -441,5 +461,6 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         _attached.GetOrAdd(thread.Id, selected.Dispatcher ?? Dispatcher(thread.Id, thread.Binding)!)
             .AttachAsync(thread.Id, allowNewSession: false, token);
 
-    public Task Stop() => Task.WhenAll(_attached.Select(entry => entry.Value.StopSessionAsync(entry.Key)).Append(Coordinator.Stop()).Append(_handoff?.Stop() ?? Task.CompletedTask).Append(Planner.Stop()).Append(Background.Stop()).Concat(_named.Values.Select(panel => panel.Stop())));
+    public Task Stop() => Task.WhenAll(_attached.Select(entry => entry.Value.StopSessionAsync(entry.Key)).Append(Coordinator.Stop()).Append(_handoff?.Stop() ?? Task.CompletedTask).Append(Planner.Stop()).Append(Background.Stop()).Concat(_named.Values.Select(panel => panel.Stop()))
+        .Concat(models.Bindings.Values.Where(b => b.Panel != null).Select(b => b.Panel!.Stop())));
 }

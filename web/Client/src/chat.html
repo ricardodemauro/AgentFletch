@@ -103,7 +103,11 @@
       <main>
         <div class="center welcome">
           <svg class="large"><use href="#bird"/></svg>
-          @if (projectReview()) {
+          @if (details()?.kind === 'local-link') {
+            <h1>Number notes with Outline</h1>
+            <p>{{agentLabel()}} will send your notes as one linked task. Scripted locally with no prior exchanges, files or provider.</p>
+            <button class="primary" [disabled]="state() !== 'Ready'" (click)="send()">Open linked task</button>
+          } @else if (projectReview()) {
             <h1>Review a project with two agents</h1>
             <p>{{agentLabel()}} · Test plan and Project brief</p>
             <p>The reviewer can search and read project files. Messages, file excerpts and results go to Ollama. Charges may apply. Saving checks requires a separate request.</p>

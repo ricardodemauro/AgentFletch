@@ -29,10 +29,13 @@ class Site:
         self.cookies = SimpleCookie()
 
     @contextmanager
-    def running(self, fixture=None, *, directory=False, checklist=False, hosted=False, personal=False, workspace=None, test_plan=None, research=False, author=None, notes=None, files=None, lab=False, planner=False, schedules=None, prior_reviews=False, diagnostics=None, ollama=False, export=None):
+    def running(self, fixture=None, *, directory=False, checklist=False, hosted=False, personal=False, workspace=None, test_plan=None, research=False, author=None, notes=None, files=None, lab=False, planner=False, schedules=None, prior_reviews=False, diagnostics=None, ollama=False, export=None, link=False):
         self.cookies.clear()
         env = {k: v for k, v in os.environ.items() if k not in ('AGENTFLETCH_PLANNER', 'AGENTFLETCH_LOCAL_SCHEDULES', 'OLLAMA_API_KEY', 'OPENROUTER_API_KEY', 'AGENTFLETCH_EDITOR', 'AGENTFLETCH_EDITOR_FILES', 'AGENTFLETCH_SKILL_AUTHOR', 'AGENTFLETCH_RESEARCH', 'AGENTFLETCH_DIRECTORY', 'AGENTFLETCH_CHECKLIST', 'AGENTFLETCH_PERSONAL', 'AGENTFLETCH_WORKSPACE', 'AGENTFLETCH_TEST_PLAN', 'AGENTFLETCH_REVIEW_BUDGET')}
         env.pop('AGENTFLETCH_OWNER_EXPORT', None)
+        env.pop("AGENTFLETCH_OWNER_LINK", None)
+        if link:
+            env["AGENTFLETCH_OWNER_LINK"] = "outline-v1"
         if export:
             env['AGENTFLETCH_OWNER_EXPORT'] = export
         executable = self.output / 'AgentFletch.Web.dll'
@@ -609,6 +612,9 @@ def verify(site):
     if sys.platform == 'linux':
         with TemporaryDirectory() as isolated:
             schedule_permissions(Site(site.output, isolated), draft)
+        from owner_link import api as verify_link
+        with TemporaryDirectory() as isolated:
+            verify_link(Site(site.output, isolated))
         reject_editor(site)
         reject_authoring(site)
         reject_catalogs(site)
