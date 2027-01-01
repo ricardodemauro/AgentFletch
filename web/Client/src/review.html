@@ -1,9 +1,9 @@
+<div class="column actions review-status">
+  <b>{{review()?.reviewer ? 'Project review' : detached() ? 'Background check' : linked() ? 'Workshop packs' : 'Ownership review'}}</b>
+  <span role="status" class="status" [class.ready]="review()?.phase === 'Ready' && !offline()">{{offline() ? 'Reconnecting…' : review() ? review()!.owner + ' · ' + (detached() && review()!.canNote && review()!.phase === 'Working' ? 'Available' : review()!.phase) : 'Opening…'}}</span>
+</div>
 <main #timeline>
   <section class="column audit">
-    <div class="actions">
-      <b>{{review()?.reviewer ? 'Project review' : detached() ? 'Background check' : linked() ? 'Workshop packs' : 'Ownership review'}}</b>
-      <span role="status" class="status" [class.ready]="review()?.phase === 'Ready' && !offline()">{{offline() ? 'Reconnecting…' : review() ? review()!.owner + ' · ' + (detached() && review()!.canNote && review()!.phase === 'Working' ? 'Available' : review()!.phase) : 'Opening…'}}</span>
-    </div>
     @if (review(); as view) {
       @if (linked() && view.taskId) {
         <div class="supply">

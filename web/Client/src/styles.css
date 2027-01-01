@@ -104,7 +104,7 @@ button:disabled { cursor:default; color:#63716e }
 
 af-review { display:flex; flex-direction:column; min-height:0; flex:1 }
 .audit { padding:14px 4px; overflow-wrap:anywhere }
-.audit .actions { font-size:14px; margin-bottom:25px }
+.actions.review-status { font-size:14px; margin:0 auto; padding:10px 4px; overflow-wrap:anywhere }
 .stage { border-left:2px solid #b2d9cb; padding:6px 14px; margin-left:6px; color:#537169; font-size:14px }
 .stage b { display:inline-block; min-width:90px; color:#20463d }
 .report { padding:15px; border-radius:14px; background:#e6f6ef; color:#114b3f; line-height:1.5 }

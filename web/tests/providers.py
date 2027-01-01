@@ -1056,9 +1056,21 @@ def verify(site, fixture, browser):
         tab.goto(site.origin)
         pair(tab, site)
         state(tab, "Ready")
-        url = pass_review("Inspect staging")
+        # Leave enough history for the latest report to scroll past the original request.
+        request = "Inspect staging. Check these release criteria against README.md.\n" + "\n".join(
+            f"{i}. {item}" for i, item in enumerate([
+                "Setup", "Environment", "Dashboard", "Source", "Assumptions", "Constraints",
+                "Test steps", "Expected results", "Dependencies", "Risks", "Unknowns", "Next steps"], 1))
+        url = pass_review(request)
         thread = url.split("/")[-1].upper()
         expect(tab.locator(".report")).to_contain_text("staging dashboard", timeout=TIMEOUT)
+        def check_owner(page):
+            state(page, "QA Lead · Ready")
+            page.locator(".report").scroll_into_view_if_needed()
+            expect(page.get_by_role("status")).to_be_in_viewport(ratio=1)
+            expect(page.locator(".report")).to_be_in_viewport()
+
+        check_owner(tab)
         returned = projection(tab, "/review")
         assert [s["owner"] for s in returned["steps"]] == ["QA Lead", "Analyst", "QA Lead"]
         assert returned["canSave"] and not returned["checklist"]["items"]
@@ -1109,6 +1121,7 @@ def verify(site, fixture, browser):
         phone.goto(url)
         pair(phone, site)
         expect(phone.locator(".report")).to_contain_text("staging dashboard", timeout=TIMEOUT)
+        check_owner(phone)
         assert phone.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert len(count()) == before
         assert workshop_submit(phone, "review", "prompt", dict(snapshot=returned["snapshot"], message="[plan] Stale")) == 409
