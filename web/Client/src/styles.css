@@ -208,3 +208,25 @@ af-ollama-settings [role=alert] { color:#99311e }
 .agent-details dl { display:grid; grid-template-columns:minmax(0,7em) minmax(0,1fr); gap:6px 12px; margin:0 }
 .agent-details dd { margin:0; color:#1a3129 }
 .agent-details p { margin:10px 0 14px }
+
+/* Owner definitions use the same external stylesheet as the rest of the CSP-protected app. */
+af-agent-editor dialog { color:inherit; width:min(94vw,32rem); max-width:96vw; max-height:92dvh; padding:clamp(14px,4vw,24px); border:1px solid #c1d3cb; border-radius:18px; overflow-wrap:anywhere }
+af-agent-editor dialog::backdrop { background:#14262066 }
+af-agent-editor h2,af-agent-editor h3,af-agent-editor label { font-weight:550; color:inherit; margin:0 }
+af-agent-editor h2 { font-size:21px }
+af-agent-editor h3 { font-size:15px }
+af-agent-editor label { display:block; margin:14px 0 5px }
+af-agent-editor p { font-size:14px }
+af-agent-editor p:empty { display:none }
+af-agent-editor .row,af-agent-editor .entry { display:flex; justify-content:space-between; flex-wrap:wrap; align-items:center; gap:6px; margin:10px 0 }
+af-agent-editor .entry { width:100%; text-align:left; border:1px solid #cfddd8 }
+af-agent-editor .entry span:last-child { color:#53635e; font-size:13px }
+af-agent-editor button { min-height:44px; font-weight:500; color:#125448 }
+af-agent-editor .save { color:white; background:#126556 }
+af-agent-editor .save:hover { background:#0a5144 }
+af-agent-editor .archive { color:#973320; background:#fff1e9 }
+af-agent-editor input,af-agent-editor textarea { width:100%; font-size:16px; border:1px solid #91a9a1; border-radius:9px; padding:9px; display:block }
+af-agent-editor textarea:focus-visible { outline:3px solid #358475 }
+af-agent-editor .hint,af-agent-editor section { background:#eff6f3; padding:12px; border-radius:10px; margin:10px 0 }
+af-agent-editor pre { font:inherit; white-space:pre-wrap; max-height:20dvh; overflow:auto }
+af-agent-editor button:disabled { cursor:default; background:#eef2f0; color:#52625d }

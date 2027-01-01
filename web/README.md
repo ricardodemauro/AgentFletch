@@ -1343,7 +1343,13 @@ no authority and does not change the existing live controllers.
 
 ### Custom agents in local chat
 
-The paired owner can manage ordinary definitions through the same-origin API. The chat picker shows saved agents after refresh. The editing form is a separate step. The only supported profile, `outline-v1`, runs the built-in local Outline demo without a key. It numbers input lines and ignores instructions. Instructions are private local text, included in the model request. Never paste credentials into a definition. The local database and its backups contain the text.
+After pairing, open **My agents** in the sidebar (on a phone, open **Conversations** first). Choose **Create agent**, enter its name and instructions, then **Save agent**. Close the editor, start **New chat** and select the saved name and revision. Built-in agents stay in the picker and cannot be edited.
+
+Open a saved agent to inspect or edit it. **Save changes** creates a revision and makes earlier chats read-only. If another tab saved first, choose **Review current version**. Reload the saved version to edit it, then copy any changes you still want from the previous draft. Drafts live only in the open editor. Copy anything important before closing, signing out or refreshing. The editor never retries a save automatically.
+
+**Archive agent** asks you to confirm the displayed revision. Archiving is permanent. Both earlier and latest chats remain readable and cannot receive new messages.
+
+The editor uses the same-origin owner API. The only supported profile, `outline-v1`, runs the built-in local Outline demo without a key. It numbers input lines and ignores instructions. Instructions are private local text, included in the model request. Never paste credentials into a definition. The local database and its backups contain the text.
 
 | Request | Owner operation |
 | --- | --- |

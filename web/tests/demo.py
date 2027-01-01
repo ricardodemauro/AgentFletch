@@ -98,54 +98,101 @@ def browser_check(site, env):
             tab.locator('aside .primary').click()
             expect(sample).to_be_in_viewport()
             assert tab.evaluate('document.documentElement.scrollWidth <= innerWidth')
-            # Simulate a separate owner settings client while this chat is open.
-            settings = tab.context.new_page()
-            settings.goto(site.origin)
-            def post(path, data, expected=200):
-                status, result = settings.evaluate("""async ([path, data]) => {
-                    const token = document.cookie.split('; ').find(x => x.startsWith('__Host-XSRF-TOKEN=')).split('=')[1];
-                    const response = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json',
-                        'X-XSRF-TOKEN': token}, body: JSON.stringify(data)});
-                    return [response.status, await response.json()];
-                }""", [path, data])
-                assert status == expected
-                return result
-            endpoint = site.origin + '/api/definitions'
-            draft = dict(name='Note helper', instructions='private-sentinel', profileId='outline-v1')
-            agent = post(endpoint, draft)
-            tab.reload()
-            state(tab, 'Ready')
-            picker = tab.get_by_label('Agent', exact=True)
-            picker.select_option(agent['binding'])
+            # The same paired owner uses the actual editor in two browser tabs.
+            def manage(page):
+                if page.viewport_size['width'] == 320:
+                    button(page, 'Conversations').click()
+                button(page, 'My agents').click()
+                return page.get_by_role('dialog')
+
+            def choose(label):
+                picker = tab.get_by_label('Agent', exact=True)
+                option = picker.locator('option').filter(has_text=label)
+                expect(option).to_have_count(1)
+                picker.select_option(label=option.inner_text())
+
+            modal = manage(tab)
+            expect(modal).to_contain_text('No saved agents')
+            button(tab, 'Create agent').press('Enter')
+            name = tab.get_by_label('Name', exact=True)
+            expect(name).to_be_focused()
+            expect(modal).to_contain_text('ignores saved instructions')
+            name.fill('Note helper')
+            instructions = tab.get_by_label('Instructions', exact=True)
+            instructions.fill('private-sentinel')
+            assert modal.evaluate('(d) => d.scrollWidth <= d.clientWidth')
+            assert instructions.evaluate("(t) => t.offsetWidth >= t.parentElement.clientWidth * 0.9")
+            button(tab, 'Save agent').click()
+            expect(modal).to_contain_text('Saved.')
+            button(tab, 'Close').click()
+            expect(button(tab, 'My agents')).to_be_focused()
+            tab.locator('aside .primary').click()
+            choose('Note helper · r1')
             expect(tab.locator('.agent-details')).to_contain_text('Local Outline')
             assert 'Note helper · r1' in editor(tab).get_attribute('placeholder')
             editor(tab).fill('Check facts\nSend report')
             button(tab, 'Send').click()
             expect(answers).to_have_text(['Check facts', 'Send report'])
             state(tab, 'Ready')
+            first = tab.url
             expect(tab.locator('header b')).to_contain_text('Note helper · r1')
-            item = endpoint + '/' + agent['id']
-            edit = draft | dict(expectedBinding=agent['binding'], name='Review helper')
-            latest = post(item, edit)
-            assert post(item, edit, 409) == {'code': 'revision_conflict'}
-            settings.close()
-            state(tab, 'Disconnected')
+            other = context.new_page()
+            other.goto(site.origin)
+            desktop = manage(other)
+            desktop.get_by_role('button').filter(has_text='Note helper').click()
+            expect(other.get_by_label('Instructions', exact=True)).to_have_value('private-sentinel')
+            other.get_by_label('Name', exact=True).fill('Review helper')
+            other.get_by_label('Instructions', exact=True).fill('Saved in tab two')
+
+            manage(tab)
+            modal.get_by_role('button').filter(has_text='Note helper').click()
+            instructions.fill('Unsaved <b>draft</b>')
+            button(other, 'Save changes').click()
+            expect(desktop).to_contain_text('Saved.')
+            button(tab, 'Save changes').click()
+            button(tab, 'Review current version').click()
+            expect(modal).to_contain_text('Saved in tab two')
+            expect(instructions).to_have_value('Unsaved <b>draft</b>')
+            button(tab, 'Reload saved version and keep draft for reference').click()
+            expect(instructions).to_have_value('Saved in tab two')
+            expect(modal.locator('pre')).to_have_text('Unsaved <b>draft</b>')
+            assert modal.evaluate('(d) => d.scrollWidth <= d.clientWidth')
+            button(tab, 'Discard draft').click()
+            button(tab, 'Close').click()
+            tab.locator('aside .primary').click()
+            choose('Review helper · r2')
+            editor(tab).fill('New revision')
+            button(tab, 'Send').click()
+            expect(answers).to_have_text(['New revision'])
+            state(tab, 'Ready')
+            second = tab.url
+            assert first != second
+            desktop.get_by_role('button').filter(has_text='Review helper').click()
+            button(other, 'Archive agent').click()
+            expect(button(other, 'Keep agent')).to_be_focused()
+            expect(desktop).to_contain_text('Previous chats remain readable')
+            button(other, 'Keep agent').press('Enter')
+            button(other, 'Archive agent').click()
+            button(other, 'Confirm archive').click()
+            expect(desktop).to_contain_text('Archived.')
+            expect(desktop).to_contain_text('No saved agents')
+            other.close()
+            state(tab, 'Read only')
+            expect(tab.locator('.notice')).to_contain_text('This agent revision is unavailable')
         with launch(site, env):
             tab.set_viewport_size({'width': 1200, 'height': 800})
             tab.reload()
             pair(tab, site)
-            state(tab, 'Read only')
-            expect(tab.locator('.notice')).to_contain_text('This agent revision is unavailable')
-            expect(tab.locator('header b')).to_contain_text('Note helper · r1')
-            expect(answers).to_have_text(['Check facts', 'Send report'])
-            expect(tab.locator('article.user')).to_have_count(1)
-            tab.locator('aside .primary').click()
-            picker.select_option(latest['binding'])
-            editor(tab).fill('New revision')
-            button(tab, 'Send').click()
-            expect(answers).to_have_text(['New revision'])
-            expect(tab.locator('header b')).to_contain_text('Review helper · r2')
-            assert 'private-sentinel' not in tab.locator('body').inner_text()
+            for url, label, lines in [(second, 'Review helper · r2', ['New revision']),
+                                      (first, 'Note helper · r1', ['Check facts', 'Send report'])]:
+                if tab.url != url:
+                    tab.goto(url)
+                state(tab, 'Read only')
+                expect(tab.locator('header b')).to_contain_text(label)
+                expect(answers).to_have_text(lines)
+                expect(tab.locator('article.user')).to_have_count(1)
+                expect(editor(tab)).to_have_count(0)
+                assert 'private-sentinel' not in tab.locator('body').inner_text()
         browser.close()
         assert not outside
 
