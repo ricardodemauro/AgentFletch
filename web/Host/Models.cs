@@ -7,7 +7,7 @@ using AgentFletch.Storage.Sqlite;
 // Bump the version instead of repurposing a saved route or instruction set.
 internal record ModelOption(string Id, string Provider, string Model, string Label, bool Configured);
 internal record Binding(string Id, string Agent, ModelOption? Model, PiDispatcher? Dispatcher, string[]? DirectTools = null,
-    string? Display = null, CancellationTokenSource? Lifetime = null);
+    Guid? DefinitionId = null, string? Display = null, CancellationTokenSource? Lifetime = null);
 
 internal sealed class Models
 {
@@ -29,7 +29,7 @@ internal sealed class Models
     public List<ModelOption> Options { get; } = [];
     public IDictionary<string, Binding> Bindings { get; } = new System.Collections.Concurrent.ConcurrentDictionary<string, Binding>();
     public IEnumerable<string> Choices() => Agents.Concat(Bindings.Values
-        .Where(b => b.Display != null && b.Dispatcher != null).OrderBy(b => b.Display, StringComparer.Ordinal).Select(b => b.Id));
+        .Where(b => b.DefinitionId.HasValue && b.Dispatcher != null).OrderBy(b => b.Display, StringComparer.Ordinal).Select(b => b.Id));
 
     internal Dictionary<string, AgentDefinition> DraftAgents { get; } = new();
 

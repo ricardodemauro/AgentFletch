@@ -281,6 +281,8 @@
           } @else {
             <p class="notice">Read-only planner history. Start a new authorized planner chat to manage drafts.</p>
           }
+        } @else if (active()?.display) {
+          <p class="notice">Read-only history. This agent revision is unavailable. Start a new chat with a current agent.</p>
         } @else {
         <p class="notice">Read-only history. The editor grant changed. Start a new chat to use the currently approved files.</p>
         }
@@ -370,7 +372,7 @@
         @if (!busy && !verifying()) { <p>{{queue().plannerReceipt}} Check Schedules for the saved state. Start a new chat for another request.</p> }
       } @else if (!recovery) {
         <div class="composer">
-          <textarea rows="2" aria-label="Message" [attr.maxlength]="planning() ? 1024 : 4000" [placeholder]="'Message ' + agent() + '…'" [value]="draft()"
+          <textarea rows="2" aria-label="Message" [attr.maxlength]="planning() ? 1024 : 4000" [placeholder]="'Message ' + agentLabel() + '…'" [value]="draft()"
             (input)="draft.set($any($event.target).value)" (keydown)="key($event)" [readOnly]="pending() === 'prompt' || pending() === 'steer' || pending() === 'follow_up' || state() === 'Connecting' || (!active() && state() !== 'Ready')"></textarea>
           @if (!busy) {
             <button aria-label="Send" [disabled]="blocked || (remote() && (providerStale() || !target()?.configured)) || !draft().trim() || state() !== 'Ready'" (click)="send()">

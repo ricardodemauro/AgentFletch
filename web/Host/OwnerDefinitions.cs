@@ -21,7 +21,7 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
     public async Task IncludeHistory(string binding)
     {
         if (!models.Bindings.ContainsKey(binding) && await store.ReadAgentAsync(binding, CancellationToken.None) is { ProfileId: Profile } old)
-            models.Bindings.Add(binding, new(binding, binding, null, null, Display: Display(old)));
+            models.Bindings.Add(binding, new(binding, binding, null, null, DefinitionId: old.Id, Display: Display(old)));
     }
 
     private async Task Register(AgentRevision row)
@@ -33,7 +33,7 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
                 ? models.DraftAgents["Outline"].Model : null, CancellationToken.None);
         var registered = new AgentRegistry([agent]).Get(row.Binding);
         var dispatcher = new PiDispatcher(store, registered.Definition, new PiModel("local", "mock", "Outline"));
-        models.Bindings.Add(row.Binding, new(row.Binding, row.Binding, null, dispatcher, Display: Display(row), Lifetime: lifetime));
+        models.Bindings.Add(row.Binding, new(row.Binding, row.Binding, null, dispatcher, DefinitionId: row.Id, Display: Display(row), Lifetime: lifetime));
     }
 
     private static object Summary(AgentRevision row) =>

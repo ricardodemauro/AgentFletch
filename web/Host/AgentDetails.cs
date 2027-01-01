@@ -14,7 +14,7 @@ internal sealed record AgentDetails(string Agent, string Kind, string[] ModelIds
 
     private static AgentDetails Describe(Models models, string agent)
     {
-        if (models.Bindings.TryGetValue(agent, out var binding) && binding.Display != null)
+        if (models.Bindings.TryGetValue(agent, out var binding) && binding.DefinitionId.HasValue)
             return new AgentDetails(agent, "custom", [], "Local Outline · No key", null, [], "None", "None",
                 "Outline numbers lines locally. It does not interpret saved instructions.")
             { Display = binding.Display };

@@ -113,7 +113,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
     // on every command and output record, including already-open sockets.
     private readonly ConcurrentDictionary<Guid, CloudPlanner> _cloud = new();
     private readonly ConcurrentDictionary<Guid, CancellationToken> _planning = new();
-    private bool Archived(Guid id, string binding) => models.Bindings.TryGetValue(binding, out var custom) && custom.Display != null
+    private bool Archived(Guid id, string binding) => models.Bindings.TryGetValue(binding, out var custom) && custom.DefinitionId.HasValue
         ? custom.Dispatcher == null
         : binding is DraftPlanner.Label or CloudPlanner.Label
         ? !_planning.TryGetValue(id, out var session) || session.IsCancellationRequested
@@ -199,7 +199,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
     public async Task<IResult> Create(CreateRequest request, CancellationToken session, CancellationToken token)
     {
         if (request.AgentId == null) return Results.BadRequest();
-        var custom = models.Bindings.TryGetValue(request.AgentId, out var definition) && definition.Display != null;
+        var custom = models.Bindings.TryGetValue(request.AgentId, out var definition) && definition.DefinitionId.HasValue;
         if (custom && definition!.Dispatcher == null) return Results.Conflict(new { code = "revision_conflict" });
         if (!custom && !models.Agents.Contains(request.AgentId))
             return Results.BadRequest();
