@@ -36,7 +36,6 @@ def prepare(commit, directory, *, hybrid=False):
     bind('Client/src/chat.html', 'Ollama · GPT-OSS 120B', 'Ollama · '+LABEL)
     bind('tests/ProviderFixture/Program.cs', ': "gpt-oss:120b";', f': "{DEEPSEEK}";')
 
-
     if hybrid:
         # Only the extracted, non-standalone build gets the settlement allowance.
         bind('Host/ReviewEdge.cs',

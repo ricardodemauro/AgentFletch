@@ -85,3 +85,9 @@ internal sealed class ExchangeGate(int limit)
         }
     }
 }
+
+internal sealed class NoDispatch : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        throw new InvalidOperationException("Oversized request reached transport.");
+}

@@ -100,6 +100,23 @@ class Accounting(unittest.TestCase):
 
 
 class Workspace(unittest.TestCase):
+    def test_hybrid_envelope_and_disclosure_order(self):
+        import hybrid_check as hybrid
+        from functional_meter import ResponseError
+        # No provider, filesystem or task needed to reject these at admission.
+        for edge in ('linked','detached'):
+            self.assertLessEqual(len(hybrid.request(edge)),500)
+        with self.assertRaisesRegex(ResponseError,'request-size'):
+            hybrid.admit(b' '*16385,None,0,None,[],[],[],None)
+        for name, proposed, reason in [('list_skills','load_skill','unexpected-tool'),
+                                        ('list_agents','delegate_task','proxy-target')]:
+            frame = hybrid.script(0,proposed,None)
+            with self.assertRaisesRegex(ResponseError,reason):
+                hybrid.validate(frame,name,None)
+        sample = hybrid.script(12,None,None)
+        with self.assertRaisesRegex(ResponseError,'report-component'):
+            hybrid.validate(sample.replace(b'dashboard',b'banner'),None,None)
+
     def test_distinct_checklist_stops_do_not_echo_items(self):
         from workspace_check import ChecklistCount, ChecklistStatus, FILES, offline, proposal
         frame = json.loads(offline(4).splitlines()[0][5:])

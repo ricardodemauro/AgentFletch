@@ -55,6 +55,9 @@ def run(origin, thread=None, denial=None):
         if not reopening:
             request = page.get_by_label('Review request')
             prompt = case.PROMPT if case else PROMPT
+            if os.environ.get("TEST_HYBRID") == "1":
+                from hybrid_check import request as hybrid_request
+                prompt = hybrid_request(edge)
             request.fill(prompt)
             assert request.input_value() == prompt
             with page.expect_response(lambda r: r.url.endswith(panel+action)) as admitted:
@@ -75,7 +78,7 @@ def run(origin, thread=None, denial=None):
                 resume.click()
             assert reopened.value.status == 202
         report = page.locator('.report')
-        expect(report).to_be_visible(timeout=(525000 if case else 365000) if not reopening else 15000)
+        expect(report).to_be_visible(timeout=(1120000 if os.environ.get("TEST_HYBRID") == "1" else 525000 if case else 365000) if not reopening else 15000)
         state(page, 'QA Lead · Ready')
         assert page.url == origin+'/t/'+thread
         response = page.request.get(origin+'/api/threads/'+thread+panel)
