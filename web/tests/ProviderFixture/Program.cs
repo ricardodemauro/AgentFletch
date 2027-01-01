@@ -140,6 +140,7 @@ if (args is [_, _, "--research", var scenario])
         "outside" => new("https://example.org/not-granted"),
         "credential" => new("https://synthetic:canary@pypi.org/pypi/ddgs/9.16.1/json"),
         "route" => new(RouteVerified: false),
+        "hold-fetch" => new(FetchGate: new TaskCompletionSource().Task),
         _ => throw new InvalidDataException()
     };
     await WebEntry.Run(args[..2], () => throw new InvalidOperationException(), research: sample);

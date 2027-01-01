@@ -5,7 +5,7 @@ using AgentFletch;
 using Microsoft.Extensions.AI;
 
 // Synthetic records only. There is no network handler, proxy, key or live mode.
-internal sealed record ResearchSample(string Candidate = FetchPage.Metadata, bool Challenge = false, bool RouteVerified = true)
+internal sealed record ResearchSample(string Candidate = FetchPage.Metadata, bool Challenge = false, bool RouteVerified = true, Task? FetchGate = null)
 {
     internal sealed class Search(ResearchSample sample) : ITool<SearchInput, SearchResult>, IDeferredTool
     {
@@ -24,6 +24,7 @@ internal sealed record ResearchSample(string Candidate = FetchPage.Metadata, boo
         public string Description => "Read the approved synthetic version metadata.";
         public async ValueTask<Page> ExecuteAsync(PageRequest input, ToolContext context, CancellationToken token)
         {
+            if (sample.FetchGate != null) await sample.FetchGate.WaitAsync(token);
             using var page = new FetchPage(new Terminal(sample, false), () => sample.RouteVerified, 0, FetchPage.Metadata);
             return await page.ExecuteAsync(input, context, token);
         }
@@ -130,9 +131,12 @@ internal sealed class Researcher(string? text = null, FunctionCallContent? propo
     {
         if (calls.Length == 0)
         {
-            if (!input.Contains("limit", StringComparison.OrdinalIgnoreCase) &&
-                !input.Contains("max_results", StringComparison.OrdinalIgnoreCase))
-                return new("This offline example covers DDGS 9.16.1 only. Ask what limits the number of results.");
+            var question = input.Trim();
+            if (question.EndsWith('?')) question = question[..^1].TrimEnd();
+            if (!question.Equals("What limits the number of results", StringComparison.OrdinalIgnoreCase) &&
+                !question.Equals("limit", StringComparison.OrdinalIgnoreCase) &&
+                !question.Equals("max_results", StringComparison.OrdinalIgnoreCase))
+                return new("**Not retrieved** — This offline demo answers only “What limits the number of results?” No search or fetch was made.");
             return new(proposal: new("recipe", "load_skill", LoadArgs.Deserialize<Dictionary<string, object?>>()));
         }
         if (calls[0].Call.CallId != "recipe") throw new InvalidDataException();
@@ -162,7 +166,7 @@ internal sealed class Researcher(string? text = null, FunctionCallContent? propo
                 Status: 200, Url: FetchPage.Metadata, FinalUrl: FetchPage.Metadata, Redirects.Length: 0,
                 ContentType: "application/json", Truncated: false, Text: "ddgs 9.16.1 DDGS.text accepts max_results."
             }) return Refusal("The document did not confirm the expected fact.");
-        return new($"In the synthetic example, `DDGS.text` limits results with `max_results`.\n\nDDGS 9.16.1 · PyPI metadata\n\n[{doc.FinalUrl}]({doc.FinalUrl})");
+        return new($"In the synthetic example, `DDGS.text` limits results with `max_results`.\n\nDDGS 9.16.1 · Synthetic metadata. Opening this link visits PyPI.\n\n[{doc.FinalUrl}]({doc.FinalUrl})");
     }
 
     public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
