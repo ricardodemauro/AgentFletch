@@ -126,4 +126,34 @@ public sealed class ResultProjectionTests : IDisposable
         await reopened.RunAsync(Policy(true), thread.Id, "review", Token);
         Assert.Equal(reply, model.Requests[^1].Messages[2].Text);
     }
+
+    [Fact]
+    public async Task FinalBudgetIncludesProjectedToolPairDeclarationsIdentityAndResponseReserve()
+    {
+        using var model = new ScriptedChatClient(Call(), Done(), Call(), Done(), Call());
+        var runner = new AgentRunner(await SqliteAgentStore.OpenAsync(_root.FullName, Token));
+        AgentDefinition Agent(int window) => new("reader", "Report", model, [new Document()], middleware: new()
+        {
+            ToolResultLimit = new(192, ["document"]),
+            ContextBudget = new(window, 512, 1)
+        });
+        async Task<Run> Execute(AgentDefinition agent)
+        {
+            var thread = await runner.CreateThreadAsync(agent.Id, Token);
+            return (await runner.RunAsync(agent, thread.Id, "read", Token)).Run;
+        }
+        var baseline = Agent(100_000);
+        Assert.Equal(RunStatus.Completed, (await Execute(baseline)).Status);
+        var request = model.Requests[^1].Messages;
+        var policy = baseline.Middleware.ContextBudget!;
+        var estimate = policy.EstimateInputTokens(baseline, request);
+        Assert.True(estimate > policy.EstimateInputTokens(new("reader", "Report", model), request));
+        Assert.True(estimate > policy.EstimateInputTokens(baseline, request.Skip(1)));
+        int boundary = checked((int)estimate + policy.ResponseReserve);
+        Assert.Equal(RunStatus.Completed, (await Execute(Agent(boundary))).Status);
+        var failed = await Execute(Agent(boundary - 1));
+        Assert.Equal(RunFailure.ContextLimit, failed.Failure);
+        Assert.Equal(1, failed.ModelCalls);
+        Assert.Equal(5, model.Requests.Length);
+    }
 }

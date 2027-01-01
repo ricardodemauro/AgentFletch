@@ -458,7 +458,8 @@ public sealed partial class AgentRunner(IAgentStore store)
                 try
                 {
                     var context = ModelHistory.Select(agent, snapshot, current, turn.History, turn.Linked?.History, turn.HostInput);
-                    if (context == null)
+                    if (context == null || agent.Middleware.ContextBudget is { } budget &&
+                        budget.EstimateInputTokens(agent, context) > budget.WindowTokens - budget.ResponseReserve)
                     {
                         await attempt.Scope.ExitAsync(MiddlewareOutcome.Failed);
                         Fail(RunFailure.ContextLimit);

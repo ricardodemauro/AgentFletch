@@ -39,6 +39,7 @@ public sealed class AgentMiddleware(IEnumerable<RunMiddleware>? run = null,
 {
     public ImmutableArray<RunMiddleware> Run { get; } = Snapshot(run);
     public ImmutableArray<ModelMiddleware> Model { get; } = Snapshot(model);
+    public ContextBudgetMiddleware? ContextBudget { get; init; }
     public ConversationSummaryMiddleware? ConversationSummary { get; init; }
     public ClearOldToolResultsMiddleware? ClearOldToolResults { get; init; }
     public ToolResultLimitMiddleware? ToolResultLimit { get; init; }
