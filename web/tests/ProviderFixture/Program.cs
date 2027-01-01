@@ -209,7 +209,13 @@ internal sealed class Offline(string log) : HttpMessageHandler
                 Frame(new { content = agent + (prompt == "Recall" ? " remembered" : " ready") }, "stop")
         };
         var instructions = messages[0].GetProperty("content").GetString()!;
-        if (instructions.StartsWith("Draft one public plain text note.", StringComparison.Ordinal))
+        if (instructions.StartsWith("Plan one inactive weekly", StringComparison.Ordinal))
+        {
+            if (router || !root.GetProperty("tools").EnumerateArray().Select(t => t.GetProperty("function").GetProperty("name").GetString())
+                .Order().SequenceEqual(["call_tool", "list_skills", "load_skill"])) throw new InvalidDataException();
+            body = Schedule(messages, Frame);
+        }
+        else if (instructions.StartsWith("Draft one public plain text note.", StringComparison.Ordinal))
         {
             if (router || messages.GetArrayLength() != 2 || root.TryGetProperty("tools", out _) ||
                 !root.GetProperty("stream_options").GetProperty("include_usage").GetBoolean() ||
@@ -440,6 +446,53 @@ internal sealed class Offline(string log) : HttpMessageHandler
         var content = new StreamContent(PipeReader.Create(new MemoryStream(bytesOnWire)).AsStream());
         content.Headers.ContentType = new("text/event-stream");
         return new(HttpStatusCode.OK) { Content = content };
+    }
+
+    private static string Schedule(JsonElement messages, Func<object, string?, string> frame)
+    {
+        var text = messages[1].GetProperty("content").GetString()!;
+        var step = messages.GetArrayLength() / 2;
+        string Call(string name, object args)
+        {
+            var discover = name is "load_skill" or "list_skills";
+            var function = new
+            {
+                name = discover ? name : "call_tool",
+                arguments = discover ? JsonSerializer.Serialize(args) : JsonSerializer.Serialize(new { name, arguments = args })
+            };
+            return frame(new { tool_calls = new[] { new { index = 0, id = $"step{step}", type = "function", function } } }, "tool_calls");
+        }
+        if (text == "Remind me next week") return frame(new { content = "Which days, time and time zone?" }, "stop");
+        if (step == 1) return Call("list_skills", new { });
+        if (step == 2) return Call("load_skill", new { skill_id = "scheduling-v1" });
+        if (!messages[5].GetProperty("content").GetString()!.Contains("What is a schedule?")) throw new InvalidDataException();
+        if (step == 3) return Call("list_agents", new { });
+        var existing = Guid.TryParse(text.Split(' ').Last(), out var id);
+        if (step == 4) return existing ? Call("get_schedule", new { id }) : Call("list_schedules", new { offset = 0 });
+        if (step != 5) throw new InvalidDataException();
+        var reply = JsonElement.Parse(messages[9].GetProperty("content").GetString()!);
+        if (text == "List my drafts") return frame(new { content = reply.GetProperty("ids")[0].GetString() }, "stop");
+        var operation = Guid.NewGuid();
+        var plan = new
+        {
+            title = "Team review",
+            instruction = "Outline blockers",
+            zone = "Europe/Lisbon",
+            time = existing ? "10:30" : "09:00",
+            days = new[] { 1 },
+            timeout = 20,
+            catchUp = 60
+        };
+        if (existing)
+        {
+            var draft = reply.GetProperty("draft");
+            var version = draft.GetProperty("version").GetInt64();
+            if (text.StartsWith("Show")) return frame(new { content = draft.GetProperty("plan").GetProperty("time").GetString() }, "stop");
+            if (text.StartsWith("Archive")) return Call("archive_schedule", new { operation, id, version });
+            return Call("update_schedule", new { operation, id, version, plan });
+        }
+        if (text == "Bad fields") return Call("create_schedule", new { operation, agent = "Outline", plan, enable = true });
+        return Call("create_schedule", new { operation, agent = text == "Other target" ? "Echo" : "Outline", plan });
     }
 
     private static string Review(JsonElement messages, JsonElement tools, Func<object, string?, string> frame)

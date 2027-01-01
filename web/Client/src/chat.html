@@ -48,7 +48,7 @@
       }
       @if (remote()) {
         <span class="tag remote">{{target()?.provider || 'Cloud'}}{{target() ? ' · ' + target()?.label : ''}}</span>
-      } @else if (projectReview() || editing() || agent() === 'Skill Author · Ollama GPT-OSS 120B') { <span class="tag remote">Ollama · GPT-OSS 120B</span>
+      } @else if (projectReview() || cloudPlanner() || editing() || agent() === 'Skill Author · Ollama GPT-OSS 120B') { <span class="tag remote">Ollama · GPT-OSS 120B</span>
       } @else { <span class="tag">Local mock</span> }
       @if (!active() || active()?.kind === 'chat') { <span class="status" [class.ready]="state() === 'Ready'" role="status">{{state()}}</span> }
       }
@@ -134,6 +134,10 @@
               <p>{{configured() ? 'This selection stays with the conversation. Start a new chat to change models.' : cloudList() ? 'Configure Ollama on the host and restart, or choose the local Checklist.' : 'Configure Ollama or OpenRouter on the host and restart it, or choose a local agent.'}}</p>
               }
             }
+          } @else if (cloudPlanner()) {
+            <h1>Draft a weekly Outline schedule</h1>
+            <p>Try “Every Monday at 09:00 Europe/Lisbon, outline the supplied blockers for team review.” Or ask to list planner drafts. For details, edits or archive, include the cloud draft ID.</p>
+            <p>One request per chat. Review requests expire within 90 seconds. Only approval in the review panel can change an inactive draft.</p>
           } @else if (planning()) {
             <h1>Plan a weekly Outline draft</h1>
             <p>Local commands only. Start with <code>list</code> to check for existing drafts. Example for Mondays (0 Sunday to 6 Saturday)</p>
@@ -221,7 +225,14 @@
       } @else if (active()?.model?.configured === false) {
         <p class="notice">Saved history only. Restore the {{target()?.provider}} key{{workspace() ? ' and original workspace and skill grants' : agent() === 'Directory' ? ' and Directory grant' : personal() ? ' and Personal assistant grant' : cloudList() ? ' and checklist grant' : ''}} on the host and restart to continue this chat.</p>
       } @else {
-      @if (planning()) {
+      @if (cloudPlanner()) {
+        <div class="routing">Ollama receives your request, recipe and cloud draft IDs. Sharing an existing draft requires separate approval. Up to five paid calls. Verify changes in Schedules.</div>
+        @if ((busy || catchingUp()) && active()) {
+          @for (thread of [active()!]; track thread.id) {
+            <af-schedule-approval [id]="thread.id" (locked)="lock()" />
+          }
+        }
+      } @else if (planning()) {
         <div class="routing">Inactive drafts · list · show | ID · edit | ID | version | title | zone | HH:mm | days | instructions · archive | ID | version</div>
       }
       @if (editing()) {
@@ -285,7 +296,9 @@
           <p role="alert">Last run ended without a complete reply.{{remote() && queue().status === 'Failed' ? ' Check model access, limits and the connection. No fallback was used.' : ''}}</p>
         }
       }
-      @if (!recovery) {
+      @if (cloudPlanner() && active() && (busy || messages().length)) {
+        @if (!busy) { <p>{{queue().plannerReceipt}} Check Schedules for the saved state. Start a new chat for another request.</p> }
+      } @else if (!recovery) {
         <div class="composer">
           <textarea rows="2" aria-label="Message" [attr.maxlength]="planning() ? 1024 : 4000" [placeholder]="'Message ' + agent() + '…'" [value]="draft()"
             (input)="draft.set($any($event.target).value)" (keydown)="key($event)" [readOnly]="pending() === 'prompt' || pending() === 'steer' || pending() === 'follow_up' || state() === 'Connecting' || (!active() && state() !== 'Ready')"></textarea>

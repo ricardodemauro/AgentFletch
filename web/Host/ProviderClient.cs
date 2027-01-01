@@ -140,7 +140,7 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
                     }
                     // A proposal can immediately incur another request. Do not
                     // release it before its usage has been validated and saved.
-                    if ((meteredText || turn?.Proposed == true) && usage == null) throw new InvalidDataException();
+                    if ((meteredText || turn?.Planning == true || turn?.Proposed == true) && usage == null) throw new InvalidDataException();
                     if (usage != null) observe!(usage);
                     var final = turn?.Proposed == true
                         ? new ChatResponseUpdate(ChatRole.Assistant, [turn.Complete(key)]) { FinishReason = ChatFinishReason.ToolCalls }
@@ -186,7 +186,7 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
                     else
                     {
                         if (calls.GetArrayLength() != 1) throw Reject(CompletionStop.MultipleCalls);
-                        if (turn == null || held == null || number > (inspecting ? 4 : 1) || held.Length > MaxToolText)
+                        if (turn == null || held == null || number > (turn.Planning ? 5 : inspecting ? 4 : 1) || held.Length > MaxToolText)
                             throw new InvalidDataException();
                         turn.Append(calls[0], key, Reject);
                     }

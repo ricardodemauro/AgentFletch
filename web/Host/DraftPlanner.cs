@@ -18,23 +18,26 @@ internal sealed class DraftPlanner(ChatResponse? response = null) : LocalControl
     private static readonly string[] Names = ["list_skills", "load_skill", "list_agents", "list_schedules",
         "get_schedule", "create_schedule", "update_schedule", "archive_schedule"];
 
+    internal static DraftPlanner Local(string text) => new(Say(text));
     internal static bool Known(ThreadSnapshot state) =>
-        state.Invocations.All(i => Names.Contains(i.Call.Name)) &&
+        state.Invocations.All(i => Names.Contains(i.Call.Name) || state.Thread.AgentId == CloudPlanner.Label && i.Call.Name == "call_tool" && i.Status == InvocationStatus.Rejected) &&
         state.Messages.SelectMany(m => m.Content).All(b => b is TextBlock ||
-            b is ToolCallBlock c && Names.Contains(c.Name) || b is ToolResultBlock r && Names.Contains(r.Name));
+            b is ToolCallBlock c && (Names.Contains(c.Name) || state.Thread.AgentId == CloudPlanner.Label && c.Name == "call_tool") ||
+            b is ToolResultBlock r && (Names.Contains(r.Name) || state.Thread.AgentId == CloudPlanner.Label && r.Name == "call_tool"));
 
     internal static async Task<PiDispatcher> Bind(SqliteAgentStore store, Models models, string directory,
-        Guid thread, CancellationToken session)
+        Guid thread, CancellationToken session, CloudPlanner? cloud)
     {
         if (!session.CanBeCanceled) throw new InvalidOperationException();
         var ledger = new SqliteScheduleLedger(store);
         var owner = await SchedulePanel.IdentityAsync(directory, ledger);
         var registry = new AgentRegistry([new(models.DraftAgents["Outline"])]);
-        bool Granted() => !session.IsCancellationRequested && Conversations.CatalogAgent(directory, thread) == Label;
-        var scope = new DraftTools(ledger, owner, thread, Label, registry,
+        var caller = cloud == null ? Label : CloudPlanner.Label;
+        bool Granted() => !session.IsCancellationRequested && Conversations.CatalogAgent(directory, thread) == caller;
+        var scope = new DraftTools(ledger, owner, thread, caller, registry,
             [new("Outline", "Outline", "Organize supplied points")], DateTimeOffset.UtcNow.AddHours(8),
-            id => id == Label && Granted(), target => models.DraftAgents.GetValueOrDefault("Outline") == target.Definition);
-        var agent = new AgentDefinition(Label, "Plan inactive weekly Outline drafts only.", new DraftPlanner(), scope.Tools,
+            id => id == caller && Granted(), target => models.DraftAgents.GetValueOrDefault("Outline") == target.Definition);
+        var agent = cloud?.Profile(store, thread, owner, scope, session, Granted, models.PlanClient!) ?? new AgentDefinition(Label, "Plan inactive weekly Outline drafts only.", new DraftPlanner(), scope.Tools,
             new RunLimits(maxModelCalls: 6, maxToolCalls: 5, timeout: TimeSpan.FromSeconds(30), maxInputChars: 1024, maxQueuedInputs: 0),
             (context, _) => context.ThreadId == thread && Granted(),
             new AgentMiddleware(model: [async (context, next, token) =>
@@ -47,7 +50,8 @@ internal sealed class DraftPlanner(ChatResponse? response = null) : LocalControl
         var registration = new AgentRegistration(agent, allowedSkills: [Recipe],
             skillRoot: Path.Combine(AppContext.BaseDirectory, "Skills"))
         { OnDemand = scope.Menu };
-        return new PiDispatcher(store, new AgentRegistry([registration]).Get(Label).Definition, new PiModel("local", "mock", Label));
+        return new PiDispatcher(store, new AgentRegistry([registration]).Get(caller).Definition,
+            cloud == null ? new PiModel("local", "mock", caller) : new PiModel("openai-completions", "Ollama", "gpt-oss:120b"));
     }
 
     private static ChatResponse Say(string text) => new(new ChatMessage(ChatRole.Assistant, text))

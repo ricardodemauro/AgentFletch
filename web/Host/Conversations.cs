@@ -107,8 +107,9 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
 
     // The ordinary agent binding is immutable. Recheck the private marker
     // on every command and output record, including already-open sockets.
+    private readonly ConcurrentDictionary<Guid, CloudPlanner> _cloud = new();
     private readonly ConcurrentDictionary<Guid, CancellationToken> _planning = new();
-    private bool Archived(Guid id, string binding) => binding == DraftPlanner.Label
+    private bool Archived(Guid id, string binding) => binding is DraftPlanner.Label or CloudPlanner.Label
         ? !_planning.TryGetValue(id, out var session) || session.IsCancellationRequested
         : models.Notes is { } notes && binding == notes.Label && !notes.Grant.Active(id);
     public bool StillAuthorized(Summary thread) => CatalogAgent(directory, thread.Id) == thread.Binding && !Archived(thread.Id, thread.Binding);
@@ -126,7 +127,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             _ when models.Workspace?.HasBinding(agent) == true => WorkspaceProfile.Known(state),
             _ when models.Notes?.Label == agent => WorkspaceEditor.Known(state),
             SkillAuthor.Label or SkillProposal.Label => SkillAuthor.Known(state),
-            DraftPlanner.Label => DraftPlanner.Known(state),
+            DraftPlanner.Label or CloudPlanner.Label => DraftPlanner.Known(state),
             Researcher.Label => Researcher.Known(state),
             DirectoryProfile.Binding => DirectoryProfile.Known(state),
             ChecklistClient.Agent or Models.ListBinding or Models.PersonalBinding => state.Invocations.All(i => i.Call.Name == TodoTool.ToolName) &&
@@ -211,10 +212,12 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             _ => (await store.CreateThreadAsync(target, token), target)
         };
         if (models.Notes is { } notes && binding == notes.Label) notes.Grant.Bind(thread.Id);
-        if (binding == DraftPlanner.Label)
+        if (binding is DraftPlanner.Label or CloudPlanner.Label)
         {
             session.ThrowIfCancellationRequested();
-            _attached[thread.Id] = await DraftPlanner.Bind(store, models, directory, thread.Id, session);
+            var cloud = binding == CloudPlanner.Label ? new CloudPlanner() : null;
+            _attached[thread.Id] = await DraftPlanner.Bind(store, models, directory, thread.Id, session, cloud);
+            if (cloud != null) _cloud[thread.Id] = cloud;
             _planning[thread.Id] = session;
         }
         var path = Marker(thread.Id);
@@ -238,6 +241,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         return Results.Ok(new
         {
             snapshot,
+            plannerReceipt = state.Thread.AgentId == CloudPlanner.Label ? CloudPlanner.Receipt(state) : null,
             workspaceReceipts = inspecting ? state.Invocations.Where(i => i.Status == InvocationStatus.Succeeded)
                 .TakeLast(4).Select(i => i.Call.Name) : null,
             checklist = inspecting || state.Thread.AgentId is ChecklistClient.Agent or Models.ListBinding or Models.PersonalBinding ? TodoTool.Read(state) : null,
@@ -290,6 +294,13 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
 
     private static bool Fresh(ThreadSnapshot state) => state.Runs.Length == 1 && state.Thread.ActiveRunId == null &&
         state.PendingInputs.IsEmpty && state.Invocations.IsEmpty;
+
+    public Task<IResult> ScheduleReview(Guid id, DraftDecision? decision, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        return Task.FromResult(_cloud.TryGetValue(id, out var planner) && !Archived(id, CloudPlanner.Label) &&
+            CatalogAgent(directory, id) == CloudPlanner.Label ? planner.Review(decision) : Results.NotFound());
+    }
 
     public async Task<IResult> FileReview(Guid id, DraftDecision? decision, CancellationToken token)
     {
@@ -370,7 +381,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
     }
 
     private PiDispatcher? Dispatcher(Guid id, string binding) =>
-        binding == DraftPlanner.Label ? _attached.GetValueOrDefault(id) : models.Bindings[binding].Dispatcher;
+        binding is DraftPlanner.Label or CloudPlanner.Label ? _attached.GetValueOrDefault(id) : models.Bindings[binding].Dispatcher;
 
     public Task<PiConnection> Attach(Summary thread, CancellationToken token) =>
         _attached.GetOrAdd(thread.Id, Dispatcher(thread.Id, thread.Binding)!)

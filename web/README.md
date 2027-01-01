@@ -57,6 +57,34 @@ and restart also leave old chats read-only. A newly authorized planner chat
 can manage the same eligible drafts. Unset the flag and restart to remove
 the planner from new chats.
 
+### Draft schedules with Ollama
+
+For natural-language planning with public data, configure the server's existing
+`OLLAMA_API_KEY` securely and start the local planning-only host with
+`AGENTFLETCH_PLANNER=weekly-ollama-v1`. This also keeps the local commands available.
+The two agents manage **separate sets of drafts**. Neither sees panel-created drafts.
+
+Pair and choose **Schedule planner · Ollama GPT-OSS 120B**. Send one request
+per new chat. For example, “Every Monday at 09:00 Europe/Lisbon, outline team
+blockers from the supplied notes.” Check for duplicates in **Schedules** first.
+Ollama receives the request, recipe, permitted target and potentially draft IDs.
+Allow up to five billable calls (1,536 completion tokens each), with no model
+fallback. There is no guaranteed dollar cap. The 90-second run includes review.
+Use a new chat with a complete request if the planner asks for clarification.
+
+* Ask to list cloud drafts (first page only). For details, edits or archival,
+  include the exact draft ID. **Share with Ollama** sends the displayed
+  snapshot, including its instructions, for that request only. Reject to stop.
+* Separately check the proposed title, instructions, local time, IANA zone,
+  weekdays (0 Sunday), timeout and catch-up before approving a change.
+  Creation requires the first list page to be complete. New drafts use 20
+  and 60 minutes respectively. Edits must preserve those fields as saved.
+  Reject an incorrect proposal, even if the assistant claims it is saved.
+* The host checks the approval and observed version. Inspect the host receipt
+  and **Schedules** history after any conflict or interruption. Sign-out,
+  expiry and restart invalidate pending decisions and retire these chats.
+  No tool can activate a schedule or grant execution.
+
 ### Offline distribution notices
 
 Keep the entire published `notices/` folder beside the host. It includes the [package inventory](Notices/README.txt), the project license, the Angular build's exact `3rdpartylicenses.txt` and the .NET license and notice files. These files stay outside the HTTP asset routes. The package test compares the inventory to the framework-dependent host's published dependency manifest. Review the inventory, source pins and notice files when upgrading the SDK, dependencies or frontend build. Reassess native assets for the target platform before redistribution. Self-contained and custom runtime builds require their own review.

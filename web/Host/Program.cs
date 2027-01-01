@@ -66,7 +66,7 @@ internal static class WebEntry
         if (sample != null && schedules != null) throw new InvalidOperationException("Conflicting schedule modes.");
         await using var session = sample ?? schedules;
         if (Environment.GetEnvironmentVariable("AGENTFLETCH_PLANNER") is string planner &&
-            (planner != "weekly-v1" || hosted || session != null))
+            (planner is not ("weekly-v1" or "weekly-ollama-v1") || hosted || session != null))
             throw new InvalidOperationException("The weekly planner requires local planning-only mode.");
         var models = new Models(store, directory, transport, workspaceFixtureTimeout, research);
         var threads = new Conversations(store, models, directory, stopping);
@@ -125,6 +125,7 @@ internal static class WebEntry
             return await threads.Create(request, expiry, admission.Token);
         });
         app.MapGet("/api/threads/{id:guid}/queue", threads.Queue);
+        MapDecision("schedule", (id, token) => threads.ScheduleReview(id, null, token), threads.ScheduleReview);
         MapDecision("draft", threads.ReviewDraft, threads.DecideDraft);
         MapDecision("file", (id, token) => threads.FileReview(id, null, token), threads.FileReview);
         void MapDecision(string name, Func<Guid, CancellationToken, Task<IResult>> review,
@@ -188,7 +189,7 @@ internal static class WebEntry
             using var socket = await context.WebSockets.AcceptWebSocketAsync();
             await SocketTransport.RunAsync(socket, connection, 32 * 1024, stop.Token, () => threads.StillAuthorized(thread),
                 models.Workspace?.HasBinding(thread.Binding) == true ? ChatProjection.Workspace :
-                models.Notes?.Label == thread.Binding || thread.Binding is DraftPlanner.Label or DirectoryProfile.Binding or Models.ListBinding or Models.PersonalBinding or ChecklistClient.Agent or Researcher.Label or SkillAuthor.Label or SkillProposal.Label ? ChatProjection.Project : null);
+                models.Notes?.Label == thread.Binding || thread.Binding is DraftPlanner.Label or CloudPlanner.Label or DirectoryProfile.Binding or Models.ListBinding or Models.PersonalBinding or ChecklistClient.Agent or Researcher.Label or SkillAuthor.Label or SkillProposal.Label ? ChatProjection.Project : null);
             return Results.Empty;
         });
 

@@ -14,6 +14,7 @@ internal sealed class Models
     public const string Personal = "Personal assistant", PersonalBinding = Personal + "/" + DirectoryProfile.Route;
     public const string CloudList = "Cloud checklist", ListBinding = CloudList + "/" + DirectoryProfile.Route;
     private static readonly string[] Standard = ["Outline", "Echo", Reviews.Label, Plans.Label, Plans.BackgroundLabel, Assistant, Editor, ChecklistClient.Agent];
+    internal Func<ThreadSnapshot, int, Func<bool>, Microsoft.Extensions.AI.IChatClient>? PlanClient { get; private set; }
     public CompletionStops Stops { get; } = new();
     public WorkspaceEditor? Notes { get; private set; }
     public WorkspaceProfile? Workspace { get; }
@@ -48,6 +49,7 @@ internal sealed class Models
             Bindings.Add(id, new(id, id, null, new PiDispatcher(store, local, new PiModel("local", "mock", id))));
         }
 
+        Bindings.Add(CloudPlanner.Label, new(CloudPlanner.Label, CloudPlanner.Label, null, null));
         Bindings.Add(DraftPlanner.Label, new(DraftPlanner.Label, DraftPlanner.Label, null, null));
         if (Environment.GetEnvironmentVariable("AGENTFLETCH_PLANNER") != null)
             Agents = [.. Agents, DraftPlanner.Label];
@@ -94,6 +96,14 @@ internal sealed class Models
 
             if (option.Id == DirectoryProfile.Route)
             {
+                if (Environment.GetEnvironmentVariable("AGENTFLETCH_PLANNER") == "weekly-ollama-v1")
+                {
+                    if (client == null) throw new InvalidOperationException("Cloud planning requires configured Ollama.");
+                    Agents = [.. Agents, CloudPlanner.Label];
+                    PlanClient = (state, step, granted) => new ProviderClient(option, key!, slots, transport,
+                        usage => usage.Save(directory, state.Thread.ActiveRunId!.Value, step), granted, step, state, true,
+                        onStop: reason => Stops.Record(state.Thread.ActiveRunId!.Value, step, reason));
+                }
                 ProviderClient TextClient(Func<bool> granted, Guid run, int step) =>
                     new ProviderClient(option, key!, slots, transport, usage => usage.Save(directory, run, step),
                         granted, 1, onStop: reason => Stops.Record(run, step, reason), meteredText: true);
