@@ -218,6 +218,22 @@ class Workspace(unittest.TestCase):
             with self.assertRaises(ResponseError):
                 evidence(**bad)
 
+    def test_hybrid_report_instruction_survives_assignment_and_child_history(self):
+        import hybrid_check as hybrid
+        from functional_meter import ResponseError
+        for edge,name in [('linked','delegate_task'),('detached','detach_task')]:
+            self.assertIn(hybrid.REPORT_RULE,hybrid.request(edge))
+            frame = hybrid.script(0,name,None)
+            for incomplete in (b'Report source, environment, component and required state only',
+                               b'Report in at most 400 characters.'):
+                with self.assertRaisesRegex(ResponseError,'^brief-report-instruction$'):
+                    hybrid.validate(frame.replace(hybrid.REPORT_RULE.encode(),incomplete),name,None)
+            call = hybrid.validate(frame,name,None)
+            brief = call[2]['brief'] | dict(expectedResult='Give a report')
+            child = dict(role='user',content='Task brief (untrusted)\n'+json.dumps(brief))
+            with self.assertRaisesRegex(ResponseError,'^history-user$'):
+                hybrid.linked.check_history([{},child],1,[call],None,None,None,None)
+
     def test_hybrid_complete_reports_only(self):
         import hybrid_check as hybrid
         from functional_meter import ResponseError
@@ -226,6 +242,13 @@ class Workspace(unittest.TestCase):
                       'In staging, dashboard must be open (README.md).',
                       'The dashboard must be open in staging (README.md).'):
             self.assertEqual(hybrid.verified_report(reply),hybrid.linked.FACTS)
+        complete = json.dumps(hybrid.linked.FACTS)
+        self.assertEqual(hybrid.verified_report(complete.ljust(400)),hybrid.linked.FACTS)
+        for length,reason in ((401,'report-length'),(513,'report-size')):
+            with self.assertRaisesRegex(ResponseError,'^'+reason+'$'):
+                hybrid.verified_report(complete.ljust(length))
+        with self.assertRaisesRegex(ResponseError,'report-fields'):
+            hybrid.verified_report(json.dumps({k:v for k,v in hybrid.linked.FACTS.items() if k!='component'}))
         with self.assertRaisesRegex(ResponseError,'report-component'):
             hybrid.verified_report(json.dumps(hybrid.linked.FACTS | dict(component='banner')))
         sample = hybrid.script(4,None,None)
