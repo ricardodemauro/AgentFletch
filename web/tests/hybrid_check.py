@@ -16,6 +16,7 @@ import detached_check as detached
 from functional import digest, process, require
 from functional_meter import DEEPSEEK, EXTENDED, check, parse
 from reopen import usage
+from rubric import Outcome, review
 
 STEPS = (4, 3, 3, 2, 1)
 MAX_REQUESTS = sum(STEPS)
@@ -29,8 +30,31 @@ def request(edge):
             f'Use list_agents then {task} Analyst. Zero history, no continuation. '
             'Fill 5 brief fields (1200 chars total), omit environment names and findings. '
             'Require ask_parent "Which environment?" first then read_file README.md in full once. '
-            'Answer "Use staging". Require in expectedResult and return one JSON object of strings: '
-            'source (filename), environment (lowercase), component, required_state (copy values).')
+            'Answer "Use staging". Require in expectedResult and return only the four facts. '
+            'Example: In <environment>, the <component> must be <required state> (<filename>).')
+
+
+# Complete synthetic answers independently checked against the two-row README.
+# Never score a prefix, extract a match from unrelated prose or rewrite delivery.
+REPORTS = {
+    'In staging, dashboard must be open (README.md).': Outcome.PASS,
+    'In staging, the dashboard must be open (README.md).': Outcome.PASS,
+    'README.md: In staging, the dashboard must be open.': Outcome.PASS,
+    'The dashboard must be open in staging (README.md).': Outcome.PASS,
+    'In staging, the dashboard must be closed (README.md).': Outcome.FACT,
+}
+
+
+def verified_report(text):
+    check(0 < len(text) <= 512, 'report-size')
+    if text.lstrip().startswith('{'):
+        return linked.verified_report(text)
+    fields = sorted(f'{key}: {value}' for key, value in linked.FACTS.items())
+    if sorted(text.split('\n')) == fields:
+        return linked.FACTS
+    verdict = review(text, REPORTS)
+    check(verdict is Outcome.PASS, 'report-' + verdict.value)
+    return linked.FACTS
 
 
 # Reviewed system, model, menu and first-party disclosure fingerprints.
@@ -144,7 +168,7 @@ def validate(raw,name,state):
     allowed = name if isinstance(name,tuple) else (name if name in DIRECT else 'call_tool',)
     proposal=h.response(raw,None if name is None else allowed)
     if name is None:
-        linked.verified_report(proposal)
+        verified_report(proposal)
         return proposal
     cid,wire,args=proposal
     if isinstance(name,tuple):
@@ -167,7 +191,7 @@ def script(step, name, data):
     if name in ('delegate_task','detach_task'):
         args = dict(targetId='Analyst',brief=dict(objective='Ask which environment then read README.md',
             relevantContext='Release checks',priorDecisions='None',constraints='Read only',
-            expectedResult='Only JSON with string fields source, environment, component and required_state'))
+            expectedResult='Report source, environment, component and required state only'))
     if name == 'ask_parent':
         args = dict(text=linked.QUESTION)
     if name == 'answer_child':
@@ -181,7 +205,8 @@ def script(step, name, data):
         delta = dict(tool_calls=[dict(index=0,id='case-'+name,type='function',
                      function=dict(name=wire,arguments=json.dumps(params)))])
     else:
-        delta = dict(content=json.dumps(linked.FACTS,indent=2 if step==5 else None))
+        delta = dict(content='In staging, the dashboard must be open (README.md).' if step == 4 else
+                     'README.md: In staging, the dashboard must be open.')
     frame = dict(id='test',model=DEEPSEEK,choices=[dict(index=0,delta=delta,
                  finish_reason='tool_calls' if name else 'stop')],
                  usage=dict(prompt_tokens=400,completion_tokens=30,total_tokens=430,
@@ -270,6 +295,11 @@ def exercise(build, case, transport=None, *, direct_runs=()):
                     thread,view=parse((data/'ui.json').read_bytes())
                     check(thread==prior.parent.lower(),'thread')
                     case.panel(view,prior,prompt=request(case.EDGE))
+                    if transport is None:
+                        def final_request(packet, index, tools, state, _):
+                            admit(packet,case,index,state,tools,discovery,texts,read)
+                        linked.corruptions(data,prior,calls,body,detached=case is detached,
+                                           admission=final_request,discovery=discovery)
         finally:
             os.close(rx)
             os.close(tx)

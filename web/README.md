@@ -1152,6 +1152,16 @@ over to a new run. Both agents use the normal hybrid menu and the controller
 checks complete serialized requests including repeated disclosures, task notices,
 paired calls, the four factual fields and exact approval scope. The synthetic
 owner gets the result in Chromium and reopens the same thread after host replacement.
+For [#211](https://github.com/ricardodemauro/AgentFletch/issues/211), the hybrid
+prompt asks both agents for the filename, environment, component and required
+state. The product accepts prose. The controller checks both settled reports
+before release against complete reviewed sentences, four exact labeled lines in
+any order or the original strict JSON object. Unknown wording stops the test
+with facts unverified. A pass on this request cannot establish compliance with
+the older JSON-only request. Exact original text must still match the ledger,
+task delivery and parent panel through restart. Offline faults run against an
+in-memory copy of the completed ledger.
+
 The two modes have distinct first-party grants. The legacy controller remains
 separate. Only the extracted build accepts the 13-exchange pipe and has a
 360-second hybrid delegation deadline. Ordinary linked and background runs keep

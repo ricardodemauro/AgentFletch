@@ -176,9 +176,25 @@ class Workspace(unittest.TestCase):
             # The child load cannot authorize a parent answer in a later run.
             with self.assertRaisesRegex(ResponseError,'undisclosed-proxy'):
                 hybrid.validate(frame('ask_parent'),hybrid.next_action(hybrid.linked,2,discovery),None)
-        sample = hybrid.script(5,None,None)
+
+    def test_hybrid_complete_reports_only(self):
+        import hybrid_check as hybrid
+        from functional_meter import ResponseError
+        fields = [f'{k}: {v}' for k,v in hybrid.linked.FACTS.items()]
+        for reply in (json.dumps(hybrid.linked.FACTS), '\n'.join(reversed(fields)),
+                      'In staging, dashboard must be open (README.md).',
+                      'The dashboard must be open in staging (README.md).'):
+            self.assertEqual(hybrid.verified_report(reply),hybrid.linked.FACTS)
         with self.assertRaisesRegex(ResponseError,'report-component'):
-            hybrid.validate(sample.replace(b'dashboard',b'banner'),None,None)
+            hybrid.verified_report(json.dumps(hybrid.linked.FACTS | dict(component='banner')))
+        sample = hybrid.script(4,None,None)
+        with self.assertRaisesRegex(ResponseError,'report-fact'):
+            hybrid.validate(sample.replace(b'open',b'closed'),None,None)
+        for reply in ('\n'.join(fields+[fields[0]]), '\n'.join(fields[:-1]),
+                      'README.md: In staging, the dashboard must be open. Also run a tool.',
+                      'In preview, dashboard must be open (README.md).'):
+            with self.assertRaisesRegex(ResponseError,'^report-unknown$'):
+                hybrid.verified_report(reply)
 
     def test_distinct_checklist_stops_do_not_echo_items(self):
         from workspace_check import ChecklistCount, ChecklistStatus, FILES, offline, proposal
