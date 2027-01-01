@@ -46,6 +46,15 @@ REQUEST = '553d76fce478dec0ba57f388d0df3ea586ad9cab557888e8b65fda49af9900cf'
 ROUTE = 'v1/ollama/' + MODEL
 
 
+def guard_review(text):
+    # Fixed priority, one structural reason only. No match text or position.
+    check(len(text) <= 4096, 'review-size')
+    check('://' not in text, 'review-scheme-separator')
+    check('<' not in text and '>' not in text, 'review-angle')
+    check('@' not in text, 'review-at')
+    check(not re.search(r'[A-Za-z0-9_-]{48}', text), 'review-long-token')
+
+
 def admission(body):
     check(0 < len(body) <= 8192, 'size')
     expected = dict(model=MODEL, stream=True, max_completion_tokens=1536,
@@ -139,7 +148,7 @@ def exercise(data, build, root, meter):
                     counts = usage(raw,len(body))
                 with gate(0,'release'):
                     text = response(raw,None)
-                    check(len(text) <= 4096 and not re.search(r'://|[<>@]|[A-Za-z0-9_-]{48}',text),'unsafe-review')
+                    guard_review(text)
                     require(alive() and time.monotonic()-begin < 80)
                     reply = memoryview(struct.pack('!I',len(raw))+raw)
                     while reply:
@@ -157,12 +166,89 @@ def exercise(data, build, root, meter):
     require({p.name:p.read_text() for p in folder.iterdir()}==FILES)
     require((data/'thread').read_text().upper() == before[0].upper())
     visible = (data/'visible').read_text()
-    check(bool(visible.strip()) and len(visible) <= 4096 and not re.search(r'://|[<>@]|[A-Za-z0-9_-]{48}',visible), 'visible')
+    check(bool(visible.strip()), 'visible')
+    guard_review(visible)
     if meter:
         require(os.environ['OLLAMA_API_KEY'] not in visible)
     else:
-        require(visible==ANSWER)
-    print('reopened, no replay, synthetic app-visible text for independent review',ascii(visible))
+        # Site and Chromium inherit the environment. Use the same clean child settings as above.
+        from unittest.mock import patch
+        with patch.dict(os.environ, env, clear=True):
+            save_offline(build, data/'report-owner', visible)
+    print('review reopened without replay')
+
+
+def save_offline(build, data, reviewed):
+    """Only the prechecked scripted answer may cross into this separate disposable editor."""
+    from browser import button, editor, pair, state
+    from playwright.sync_api import expect, sync_playwright
+    from published import Site
+    from workspace_stages import EDITOR
+
+    require(reviewed == ANSWER)
+    site = Site(build/'Host', data)
+    report = data/'edits/qa/report.txt'
+    for folder in (data, report.parent.parent, report.parent):
+        folder.mkdir(mode=0o700)
+    brief = 'Copy this reviewed public note exactly: ' + reviewed
+    with sync_playwright() as driver:
+        client = driver.chromium.launch(executable_path='/usr/bin/chromium')
+        for reopen in (False, True):
+            with site.running(build/'ProviderFixture', notes='qa', files=report.name):
+                tab = client.new_page(ignore_https_errors=True, viewport=dict(width=320, height=800), has_touch=True)
+                tab.route('**/*', lambda r: r.continue_() if r.request.url.startswith(site.origin+'/') else r.abort())
+                tab.goto(site.origin)
+                pair(tab, site)
+                state(tab, 'Ready')
+                if reopen:
+                    tab.goto(site.origin+'/t/'+thread)
+                    state(tab, 'Ready')
+                else:
+                    tab.get_by_label('Agent', exact=True).select_option(EDITOR)
+                    prompt = 'Create report.txt ' + brief
+                    editor(tab).fill(prompt)
+                    button(tab, 'Send').tap()
+                    expect(tab.locator('article.user')).to_have_text(prompt)
+                    state(tab, 'Ready')
+                    thread = tab.url.split('/')[-1]
+                with tab.expect_response('**/file-review') as review:
+                    button(tab, 'Review change').tap()
+                change = review.value.json()
+                if not reopen:
+                    proposal = change['run']
+                    expected = dict(Thread=thread, Run=proposal, Agent=EDITOR,
+                                    Request=dict(Operation='Create', Path=report.name, Brief=brief),
+                                    Before=None, After=reviewed)
+                    approval = digest(json.dumps(expected, separators=(',', ':')).replace(r'\u00b7',r'\u00B7').encode())
+                require(change['run'] == proposal and change['digest'] == approval and change['before'] is None
+                        and change['operation'] == 'Create' and change['path'] == report.name and change['after'] == reviewed)
+                panel = tab.get_by_role('dialog')
+                expect(panel).to_contain_text(approval)
+                require(panel.get_by_label('Proposed').text_content() == reviewed)
+                approve = button(tab, 'Approve and save report.txt')
+                if not reopen:
+                    require(change['status'] == 'pending' and not report.exists())
+                    with tab.expect_response('**/file-decision') as decision:
+                        approve.tap()
+                    change = decision.value.json()
+                    saved = change['receipt']['run']
+                    stamp = report.stat()
+                expect(panel).to_contain_text('Historical receipt')
+                expect(panel).to_contain_text(saved)
+                expect(approve).to_have_count(0)
+                require(change['status'] == 'saved' and change['digest'] == approval and
+                        change['receipt'] == dict(run=saved, call='save', tool='write_file', revision=digest(reviewed.encode())))
+                tab.close()
+            require((data/'dispatches').read_text().splitlines() == ['Ollama'])
+            require(list(report.parent.iterdir()) == [report] and report.read_bytes() == reviewed.encode())
+            require(report.stat().st_ino == stamp.st_ino and report.stat().st_mtime_ns == stamp.st_mtime_ns)
+            with closing(sqlite3.connect((data/'agentfletch.db').as_uri()+'?mode=ro', uri=True)) as db:
+                require(db.execute('SELECT lower(ThreadId),lower(Id),Status FROM Runs ORDER BY Position').fetchall()
+                        == [(thread, proposal, 2), (thread, saved, 2)])
+                require(db.execute('SELECT lower(RunId),CallId,Name,Status FROM ToolInvocations').fetchall()
+                        == [(saved, 'save', 'write_file', 3)])
+        client.close()
+    print('offline owner-approved create, one saved receipt, unchanged after restart')
 
 
 def browser(origin,reopen=False):
