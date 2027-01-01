@@ -6,7 +6,7 @@ using AgentFletch.Scheduling.Timers;
 using AgentFletch.Storage.Sqlite;
 
 // Explicit local allowlist. Never resolve through the cloud chat catalog.
-internal sealed class ScriptSession(string directory, string[] enabled, CancellationToken stopping) : IScheduleSample
+internal sealed class ScriptSession(string directory, string[] enabled, CancellationToken stopping, OperationalLog operations) : IScheduleSample
 {
     public Guid Id => Guid.Empty;
     public bool Scripts => true;
@@ -14,13 +14,13 @@ internal sealed class ScriptSession(string directory, string[] enabled, Cancella
     private readonly List<ScheduleAddress> catalog = [];
     private bool ready;
 
-    internal static ScriptSession? Configure(string directory, bool hosted, CancellationToken stopping)
+    internal static ScriptSession? Configure(string directory, bool hosted, CancellationToken stopping, OperationalLog operations)
     {
         var setting = Environment.GetEnvironmentVariable("AGENTFLETCH_LOCAL_SCHEDULES");
         if (setting == null) return null;
         if (hosted || !OperatingSystem.IsLinux() || setting is not ("Echo" or "Outline" or "Echo,Outline"))
             throw new InvalidOperationException("Invalid local schedule configuration.");
-        return new(directory, setting.Split(','), stopping);
+        return new(directory, setting.Split(','), stopping, operations);
     }
     public TimeProvider Clock { get; } = TimeProvider.System;
     private DateTimeOffset Now => Clock.GetUtcNow();
@@ -29,7 +29,7 @@ internal sealed class ScriptSession(string directory, string[] enabled, Cancella
     // Captured once under the exclusive directory lock, before starting any new work.
     private readonly Dictionary<Guid, Guid> interrupted = [];
     public Guid? Interrupted(Guid schedule) => interrupted.TryGetValue(schedule, out var run) ? run : null;
-    private readonly AgentRegistry agents = new(enabled.Select(Registration));
+    private readonly AgentRegistry agents = new(enabled.Select(name => Registration(name, operations.Local)));
     private TimerStore? timers;
     private Projection projection = null!;
     private SqliteScheduleLedger ledger = null!;
@@ -37,8 +37,9 @@ internal sealed class ScriptSession(string directory, string[] enabled, Cancella
     private Guid owner;
     private bool closing;
 
-    private static AgentRegistration Registration(string name) =>
-        new(new AgentDefinition(name, "", name == "Echo" ? new EchoClient() : new OutlineClient(), limits: new RunLimits(maxModelCalls: 1, maxToolCalls: 0)));
+    private static AgentRegistration Registration(string name, RunTelemetryMiddleware? telemetry) =>
+        new(new AgentDefinition(name, "", name == "Echo" ? new EchoClient() : new OutlineClient(), limits: new RunLimits(maxModelCalls: 1, maxToolCalls: 0),
+            middleware: new() { Telemetry = telemetry }));
 
     private sealed class Active
     {
@@ -179,9 +180,10 @@ internal sealed class ScriptSession(string directory, string[] enabled, Cancella
         {
             var result = await ledger.AdmitAsync(wake, agents, grant, Clock, item.Stop.Token, item.Admitted);
             settled = result.Execution != null;
+            operations.Wake(wake, result.Receipt.RunId, settled ? "settled" : "observed");
         }
-        catch (OperationCanceledException) when (item.Stop.IsCancellationRequested) { }
-        catch (InvalidOperationException) { /* Failed closed. Never replay an uncertain claim. */ }
+        catch (OperationCanceledException) when (item.Stop.IsCancellationRequested) { operations.Wake(wake, null, "stop_unconfirmed"); }
+        catch (InvalidOperationException) { operations.Wake(wake, null, "unconfirmed"); }
         finally
         {
             item.Admitted.TrySetResult();

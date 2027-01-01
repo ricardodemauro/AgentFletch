@@ -42,7 +42,7 @@ internal sealed class Reviews
     private readonly ConcurrentDictionary<Guid, Session> _sessions = new();
 
     public Reviews(SqliteAgentStore store, Func<Guid, bool> allowed, CancellationToken stopping,
-        ReviewEdge? edge = null, AgentRegistry? named = null, CompletionStops? stops = null, Func<Guid, bool>? archived = null)
+        ReviewEdge? edge = null, AgentRegistry? named = null, CompletionStops? stops = null, Func<Guid, bool>? archived = null, RunTelemetryMiddleware? telemetry = null)
     {
         _store = store;
         _allowed = allowed;
@@ -58,8 +58,8 @@ internal sealed class Reviews
             return;
         }
         var limits = new RunLimits(maxModelCalls: 1, maxToolCalls: 1, maxQueuedInputs: 1);
-        var lead = new AgentDefinition(Lead, "Coordinate the task review.", new ReviewClient(false), limits: limits);
-        var reviewer = new AgentDefinition(Reviewer, "Check assignment and return the report.", new ReviewClient(true), limits: limits);
+        var lead = new AgentDefinition(Lead, "Coordinate the task review.", new ReviewClient(false), limits: limits, middleware: new() { Telemetry = telemetry });
+        var reviewer = new AgentDefinition(Reviewer, "Check assignment and return the report.", new ReviewClient(true), limits: limits, middleware: new() { Telemetry = telemetry });
         var registry = new AgentRegistry([new(lead, [Reviewer]), new(reviewer)]);
         _lead = registry.Get(Lead).Definition;
         _runner = new(store, registry, [new(Lead, Reviewer, 0, 0)], maxSwitchesPerEpisode: 2);

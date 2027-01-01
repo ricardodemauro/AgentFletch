@@ -80,7 +80,7 @@ internal sealed class Researcher(string? text = null, FunctionCallContent? propo
         state.Messages.SelectMany(m => m.Content).All(b => b is TextBlock || b is ToolCallBlock call && Valid(call) ||
             b is ToolResultBlock { Name: "load_skill" or "search_web" or "fetch_page" });
 
-    public static AgentDefinition Profile(IAgentStore store, Func<Guid, bool> granted, ResearchSample sample)
+    public static AgentDefinition Profile(IAgentStore store, Func<Guid, bool> granted, ResearchSample sample, RunTelemetryMiddleware? telemetry)
     {
         async Task<Researcher?> Step(Guid thread, Guid run, CancellationToken token)
         {
@@ -106,7 +106,8 @@ internal sealed class Researcher(string? text = null, FunctionCallContent? propo
             {
                 var step = await Step(context.Tool.ThreadId, context.Tool.RunId, token);
                 if (step?.CallId == context.Call.CallId) next();
-            }]));
+            }])
+            { Telemetry = telemetry });
         var registration = new AgentRegistration(definition, allowedSkills: [Recipe],
             skillRoot: Path.Combine(AppContext.BaseDirectory, "ResearchSkills"))
         {

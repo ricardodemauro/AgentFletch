@@ -35,7 +35,8 @@ public sealed class SensitiveBoundaryTests : IDisposable
             new([new(ChatRole.Assistant, "private-"), new(ChatRole.Assistant, "marker") { FinishReason = ChatFinishReason.Stop }]),
             new([Request("private-marker")], Fault: new IOException("private-marker")),
             new([new(ChatRole.Assistant, "private-"), new(ChatRole.Assistant, "document") { FinishReason = ChatFinishReason.Stop }]));
-        var agent = new AgentDefinition("reader", "", model, middleware: new() { SensitiveData = Guard });
+        List<RunMeasurement> observed = [];
+        var agent = new AgentDefinition("reader", "", model, middleware: new() { SensitiveData = Guard, Telemetry = new(observed.Add) });
         var runner = new AgentRunner(await SqliteAgentStore.OpenAsync(_root.FullName, Token));
         async Task<List<AgentEvent>> Read(string input)
         {
@@ -54,6 +55,11 @@ public sealed class SensitiveBoundaryTests : IDisposable
         var clean = await Read("safe");
         Assert.Equal("private-document", Assert.Single(clean.OfType<TextDelta>()).Text);
         Assert.Equal(3, model.Requests.Length);
+        Assert.Empty(observed[0].Attempts);
+        Assert.Equal(RunFailure.Rejected, observed[1].Failure);
+        Assert.Equal([MiddlewareOutcome.Failed, MiddlewareOutcome.Failed, MiddlewareOutcome.Succeeded],
+            observed.SelectMany(run => run.Attempts).Select(model => model.Outcome));
+        Assert.DoesNotContain("private", JsonSerializer.Serialize(observed));
     }
 
     [Fact]

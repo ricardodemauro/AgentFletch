@@ -44,9 +44,9 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             if (edge.Detached) await panel.StartWorker(token);
     }
 
-    public Plans Background { get; } = new(store, directory, id => CatalogAgent(directory, id) == Plans.BackgroundMarker, stopping, detached: true);
-    public Plans Planner { get; } = new(store, directory, id => CatalogAgent(directory, id) == Plans.Marker, stopping);
-    public Reviews Coordinator { get; } = new(store, id => CatalogAgent(directory, id) == Reviews.Marker, stopping);
+    public Plans Background { get; } = new(store, directory, id => CatalogAgent(directory, id) == Plans.BackgroundMarker, stopping, detached: true, telemetry: models.LocalTelemetry);
+    public Plans Planner { get; } = new(store, directory, id => CatalogAgent(directory, id) == Plans.Marker, stopping, telemetry: models.LocalTelemetry);
+    public Reviews Coordinator { get; } = new(store, id => CatalogAgent(directory, id) == Reviews.Marker, stopping, telemetry: models.LocalTelemetry);
     private readonly ConcurrentDictionary<Guid, PiDispatcher> _attached = new();
 
     // Populated once under the process lock before listening. Disconnects never

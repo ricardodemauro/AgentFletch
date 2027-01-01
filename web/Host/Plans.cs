@@ -34,7 +34,7 @@ internal sealed class Plans
     private readonly ConcurrentDictionary<Guid, Session> _sessions = new();
 
     public Plans(SqliteAgentStore store, string directory, Func<Guid, bool> allowed, CancellationToken stopping, bool detached = false,
-        ReviewEdge? edge = null, AgentRegistry? namedRegistry = null, CompletionStops? stops = null, Func<Guid, bool>? archived = null)
+        ReviewEdge? edge = null, AgentRegistry? namedRegistry = null, CompletionStops? stops = null, Func<Guid, bool>? archived = null, RunTelemetryMiddleware? telemetry = null)
     {
         _directory = directory;
         _store = store;
@@ -52,8 +52,8 @@ internal sealed class Plans
         }
         var limits = new RunLimits(maxModelCalls: 1, maxToolCalls: 1, maxQueuedInputs: 1, maxQueuedRuns: 1);
         var name = detached ? Organizer : Parent;
-        var planner = new AgentDefinition(name, "Reserve two spare packs. Check-in opens at 9 am.", new PlannerClient(false, detached), limits: limits);
-        var supplies = new AgentDefinition(Child, "Ask your parent for the reserve.", new PlannerClient(true), limits: limits);
+        var planner = new AgentDefinition(name, "Reserve two spare packs. Check-in opens at 9 am.", new PlannerClient(false, detached), limits: limits, middleware: new() { Telemetry = telemetry });
+        var supplies = new AgentDefinition(Child, "Ask your parent for the reserve.", new PlannerClient(true), limits: limits, middleware: new() { Telemetry = telemetry });
         var registry = new AgentRegistry([new(planner, [Child]), new(supplies)]);
         _parent = registry.Get(name).Definition;
         _background = detached ? new BackgroundWork(store, registry) : null;

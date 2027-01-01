@@ -38,7 +38,7 @@ def create(tab, title, agent, instruction, minutes):
 def exercise(site, browser):
     context = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 850}, has_touch=True)
     tab = context.new_page()
-    with site.running(schedules="Echo,Outline"):
+    with site.observed("Library opens at nine.", "synthetic briefing", schedules="Echo,Outline") as logs:
         tab.goto(site.origin)
         pair(tab, site)
         button(tab, "Schedules").click()
@@ -79,6 +79,12 @@ def exercise(site, browser):
             assert count() == initial + 1
         with sqlite3.connect(site.data / "timers.sqlite") as clock:
             assert clock.execute("SELECT count(*) FROM QRTZ_TRIGGERS WHERE NEXT_FIRE_TIME > 0").fetchone() == (1,)
+    with sqlite3.connect(site.data / "agentfletch.db") as db:
+        expected = db.execute("""SELECT lower(Schedule),lower(AdmittedOccurrence),lower(RunId)
+                               FROM ScheduleChanges WHERE AdmittedOccurrence IS NOT NULL""").fetchall()
+    assert set(expected) == {(e["ScheduleId"], e["OccurrenceId"], e["RunId"])
+                             for kind, e in logs if kind == 1004 and e["Outcome"] == "settled"}
+    assert any(kind == 1001 and e["Status"] == "Cancelled" for kind, e in logs)
     with site.running(schedules="Echo,Outline"):
         tab.set_viewport_size({"width": 390, "height": 844})
         tab.goto(recurring)

@@ -19,7 +19,8 @@ public sealed partial class ScheduleLedgerTests
         var gate = new ChatBarrier();
         using var model = new ScriptedChatClient(RequestProbe(gate));
         var probe = new Probe(_ => Task.CompletedTask);
-        var registry = WithProbe(model, probe);
+        List<RunMeasurement> records = [];
+        var registry = WithProbe(model, probe, telemetry: new(records.Add));
         var grant = new WakeGrant(wake, registry.Get("News"), _ => true, probe);
         var pending = ledger.AdmitAsync(wake, registry, grant, clock, Token);
         try
@@ -34,6 +35,7 @@ public sealed partial class ScheduleLedgerTests
         finally { gate.Release(); }
         var result = await pending;
         Assert.Equal(clock.GetUtcNow().AddMinutes(1), result.Receipt.EffectiveDeadline);
+        Assert.Equal(RunFailure.Timeout, Assert.Single(records).Failure);
         Assert.Equal(RunFailure.Timeout, result.Execution!.Run.Failure);
         Assert.Equal(WakeStatus.TimedOut, (await ledger.ReadRunAsync(_address, result.Receipt.RunId!.Value, clock, Token)).Status);
         Assert.Single(model.Requests);
@@ -54,7 +56,8 @@ public sealed partial class ScheduleLedgerTests
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var probe = new Probe(token => { entered.SetResult(token); return release.Task; });
         using var model = new ScriptedChatClient(RequestProbe());
-        var registry = WithProbe(model, probe);
+        List<RunMeasurement> records = [];
+        var registry = WithProbe(model, probe, telemetry: new(records.Add));
         var grant = new WakeGrant(wake, registry.Get("News"), _ => true, probe);
         var pending = ledger.AdmitAsync(wake, registry, grant, clock, limit.Token);
         try
@@ -81,6 +84,11 @@ public sealed partial class ScheduleLedgerTests
         }
         finally { release.TrySetResult(); }
         var ended = await pending.WaitAsync(limit.Token);
+        var terminal = Assert.Single(records);
+        Assert.Equal(RunFailure.Timeout, terminal.Failure);
+        var receipt = Assert.Single(terminal.Receipts);
+        Assert.True(receipt.Dispatched);
+        Assert.Equal(InvocationStatus.Uncertain, receipt.Status);
         Assert.Equal(RunFailure.Timeout, ended.Execution!.Run.Failure);
         var fresh = new SqliteScheduleLedger(await Open());
         var evidence = await fresh.ReadRunAsync(_address, ended.Execution.Run.Id, clock, Token);

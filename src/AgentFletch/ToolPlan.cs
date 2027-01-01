@@ -15,6 +15,14 @@ internal sealed class ToolPlan(ToolCallBlock original, ToolContext context, Canc
     private bool Proxy => session != null && original.Name == "call_tool";
     public string RequestedName => Proxy ? DeferredCalls.Target(original) ?? original.Name : original.Name;
     private string Rejection { get; set; } = !structured ? "Tool request rejected." : ToolErrorMiddleware.Reject("permission_denied");
+    public string RejectionCode { get; private set; } = structured ? "permission_denied" : "rejected";
+
+    private string Refuse(string code, JsonElement? schema = null)
+    {
+        RejectionCode = code;
+        return ToolErrorMiddleware.Reject(code, schema);
+    }
+
     public string RejectionText()
     {
         if (Proxy && RequestedName != "call_tool")
@@ -22,9 +30,9 @@ internal sealed class ToolPlan(ToolCallBlock original, ToolContext context, Canc
             try
             {
                 if (session!.Denial(context, RequestedName, true) is { } code)
-                    return ToolErrorMiddleware.Reject(code);
+                    return Refuse(code);
             }
-            catch { return ToolErrorMiddleware.Reject("permission_denied"); }
+            catch { return Refuse("permission_denied"); }
         }
         return Rejection;
     }
@@ -49,7 +57,7 @@ internal sealed class ToolPlan(ToolCallBlock original, ToolContext context, Canc
                     original.Arguments.EnumerateObject().Count() != 2 ||
                     !original.Arguments.TryGetProperty("arguments", out var args) || args.ValueKind != JsonValueKind.Object)
                 {
-                    Rejection = ToolErrorMiddleware.Reject("invalid_arguments", SkillDiscovery.Proxy.JsonSchema);
+                    Rejection = Refuse("invalid_arguments", SkillDiscovery.Proxy.JsonSchema);
                     return;
                 }
                 Call = new(original.CallId, name, args);
@@ -91,7 +99,7 @@ internal sealed class ToolPlan(ToolCallBlock original, ToolContext context, Canc
             return call;
         if (session.Denial(context, call.Name, Proxy) is { } denial)
         {
-            Rejection = ToolErrorMiddleware.Reject(denial);
+            Rejection = Refuse(denial);
             throw new UnauthorizedAccessException();
         }
         if (!Proxy)
@@ -103,7 +111,7 @@ internal sealed class ToolPlan(ToolCallBlock original, ToolContext context, Canc
         }
         catch (JsonException)
         {
-            Rejection = ToolErrorMiddleware.Reject("invalid_arguments", schema);
+            Rejection = Refuse("invalid_arguments", schema);
             throw;
         }
     }
@@ -138,7 +146,7 @@ internal sealed class ToolPlan(ToolCallBlock original, ToolContext context, Canc
         try { prepared = descriptor.Prepare(call.Arguments.GetRawText()); }
         catch (Exception) when (structured)
         {
-            Rejection = ToolErrorMiddleware.Reject("invalid_arguments", descriptor.Declaration.JsonSchema);
+            Rejection = Refuse("invalid_arguments", descriptor.Declaration.JsonSchema);
             throw;
         }
         if (agent.AllowTool?.Invoke(context, call) == false)

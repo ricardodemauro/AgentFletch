@@ -186,7 +186,8 @@ public sealed partial class ScheduleLedgerTests
         var clock = new Clock(plan.Next!.Resolved);
         var gate = new ChatBarrier();
         using var model = new ScriptedChatClient(Reply("partial", gate));
-        var registry = Registry(model);
+        List<RunMeasurement> records = [];
+        var registry = Registry(model, new() { Telemetry = new(records.Add) });
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(Token);
         var active = ledger.AdmitAsync(wake, registry, Grant(wake, registry), clock, stop.Token);
         try
@@ -200,6 +201,7 @@ public sealed partial class ScheduleLedgerTests
             Assert.Empty(state.Messages);
             Assert.Equal(cancelled.Receipt.RunId, Assert.Single(state.Runs).Id);
             Assert.Null((await ledger.AdmitAsync(wake, registry, Grant(wake, registry), clock, Token)).Execution);
+            Assert.Equal(RunStatus.Cancelled, Assert.Single(records).Status);
             Assert.Single(model.Requests);
         }
         finally { gate.Release(); }
@@ -224,7 +226,8 @@ public sealed partial class ScheduleLedgerTests
         var wake = new Wake(_address, plan.Root, Assert.Single(manual.Changes).Id, 1, manual.Version, 0);
         var clock = new Clock(Start);
         using var model = new ScriptedChatClient();
-        var registry = Registry(model);
+        List<RunMeasurement> records = [];
+        var registry = Registry(model, new() { Telemetry = new(records.Add) });
         var faulty = new SqliteScheduleLedger(new SqliteAgentStore(store, new LostAdmission()));
         var proof = await faulty.AdmitAsync(wake, registry, Grant(wake, registry), clock, Token);
         Assert.Null(proof.Execution);
@@ -237,5 +240,6 @@ public sealed partial class ScheduleLedgerTests
         Assert.Null((await ledger.AdmitAsync(wake, registry, Grant(wake, registry), clock, Token)).Execution);
         Assert.Equal(RunStatus.Interrupted, Assert.Single((await store.ReadAsync(plan.Root.ThreadId, Token)).Runs).Status);
         Assert.Empty(model.Requests);
+        Assert.Empty(records);
     }
 }

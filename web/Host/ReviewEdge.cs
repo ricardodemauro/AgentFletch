@@ -55,7 +55,7 @@ internal sealed record ReviewEdge(string Parent, string Child, string Workspace)
 
     public AgentRegistry Registry(SqliteAgentStore store, string directory, IReadOnlyList<ITool> readers,
         ProviderClient client, Func<Action<DirectoryUsage>, Func<bool>, int, ThreadSnapshot, ReviewStage, ProviderClient> bind,
-        TimeSpan? workspaceFixtureTimeout)
+        TimeSpan? workspaceFixtureTimeout, RunTelemetryMiddleware? telemetry)
     {
         bool Granted(Guid root) => Conversations.CatalogAgent(directory, root) == Marker;
 
@@ -133,7 +133,8 @@ internal sealed record ReviewEdge(string Parent, string Child, string Workspace)
                  call.Arguments.TryGetProperty("continue_parent", out var more) && more.ValueKind != JsonValueKind.False))
                 return;
             next();
-        }]);
+        }])
+        { Telemetry = telemetry };
 
         var limits = new RunLimits(maxModelCalls: 5, maxToolCalls: 4,
             timeout: Handoff && workspaceFixtureTimeout.HasValue ? workspaceFixtureTimeout : TimeSpan.FromSeconds(90),
