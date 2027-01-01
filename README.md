@@ -39,6 +39,7 @@ The application starts and stops the worker and authorizes recovery.
 
 ## V1 design
 
+- [Architecture decision records](docs/adr/README.md) and [optional model middleware](docs/model-middleware.md)
 - [Architecture and proposed public API](docs/architecture.md)
 - [Pi-compatible wire protocol and transport compatibility matrix](docs/pi-protocol.md)
 - [Implementation milestones and acceptance gates](docs/milestones.md)
