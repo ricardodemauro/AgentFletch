@@ -14,12 +14,12 @@ from published import Site
 
 
 @contextmanager
-def launch(site, env):
+def launch(site, env, *args):
     site.cookies.clear()
     with socket.socket() as port:
         port.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         port.bind(('127.0.0.1', site.port))
-    with subprocess.Popen([site.output / 'start-demo'], env=env, cwd=site.data.parent,
+    with subprocess.Popen([site.output / 'start-demo', *args], env=env, cwd=site.data.parent,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
         try:
             for _ in range(200):
@@ -125,6 +125,14 @@ def verify(output, home, chromium):
             assert not any(m['configured'] for m in json.loads(site.request('/api/models')))
             assert 'Personal assistant' not in json.loads(site.request('/api/agents'))
             assert not json.loads(site.request('/api/schedules/page/0'))['scripts']
+        demo = site.data
+        site.data = home / '.agentfletch-ollama'
+        with launch(site, env, '--ollama') as cloud:
+            site.request('/api/session', 204, 'POST', {'code': cloud})
+            model, = json.loads(site.request('/api/models'))
+            assert not model['configured'] and model['revision']
+            assert site.data != demo and demo.exists()
+        site.data = demo
         with launch(site, env) as new:
             assert new != code
             site.request('/api/session', 401, 'POST', {'code': code})

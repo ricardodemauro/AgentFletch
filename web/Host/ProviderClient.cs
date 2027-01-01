@@ -7,8 +7,8 @@ using System.Text.Json;
 using Microsoft.Extensions.AI;
 
 // Text by default. Only host-granted profiles admit fixed tools. No client-supplied URL, headers, routing parameters or tools.
-internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSlim slots,
-    Func<HttpMessageHandler> transport, Action<DirectoryUsage>? observe = null, Func<bool>? granted = null, int number = 0, AgentFletch.ThreadSnapshot? checklist = null, bool inspecting = false, ReviewStage? stage = null, Action<CompletionStop>? onStop = null, CompletionBudget? budget = null, bool meteredText = false) : IChatClient
+internal sealed class ProviderClient(ModelOption target, string? key, SemaphoreSlim slots,
+    Func<HttpMessageHandler> transport, Action<DirectoryUsage>? observe = null, Func<bool>? granted = null, int number = 0, AgentFletch.ThreadSnapshot? checklist = null, bool inspecting = false, ReviewStage? stage = null, Action<CompletionStop>? onStop = null, CompletionBudget? budget = null, bool meteredText = false, CancellationToken revocation = default) : IChatClient
 {
     private readonly CompletionBudget _budget = budget ?? CompletionBudget.Standard;
     private const int MaxBytes = 1024 * 1024;
@@ -78,7 +78,7 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
             Content = new ByteArrayContent(body)
         };
         request.Headers.ConnectionClose = true;
-        request.Headers.Authorization = new("Bearer", key);
+        request.Headers.Authorization = new("Bearer", key ?? throw new InvalidOperationException());
         request.Headers.Accept.ParseAdd("text/event-stream");
         request.Content.Headers.ContentType = new("application/json");
         return request;
@@ -87,6 +87,11 @@ internal sealed class ProviderClient(ModelOption target, string key, SemaphoreSl
     public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
         ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        // The session profile has no default key. Only the per-call middleware supplies one.
+        if (key == null) throw new InvalidOperationException();
+        using var lifetime = revocation.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, revocation) : null;
+        cancellationToken = lifetime?.Token ?? cancellationToken;
         if (meteredText && (observe == null || options != null || granted == null || number != 1)) throw new InvalidOperationException();
         if (observe == null ? options != null : target.Id != DirectoryProfile.Route || number < 1 || number > (inspecting ? 5 : 2))
             throw new InvalidOperationException();

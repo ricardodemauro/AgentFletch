@@ -145,6 +145,12 @@ if (args is [_, _, "--research", var scenario])
     return;
 }
 
+if (args is ["--ollama", var home, _])
+{
+    await WebEntry.Run(args, () => new Offline(Path.Combine(home, "dispatches")));
+    return;
+}
+
 await WebEntry.Run(args, () => new Offline(Path.Combine(args[0], "dispatches")));
 
 internal sealed class Offline(string log) : HttpMessageHandler
@@ -184,7 +190,11 @@ internal sealed class Offline(string log) : HttpMessageHandler
 
         var editor = messages[0].GetProperty("content").GetString()!.StartsWith("Edit ", StringComparison.Ordinal);
         var agent = editor ? "Editor" : "Assistant";
-        if (prompt == "Hold") await Task.Delay(Timeout.Infinite, token);
+        if (prompt == "Hold")
+        {
+            try { await Task.Delay(Timeout.Infinite, token); }
+            finally { if (token.IsCancellationRequested) File.WriteAllText(log + ".cancelled", ""); }
+        }
         if (prompt == "Denied")
             return new(HttpStatusCode.Unauthorized) { Content = new StringContent(key) };
         if (prompt == "Recall" && (messages.GetArrayLength() != 4 || !messages[1].GetProperty("content").ValueEquals("Plan") ||

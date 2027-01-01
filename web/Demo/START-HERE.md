@@ -49,3 +49,21 @@ AgentFletch collects no analytics, uploads no crash reports and sends no demo pr
 * **Lost code or cookies** — restart the demo, then use the newly generated code.
 
 Windows has no supported launcher in this preview. The Linux checks rely on Unix ownership and permissions. A Windows launcher needs separate testing of private ACLs, SQLite locks, browser certificate trust, restart and backup.
+
+## Optional Ollama Cloud session
+
+Stop the demo before switching modes. Use the same trusted Linux account, browser and HTTPS setup.
+
+```bash
+./start-demo --ollama
+```
+
+1. Pair using the new code from `~/.agentfletch-ollama/pairing.txt`. This folder is separate from the demo. The same private backup and cleanup rules apply. The launcher keeps the operator's HTTPS proxy and certificate settings and ignores inherited provider keys.
+2. Open **Ollama Cloud · Set up** in the sidebar (on a phone, open **Conversations**). Read the disclosure, enter your Ollama API key in the password field and confirm the fixed GPT-OSS 120B route. Use a trusted browser without extensions that can inspect forms. Decline password-manager storage. Never paste a key into chat.
+3. Choose **Use for this session**. The tab reloads. This checks the input format locally. **Key set** does not verify account access or credit. No automatic model request occurs.
+4. To test, choose **New chat**, select **Assistant**, then **Ollama · GPT-OSS 120B**. Use **Insert test message**, review the greeting request and press **Send** only if you consent to a potentially billed request. This is a real saved chat. An unqueued test uses one text request with a 90-second run deadline and a 1,536 completion-token request limit. There is no retry or provider fallback. The deadline cannot retract an upstream request.
+5. In settings choose **Remove key from session** to stop new sends, or enter a new key and confirm replacement. Save unsent text first. Existing cloud chats become read-only on either change, sign-out, session expiry or restart. Reload other tabs and start a new chat after changing a key. A rejected format leaves the previous setting intact. A syntactically valid replacement takes effect even if Ollama later denies access. After an interrupted save, reload and check state. If uncertain which key was set, sign out or stop the host before reconfiguring.
+
+**What leaves this computer?** The key travels over HTTPS from this browser to the local host. The host holds it in process memory for the paired session (up to eight hours). There is no key file or credential readback. This does not guarantee erasure from browser or OS memory, swap or crash dumps. Use a trusted machine. Removal here does not revoke a key at the provider. Cancelled or interrupted sends may already have reached Ollama. Check provider usage and local history before resending.
+
+Only Assistant and Editor use this route. For each model request the host sends the bearer key, model ID, generation settings, agent identity and instructions, message text and applicable conversation history to `https://ollama.com/v1/chat/completions`. There are no tools or file grants on these profiles. AgentFletch stores chat history locally and collects no analytics. Ollama and its infrastructure process the request. [Ollama's privacy policy](https://ollama.com/privacy) describes transient cloud processing without training and collection of account and usage metadata. Check the current terms and [pricing](https://ollama.com/pricing) before using cloud models. No strict zero-retention certification is implied. Local Ollama and OpenRouter are outside this setup mode.

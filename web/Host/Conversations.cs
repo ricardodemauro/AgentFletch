@@ -10,7 +10,7 @@ using AgentFletch.Storage.Sqlite;
 internal record DraftDecision(Guid Run, string Digest, string Action);
 internal record SnapshotRequest(string Snapshot);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-internal record CreateRequest(string AgentId, string? ModelId = null);
+internal record CreateRequest(string AgentId, string? ModelId = null, Guid? ProviderRevision = null);
 internal record Summary(Guid Id, string AgentId, string Title, DateTimeOffset Updated, string? Status, string Kind = "chat", ModelOption? Model = null, bool Archived = false, string? PlannerRecovery = null)
 {
     internal string Binding => Model == null ? AgentId : $"{AgentId}/{Model.Id}";
@@ -111,6 +111,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
     private readonly ConcurrentDictionary<Guid, CancellationToken> _planning = new();
     private bool Archived(Guid id, string binding) => binding is DraftPlanner.Label or CloudPlanner.Label
         ? !_planning.TryGetValue(id, out var session) || session.IsCancellationRequested
+        : SessionOllama.Managed(binding) ? models.Session?.Allows(id) != true
         : models.Notes is { } notes && binding == notes.Label && !notes.Grant.Active(id);
     public bool StillAuthorized(Summary thread) => CatalogAgent(directory, thread.Id) == thread.Binding && !Archived(thread.Id, thread.Binding);
 
@@ -203,6 +204,9 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         }
         else if (request.ModelId != null)
             return Results.BadRequest();
+        if (SessionOllama.Managed(target) && models.Session?.CanBind(request.ProviderRevision, session) != true)
+            return Results.Conflict();
+        if (!SessionOllama.Managed(target) && request.ProviderRevision.HasValue) return Results.BadRequest();
         var (thread, binding) = request.AgentId switch
         {
             _ when _handoff != null && _handoff.Edge!.Label == target => (await _handoff.Create(token), _handoff.Edge.Marker),
@@ -213,6 +217,8 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             Reviews.Label => (await Coordinator.Create(token), Reviews.Marker),
             _ => (await store.CreateThreadAsync(target, token), target)
         };
+        if (SessionOllama.Managed(binding) && models.Session?.Bind(thread.Id, request.ProviderRevision, session) != true)
+            return Results.Conflict();
         if (models.Notes is { } notes && binding == notes.Label) notes.Grant.Bind(thread.Id);
         if (binding is DraftPlanner.Label or CloudPlanner.Label)
         {

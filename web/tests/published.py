@@ -29,7 +29,7 @@ class Site:
         self.cookies = SimpleCookie()
 
     @contextmanager
-    def running(self, fixture=None, *, directory=False, checklist=False, hosted=False, personal=False, workspace=None, test_plan=None, research=False, author=None, notes=None, files=None, lab=False, planner=False, schedules=None, prior_reviews=False, diagnostics=None):
+    def running(self, fixture=None, *, directory=False, checklist=False, hosted=False, personal=False, workspace=None, test_plan=None, research=False, author=None, notes=None, files=None, lab=False, planner=False, schedules=None, prior_reviews=False, diagnostics=None, ollama=False):
         self.cookies.clear()
         env = {k: v for k, v in os.environ.items() if k not in ('AGENTFLETCH_PLANNER', 'AGENTFLETCH_LOCAL_SCHEDULES', 'OLLAMA_API_KEY', 'OPENROUTER_API_KEY', 'AGENTFLETCH_EDITOR', 'AGENTFLETCH_EDITOR_FILES', 'AGENTFLETCH_SKILL_AUTHOR', 'AGENTFLETCH_RESEARCH', 'AGENTFLETCH_DIRECTORY', 'AGENTFLETCH_CHECKLIST', 'AGENTFLETCH_PERSONAL', 'AGENTFLETCH_WORKSPACE', 'AGENTFLETCH_TEST_PLAN', 'AGENTFLETCH_REVIEW_BUDGET')}
         executable = self.output / 'AgentFletch.Web.dll'
@@ -49,9 +49,9 @@ class Site:
             env['AGENTFLETCH_DIRECTORY'] = '1'
         if fixture:
             executable = fixture / 'ProviderFixture.dll'
-            if not lab:
+            if not lab and not ollama:
                 env.update(OLLAMA_API_KEY='fixture-ollama-secret', OPENROUTER_API_KEY='fixture-router-secret')
-        mode = ['--hosted'] if hosted else []
+        mode = ['--hosted'] if hosted else ['--ollama'] if ollama else []
         if notes:
             assert fixture
             env['AGENTFLETCH_EDITOR'] = notes

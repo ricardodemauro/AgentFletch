@@ -1,0 +1,135 @@
+using System.Text.Json;
+
+// One paired owner's in-memory credential. Never put a key into a catalog entry,
+// persistent binding, settings response, exception or long-lived dispatcher.
+internal sealed class SessionOllama
+{
+    internal const string Route = "v1/session-ollama/gpt-oss:120b";
+    internal const string Model = "gpt-oss:120b";
+    private readonly object gate = new();
+    private readonly HashSet<Guid> threads = [];
+    private Guid revision = Guid.NewGuid();
+    private string? key;
+    private CancellationToken session;
+    private CancellationTokenSource? lease;
+
+    internal static bool Managed(string binding) =>
+        binding is Models.Assistant + "/" + Route or Models.Editor + "/" + Route;
+
+    internal object Catalog(ModelOption option)
+    {
+        lock (gate)
+            return new { option.Id, option.Provider, option.Model, option.Label, configured = Active, revision };
+    }
+
+    private bool Active => key != null && !session.IsCancellationRequested;
+
+    internal bool Allows(Guid thread)
+    {
+        lock (gate) return Active && threads.Contains(thread);
+    }
+
+    internal bool CanBind(Guid? expected, CancellationToken owner)
+    {
+        lock (gate) return expected == revision && owner == session && Active;
+    }
+
+    internal bool Bind(Guid thread, Guid? expected, CancellationToken owner)
+    {
+        lock (gate)
+            return CanBind(expected, owner) && threads.Add(thread);
+    }
+
+    internal CancellationToken Lifetime(Guid thread)
+    {
+        lock (gate) return Allows(thread) ? lease!.Token : new CancellationToken(true);
+    }
+
+    internal void Clear()
+    {
+        lock (gate)
+        {
+            var previous = lease;
+            key = null;
+            lease = null;
+            threads.Clear();
+            revision = Guid.NewGuid();
+            if (previous != null) _ = previous.CancelAsync();
+        }
+    }
+
+    internal async Task<IResult> Change(HttpContext context, Owner owner)
+    {
+        if (!context.Request.HasJsonContentType()) return Results.BadRequest();
+        try
+        {
+            using var body = await JsonDocument.ParseAsync(context.Request.Body,
+                new() { AllowDuplicateProperties = false, MaxDepth = 1 }, context.RequestAborted);
+            var root = body.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("revision", out var version) || version.ValueKind != JsonValueKind.String ||
+                !version.TryGetGuid(out var expected) || !root.TryGetProperty("action", out var action))
+                return Results.BadRequest();
+
+            string? replacement = null;
+            if (action.ValueEquals("enable"))
+            {
+                if (root.EnumerateObject().Count() != 5 || !root.TryGetProperty("route", out var route) ||
+                    !route.ValueEquals(Route) || !root.TryGetProperty("consent", out var consent) ||
+                    consent.ValueKind != JsonValueKind.True || !root.TryGetProperty("key", out var value) ||
+                    value.ValueKind != JsonValueKind.String || value.GetString() is not { Length: >= 16 and <= 512 } secret ||
+                    !secret.All(c => char.IsAsciiLetterOrDigit(c) || "-._~+/=".Contains(c)))
+                    return Results.BadRequest();
+                replacement = secret;
+            }
+            else if (!action.ValueEquals("remove") || root.EnumerateObject().Count() != 2)
+                return Results.BadRequest();
+
+            // Body upload can race logout. Reset rotates revision even when no key was set.
+            if (!owner.Authorized(context, out var lifetime)) return Results.Unauthorized();
+            lock (gate)
+            {
+                if (lifetime.IsCancellationRequested || context.RequestAborted.IsCancellationRequested)
+                    return Results.Unauthorized();
+                if (expected != revision) return Results.Conflict();
+                Clear();
+                if (replacement != null)
+                {
+                    lease = new();
+                    session = lifetime;
+                    key = replacement;
+                }
+                return Results.NoContent();
+            }
+        }
+        catch (JsonException) { return Results.BadRequest(); }
+        catch (InvalidOperationException) { return Results.BadRequest(); }
+    }
+
+    internal ProviderClient? Client(Guid thread, ModelOption option, SemaphoreSlim slots,
+        Func<HttpMessageHandler> transport, Action<CompletionStop> stopped)
+    {
+        lock (gate)
+        {
+            if (!Allows(thread) || option.Id != Route) return null;
+            var token = lease!.Token;
+            return new ProviderClient(option, key!, slots, () => new Fence(this, thread, token, transport()),
+                onStop: stopped, revocation: token);
+        }
+    }
+
+    // Revalidate at the actual transport handoff, including after waiting for a slot.
+    private sealed class Fence(SessionOllama settings, Guid thread, CancellationToken lease,
+        HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            lock (settings.gate)
+            {
+                token.ThrowIfCancellationRequested();
+                if (settings.Lifetime(thread) != lease) throw new OperationCanceledException();
+                return base.SendAsync(request, token);
+            }
+        }
+    }
+}

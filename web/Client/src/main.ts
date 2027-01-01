@@ -1,3 +1,4 @@
+import { OllamaSettings } from './ollama-settings';
 import { ScheduleApproval } from './schedule-approval';
 import { Schedules } from './schedules';
 import { DraftReview } from './draft-review';
@@ -9,7 +10,7 @@ import { HttpClient, HttpErrorResponse, provideHttpClient, withXsrfConfiguration
 import { bootstrapApplication } from '@angular/platform-browser';
 import { firstValueFrom } from 'rxjs';
 
-interface ModelOption {id: string; provider: string; model: string; label: string; configured: boolean}
+interface ModelOption {revision?: string; id: string; provider: string; model: string; label: string; configured: boolean}
 interface Thread { plannerRecovery?: string | null; archived?: boolean; model: ModelOption | null; kind: "chat" | "handoff" | "linked" | "detached"; id: string; agentId: string; title: string; updated: string; status: string | null }
 interface Message { role: 'user' | 'assistant'; stopReason?: string; content: {type: string; text: string}[] }
 type Mutation = 'prompt' | 'steer' | 'follow_up' | 'abort' | 'clear_queue' | 'drain' | 'recover';
@@ -34,7 +35,7 @@ type Event =
 
 @Component({
   selector: 'af-chat',
-  imports: [ScheduleApproval, Schedules, DatePipe, ReviewPanel, Markdown, DraftReview],
+  imports: [OllamaSettings, ScheduleApproval, Schedules, DatePipe, ReviewPanel, Markdown, DraftReview],
   templateUrl: './chat.html'
 })
 class Chat {
@@ -126,6 +127,12 @@ class Chat {
   agents = signal<string[]>([]);
   agent = signal('');
   models = signal<ModelOption[]>([]);
+  sessionModel() { return this.models().find(m => m.revision); }
+  providerStale = signal(false);
+  providerChanged() {
+    this.sessions.postMessage('ollama-changed');
+    location.reload();
+  }
   modelId = signal('');
   completed(list: Checklist) { return list.items.filter(item => item.status === 'completed').length; }
   cloudPlanner() { return this.agent() === 'Schedule planner · Ollama GPT-OSS 120B'; }
@@ -162,6 +169,7 @@ class Chat {
 
   constructor() {
     this.sessions.onmessage = event => {
+      if (event.data === 'ollama-changed' && this.sessionModel()) this.providerStale.set(true);
       if (event.data === 'logout') this.lock();
       else if (this.active() && event.data?.recovered === this.active()?.id &&
                this.socket?.readyState === WebSocket.OPEN) this.sync();
@@ -238,6 +246,7 @@ class Chat {
       if (gen !== this.generation) return;
       this.files.set(files);
       this.models.set(models);
+      this.providerStale.set(false);
       this.agents.set(agents);
       if (this.session() !== 'open') this.sessionGeneration++;
       this.session.set('open');
@@ -339,7 +348,7 @@ class Chat {
   panel() { return this.projectReview() || this.agent() === 'Task review' || this.agent() === 'Workshop planner' || this.agent() === 'Background workshop'; }
 
   async send() {
-    if (this.remote() && !this.target()?.configured) return;
+    if (this.remote() && (this.providerStale() || !this.target()?.configured)) return;
     const message = this.draft().trim();
     if ((!message && !this.panel()) || message.length > (this.planning() ? 1024 : 4000) || this.pending() || this.uncertain() || this.state() !== 'Ready') return;
     this.error.set('');
@@ -347,7 +356,7 @@ class Chat {
     if (!this.active()) {
       this.state.set('Connecting');
       try {
-        const thread = await firstValueFrom(this.http.post<Thread>('/api/threads', { agentId: this.agent(), modelId: this.remote() ? this.target()?.id : undefined }));
+        const thread = await firstValueFrom(this.http.post<Thread>('/api/threads', { agentId: this.agent(), modelId: this.remote() ? this.target()?.id : undefined, providerRevision: this.remote() ? this.target()?.revision : undefined }));
         if (gen !== this.generation) return;
         history.pushState(null, '', '/t/' + thread.id);
         this.threads.update(list => [thread, ...list]);
