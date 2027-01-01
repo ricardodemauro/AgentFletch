@@ -75,9 +75,17 @@ internal static class MiddlewareMatrix
         long estimated = trace.Attempts.Sum(m => m.EstimatedInputTokens!.Value);
         Console.WriteLine(JsonSerializer.Serialize(new
         {
-            scripted = true, scenario, repetition, configured, selected = lookup.Name, nativeCalls = calls,
-            trace.ModelCalls, estimated, elapsedMs = trace.Elapsed.TotalMilliseconds,
-            status = trace.Status.ToString(), failure = trace.Failure?.ToString()
+            scripted = true,
+            scenario,
+            repetition,
+            configured,
+            selected = lookup.Name,
+            nativeCalls = calls,
+            trace.ModelCalls,
+            estimated,
+            elapsedMs = trace.Elapsed.TotalMilliseconds,
+            status = trace.Status.ToString(),
+            failure = trace.Failure?.ToString()
         }));
         return estimated;
     }
