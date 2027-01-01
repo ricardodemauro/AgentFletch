@@ -74,7 +74,7 @@ internal sealed class SkillDiscovery(SkillMenu menu, IReadOnlyDictionary<string,
     private sealed record Contract(string Name, string Description, string JsonSchema);
     private sealed record Recipe(string SkillId, string Instructions, Contract[] Tools);
 
-    private static bool IsControl(string name) => HandoffPolicy.IsControl(name) ||
+    internal static bool IsControl(string name) => HandoffPolicy.IsControl(name) ||
         name is LinkedPolicy.Ask or LinkedPolicy.Answer or LinkedPolicy.Delegate or LinkedPolicy.Detach;
 
     private static IEnumerable<Contract> Contracts(SkillSummary entry, IReadOnlyDictionary<string, ToolDescriptor> registry)
