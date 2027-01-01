@@ -15,6 +15,9 @@
     @for (agent of agents(); track agent.id) {
       <button class="entry" [disabled]="busy()" (click)="edit(agent.id)">
         <span>{{agent.name}}{{agent.retired ? ' · Access ended' : ''}}</span><span>r{{agent.revision}} · {{agent.id.slice(0,8)}}</span>
+        @if (!agent.retired && (agent.alias || agent.skill)) {
+          <small>Local reader · {{describe(agent)}}</small>
+        }
       </button>
     } @empty {
       @if (!busy() && !error()) { <p>No saved agents yet.</p> }
@@ -94,7 +97,7 @@
         <label for="saved-model">Agent model</label>
         <select id="saved-model" [disabled]="!!frozen || !!access().alias || !!access().skill" (change)="profile.set($any($event.target).value)">
           @if (!profile()) { <option value="" disabled selected>Choose a model</option> }
-          <option value="outline-v1" [selected]="profile()==='outline-v1'">Local Outline</option>
+          <option value="outline-v1" [selected]="profile()==='outline-v1'">{{access().alias || access().skill ? 'Local reader' : 'Local Outline'}}</option>
           @if (!saved()?.agent?.destination && link(); as task) {
             <option [value]="task.profileId" [selected]="profile()===task.profileId">Linked task · {{task.target}}</option>
           }
@@ -115,8 +118,14 @@
               @for (skill of options.skills; track skill) { <option [value]="skill" [selected]="access().skill===skill">{{skill}}</option> }
             </select>
           }
-          <p>Recipes never grant file access. Clear both to return to Outline.</p>
+          <p>Use <code>read README.md</code> with a known filename. Files cannot be listed.</p>
+          @if (options.skills.length) {
+            <p>Send <code>skill</code> to view the recipe. Recipes never grant file access.</p>
+          }
+          <p>Clear permissions to return to Outline. Reader access cannot be combined with a provider or linked task.</p>
         </fieldset>
+      } @else if (!menu() && !saved() && !selected() && !assignment()) {
+        <p>This host offers no workspace or recipe for new agents.</p>
       }
       @if (saved() && !saved()?.agent?.archived) { <p>Saving a revision makes earlier chats read-only.</p> }
       <div class="row">

@@ -192,6 +192,14 @@ class Chat {
   messages = signal<Message[]>([]);
   partial = signal('');
   draft = signal('');
+  private composer = viewChild<ElementRef<HTMLTextAreaElement>>('composer');
+
+  insertReaderCommand(command: 'read README.md' | 'skill') {
+    if (this.draft()) return;
+    this.draft.set(command);
+    afterNextRender(() => this.composer()?.nativeElement.focus(), {injector: this.injector});
+  }
+
   drawer = signal(false);
   hasSchedules = signal(false);
   schedulePath = signal('');
