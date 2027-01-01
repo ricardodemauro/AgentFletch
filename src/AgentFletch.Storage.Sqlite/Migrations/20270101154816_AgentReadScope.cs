@@ -18,11 +18,7 @@ namespace AgentFletch.Storage.Sqlite.Migrations
         }
 
         /// <inheritdoc />
-        protected override void Down(MigrationBuilder migrationBuilder)
-        {
-            migrationBuilder.DropColumn(
-                name: "Selection",
-                table: "AgentRevisions");
-        }
+        protected override void Down(MigrationBuilder migrationBuilder) =>
+            throw new NotSupportedException("Agent read scopes are forward-only. Restore a consistent pre-migration backup.");
     }
 }
