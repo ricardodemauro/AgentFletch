@@ -95,7 +95,7 @@ public sealed partial class SqliteScheduleLedger
         try
         {
             await foreach (var item in runner.StreamHostAsync(agent, snapshot, definition.Instruction,
-                Reserve, Allows, budget.Expired, stop.Token))
+                Reserve, Allows, budget.Expired, (wake.Address.Schedule, wake.Occurrence), stop.Token))
                 if (item is RunEnded ended) result = ended.Result;
         }
         finally

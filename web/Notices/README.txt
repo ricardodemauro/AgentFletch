@@ -62,3 +62,17 @@ Copyright Marko Lahma
 https://github.com/quartznet/quartznet/tree/v4.10.1
 
 * Quartz/4.10.1
+
+Apache-2.0 (Apache-2.0.txt and OpenTelemetry-Notices.txt)
+Copyright The OpenTelemetry Authors
+https://github.com/open-telemetry/opentelemetry-dotnet/tree/2563321301c8ddaed308a00add77ecfaaa341bf5
+
+* OpenTelemetry/1.22.0
+* OpenTelemetry.Api/1.22.0
+* OpenTelemetry.Api.ProviderBuilderExtensions/1.22.0
+
+MIT (Runtime-MIT.txt and DiagnosticSource-Notices.txt)
+© Microsoft Corporation. All rights reserved.
+https://github.com/dotnet/dotnet/tree/297acf930fb0f5c07fd4e51d78e521b4ad2e5d1f
+
+* System.Diagnostics.DiagnosticSource/11.0.0

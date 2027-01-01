@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Text.Json;
 using AgentFletch;
 using AgentFletch.UnitTests.TestSupport;
@@ -35,10 +37,42 @@ internal static class MiddlewareMatrix
         using var model = new ScriptedChatClient(scripts);
         var lookup = new Lookup();
         RunMeasurement? measured = null;
+        // Exercise the same package with signals disabled, captured and a failing local subscriber.
+        var enabled = configured || repetition == 2;
+        var broken = !configured && repetition == 2;
+        List<Activity> spans = [];
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "AgentFletch",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = spans.Add
+        };
+        ActivitySource.AddActivityListener(listener);
+        using var metrics = new MeterListener();
+        Dictionary<string, long> sums = [];
+        bool invalid = false;
+        metrics.InstrumentPublished = (instrument, meter) =>
+        {
+            if (instrument.Meter.Name == "AgentFletch") meter.EnableMeasurementEvents(instrument);
+        };
+        metrics.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
+        {
+            sums[instrument.Name] = sums.GetValueOrDefault(instrument.Name) + value;
+            foreach (var tag in tags)
+                invalid |= tag.Key != "outcome" || tag.Value is not ("Completed" or "Failed" or "Interrupted" or
+                    "Succeeded" or "Rejected" or "Uncertain");
+            if (broken) throw new IOException("local listener failure");
+        });
+        metrics.SetMeasurementEventCallback<double>((instrument, value, _, _) =>
+        {
+            invalid |= value < 0 || instrument.Unit != "s";
+            sums[instrument.Name] = sums.GetValueOrDefault(instrument.Name) + 1;
+        });
+        metrics.Start();
         var policy = new AgentMiddleware
         {
             ContextBudget = new(8192, 512),
-            Telemetry = new(entry => measured = entry),
+            Telemetry = new(entry => measured = entry) { EnableDiagnostics = enabled },
             ToolResultLimit = configured ? new(192, ["lookup"]) : null,
             ToolErrors = configured ? new() : null,
             LoopDetection = configured ? new(2) : null
@@ -73,6 +107,25 @@ internal static class MiddlewareMatrix
                 throw new InvalidDataException("Correction did not preserve the fact.");
         }
         long estimated = trace.Attempts.Sum(m => m.EstimatedInputTokens!.Value);
+        if (invalid || !enabled && (sums.Count != 0 || spans.Count != 0) ||
+            enabled && (sums["agentfletch.runs"] != 1 || broken && sums.Count != 1))
+            throw new InvalidDataException("Unexpected signal configuration or dimensions.");
+        if (enabled)
+        {
+            var root = spans.Single(s => s.OperationName == "agentfletch.run");
+            var receipts = spans.Where(s => s.OperationName == "agentfletch.tool").ToList();
+            if (root.GetTagItem("outcome") as string != expected.ToString() ||
+                spans.Count != 1 + trace.ModelCalls + trace.Receipts.Length ||
+                spans.Any(s => s != root && (s.ParentSpanId != root.SpanId || s.Duration < TimeSpan.Zero)) ||
+                !receipts.Select(s => s.GetTagItem("outcome") as string).SequenceEqual(trace.Receipts.Select(r => r.Status.ToString())) ||
+                receipts.Count(s => s.GetTagItem("dispatched") is true) != calls)
+                throw new InvalidDataException("Unexpected settled spans.");
+        }
+        if (configured && (sums["agentfletch.run.duration"] != 1 || sums["agentfletch.model.duration"] != trace.ModelCalls ||
+            sums["agentfletch.model.attempts"] != trace.ModelCalls || sums["agentfletch.model.estimated_input"] != estimated ||
+            sums.ContainsKey("agentfletch.model.tokens") || sums["agentfletch.tool.proposals"] != trace.ToolCalls ||
+            sums["agentfletch.tool.dispatches"] != calls || sums["agentfletch.tool.receipts"] != trace.Receipts.Length))
+            throw new InvalidDataException("Unexpected settled counters.");
         Console.WriteLine(JsonSerializer.Serialize(new
         {
             scripted = true,

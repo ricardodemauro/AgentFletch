@@ -139,6 +139,7 @@ public sealed partial class AgentRunner(IAgentStore store)
     private sealed class Turn(HandoffHistory? history)
     {
         public HandoffHistory? History { get; } = history;
+        public (Guid Schedule, Guid Occurrence)? Wake { get; init; }
         public string? HostInput { get; init; }
         public Func<string?, bool>? HostAllows { get; init; }
         public Func<bool>? HostExpired { get; init; }
@@ -150,6 +151,7 @@ public sealed partial class AgentRunner(IAgentStore store)
     // receives a claim. Observing a receipt must never enter StreamCoreAsync.
     internal async IAsyncEnumerable<AgentEvent> StreamHostAsync(AgentDefinition agent, ThreadSnapshot snapshot,
         string input, Func<Run, Task<InputClaim?>> reserve, Func<string?, bool> allows, Func<bool> expired,
+        (Guid Schedule, Guid Occurrence) wake,
         [EnumeratorCancellation] CancellationToken token)
     {
         if (_policy != null || _linked != null)
@@ -159,7 +161,7 @@ public sealed partial class AgentRunner(IAgentStore store)
         Validate(snapshot, agent);
         InputQueue.Validate(input, agent.Limits);
         token.ThrowIfCancellationRequested();
-        var turn = new Turn(null) { HostInput = input, HostAllows = allows, HostExpired = expired };
+        var turn = new Turn(null) { HostInput = input, HostAllows = allows, HostExpired = expired, Wake = wake };
         var claim = await reserve(new Run(Guid.NewGuid(), snapshot.Thread.Id, input, RunStatus.Created));
         if (claim != null)
             await foreach (var item in StreamCoreAsync(agent, snapshot, claim, false, turn, token))
@@ -613,7 +615,7 @@ public sealed partial class AgentRunner(IAgentStore store)
         {
             if (await Handoffs.TryCommitHandoffAsync(run, lease.Revision, requested, CancellationToken.None) != null)
             {
-                trace?.Settled(run, agent.Identity.Id, turn.Linked?.SourceTaskId ?? turn.Linked?.DetachedTaskId);
+                trace?.Settled(run, agent.Identity.Id, turn.Linked?.SourceTaskId ?? turn.Linked?.DetachedTaskId, turn.Wake);
                 return new(run, [.. output]) { Usage = response?.Usage, Rejections = [.. rejected], Handoff = requested };
             }
             Fail(RunFailure.Rejected);
@@ -626,7 +628,7 @@ public sealed partial class AgentRunner(IAgentStore store)
             final = null;
         if (final != null)
             output.Add(final);
-        trace?.Settled(run, agent.Identity.Id, turn.Linked?.SourceTaskId ?? turn.Linked?.DetachedTaskId);
+        trace?.Settled(run, agent.Identity.Id, turn.Linked?.SourceTaskId ?? turn.Linked?.DetachedTaskId, turn.Wake);
         return new(run, [.. output]) { Usage = response?.Usage, Rejections = [.. rejected], DetachedTaskId = turn.Linked?.DetachedTaskId };
 
         async ValueTask<SteeringDecision> SteerAsync(IQueuedAgentStore queue)
@@ -686,6 +688,7 @@ public sealed partial class AgentRunner(IAgentStore store)
                     turn.Linked != null && _linked!.IsControl(p.RequestedName));
                 foreach (var plan in plans)
                 {
+                    trace?.StartTool();
                     var call = plan.Call;
                     var outcome = plan.Scope.Outcome;
                     if (turn.Linked is { } dispatching && _linked!.IsControl(call.Name))

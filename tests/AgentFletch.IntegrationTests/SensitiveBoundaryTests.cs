@@ -156,6 +156,9 @@ public sealed class SensitiveBoundaryTests : IDisposable
         Assert.Equal(new TokenUsage(17, 3, 20), record.Attempts[1].ReportedUsage);
         Assert.True(record.Attempts[1].EstimatedInputTokens > record.Attempts[0].EstimatedInputTokens);
         Assert.All(record.Attempts, a => Assert.InRange(a.Elapsed, TimeSpan.Zero, record.Elapsed));
+        // Without diagnostics, existing value comparisons must not depend on hidden span offsets.
+        Assert.All(record.Attempts, a => Assert.Equal(new ModelMeasurement(a.Number, a.Elapsed,
+            a.EstimatedInputTokens, a.ReportedUsage, a.Outcome), a));
         Assert.DoesNotContain("private", JsonSerializer.Serialize(record));
     }
 }
