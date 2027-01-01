@@ -64,13 +64,24 @@ For natural-language planning with public data, configure the server's existing
 `AGENTFLETCH_PLANNER=weekly-ollama-v1`. This also keeps the local commands available.
 The two agents manage **separate sets of drafts**. Neither sees panel-created drafts.
 
-Pair and choose **Schedule planner · Ollama GPT-OSS 120B**. Send one request
-per new chat. For example, “Every Monday at 09:00 Europe/Lisbon, outline team
+Pair and choose **Schedule planner · Ollama GPT-OSS 120B**. Start a new chat
+for each plan. For example, “Every Monday at 09:00 Europe/Lisbon, outline team
 blockers from the supplied notes.” Check for duplicates in **Schedules** first.
 Ollama receives the request, recipe, permitted target and potentially draft IDs.
-Allow up to five billable calls (1,536 completion tokens each), with no model
-fallback. There is no guaranteed dollar cap. The 90-second run includes review.
-Use a new chat with a complete request if the planner asks for clarification.
+Each send can make up to five billable calls (1,536 completion tokens each).
+There is no fallback or guaranteed dollar cap. Each run has 90 seconds including
+review. Waiting between messages does not consume the next run's time.
+
+After a short answer you can clarify **once** in the same chat. For example,
+send “Outline team blockers every Monday”, then answer “09:00 Europe/Lisbon,
+please.” Sending again shares the first request and answer with Ollama again.
+The second run must rediscover tools. It carries no approval or prior tool
+results. Repeat the draft ID if relevant. Review and approve the proposal
+separately. A chat can use at most ten billable calls across both sends.
+
+Start a new chat after a draft lookup, change attempt, refusal, cancellation,
+failure or answer over 1,024 characters. A text reply alone does not save
+anything. Check the host receipt before making another request.
 
 * Ask to list cloud drafts (first page only). For details, edits or archival,
   include the exact draft ID. **Share with Ollama** sends the displayed

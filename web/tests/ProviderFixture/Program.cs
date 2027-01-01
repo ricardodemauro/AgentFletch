@@ -451,7 +451,18 @@ internal sealed class Offline(string log) : HttpMessageHandler
     private static string Schedule(JsonElement messages, Func<object, string?, string> frame)
     {
         var text = messages[1].GetProperty("content").GetString()!;
-        var step = messages.GetArrayLength() / 2;
+        const string question = "Which local time and IANA zone for Monday?";
+        var follow = messages.GetArrayLength() >= 4 && messages[3].GetProperty("role").ValueEquals("user");
+        var shift = follow ? 2 : 0;
+        if (follow)
+        {
+            if (text != "Outline team blockers every Monday" || !messages[2].GetProperty("role").ValueEquals("assistant") ||
+                !messages[2].GetProperty("content").ValueEquals(question) ||
+                messages[3].GetProperty("content").GetString() is not ("09:00 Europe/Lisbon, please" or "Skip discovery"))
+                throw new InvalidDataException();
+            text = messages[3].GetProperty("content").GetString()!;
+        }
+        var step = (messages.GetArrayLength() - shift) / 2;
         string Call(string name, object args)
         {
             var discover = name is "load_skill" or "list_skills";
@@ -462,15 +473,17 @@ internal sealed class Offline(string log) : HttpMessageHandler
             };
             return frame(new { tool_calls = new[] { new { index = 0, id = $"step{step}", type = "function", function } } }, "tool_calls");
         }
+        if (text == "Skip discovery") return Call("list_agents", new { });
         if (text == "Remind me next week") return frame(new { content = "Which days, time and time zone?" }, "stop");
         if (step == 1) return Call("list_skills", new { });
         if (step == 2) return Call("load_skill", new { skill_id = "scheduling-v1" });
-        if (!messages[5].GetProperty("content").GetString()!.Contains("What is a schedule?")) throw new InvalidDataException();
+        if (!messages[5 + shift].GetProperty("content").GetString()!.Contains("What is a schedule?")) throw new InvalidDataException();
         if (step == 3) return Call("list_agents", new { });
         var existing = Guid.TryParse(text.Split(' ').Last(), out var id);
         if (step == 4) return existing ? Call("get_schedule", new { id }) : Call("list_schedules", new { offset = 0 });
         if (step != 5) throw new InvalidDataException();
-        var reply = JsonElement.Parse(messages[9].GetProperty("content").GetString()!);
+        if (text == "Outline team blockers every Monday") return frame(new { content = question }, "stop");
+        var reply = JsonElement.Parse(messages[9 + shift].GetProperty("content").GetString()!);
         if (text == "List my drafts") return frame(new { content = reply.GetProperty("ids")[0].GetString() }, "stop");
         var operation = Guid.NewGuid();
         var plan = new

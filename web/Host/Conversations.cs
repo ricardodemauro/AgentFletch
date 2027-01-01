@@ -243,6 +243,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         return Results.Ok(new
         {
             snapshot,
+            canClarify = CloudPlanner.CanClarify(state),
             plannerReceipt = state.Thread.AgentId == CloudPlanner.Label ? CloudPlanner.Receipt(state) : null,
             workspaceReceipts = inspecting ? state.Invocations.Where(i => i.Status == InvocationStatus.Succeeded)
                 .TakeLast(4).Select(i => i.Call.Name) : null,

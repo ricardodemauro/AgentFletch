@@ -77,6 +77,7 @@ internal sealed class ToolTurn(ThreadSnapshot? checklist, bool inspecting, Revie
         // Plain chat history selects a contiguous suffix of runs. Tool call IDs
         // are unique only within a run, so match receipts by position too.
         var window = messages.ToArray();
+        if (Planning) window = CloudPlanner.Window(checklist!, window);
         int remaining = window.Count(m => m.Role == ChatRole.Tool);
         foreach (var message in window)
         {
