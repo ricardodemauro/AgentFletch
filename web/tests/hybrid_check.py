@@ -155,7 +155,7 @@ def admit(body,case,step,state,calls,discovery,texts,read,*,model=DEEPSEEK):
         linked.check_history(messages,step,calls,state,prompt,read,prior)
 
 
-def checkpoint(data,case,step,calls,discovery,prior,counts,positions,*,model):
+def checkpoint(data,case,step,calls,discovery,prior,counts,positions,*,model,missing_question=False):
     texts=[[] for _ in STEPS]
     loads=[GRANTS[case.EDGE][0],
            '8700fe6dce58bfb143b449d47842d5f8deb1269d44add22ee2da6fd0f966c699',
@@ -169,8 +169,17 @@ def checkpoint(data,case,step,calls,discovery,prior,counts,positions,*,model):
                                 (state.runs[run],pos))
                 check(row[:2]==(name,cid) and parse(row[2])==args,'discovery-receipt')
                 if name == 'call_tool':
-                    check((run,pos)==(2,0),'rejection-position')
-                    texts[run].append(rejected_text(row,cid))
+                    check((run,pos)==(2,1 if missing_question else 0),'rejection-position')
+                    expected = REJECTION
+                    if missing_question:
+                        check(steps[0][1]=='load_skill','missing-disclosure')
+                        # The load result above has already matched the scoped fingerprint.
+                        tool, = parse(texts[run][0])['tools']
+                        check(tool['name']=='answer_child','answer-disclosure')
+                        expected = dict(code='invalid_arguments',executed=False,field='arguments',
+                                        expected=parse(tool['jsonSchema']),
+                                        hint='Correct arguments to match the declared fields, types and bounds.')
+                    texts[run].append(rejected_text(row,cid,expected))
                     continue
                 check(row[3]==3,'discovery-status')
                 result=parse(row[4])
@@ -201,14 +210,14 @@ def checkpoint(data,case,step,calls,discovery,prior,counts,positions,*,model):
     return state,read,texts
 
 
-def rejected_text(row,cid):
+def rejected_text(row,cid,expected=REJECTION):
     _,_,_,status,raw,started,ended=row
     check(started is None and ended is not None and raw is not None,'rejection-settlement')
     result=parse(raw)
     check(status == 2 and result['Name']=='call_tool' and result['Id']==cid
           and result['Error'] is True,'rejection-receipt')
     text = result['Text']
-    check(json.dumps(parse(text),sort_keys=True)==json.dumps(REJECTION,sort_keys=True),'rejection-result')
+    check(json.dumps(parse(text),sort_keys=True)==json.dumps(expected,sort_keys=True),'rejection-result')
     return text
 
 
@@ -257,7 +266,17 @@ def validate(raw,name,state,previous=(),*,case=linked):
     return cid,name,args
 
 
-def script(step, name, data, *, call_id=None, model=DEEPSEEK):
+def missing_proposal(raw,state,previous):
+    # Synthetic fault only. Even a different malformed proposal is out of scope.
+    check(len(previous)==1 and previous[0][1:]==('load_skill',dict(skill_id=SKILL)), 'fault-disclosure')
+    cid,wire,args = h.response(raw,('call_tool',))
+    check(cid=='missing' and all(c[0]!=cid for c in previous),'fault-call-id')
+    check(args==dict(name='answer_child',arguments=dict(taskId=state.task.lower(),text=linked.ANSWER)),
+          'fault-proposal')
+    return cid,wire,args
+
+
+def script(step, name, data, *, call_id=None, model=DEEPSEEK, omit_question=False):
     args = {}
     if name == 'load_skill':
         args = dict(skill_id=SKILL)
@@ -271,6 +290,8 @@ def script(step, name, data, *, call_id=None, model=DEEPSEEK):
         with closing(sqlite3.connect(data/'agentfletch.db')) as db:
             task,question = db.execute('SELECT Task,Question FROM Questions').fetchone()
         args = dict(taskId=task.lower(),questionId=question.lower(),text=linked.ANSWER)
+        if omit_question:
+            del args['questionId']
     if name == 'read_file':
         args = dict(root='project',path='README.md')
     if name:
@@ -287,7 +308,10 @@ def script(step, name, data, *, call_id=None, model=DEEPSEEK):
     return ('data: '+json.dumps(frame)+'\n\ndata: [DONE]\n\n').encode()
 
 
-def exercise(build, case, transport=None, *, direct_runs=(), correction=False, model=DEEPSEEK):
+def exercise(build, case, transport=None, *, direct_runs=(), correction=False, model=DEEPSEEK,
+             missing_question=False):
+    if missing_question:
+        check(transport is None and not correction and not direct_runs, 'offline-only')
     require(__debug__)
     policy = budget(model,case)
     env = {k:os.environ[k] for k in ('PATH','HOME','DOTNET_ROOT') if k in os.environ}
@@ -330,11 +354,19 @@ def exercise(build, case, transport=None, *, direct_runs=(), correction=False, m
                         run,ordinal=linked.POSITIONS[step]
                         n=ordinal+len(discovery[run])
                         check(i<MAX_REQUESTS and n<=STEPS[run],'exchange-limit')
-                        name=next_action(case,step,discovery)
+                        fault = missing_question and step==2 and n==2
+                        correcting = missing_question and step==2 and n==3
+                        if correcting:
+                            check([c[1] for c in discovery[2]]==['load_skill','call_tool'],'fault-path')
+                            name='answer_child'
+                        else:
+                            name=next_action(case,step,discovery)
                         with h.gate(i,'preflight'):
                             body=h.packet(rx,16384)
-                            prior,read,texts=checkpoint(data,case,step,calls,discovery,prior,counts,positions,model=model)
+                            prior,read,texts=checkpoint(data,case,step,calls,discovery,prior,counts,positions,model=model,missing_question=missing_question)
                             admit(body,case,step,prior,calls,discovery,texts,read,model=model)
+                            if correcting:
+                                print('verified invalid_arguments, no answer',flush=True)
                             if step == 2 and discovery[2] and discovery[2][0][1]=='call_tool' and n==2:
                                 print('verified skill_not_loaded, no answer',flush=True)
                             check(alive() and deadline-time.monotonic()>=(MAX_REQUESTS-i)*80,'deadline')
@@ -345,7 +377,12 @@ def exercise(build, case, transport=None, *, direct_runs=(), correction=False, m
                                 lambda: alive() and prior.release_by-time.monotonic()>=(STEPS[run]-n+1)*80)
                         else:
                             choice=name[1 if run in direct_runs else 0] if isinstance(name,tuple) else name
-                            if correction and name == FIRST_ANSWER:
+                            if missing_question and name == FIRST_ANSWER:
+                                raw=script(step,'load_skill',data,model=model)
+                            elif fault:
+                                check(name=='answer_child','fault-step')
+                                raw=script(step,name,data,call_id='missing',model=model,omit_question=True)
+                            elif correction and name == FIRST_ANSWER:
                                 raw=script(step,'answer_child',data,call_id='early',model=model)
                             else:
                                 raw=script(step,choice,data,model=model)
@@ -355,13 +392,14 @@ def exercise(build, case, transport=None, *, direct_runs=(), correction=False, m
                                 check(count == settled,'settled-usage')
                             check(0 < count['Input'] <= 8192 and
                                   0 < count['Output'] <= completion_limit(model,policy),'usage-budget')
-                            value=validate(raw,name,prior,discovery[run],case=case)
+                            value = (missing_proposal(raw,prior,discovery[run]) if fault else
+                                     validate(raw,name,prior,discovery[run],case=case))
                             if name is None:
                                 prior=prior._replace(reports=prior.reports+(value,))
                                 step+=1
                                 category='verified report'
                             elif value[1]=='call_tool':
-                                category='premature answer proposal'
+                                category='missing question proposal' if fault else 'premature answer proposal'
                                 discovery[run].append(value)
                             elif value[1] in ('list_skills','load_skill','list_agents'):
                                 category='direct load' if value[1]=='load_skill' and n==1 else value[1]
@@ -378,11 +416,11 @@ def exercise(build, case, transport=None, *, direct_runs=(), correction=False, m
                             while reply:
                                 reply=reply[os.write(tx,reply):]
                     require(browser.wait(timeout=30)==0)
-                    checkpoint(data,case,step,calls,discovery,prior,counts,positions,model=model)
+                    checkpoint(data,case,step,calls,discovery,prior,counts,positions,model=model,missing_question=missing_question)
                     thread,view=parse((data/'ui.json').read_bytes())
                     check(thread==prior.parent.lower(),'thread')
                     case.panel(view,prior,prompt=request(case.EDGE))
-                    if discovery[2][0][1]=='call_tool':
+                    if missing_question or discovery[2][0][1]=='call_tool':
                         print('verified corrected answer and delivery',flush=True)
                     if transport is None:
                         def final_request(packet, index, tools, state, _):
@@ -398,7 +436,7 @@ def exercise(build, case, transport=None, *, direct_runs=(), correction=False, m
             with process(ui+[thread],env,data) as browser:
                 require(browser.wait(timeout=40)==0)
             require(not (data/'dispatches').exists())
-            checkpoint(data,case,step,calls,discovery,prior,counts,positions,model=model)
+            checkpoint(data,case,step,calls,discovery,prior,counts,positions,model=model,missing_question=missing_question)
             require(source.read_bytes()==linked.FILES[source.name].encode())
             print('reopened, no redispatch',flush=True)
             return len(positions)
@@ -406,7 +444,8 @@ def exercise(build, case, transport=None, *, direct_runs=(), correction=False, m
 
 if __name__ == '__main__':
     require(not {'OLLAMA_API_KEY','OPENROUTER_API_KEY'}.intersection(os.environ))
-    require(sys.argv[3:] in ([],['--direct'],['--correction']))
+    require(sys.argv[3:] in ([],['--direct'],['--correction'],['--missing-question']))
     exercise(Path(sys.argv[1]).resolve(), {'linked':linked,'detached':detached,'gpt-linked':linked}[sys.argv[2]],
              model=MODEL if sys.argv[2]=='gpt-linked' else DEEPSEEK,
-             direct_runs=range(3) if '--direct' in sys.argv else (), correction='--correction' in sys.argv)
+             direct_runs=range(3) if '--direct' in sys.argv else (), correction='--correction' in sys.argv,
+             missing_question='--missing-question' in sys.argv)

@@ -1198,15 +1198,25 @@ stops remain ambiguous.
   `answer-task`, `answer-question` and `answer-text` concern exact fixture values.
   The first failed guard cannot establish any other property of the proposal.
 
-For a product check, use fresh synthetic inputs only. Run the offline correction
-below and compare the first rejected invocation with the one corrected answer
-in SQLite. For a malformed argument after disclosure, use an isolated scripted
-provider with a missing questionId, verify a settled invalid_arguments result
-and zero answers, then supply the current IDs under a fresh call ID. Verify
-one answer and delivery. Keep that negative case separate from the metered
-controller. A withheld response has no corresponding app receipt. A committed
-refusal can be correlated using the [operational log](../docs/operational-logs.md)
-in an instrumented host. Neither permits replay of uncertain work.
+For a missing field **after disclosure**, run the published hybrid fixture with
+credentials unset and the matching budget above. Use one option per journey.
+
+```bash
+python3 web/tests/hybrid_check.py "$build/ProviderFixture" linked --missing-question
+python3 web/tests/hybrid_check.py "$build/ProviderFixture" detached --missing-question
+```
+
+This script-only case rejects any transport callback before startup. The
+parent spends its three Question exchanges on a fresh direct load, one
+`answer_child` proposal missing only `questionId`, and a new call with both
+current IDs. The synthetic task and answer text must match even on the faulty
+call. Before scripting the correction, require the paired `invalid_arguments`
+receipt with no start and `executed: false`, matching disclosed schema,
+unchanged task and delivery IDs, open question, zero answers and no effect
+hold. After correction require one durable answer, delivery, both factual
+reports and unchanged history after restart. A withheld proposal has no app
+receipt. A committed refusal can be correlated using the [operational
+log](../docs/operational-logs.md). Neither authorizes replay of uncertain work.
 
 Append `--correction` instead of `--direct` to script a premature parent
 answer on the first Question exchange. Only the exact current synthetic
@@ -1218,6 +1228,19 @@ recipe and submit a new call with a distinct ID in this run. Repetition, stale
 IDs, a different operation, missing settlement or any uncertain effect stops
 the test. Report this correction separately from first-attempt compliance.
 The same three Question exchanges and thirteen total remain the maximum.
+
+**Future comparison plan, separate review required.** Keep the current live
+controller strict. A separately approved synthetic trial could measure one
+natural omission after a direct load under the same per-model limits and
+settlement checks. Charge the mistake to the optional list slot. If already
+spent, stop. Do not inject faults into live traffic or repair model arguments.
+Withhold the next provider request until the rejection proof above passes.
+Score first-pass delivery, verified recovery and exhausted correction budget
+separately. A second bad proposal is a model miss. A missing or inconsistent
+receipt needs runtime investigation. Stop on scope, settlement or timing
+uncertainty and mark delivery unverified. Do not retry, switch models or
+infer intent from a withheld response. Scripted success proves the recovery
+mechanism only.
 
 Both agents use the normal hybrid menu and the controller
 checks complete serialized requests including repeated disclosures, task notices,
