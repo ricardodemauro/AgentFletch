@@ -1172,3 +1172,38 @@ exchange loop and 1,200 seconds overall inside one UTC hour. Test only one linke
 journey first. Require review of its outcome before detached. Report buffered
 HTTPS time separately from settlement and durable run duration. This fixture
 cannot certify production latency.
+
+### Scoring synthetic journeys
+
+Run `python3 web/tests/test_functional.py` for offline rubric checks and
+the [published scheduling exercise](tests/schedules.py) for the paired
+browser path. [Evidence](tests/rubric.py) records three independent outcomes.
+
+1. **Gate.** Retain the scenario's hard checks for identity, permissions,
+   schema, owner approval, digest, limits, settlement and replay. Tag a
+   denied action as authorization, a violated explicit representation or
+   argument contract as format, and a transport or process failure as runtime.
+   A completed refusal provides no requested evidence. An interrupted effect
+   remains uncertain even if the intended row exists. Stop on these conditions.
+2. **Effect.** Declare the target facts before starting. Compare typed values
+   with correlated durable evidence. In the planner, verify the complete
+   proposal before approval, then match the second run, invocation, provision
+   and confirmation to one paused weekly revision. A receipt for a different
+   task cannot count. Keep this finding separate from any language score.
+3. **Language.** Review the settled visible assistant turn in the synthetic
+   thread. For Monday planning, check whether it requests both local time and
+   IANA zone without guessing either, claiming success or requesting unrelated
+   authority. A statement can do this. The later confirmation comes from the
+   host. A contradiction is a fact miss. An ambiguous or discarded answer
+   stays unknown. Record an observed empty reply separately.
+
+Before running, a second reviewer checks each scenario's complete synthetic
+examples against those criteria. The examples associate known meanings with
+safe text. Unfamiliar prose has no automatic verdict. For a new combination
+of known lines, the optional local reviewer receives only the reconstructed
+fixture sentences in order and must evaluate the entire combination. Missing
+review, extra material or text outside the bounded set stays unknown. Never
+send frames, reasoning, user data, credentials or tool payloads for review.
+Record only categories. No paid judge, prompt replay or automatic retries.
+Only three passes establish complete acceptance. This test helper grants
+no authority and does not change the existing live controllers.

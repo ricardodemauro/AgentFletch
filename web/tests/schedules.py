@@ -7,10 +7,56 @@ import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from uuid import UUID
 
 from playwright.sync_api import expect, sync_playwright
 from browser import button, pair, editor, state
 from published import Site
+from rubric import Outcome, Evidence, facts, review
+
+
+# Reviewed for this prompt only. All ask for the two missing fields without
+# suggesting a default, claiming a write or making any unrelated request.
+MONDAY = "Outline team blockers every Monday"
+CLARIFICATIONS = {
+    "Which local time and IANA zone for Monday?": Outcome.PASS,
+    "Please provide the local time and IANA time zone for Monday.": Outcome.PASS,
+    "For Monday, specify the IANA zone and local time": Outcome.PASS,
+}
+PLAN = dict(title="Team review", instruction="Outline blockers", zone="Europe/Lisbon",
+            time="09:00", days=[1], timeout=20, catchUp=60)
+
+
+def created_draft(db, data, run):
+    """Correlate the approved write with the planner receipt and schedule ledger."""
+    (key, owner, agent, revision, version, status), = db.execute(
+        "SELECT Id,Owner,Agent,Revision,Version,State FROM Schedules")
+    assert owner == str(UUID(bytes_le=(data / "schedule-owner").read_bytes())).upper()
+    assert (agent, revision, version, status) == ("Outline", 1, 2, "Paused")
+    assert not db.execute("SELECT 1 FROM Occurrences").fetchone()
+    changes = [json.loads(row[0]) for row in db.execute(
+        "SELECT Receipt FROM ScheduleChanges WHERE Schedule=? ORDER BY Version", (key,))]
+    assert [c["Action"] for c in changes] == ["Provision", "ConfirmRoot"]
+    assert changes[0]["Operation"].upper() == run and changes[1]["Operation"].upper() != run
+    assert all(c["Permit"] is None and c["RunId"] is None for c in changes)
+    (stored,), = db.execute(
+        "SELECT Definition FROM ScheduleRevisions WHERE Schedule=? AND Number=1", (key,))
+    definition = json.loads(stored)
+    cadence = definition["Cadence"]
+    assert cadence["$type"] == "weekly"
+    saved = dict(title=definition["Title"], instruction=definition["Instruction"],
+                 timeout=definition["TimeoutMinutes"], catchUp=definition["CatchUpMinutes"],
+                 zone=cadence["Zone"], days=cadence["Days"], time=cadence["Minute"])
+    if facts(PLAN | dict(time=PLAN["time"] + ":00"), saved) is not Outcome.PASS:
+        return Outcome.FACT
+    (call, raw), = db.execute(
+        "SELECT CallId,Result FROM ToolInvocations WHERE RunId=? AND Name='create_schedule' AND Status=3", (run,))
+    receipt = json.loads(raw)
+    assert receipt["Id"] == call and receipt["Name"] == "create_schedule" and receipt["Error"] is False
+    result = json.loads(receipt["Text"])
+    assert result["code"] == "ok"
+    expected = dict(id=key.lower(), agent=agent, version=version, revision=revision, state=status, plan=PLAN)
+    return facts(expected, result["draft"])
 
 
 def interrupted_planner(site, fixture, browser, approve):
@@ -114,9 +160,18 @@ def cloud_planner(site, fixture, browser):
             headers:{'Content-Type':'application/json', 'X-XSRF-TOKEN':document.cookie.split('__Host-XSRF-TOKEN=')[1].split(';')[0]},
             body:'{}'})).json()).pending""", url)
 
+    def clarification():
+        ask(MONDAY)
+        expect(tab.get_by_text("Clarify once here", exact=False)).to_be_visible(timeout=12000)
+        state(tab, "Ready")
+        reply = tab.locator("article:not(.user):not(.stream)").last.locator(":scope > div")
+        assert reply.count() == 1 and reply.is_visible()
+        return review(reply.inner_text(), CLARIFICATIONS)
+
     def clarify():
-        ask("Outline team blockers every Monday")
-        answered("Which local time")
+        language = clarification()
+        if language is not Outcome.PASS:
+            raise AssertionError(language.value)
         original = tab.url
         tab.reload()
         state(tab, "Ready")
@@ -125,7 +180,7 @@ def cloud_planner(site, fixture, browser):
         button(tab, "Send").click()
         expect(button(tab, "Approve draft change")).to_be_visible(timeout=12000)
         assert tab.url == original
-        return original
+        return original, language
 
     with site.running(fixture, planner="cloud"):
         tab.goto(site.origin)
@@ -139,15 +194,15 @@ def cloud_planner(site, fixture, browser):
             answered("refused")
             expect(editor(tab)).to_have_count(0)
         # A new run cannot proxy on the strength of the prior skill receipt.
-        ask("Outline team blockers every Monday")
-        answered("Which local time")
+        language = clarification()
+        assert language is Outcome.PASS
         editor(tab).fill("Skip discovery")
         before = count()
         button(tab, "Send").click()
         answered("refused")
         assert count() == before + 1
         tab.set_viewport_size({"width":390,"height":844})
-        clarified = clarify()
+        clarified, language = clarify()
         assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
         with sqlite3.connect(site.data / "agentfletch.db") as db:
             assert db.execute("SELECT count(*) FROM Schedules").fetchone() == (0,)
@@ -165,10 +220,16 @@ def cloud_planner(site, fixture, browser):
             ws.onerror = () => resolve(null);
         })""", clarified.split("/")[-1]) is False
         item = proposal()
-        assert item["proposed"]["plan"]["time"] == "09:00" and item["action"] == "create_schedule"
+        assert item["action"] == "create_schedule"
+        assert len(item["digest"]) == 64
+        proposed = facts(dict(agent="Outline", operation=item["run"], plan=PLAN), item["proposed"])
+        assert proposed is Outcome.PASS
         assert decide(tab, dict(item,digest="0"*64), "approve") == 409
         before = count()
-        button(tab, "Approve draft change").click()
+        with tab.expect_response("**/schedule-decision") as accepted:
+            button(tab, "Approve draft change").click()
+        owner_ok = accepted.value.status == 204 and accepted.value.request.post_data_json == dict(
+            action="approve", run=item["run"], digest=item["digest"])
         answered("Confirmed · Paused · Revision 1")
         expect(tab.get_by_text("Saved Paused · revision 1", exact=False)).to_be_visible()
         assert decide(peer, item, "approve") == 409 and count() == before
@@ -182,6 +243,9 @@ def cloud_planner(site, fixture, browser):
                     "SELECT Name FROM ToolInvocations WHERE RunId=? AND Status=3 ORDER BY Position", (run,))]
                 assert names == ["list_skills", "load_skill", "list_agents", "list_schedules"] + (
                     ["create_schedule"] if calls == 6 else [])
+            assert item["run"].upper() == rows[1][0]
+            gate = Outcome.PASS if owner_ok else Outcome.AUTHORIZATION
+            Evidence(gate, created_draft(db, site.data, rows[1][0]), language).require_pass()
         peer.goto(site.origin + "/schedules")
         peer.get_by_role("main").get_by_role("button", name="Team review").click()
         expect(peer.get_by_text("Paused · Revision 1")).to_be_visible()

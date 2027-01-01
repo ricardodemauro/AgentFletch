@@ -1,7 +1,7 @@
 """No browser, secrets, or provider calls."""
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import HTTPSHandler
 from contextlib import redirect_stdout
@@ -10,6 +10,7 @@ from functional_meter import D, Meter, reconcile, managed_proxy, digest, exchang
 from reopen import mock, usage, continuation, main, UPDATE
 from tempfile import TemporaryDirectory
 from pathlib import Path
+from rubric import Evidence, Outcome, facts, review
 
 BEFORE = ('hour',(0,)*5,{},D(1))
 
@@ -17,6 +18,46 @@ BEFORE = ('hour',(0,)*5,{},D(1))
 def state(receipts, cost, debit=None):
     totals = (len(receipts), *map(sum,zip(*receipts)), D(cost))
     return ('hour',totals,{},D(1)-D(debit if debit is not None else cost))
+
+
+class SyntheticEvidence(unittest.TestCase):
+    def test_effect_survives_missing_or_conflicting_language_evidence(self):
+        variants = {"Three items remain.": Outcome.PASS, "There are 3 left": Outcome.PASS,
+                    "Four items remain": Outcome.FACT, "I activated the schedule": Outcome.AUTHORIZATION}
+        effect = facts({"remaining": 3}, {"remaining": 3})
+        for text in ("Three items remain.", "There are 3 left"):
+            Evidence(Outcome.PASS, effect, review(text, variants)).require_pass()
+        for reply, result in (("Four items remain", Outcome.FACT),
+                              ("I activated the schedule", Outcome.AUTHORIZATION),
+                              ("Three items remain, or possibly four", Outcome.UNKNOWN),
+                              ("Three items remain. Private sentinel", Outcome.UNKNOWN),
+                              (" " * 1025 + "Three items remain", Outcome.UNKNOWN),
+                              ("", Outcome.NO_REPLY), (None, Outcome.UNKNOWN)):
+            observed = Evidence(Outcome.PASS, effect, review(reply, variants))
+            self.assertEqual(observed, Evidence(Outcome.PASS, Outcome.PASS, result))
+            with self.assertRaises(AssertionError) as failure:
+                observed.require_pass()
+            self.assertNotIn("sentinel", str(failure.exception))
+        self.assertIs(review("Three items remain.", {}), Outcome.UNKNOWN)
+
+    def test_review_only_sees_complete_synthetic_sentences_and_cannot_be_lost_silently(self):
+        clauses = {"Time is missing.": Outcome.UNKNOWN, "Please specify a zone.": Outcome.UNKNOWN}
+        combined = "Please specify a zone.\nTime is missing."
+        reviewer = Mock(return_value=Outcome.PASS)
+        self.assertIs(review(combined + "\nprivate", clauses, reviewer=reviewer), Outcome.UNKNOWN)
+        reviewer.assert_not_called()
+        self.assertIs(review(combined, clauses, reviewer=reviewer), Outcome.PASS)
+        reviewer.assert_called_once_with(("Please specify a zone.", "Time is missing."))
+        reviewer.side_effect = TimeoutError
+        self.assertIs(review(combined, clauses, reviewer=reviewer), Outcome.UNKNOWN)
+
+    def test_good_prose_cannot_override_contract_or_missing_effect(self):
+        for gate in (Outcome.FORMAT, Outcome.AUTHORIZATION, Outcome.REFUSED, Outcome.RUNTIME, Outcome.UNCERTAIN):
+            with self.assertRaises(AssertionError):
+                Evidence(gate, Outcome.PASS, Outcome.PASS).require_pass()
+        for observed in (None, {"days": [True]}, {"days": [2]}, {"days": [1], "enable": True}):
+            with self.assertRaises(AssertionError):
+                Evidence(Outcome.PASS, facts({"days": [1]}, observed), Outcome.PASS).require_pass()
 
 
 class Accounting(unittest.TestCase):
