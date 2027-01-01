@@ -31,8 +31,7 @@ internal sealed record WorkspaceProfile(string Alias, IReadOnlyDictionary<string
             (UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute))
             throw new InvalidOperationException("Use a private Linux data directory (0700).");
         var workspace = new AgentWorkspace(Path.Combine(directory, "workspaces", alias));
-        var readers = FileSystemTools.Create(workspace, [new("project", workspace.Root!)],
-            new(FileBytes: 65536, ResultBytes: 4096, Depth: 5, Entries: 200, ScanBytes: 524288, Results: 20));
+        var readers = FileSystemTools.Create(workspace, [new("project", workspace.Root!)], RevisionReaders.Limits);
         return new(alias, WorkspaceAgents.Load(directory, alias, plan != null, out var edges), readers, edges);
     }
 

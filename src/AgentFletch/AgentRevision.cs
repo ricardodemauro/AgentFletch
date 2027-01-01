@@ -20,7 +20,7 @@ public sealed class AgentRevision
 {
     internal const string Prefix = "af-revision:v1:";
     internal AgentRevision(Guid id, long revision, string binding, string name, string instructions,
-        string profileId, bool archived)
+        string profileId, bool archived, string? selection)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentException.ThrowIfNullOrWhiteSpace(profileId);
@@ -44,6 +44,8 @@ public sealed class AgentRevision
         Instructions = instructions;
         ProfileId = profileId;
         Archived = archived;
+        Selection = selection;
+        ReadScope = selection == null ? null : AgentReadScope.Decode(selection);
     }
 
     public Guid Id { get; }
@@ -52,6 +54,8 @@ public sealed class AgentRevision
     public string Name { get; }
     public string Instructions { get; }
     public string ProfileId { get; }
+    internal string? Selection { get; }
+    public AgentReadScope? ReadScope { get; }
     public bool Archived { get; }
 
     /// <summary>Only for ordinary tool-free chat. The host must return the same permitted client for
@@ -60,7 +64,7 @@ public sealed class AgentRevision
         Func<Guid, string, IChatClient?> authorizedClient, CancellationToken token)
     {
         var snapshot = await store.ReadAgentAsync(binding, token);
-        if (snapshot == null || snapshot.Archived || snapshot.Binding != binding ||
+        if (snapshot == null || snapshot.ReadScope != null || snapshot.Archived || snapshot.Binding != binding ||
             (await store.CurrentAgentAsync(snapshot.Id, token))?.Binding != binding ||
             authorizedClient(snapshot.Id, snapshot.ProfileId) is not { } client)
             throw new InvalidOperationException("Agent revision unavailable.");

@@ -15,6 +15,8 @@ internal sealed partial class ConversationDb
         revision.Property(r => r.Instructions);
         revision.Property(r => r.ProfileId);
         revision.Property(r => r.Archived);
+        revision.Property(r => r.Selection);
+        revision.Ignore(r => r.ReadScope);
     }
 }
 
@@ -47,7 +49,7 @@ public sealed partial class SqliteAgentStore : IAgentRevisionStore
     public async ValueTask<AgentRevision> CreateAgentAsync(string name, string instructions, string profileId, CancellationToken token)
     {
         using var db = new ConversationDb(_options);
-        var first = new AgentRevision(Guid.NewGuid(), 1, NewBinding(), name, instructions, profileId, false);
+        var first = new AgentRevision(Guid.NewGuid(), 1, NewBinding(), name, instructions, profileId, false, null);
         db.AgentRevisions.Add(first);
         await db.SaveChangesAsync(token);
         return first;
@@ -56,13 +58,18 @@ public sealed partial class SqliteAgentStore : IAgentRevisionStore
     private static string NewBinding() => AgentRevision.Prefix + Guid.NewGuid().ToString("N");
 
     public ValueTask<AgentRevision> ReviseAgentAsync(Guid id, string expectedBinding, string name, string instructions,
-        CancellationToken token) => AppendAsync(id, expectedBinding, name, instructions, false, token);
+        CancellationToken token) => AppendAsync(id, expectedBinding, name, instructions, false, null, token);
 
     public ValueTask<AgentRevision> ArchiveAgentAsync(Guid id, string expectedBinding, CancellationToken token) =>
-        AppendAsync(id, expectedBinding, "", "", true, token);
+        AppendAsync(id, expectedBinding, "", "", true, null, token);
+
+    /// <summary>Replace the entire selection after explicit owner review. A null selection removes access.</summary>
+    public ValueTask<AgentRevision> ReviseAccessAsync(Guid id, string expectedBinding, string name, string instructions,
+        AgentReadScope? selection, CancellationToken token) =>
+        AppendAsync(id, expectedBinding, name, instructions, false, selection, token);
 
     private async ValueTask<AgentRevision> AppendAsync(Guid id, string expected, string name, string instructions,
-        bool archive, CancellationToken token)
+        bool archive, AgentReadScope? selection, CancellationToken token)
     {
         using var db = new ConversationDb(_options);
         using var transaction = await db.Database.BeginTransactionAsync(token);
@@ -70,7 +77,8 @@ public sealed partial class SqliteAgentStore : IAgentRevisionStore
         if (current == null || current.Archived || current.Binding != expected)
             throw new InvalidOperationException("Agent revision unavailable.");
         var next = new AgentRevision(id, checked(current.Revision + 1), NewBinding(),
-            archive ? current.Name : name, archive ? current.Instructions : instructions, current.ProfileId, archive);
+            archive ? current.Name : name, archive ? current.Instructions : instructions, current.ProfileId, archive,
+            archive ? current.Selection : selection?.Encode());
         db.AgentRevisions.Add(next);
         await db.SaveChangesAsync(token);
         await transaction.CommitAsync(token);

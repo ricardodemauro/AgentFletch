@@ -51,11 +51,14 @@ public sealed class AgentDefinition
     // Keep re-registration independent of previously selected skills. Reusing the
     // descriptors also avoids running application tool metadata code a second time.
     internal IAgentRevisionStore? RevisionStore { get; init; }
+    internal Func<CancellationToken, ValueTask<bool>>? ReadAuthorized { get; init; }
     internal AgentDefinition Original { get; }
 
     internal AgentDefinition(AgentDefinition source, string instructions)
     {
         Original = source.Original;
+        RevisionStore = source.RevisionStore;
+        ReadAuthorized = source.ReadAuthorized;
         Id = source.Id;
         Identity = source.Identity;
         Discovery = source.Discovery;

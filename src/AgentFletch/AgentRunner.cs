@@ -235,6 +235,8 @@ public sealed partial class AgentRunner(IAgentStore store)
                 if (agent == null)
                     throw new InvalidOperationException("Missing owner.");
                 turn = new Turn(Validate(snapshot, agent));
+                if (agent.ReadAuthorized != null && !await agent.ReadAuthorized(startToken))
+                    throw new InvalidOperationException("Agent revision unavailable.");
                 fromQueue = input == null && resume == null;
                 if (fromQueue)
                     queued--;
@@ -477,7 +479,8 @@ public sealed partial class AgentRunner(IAgentStore store)
                         break;
                     }
                     stop.ThrowIfCancellationRequested();
-                    if (guard?.Allowed(agent, context) == false || turn.HostAllows?.Invoke(null) == false || session?.StillVisible() == false)
+                    if (agent.ReadAuthorized != null && !await agent.ReadAuthorized(stop) ||
+                        guard?.Allowed(agent, context) == false || turn.HostAllows?.Invoke(null) == false || session?.StillVisible() == false)
                     {
                         await attempt.Scope.ExitAsync(MiddlewareOutcome.Rejected);
                         Fail(RunFailure.Rejected);
@@ -762,7 +765,8 @@ public sealed partial class AgentRunner(IAgentStore store)
         async ValueTask<(ToolResultBlock, bool)> InvokeAsync(ToolCallBlock call, ToolPlan plan,
             ToolDescriptor.PreparedCall prepared)
         {
-            if (turn.HostAllows?.Invoke(call.Name) == false)
+            if (turn.HostAllows?.Invoke(call.Name) == false ||
+                agent.ReadAuthorized != null && !await agent.ReadAuthorized(CancellationToken.None))
                 throw new DispatchStoppedException();
             lease = await _store.BeginToolAsync(run.ThreadId, run.Id, lease.Revision,
                 call.CallId, CancellationToken.None);
@@ -779,7 +783,7 @@ public sealed partial class AgentRunner(IAgentStore store)
                 if (turn.HostAllows is { } allowed &&
                     (agent.AllowTool?.Invoke(plan.Context, call) != true || !allowed(call.Name)))
                     throw new InvalidOperationException();
-                if (!plan.StillAllowed(agent))
+                if (agent.ReadAuthorized != null && !await agent.ReadAuthorized(stop) || !plan.StillAllowed(agent))
                     throw new UnauthorizedAccessException();
                 var value = await prepared(plan.Context, stop, dispatch);
                 stop.ThrowIfCancellationRequested();
