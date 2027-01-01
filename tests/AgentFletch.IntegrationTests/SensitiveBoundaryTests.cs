@@ -101,7 +101,9 @@ public sealed class SensitiveBoundaryTests : IDisposable
                 new TextContent("fourth")]) { FinishReason = ChatFinishReason.ToolCalls }]));
         var runner = new AgentRunner(await SqliteAgentStore.OpenAsync(_root.FullName, Token));
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Token);
-        var agent = new AgentDefinition("reader", "", model, [lookup], middleware: new() { SensitiveData = Guard });
+        List<RunMeasurement> records = [];
+        var agent = new AgentDefinition("reader", "", model, [lookup], middleware: new()
+        { SensitiveData = Guard, Telemetry = new(records.Add) });
         var thread = await runner.CreateThreadAsync(agent.Id, Token);
         List<AgentEvent> events = [];
         await foreach (var item in runner.StreamAsync(agent, thread.Id, "check", cancel.Token))
@@ -111,8 +113,43 @@ public sealed class SensitiveBoundaryTests : IDisposable
         }
         var run = Assert.IsType<RunEnded>(events[^1]).Result.Run;
         Assert.Equal(RunStatus.Cancelled, run.Status);
+        Assert.Equal(RunStatus.Cancelled, Assert.Single(records).Status);
+        Assert.Null(Assert.Single(records[0].Attempts).ReportedUsage);
         Assert.Equal(0, run.ToolCalls);
         Assert.Equal(0, lookup.Calls);
         Assert.DoesNotContain(events.OfType<TextDelta>(), d => d.Text == "fourth");
+    }
+
+    [Fact]
+    public async Task TelemetryKeepsReportedUsageSeparateAndSinkFailureCannotOverrideSettlement()
+    {
+        using var model = new ScriptedChatClient(new ChatScript([Request("private-id")]),
+            new ChatScript([new ChatResponseUpdate(ChatRole.Assistant, [new TextContent("private-answer"),
+                new UsageContent(new() { InputTokenCount = 17, OutputTokenCount = 3, TotalTokenCount = 20 })])
+                { FinishReason = ChatFinishReason.Stop }]));
+        List<RunMeasurement> records = [];
+        var agent = new AgentDefinition("reader", "private-prompt", model, [new Lookup()], middleware: new()
+        {
+            ContextBudget = new(4096, 512),
+            Telemetry = new(record =>
+            {
+                records.Add(record);
+                throw new IOException("private-sink-error");
+            })
+        });
+        var runner = new AgentRunner(await SqliteAgentStore.OpenAsync(_root.FullName, Token));
+        var thread = await runner.CreateThreadAsync(agent.Id, Token);
+        var result = await runner.RunAsync(agent, thread.Id, "private-request", Token);
+        var record = Assert.Single(records);
+        Assert.Equal(RunStatus.Completed, result.Run.Status);
+        Assert.Equal(thread.Id, record.ThreadId);
+        Assert.Equal(result.Run.Id, record.RunId);
+        Assert.Equal(1, record.ToolCalls);
+        Assert.Equal(2, record.ModelCalls);
+        Assert.Null(record.Attempts[0].ReportedUsage);
+        Assert.Equal(new TokenUsage(17, 3, 20), record.Attempts[1].ReportedUsage);
+        Assert.True(record.Attempts[1].EstimatedInputTokens > record.Attempts[0].EstimatedInputTokens);
+        Assert.All(record.Attempts, a => Assert.InRange(a.Elapsed, TimeSpan.Zero, record.Elapsed));
+        Assert.DoesNotContain("private", JsonSerializer.Serialize(record));
     }
 }
