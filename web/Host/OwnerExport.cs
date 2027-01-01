@@ -49,6 +49,34 @@ internal sealed class OwnerExport
             Skills.Select(id => new SkillSummary(id, "Local instruction preview")), local, shared, CancellationToken.None);
     }
 
+    // A completed invocation can still be a typed refusal. Use only a confirmed
+    // owner-requested basename, never the preview text or a rejected path.
+    public static string FileTitle(ThreadSnapshot state)
+    {
+        var completed = state.Runs.Where(r => r.Status == RunStatus.Completed).ToDictionary(r => r.Id);
+        foreach (var invocation in state.Invocations)
+        {
+            if (invocation is not
+                {
+                    Status: InvocationStatus.Succeeded, Call.Name: "read_file",
+                    Result: { IsError: false, Name: "read_file" } result
+                } ||
+                invocation.Call.CallId != result.CallId || !completed.TryGetValue(invocation.RunId, out var run) ||
+                !invocation.Call.Arguments.TryGetProperty("path", out var path) ||
+                path.ValueKind != JsonValueKind.String || run.Input != "read " + path.GetString()) continue;
+            try
+            {
+                var page = JsonElement.Parse(result.Text);
+                if (page.ValueKind == JsonValueKind.Object && page.TryGetProperty("error", out var error) &&
+                    error.ValueKind == JsonValueKind.Null && page.TryGetProperty("lines", out var lines) &&
+                    lines.ValueKind == JsonValueKind.Array)
+                    return "Read " + Path.GetFileName(path.GetString());
+            }
+            catch (JsonException) { /* Unknown history cannot establish a read. */ }
+        }
+        return "File reader";
+    }
+
     public static bool Known(ThreadSnapshot state, AgentReadScope scope)
     {
         bool Allowed(string name) => scope.Readers.Contains(name) ||
