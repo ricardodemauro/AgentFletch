@@ -297,6 +297,7 @@ public sealed partial class SqliteAgentStore : IPersistentTaskStore
         if (header == null)
         {
             Require(change.Create?.Id == root);
+            await RequireCurrentAsync(db, change.Create!.AgentId, token);
             header = new TaskRootRow { Root = root, Policy = image.Policy, Factory = JsonSerializer.Deserialize<JsonElement>(image.Policy).GetProperty("Delegating").GetBoolean() };
             db.TaskRoots.Add(header);
         }
@@ -332,6 +333,10 @@ public sealed partial class SqliteAgentStore : IPersistentTaskStore
             thread.UpdatedUtc = DateTimeOffset.UtcNow;
             if (change.Claim is { } claim)
             {
+                // Pin the root revision even when a delivery admits its child. Settlement
+                // and cancellation must remain possible after retirement.
+                var source = thread.Id == root ? thread : await FindAsync(db, root, token);
+                await RequireCurrentAsync(db, source.AgentId, token);
                 Require(thread.ActiveRunId == null && image.Holds.IsEmpty && claim.Run.ThreadId == thread.Id &&
                     claim.Lease.Revision == thread.Revision + 1 && claim.Run.Id == claim.Lease.ActiveRunId);
                 var owner = image.Owners[claim.Run.Id];

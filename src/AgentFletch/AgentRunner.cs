@@ -23,8 +23,8 @@ public sealed partial class AgentRunner(IAgentStore store)
     private HandoffHistory? Validate(ThreadSnapshot snapshot, AgentDefinition? agent = null)
     {
         if (agent != null && agent.Id.StartsWith(AgentRevision.Prefix, StringComparison.Ordinal) &&
-            (_policy != null || _linked != null || agent.RevisionStore == null || !_store.OwnsRevisions(agent.RevisionStore)))
-            throw new InvalidOperationException("Expected a resolved ordinary agent revision.");
+            (_policy != null || agent.LinkedOnly != (_linked != null) || agent.RevisionStore == null || !_store.OwnsRevisions(agent.RevisionStore)))
+            throw new InvalidOperationException("Expected a matching resolved agent revision.");
         if (_linked != null && snapshot.LinkedRootId != null)
         {
             if (snapshot.Handoffs != null || snapshot.LinkedRootId != snapshot.Thread.Id || agent != null &&
@@ -218,6 +218,12 @@ public sealed partial class AgentRunner(IAgentStore store)
             if (_linked != null && snapshot.LinkedRootId != null)
             {
                 Validate(snapshot, agent);
+                var rootOwner = _linked.Registry.Get(snapshot.Thread.AgentId).Definition;
+                if (rootOwner.RevisionAuthorized != null && !await rootOwner.RevisionAuthorized(startToken))
+                {
+                    if (previous != null) yield break;
+                    throw new InvalidOperationException("Agent revision unavailable.");
+                }
                 fromQueue = input == null && delivery == null;
                 if (fromQueue)
                     queued--;
@@ -429,6 +435,8 @@ public sealed partial class AgentRunner(IAgentStore store)
         try
         {
             await AuthorizeAsync();
+            if (agent.LinkedOnly && !await agent.RevisionAuthorized!(stop))
+                Fail(RunFailure.Rejected);
             if (run.DeliveryId is Guid delivery && run.Status == RunStatus.Running && !stop.IsCancellationRequested)
                 agent = await turn.Linked!.Tree.DecideAsync(() => turn.Linked.Tree.RecordAuthorization(delivery, turn.Linked), owner: turn.Linked);
 
@@ -640,7 +648,13 @@ public sealed partial class AgentRunner(IAgentStore store)
 
         async ValueTask<SteeringDecision> SteerAsync(IQueuedAgentStore queue)
         {
-            ValueTask<InputClaim?> Claim() => queue.SteerAsync(run, lease.Revision, final, Modes.Steering, agent.Limits, stop);
+            async ValueTask<InputClaim?> Claim()
+            {
+                // Check after entering the tree's queue gate. A reply already in flight
+                // can settle, but retirement must leave additional input pending.
+                if (agent.LinkedOnly && !await agent.RevisionAuthorized!(stop)) return null;
+                return await queue.SteerAsync(run, lease.Revision, final, Modes.Steering, agent.Limits, stop);
+            }
             return turn.Linked is { } owner && _store is IPersistentTaskStore && owner.Tree.Root.Id == run.ThreadId
                 ? await owner.Tree.SteerAsync(Claim, final != null, stop) : new(true, await Claim());
         }
