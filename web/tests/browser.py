@@ -314,7 +314,19 @@ def verify(site, browser):
         state(mobile, "Ready")
         expect(editor(mobile)).to_have_value("Unsent notes")
         expect(mobile.locator("article.user")).to_have_count(6)
+        # Confirmed sign-out must reach a tab without WSS even when the
+        # initiating chat sees the closed socket and the DELETE reply is lost.
+        idle = context.new_page()
+        idle.goto(site.origin + "/schedules")
+        expect(button(idle, "Run history")).to_be_visible()
+        held = []
+        desktop.route("**/api/session", lambda route: held.append((route, route.fetch())), times=1)
         button(desktop, "Sign out").click()
+        expect(desktop.get_by_label("Pairing code")).to_be_visible()
+        (route, response), = held
+        assert route.request.method == "DELETE" and response.status == 204
+        route.abort()
+        expect(idle.get_by_label("Pairing code")).to_be_visible()
         expect(mobile.get_by_label("Pairing code")).to_be_visible()
         mobile.reload()
         expect(mobile.get_by_label("Pairing code")).to_be_visible()

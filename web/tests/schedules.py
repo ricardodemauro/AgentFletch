@@ -518,8 +518,28 @@ def verify(site, fixture, browser):
         button(peer, "Preview times").click()
         button(peer, "Save draft").click()
         expect(peer.get_by_role("alert")).to_contain_text("another tab")
+
+        # A transport failure must stay visible outside the chat composer.
+        held = []
+        tab.route("**/api/session", lambda route: held.append(route), times=1)
         button(tab, "Sign out").click()
+        expect(button(tab, "Signing out…")).to_be_disabled()
+        assert len(held) == 1 and held[0].request.method == "DELETE"
+        held[0].fulfill(status=503, body="internal fixture detail")
+        warning = tab.get_by_role("alert")
+        expect(warning).to_contain_text("You may still be signed in")
+        expect(tab.locator("body")).not_to_contain_text("internal fixture detail")
+        assert tab.request.get(site.origin + "/api/threads").status == 200
+        expect(peer.get_by_role("alert")).to_contain_text("another tab")
+        tab.set_viewport_size({"width": 390, "height": 844})
+        expect(warning).to_be_in_viewport()
+        button(tab, "Conversations").tap()
+        expect(tab.locator("aside").get_by_role("alert")).to_be_in_viewport()
+        button(tab, "Sign out").tap()
+        expect(tab.get_by_label("Pairing code")).to_be_visible()
         expect(peer.get_by_label("Pairing code")).to_be_visible()
+        assert tab.request.get(site.origin + "/api/threads").status == 401
+        tab.set_viewport_size({"width": 1280, "height": 850})
         peer.close()
 
         site.request("/api/session")
