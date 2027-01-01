@@ -18,6 +18,7 @@ interface Queue {
   canClarify?: boolean;
   plannerReceipt?: string | null;
   workspaceReceipts?: string[] | null;
+  workspaceOutcomes?: string[] | null;
   checklist?: Checklist | null;
   directoryUsage?: {receipts: number; reported: number; complete: boolean; input: number; output: number; cached: number | null} | null;
   steering: string[]; followUp: string[]; snapshot?: string;
@@ -552,8 +553,8 @@ class Chat {
         this.queueRead++;
         // Pi queue events carry only pending inputs. Keep confirmed tool data
         // while invalidating the old queue snapshot and run status.
-        const {checklist, directoryUsage, workspaceReceipts} = this.queue();
-        this.queue.set({steering: event.steering, followUp: event.followUp, checklist, directoryUsage, workspaceReceipts});
+        const {checklist, directoryUsage, workspaceReceipts, workspaceOutcomes} = this.queue();
+        this.queue.set({steering: event.steering, followUp: event.followUp, checklist, directoryUsage, workspaceReceipts, workspaceOutcomes});
         if (this.state() === 'Paused' || this.verifying()) this.command('get_state');
       } else if ((attaching || this.catchingUp()) && event.type !== 'agent_settled') {
         // A late reader lacks the beginning of the stream. Wait for committed history.

@@ -240,13 +240,15 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         var snapshot = Snapshot(state);
         var inspecting = models.Workspace?.HasBinding(state.Thread.AgentId) == true;
         var latest = state.Runs.LastOrDefault();
+        var recent = inspecting ? state.Invocations.Where(i => i.Status == InvocationStatus.Succeeded)
+            .TakeLast(4).ToArray() : null;
         return Results.Ok(new
         {
             snapshot,
             canClarify = CloudPlanner.CanClarify(state),
             plannerReceipt = state.Thread.AgentId == CloudPlanner.Label ? CloudPlanner.Receipt(state) : null,
-            workspaceReceipts = inspecting ? state.Invocations.Where(i => i.Status == InvocationStatus.Succeeded)
-                .TakeLast(4).Select(i => i.Call.Name) : null,
+            workspaceReceipts = recent?.Select(i => i.Call.Name),
+            workspaceOutcomes = recent?.Select(WorkspaceProfile.Outcome),
             checklist = inspecting || state.Thread.AgentId is ChecklistClient.Agent or Models.ListBinding or Models.PersonalBinding ? TodoTool.Read(state) : null,
             directoryUsage = inspecting || state.Thread.AgentId is DirectoryProfile.Binding or Models.ListBinding or Models.PersonalBinding ? DirectoryUsage.Summary(directory, state) : null,
             runId = latest?.Id,

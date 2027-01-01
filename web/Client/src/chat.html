@@ -202,7 +202,12 @@
                 <strong>Directory · {{usage.receipts}} confirmed {{usage.receipts === 1 ? 'lookup' : 'lookups'}}</strong>
               }
               @if (queue().workspaceReceipts?.length) {
-                <span aria-live="polite">Recent calls · {{queue().workspaceReceipts?.join(' → ')}}</span>
+                <div aria-live="polite" aria-atomic="true">
+                  Recent calls
+                  @for (name of queue().workspaceReceipts; track $index) {
+                    <div>{{name}} · {{queue().workspaceOutcomes?.[$index] ?? 'Outcome unavailable'}}</div>
+                  }
+                </div>
               }
               @if (usage.reported) {
                 <span>{{usage.input}} input @if (usage.cached !== null) { ({{usage.cached}} cached) } · {{usage.output}} output tokens</span>
