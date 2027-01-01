@@ -58,8 +58,8 @@ def verified_report(text):
 
 
 # Reviewed system, model, menu and first-party disclosure fingerprints.
-MENUS = {'linked':'09db1cee88bf7ecc26e68aa2b007fc352f6384848e4574273bb3970a1e73da12',
-         'detached':'10b5fc5ea4dcf7d2494b2fe297f5fe51fd9aa463481650a39ca3c6b1ec865af2',
+MENUS = {'linked':'da11ca682611d1a41c00c37232a8d37f7813f08c2c7f2bae79e5327feef42034',
+         'detached':'0410f27d85588b09c28e0a3bb98b431405426ac3b8b6a93edfcfee3122049e37',
          'child':'02e07eff287e45c0b431ff76b3dff418c1f5ed5f06d54f3ccbdc0df900d6b0f7'}
 SKILLS = '2763339ee2104d24aab1fd12319911c37f2927b955a92f5553c29a0985eaea1e'
 GRANTS = {'linked':['9a01e7dae3d8817d0a87e6054d01e7201fbe3a2b366ce9c54ff3cea3bfed1a89',
