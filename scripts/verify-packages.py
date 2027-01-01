@@ -218,6 +218,7 @@ def verify(temp):
         "samples/Todo/TodoTool.cs", "samples/Todo/ChecklistClient.cs"])
     consumer(work, "Fixture", [*PACKAGES, CORE + ".Workers", "Microsoft.Extensions.AI.OpenAI", "OpenAI"], [
         "tests/PackageConsumer/Program.cs", "tests/PackageConsumer/Transport.cs",
+        "tests/PackageConsumer/MiddlewareMatrix.cs", "tests/AgentFletch.UnitTests/TestSupport/ScriptedChatClient.cs",
         "tests/AgentFletch.ChatFixture/ChatServer.cs", "tests/AgentFletch.ChatFixture/Completion.cs",
         "tests/AgentFletch.ChatFixtureTests/Loopback.cs", "samples/AgentFletch.Stdio/StdioHost.cs",
         "samples/AgentFletch.WebSockets/LoopbackHost.cs", "samples/AgentFletch.WebSockets/SocketTransport.cs"])

@@ -45,6 +45,8 @@ CheckApi(typeof(SqliteAgentStore), ["AgentFletch", "Microsoft.Data.Sqlite", "Mic
     "Microsoft.EntityFrameworkCore.Abstractions", "Microsoft.EntityFrameworkCore.Relational",
     "Microsoft.EntityFrameworkCore.Sqlite"]);
 
+await MiddlewareMatrix.VerifyAsync(token);
+
 const int repetitions = 10;
 // One warm-up, ten timed, one denial, then one per transport.
 var replies = Enumerable.Range(0, repetitions + 4)

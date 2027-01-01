@@ -43,3 +43,17 @@ This is a per-field check, including fragments assembled within a text block. It
 ## Observe settlement
 
 Set `Telemetry = new RunTelemetryMiddleware(record => queue.TryWrite(record))` with a fast, local, nonblocking sink. After a runner execution settles, the callback receives internal thread and run IDs, status, counts, elapsed time and per-dispatch measurements. Attempt durations include model middleware exit. Estimated input comes from the optional context budget. Reported usage stays null when unavailable. No tool arguments, provider call IDs, labels, exception text or raw content are included. Treat correlation IDs as private metadata. Observation is best-effort and sink exceptions do not alter settlement. Disposal before execution, storage failure or process loss can leave a gap. Never authorize a replay from absent telemetry.
+
+## Compare repeatable cases
+
+Run `python3 scripts/verify-packages.py` on a restored checkout. The [package matrix](../tests/PackageConsumer/MiddlewareMatrix.cs) repeats each fixed script twice per configuration with a fresh store and agent. Both configurations measure the same estimated input and durations. The configured path adds result limiting, structured errors and loop detection. Compare native invocations with journaled proposals.
+
+| Script | Expected evidence |
+|---|---|
+| Wrong argument, correction, lookup, final answer | Zero executions for the invalid proposal, one corrected lookup, version survives compression, lower estimated input |
+| Repeated identical invocation and result | Baseline executes three, configured blocks the third and stops |
+| Lost completion after possible execution | Both stop after one invocation with an uncertain receipt |
+
+The sibling [SQLite parity cases](../tests/AgentFletch.IntegrationTests/DeferredToolTests.cs) cover direct and deferred correction, typed unavailability and uncertain settlement after reopen. These are scripted mechanics. No speed or model-quality claims follow from them.
+
+For a separate live comparison, pin the exact model revision and tariff, use synthetic data in fresh isolated threads and verify the tool schema and profile before each case. Compare one read-only lookup with the same fact near the beginning of a long result, baseline versus configured, twice each. Limit each thread to two model requests, one local lookup, 8,192 input bytes and reported input tokens per request, 1,536 output tokens including reasoning, and 90 seconds per run. Reserve an estimated $0.20 for at most eight requests per model after checking current prices and credit. Require quiet account snapshots and settle each request with the existing ledger, usage and rate checks before proceeding. Stop on ambiguity or mismatches. Do not automatically switch models. Score tool choice, correction when applicable, factual task completion, refusal handling, counts, elapsed time, actual reported tokens and reconciled charges separately from estimates. Keep only safe aggregate evidence. A different model requires its own preflight. No real side effects, recurring jobs or external tools.
