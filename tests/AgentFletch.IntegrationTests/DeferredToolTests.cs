@@ -113,15 +113,17 @@ public sealed class DeferredToolTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task CorrectThenRefuseThenLoseSettlementAndReopen(bool proxy)
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task CorrectThenRefuseThenLoseSettlementAndReopen(bool proxy, bool hybrid)
     {
         var probe = new Probe(proxy ? "fetch_page" : "read_file");
         FunctionCallContent Invoke(string id, object limit) => Call(id, limit, proxy, probe.Name);
-        using var model = new ScriptedChatClient(Batch(Load()), Batch(Invoke("wrong", 4)),
-            Batch(Invoke("refusal", proxy ? "2" : 2)), Batch(Invoke("lost", 1), Invoke("later", 1)));
-        var agent = Registry(probe, model).Get("lead").Definition;
+        using var model = new ScriptedChatClient([.. hybrid ? new[] { Batch(Load()) } : [], Batch(Invoke("wrong", 4)),
+            Batch(Invoke("refusal", proxy ? "2" : 2)), Batch(Invoke("lost", 1), Invoke("later", 1))]);
+        var agent = hybrid ? Registry(probe, model).Get("lead").Definition :
+            new AgentDefinition("lead", "", model, [probe], middleware: new() { ToolErrors = new() });
         var state = Path.Join(_root.FullName, "db");
         Guid thread;
         Guid run;
@@ -162,7 +164,7 @@ public sealed class DeferredToolTests : IDisposable
         Assert.DoesNotContain("secret-marker", receipts["lost"].Result!.Text);
         Assert.Equal(InvocationStatus.Rejected, receipts["later"].Status);
         Assert.Equal(RunFailure.Rejected, (await new AgentRunner(reopened).RunAsync(agent, thread, "again", Token)).Run.Failure);
-        Assert.Equal(4, model.Requests.Length);
+        Assert.Equal(hybrid ? 4 : 3, model.Requests.Length);
     }
 
     [Fact]
@@ -216,5 +218,81 @@ public sealed class DeferredToolTests : IDisposable
         Assert.DoesNotContain("queries", receipts[^2].Text);
         Assert.False(_allowed);
         Assert.Empty(probe.Calls);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task StopRepeatedUnchangedCallsUnlessExplicitlyPolling(bool proxy, bool polling)
+    {
+        var probe = new Probe(proxy ? "fetch_page" : "read_file");
+        ChatScript Invoke(string id, object limit) => Batch(Call(id, limit, proxy, probe.Name));
+        using var model = new ScriptedChatClient(Batch(Load()), Invoke("invalid", 4), Invoke("a", 1),
+            Invoke("b", proxy ? "1" : 1), Invoke("c", 1),
+            new ChatScript([new(ChatRole.Assistant, "Unavailable") { FinishReason = ChatFinishReason.Stop }]));
+        var agent = Registry(probe, model, new() { LoopDetection = new(2, polling ? [probe.Name] : []) }).Get("lead").Definition;
+        var store = await SqliteAgentStore.OpenAsync(Path.Join(_root.FullName, "db"), Token);
+        var runner = new AgentRunner(store);
+        var thread = await runner.CreateThreadAsync(agent.Id, Token);
+        var outcome = await runner.RunAsync(agent, thread.Id, "check", Token);
+        Assert.Equal(polling ? RunStatus.Completed : RunStatus.Failed, outcome.Run.Status);
+        Assert.Equal(polling ? 3 : 2, probe.Calls.Count);
+        var receipt = (await store.ReadAsync(thread.Id, Token)).Invocations.Single(i => i.Call.CallId == "c");
+        Assert.Equal(polling ? InvocationStatus.Succeeded : InvocationStatus.Rejected, receipt.Status);
+        if (!polling)
+        {
+            Assert.Equal(RunFailure.Limit, outcome.Run.Failure);
+            Assert.Contains("no_progress", receipt.Result!.Text);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OwnerConfirmationBindsEffectiveArgumentsRunAndBothSidesOfExecutingCheckpoint(bool proxy)
+    {
+        var probe = new Probe(proxy ? "fetch_page" : "read_file");
+        ChatScript Invoke() => Batch(Call("repeat", proxy ? "2" : 2, proxy, probe.Name));
+        ChatScript Done() => new([new(ChatRole.Assistant, "done") { FinishReason = ChatFinishReason.Stop }]);
+        using var model = new ScriptedChatClient(Batch(Load()), Invoke(), Done(), Batch(Load()), Invoke(), Done(),
+            Batch(Load()), Invoke(), Done(), Batch(Load()), Invoke());
+        ToolApproval? approved = null;
+        int checks = 0;
+        int attempt = 0;
+        ValueTask Confirm(ToolCallContext context, ToolNext next, CancellationToken token)
+        {
+            if (context.Call.Name == probe.Name)
+            {
+                attempt++;
+                if (attempt != 2) approved = ToolApproval.For("owner", "r1", "lead", context);
+                if (attempt == 3)
+                {
+                    next(JsonElement.Parse("""{"queries":[{"limit":3}]}"""));
+                    return ValueTask.CompletedTask;
+                }
+            }
+            next();
+            return ValueTask.CompletedTask;
+        }
+        ToolApproval? Lookup(ToolContext key)
+        {
+            if (attempt == 4 && ++checks == 2) return approved! with { Revision = "r2" };
+            return approved;
+        }
+        var agent = Registry(probe, model, new(tool: [Confirm]) { ToolPolicy = new([probe.Name], Lookup) })
+            .Get("lead").Definition;
+        var path = Path.Join(_root.FullName, "db");
+        var runner = new AgentRunner(await SqliteAgentStore.OpenAsync(path, Token));
+        var thread = await runner.CreateThreadAsync(agent.Id, Token);
+        for (int i = 0; i < 4; i++) await runner.RunAsync(agent, thread.Id, "check", Token);
+        var reopened = await SqliteAgentStore.OpenAsync(path, Token);
+        var snapshot = await reopened.ReadAsync(thread.Id, Token);
+        var receipts = snapshot.Runs.Select(r => snapshot.Invocations.Single(i => i.RunId == r.Id && i.Call.CallId == "repeat")).ToArray();
+        Assert.Equal([InvocationStatus.Succeeded, InvocationStatus.Rejected, InvocationStatus.Rejected,
+            InvocationStatus.Uncertain], receipts.Select(i => i.Status));
+        Assert.Equal(receipts[0].RunId, Assert.Single(probe.Calls).RunId);
+        Assert.Equal(RunFailure.Rejected, (await new AgentRunner(reopened).RunAsync(agent, thread.Id, "stop", Token)).Run.Failure);
+        Assert.Equal(11, model.Requests.Length);
     }
 }

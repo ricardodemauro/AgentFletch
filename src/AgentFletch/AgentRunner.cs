@@ -413,6 +413,8 @@ public sealed partial class AgentRunner(IAgentStore store)
             ? [new RunContext(run.ThreadId, run.Id, run.Input) { IsHostInitiated = turn.HostInput != null, ContinuationOf = run.ContinuationOf, DeliveryId = run.DeliveryId }]
             : Identities(claim);
         var scope = new MiddlewareScope(stop);
+        bool structured = agent.Discovery != null || agent.Middleware.ToolErrors != null || agent.Middleware.ToolPolicy != null;
+        var loops = agent.Middleware.LoopDetection is { } policy ? new LoopDetectionMiddleware.Tracker(policy) : null;
         bool retrying = false;
         try
         {
@@ -423,10 +425,10 @@ public sealed partial class AgentRunner(IAgentStore store)
             if (agent.Discovery != null && run.Status == RunStatus.Running)
             {
                 session = new DeferredCalls(agent.Discovery);
-                // LinkedTree already fences unresolved effects and honors durable owner clearance.
-                if (turn.Linked == null && snapshot.Invocations.Any(i => i.Status == InvocationStatus.Uncertain))
-                    Fail(RunFailure.Rejected);
             }
+            // LinkedTree already fences unresolved effects and honors durable owner clearance.
+            if (structured && turn.Linked == null && snapshot.Invocations.Any(i => i.Status == InvocationStatus.Uncertain))
+                Fail(RunFailure.Rejected);
 
             while (run.Status == RunStatus.Running && !stop.IsCancellationRequested)
             {
@@ -629,7 +631,7 @@ public sealed partial class AgentRunner(IAgentStore store)
         {
             var effective = blocks.ToArray();
             List<ToolPlan> plans = [];
-            bool uncertain = false, failed = false;
+            bool uncertain = false, failed = false, stalled = false;
             try
             {
                 if (turn.Linked is { } preparing && effective.OfType<ToolCallBlock>().Any(c => _linked!.IsControl(session == null ? c.Name : DeferredCalls.Target(c) ?? c.Name)))
@@ -638,7 +640,7 @@ public sealed partial class AgentRunner(IAgentStore store)
                 {
                     if (effective[i] is not ToolCallBlock call)
                         continue;
-                    var plan = new ToolPlan(call, new(run.ThreadId, run.Id, call.CallId), stop, session);
+                    var plan = new ToolPlan(call, new(run.ThreadId, run.Id, call.CallId), stop, session, structured);
                     plans.Add(plan);
                     if (session != null || !agent.Middleware.Tool.IsEmpty)
                         await plan.PrepareAsync(agent);
@@ -665,7 +667,9 @@ public sealed partial class AgentRunner(IAgentStore store)
                         await dispatching.Tree.RefreshAsync(dispatching);
                     if (turn.HostAllows?.Invoke(call.Name) == false)
                         failed = true;
-                    if (!mixed && !failed && !uncertain && !stop.IsCancellationRequested &&
+                    if (!mixed && !failed && !uncertain && !stop.IsCancellationRequested && !stalled)
+                        stalled = loops?.Block(call) == true;
+                    if (!mixed && !failed && !uncertain && !stop.IsCancellationRequested && !stalled &&
                         plan.BindForDispatch(agent) is { } prepared)
                     {
                         ToolResultBlock result;
@@ -676,7 +680,7 @@ public sealed partial class AgentRunner(IAgentStore store)
                         catch (DispatchStoppedException)
                         {
                             await CheckpointAsync(Message(MessageRole.Tool,
-                                [new ToolResultBlock(call.CallId, call.Name, "Stopped before execution.", true)]));
+                                [new ToolResultBlock(call.CallId, call.Name, structured ? ToolErrorMiddleware.Reject("dispatch_stopped") : "Stopped before execution.", true)]));
                             await plan.Scope.ExitAsync(MiddlewareOutcome.Rejected);
                             failed = true;
                             continue;
@@ -689,11 +693,14 @@ public sealed partial class AgentRunner(IAgentStore store)
                         var ended = new ToolEnded(run.Id, call.CallId, result.Text, result.IsError);
                         await CheckpointAsync(Message(MessageRole.Tool, [result]), ended);
                         session?.Observe(result, plan.Context);
+                        loops?.Observe(result);
                         outcome = uncertain ? MiddlewareOutcome.Interrupted : MiddlewareOutcome.Succeeded;
                     }
                     else
                     {
-                        var rejection = new ToolResultBlock(call.CallId, call.Name, plan.RejectionText(), true);
+                        var rejection = new ToolResultBlock(call.CallId, call.Name,
+                            stalled ? ToolErrorMiddleware.Reject("no_progress") : plan.RejectionText(), true);
+                        if (!stalled) loops?.Observe(rejection);
                         await CheckpointAsync(Message(MessageRole.Tool, [rejection]));
                         if (outcome == MiddlewareOutcome.Succeeded)
                             outcome = MiddlewareOutcome.Rejected;
@@ -712,6 +719,8 @@ public sealed partial class AgentRunner(IAgentStore store)
                 run = run with { Status = RunStatus.Interrupted };
             else if (failed)
                 Fail(RunFailure.Tool);
+            else if (stalled)
+                Fail(RunFailure.Limit);
         }
 
         async ValueTask<ToolResultBlock> InvokeAsync(ToolCallBlock call, ToolPlan plan,
@@ -747,8 +756,8 @@ public sealed partial class AgentRunner(IAgentStore store)
                 // middleware can delay reporting an uncertain external effect.
                 if (turn.Linked?.WorkerOwned == true)
                     Dispatch.Quarantine(run.Id);
-                return new(call.CallId, call.Name, session == null ? "Tool outcome uncertain. Do not retry." :
-                    """{"code":"uncertain_effect","executed":null,"retryable":false,"hint":"Stop. Check the receipt with the owner."}""", true);
+                return new(call.CallId, call.Name, structured ? ToolErrorMiddleware.Uncertain :
+                    "Tool outcome uncertain. Do not retry.", true);
             }
         }
 

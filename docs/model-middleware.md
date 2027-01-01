@@ -19,3 +19,17 @@ Set `ClearOldToolResults = new ClearOldToolResultsMiddleware(4000, 3, ["document
 ## Budget the final model request
 
 For example, `ContextBudget = new ContextBudgetMiddleware(8192, 1536, 3)` estimates payload bytes at three bytes per token, rounds up and reserves 1,536 output tokens. It counts the effective identity and instructions, visible tool schemas, projected messages including skill results and call IDs, plus fixed framing estimates (16 bytes per message or result and 32 per call or declaration). Excess returns `ContextLimit` before that dispatch. This estimate supplements the existing byte limit. It cannot measure provider-specific tokenization, set a provider output cap or establish billed usage. Configure actual provider limits separately.
+
+## Stop consecutive loops
+
+`LoopDetection = new LoopDetectionMiddleware(3, ["poll_status"])` stops the fourth consecutive identical effective call after three identical results or rejections. It compares argument objects in ordinal key order after middleware and proxy normalization, retaining array order and numeric spelling. Different arguments or a changed outcome reset the streak. Explicit polling exemptions use native names. The runner records a paired refusal for the blocked call and remaining batch and ends with the limit failure. State is per run. This detects consecutive stalls only, and never substitutes for idempotency, approval or the existing call and time limits.
+
+## Distinguish refusal from uncertainty
+
+`ToolErrors = new ToolErrorMiddleware()` applies the hybrid error contract to ordinary agents. Invalid input returns a safe correction with `executed:false`. A tool may successfully return a typed refusal, so check the actual result before relying on evidence. Lost settlement gives `uncertain_effect` with unknown execution and no retry. The runner refuses new ordinary dispatch on a thread with an unresolved uncertain receipt while the policy is enabled. Keep it enabled on reopen. Linked work retains its existing explicit clearance workflow. Middleware grants no clearance.
+
+## Require owner confirmation
+
+Set `ToolPolicy = new ToolPolicyMiddleware(["edit_file"], lookup)`. Use effective native names, including those behind the proxy. The host owns the authenticated decision store. In a final tool callback, match a single-use owner-approved change against the exact operation, atomically bind that decision to the newly assigned thread/run/call, and save `ToolApproval.For(owner, grantRevision, agent.Id, context)`. Alternatively obtain explicit confirmation during that callback. A model proposal, tool output or digest alone cannot approve anything.
+
+The lookup receives only the receipt key. It must return null for a different owner, expired or revoked decision, stale resource revision or unavailable evidence. It must be fast, safe to repeat and independent of user/model claims. The runner compares the exact effective JSON digest and binding before the executing checkpoint and checks again immediately before invocation. A late change retains uncertainty and blocks further ordinary runs with this policy on reopen. Keep native revision checks and effect fencing at the destination. No callback can atomically revoke an already dispatched operation.
