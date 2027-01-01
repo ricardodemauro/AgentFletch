@@ -629,7 +629,7 @@ one action. Nothing is replayed automatically.
 
 ## While a reply streams
 
-**Steer** adds text at the next safe turn boundary. **Follow up** waits for the current work and steering to finish. The buttons are explicit because Enter during streaming inserts a newline. **Stop** requests cancellation and leaves unclaimed messages paused. An item already claimed may have run. **Resume queue** drains remaining work, starting with steering. **Clear queue** removes all currently pending items across tabs without cancelling the active turn.
+**Steer** adds text at the next safe turn boundary. **Follow up** waits for the current work and steering to finish. The buttons are explicit because Enter during streaming inserts a newline. **Stop** requests cancellation and leaves unclaimed messages paused. An item already claimed may have run. **Paused** describes the queue. A separate message reports cancellation or failure once the host confirms the last run outcome. Check saved work before sending again. Closing the connection alone does not stop the run. **Resume queue** drains remaining work, starting with steering. **Clear queue** removes all currently pending items across tabs without cancelling the active turn.
 
 The browser renders Pi queue_update events. On attachment or settlement it uses get_state and GET /api/threads/{id}/queue. The owner-only XSRF-protected POST /api/threads/{id}/drain requires the observed snapshot. A 202 confirms admission only. A 409 requires rechecking the queue. No queued payload is submitted again. The server verifies the stored agent and exact thread and queue under the dispatcher gate.
 

@@ -318,6 +318,7 @@ def verify(site, fixture, browser):
             stopped = snapshot(page)
             assert stopped["steering"] == ["Check references"] and stopped["followUp"] == ["Save recap"]
             assert stopped["status"] == "Cancelled" and stopped["directoryUsage"]["receipts"] == 1
+            expect(page.get_by_role("alert")).to_contain_text("Last run cancelled")
             assert not stopped["directoryUsage"]["complete"]
         button(tab, "Clear queue").click()
         state(phone, "Ready")
