@@ -106,6 +106,8 @@ export class AgentEditor {
         this.error.set('Check the name and shorten the instructions before saving.');
       } else if (status === 403 || status === 409) {
         this.error.set('Access changed. Check the agent list before continuing.');
+      } else if (url.endsWith('/review')) {
+        this.error.set('Could not prepare the review. Nothing was saved. Check your connection and review again.');
       } else if (body) {
         this.uncertain.set(true);
         this.confirming.set(false);

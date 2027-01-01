@@ -42,6 +42,11 @@ def run(site, browser):
         if read:
             page.get_by_label('Read files in manual').check()
         page.locator('#recipe').select_option(recipe)
+        if page == phone:
+            page.route('**/api/definitions/review', lambda r: r.abort(), times=1)
+            button(page, 'Review permissions').click()
+            expect(modal.get_by_role('alert')).to_contain_text('Nothing was saved')
+            expect(page.get_by_label('Name', exact=True)).to_have_value(name)
         button(page, 'Review permissions').click()
         expect(modal).to_contain_text('Current access')
         expect(modal).to_contain_text(recipe)
