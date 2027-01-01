@@ -85,6 +85,16 @@ Use a new chat with a complete request if the planner asks for clarification.
   expiry and restart invalidate pending decisions and retire these chats.
   No tool can activate a schedule or grant execution.
 
+### Interrupted planner chats
+
+After a host crash, pair again and inspect **Schedules** and its history first.
+The draft may be saved even when the last reply is missing. Use **Finish saving
+draft** only if a pending assignment matches your intent. In the old read-only
+chat, **Mark interrupted without retry** closes the abandoned run using its
+startup snapshot and exclusive lease. An executing tool with a missing receipt
+stays uncertain. Recovery neither reruns the operation nor restores permission
+to chat. Reload if another tab already resolved the interruption.
+
 ### Offline distribution notices
 
 Keep the entire published `notices/` folder beside the host. It includes the [package inventory](Notices/README.txt), the project license, the Angular build's exact `3rdpartylicenses.txt` and the .NET license and notice files. These files stay outside the HTTP asset routes. The package test compares the inventory to the framework-dependent host's published dependency manifest. Review the inventory, source pins and notice files when upgrading the SDK, dependencies or frontend build. Reassess native assets for the target platform before redistribution. Self-contained and custom runtime builds require their own review.
