@@ -11,7 +11,8 @@ from functional_meter import DEEPSEEK
 LABEL = 'DeepSeek V4.1 Flash 1214'
 
 
-def prepare(commit, directory, *, hybrid=False):
+def prepare(commit, directory, *, hybrid=False, gpt_linked=False):
+    require(not gpt_linked or hybrid)
     root = Path(__file__).resolve().parents[2]
     require(__debug__ and subprocess.check_output(['git','rev-parse','HEAD'], cwd=root).decode().strip() == commit)
     data = subprocess.check_output(['git','archive','--format=tar',commit], cwd=root)
@@ -30,11 +31,12 @@ def prepare(commit, directory, *, hybrid=False):
     # Never allow this disposable build to start as a standalone service.
     bind('Host/Program.cs', 'await WebEntry.Run(args, ProviderClient.Transport);',
          'await Task.FromException(new InvalidOperationException("ProviderFixture only."));')
-    bind('Host/Models.cs', 'Add("Ollama", "gpt-oss:120b", "GPT-OSS 120B",',
-         f'Add("Ollama", "{DEEPSEEK}", "{LABEL}",')
-    bind('Host/DirectoryProfile.cs', '"v1/ollama/gpt-oss:120b"', f'"v1/ollama/{DEEPSEEK}"')
-    bind('Client/src/chat.html', 'Ollama · GPT-OSS 120B', 'Ollama · '+LABEL)
-    bind('tests/ProviderFixture/Program.cs', ': "gpt-oss:120b";', f': "{DEEPSEEK}";')
+    if not gpt_linked:
+        bind('Host/Models.cs', 'Add("Ollama", "gpt-oss:120b", "GPT-OSS 120B",',
+             f'Add("Ollama", "{DEEPSEEK}", "{LABEL}",')
+        bind('Host/DirectoryProfile.cs', '"v1/ollama/gpt-oss:120b"', f'"v1/ollama/{DEEPSEEK}"')
+        bind('Client/src/chat.html', 'Ollama · GPT-OSS 120B', 'Ollama · '+LABEL)
+        bind('tests/ProviderFixture/Program.cs', ': "gpt-oss:120b";', f': "{DEEPSEEK}";')
 
     if hybrid:
         # Only the extracted, non-standalone build gets the settlement allowance.
@@ -46,5 +48,5 @@ def prepare(commit, directory, *, hybrid=False):
 
 
 if __name__ == '__main__':
-    require(len(sys.argv) == 3 or sys.argv[3:] == ["--hybrid"])
-    prepare(sys.argv[1], Path(sys.argv[2]), hybrid=len(sys.argv) == 4)
+    require(len(sys.argv) >= 3 and sys.argv[3:] in ([], ["--hybrid"], ["--gpt-linked"]))
+    prepare(sys.argv[1], Path(sys.argv[2]), hybrid=len(sys.argv) == 4, gpt_linked="--gpt-linked" in sys.argv[3:])
