@@ -369,6 +369,10 @@ def paid(root, meter, index, body, checked, deadline, alive, release_by=None):
         ready()
         reserve(root,index+1,body)
         ready()
+    return settled_exchange(meter, index, body, seconds)
+
+
+def settled_exchange(meter, index, body, seconds):
     # The controller's outer alarm remains armed. Bound even slow trickles.
     outer = signal.setitimer(signal.ITIMER_REAL,seconds)[0]
     start_time = time.monotonic()
@@ -376,11 +380,13 @@ def paid(root, meter, index, body, checked, deadline, alive, release_by=None):
         check(outer >= 80, 'outer-deadline')
     with gate(index, 'transport-unsettled'):
         raw = exchange(meter.proxy, COMPLETION, body)
+    received = time.monotonic()
     with gate(index, 'usage-unsettled'):
         count = usage(raw,len(body),os.environ['OLLAMA_API_KEY'],model=meter.model)
     with gate(index, 'settlement-unconfirmed'):
         meter.settle((count['Input'],count['Cached'],count['Output']))
-    print('exchange',index+1,'settled',flush=True)
+    print('exchange', index+1, 'buffered_s', round(received-start_time, 3),
+          'usage_settlement_s', round(time.monotonic()-received, 3), flush=True)
     elapsed = time.monotonic()-start_time
     with gate(index, 'deadline'):
         check(elapsed < seconds, 'exchange-deadline')

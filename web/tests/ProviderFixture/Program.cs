@@ -114,6 +114,7 @@ if (args is [_, _, var mode, var output, var input])
         "--private-pipe" => 2,
         "--handoff-pipe" or "--handoff-offline" => 4,
         "--workspace-pipe" => 5,
+        "--workspace-edit-pipe" => 6,
         "--linked-pipe" or "--linked-offline" or "--detached-pipe" or "--detached-offline" => 6,
         _ => throw new InvalidDataException()
     };
