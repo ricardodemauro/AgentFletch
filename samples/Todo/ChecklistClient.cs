@@ -10,7 +10,7 @@ internal sealed class ChecklistClient(TodoList? snapshot = null) : IChatClient
 {
     public const string Agent = "Checklist";
 
-    public static AgentDefinition Profile(IAgentStore store, Func<Guid, bool> granted) =>
+    public static AgentDefinition Profile(IAgentStore store, Func<Guid, bool> granted, RunTelemetryMiddleware? telemetry = null) =>
         new(Agent, "", new ChecklistClient(), [new TodoTool(store)],
             limits: new(maxModelCalls: 2, maxToolCalls: 1, maxQueuedInputs: 4, maxQueuedRuns: 4,
                 maxInputChars: 4000, maxContextBytes: 65536, timeout: TimeSpan.FromSeconds(30)),
@@ -22,7 +22,8 @@ internal sealed class ChecklistClient(TodoList? snapshot = null) : IChatClient
                 var state = await store.ReadAsync(id, token);
                 if (state.Thread.Id == id && state.Thread.AgentId == Agent && granted(id))
                     next(new ChecklistClient(TodoTool.Read(state)));
-            }]));
+            }])
+            { Telemetry = telemetry });
 
     public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
         CancellationToken cancellationToken = default)

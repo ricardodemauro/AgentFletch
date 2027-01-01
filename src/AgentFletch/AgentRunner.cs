@@ -613,7 +613,7 @@ public sealed partial class AgentRunner(IAgentStore store)
         {
             if (await Handoffs.TryCommitHandoffAsync(run, lease.Revision, requested, CancellationToken.None) != null)
             {
-                trace?.Settled(run);
+                trace?.Settled(run, agent.Identity.Id, turn.Linked?.SourceTaskId ?? turn.Linked?.DetachedTaskId);
                 return new(run, [.. output]) { Usage = response?.Usage, Rejections = [.. rejected], Handoff = requested };
             }
             Fail(RunFailure.Rejected);
@@ -626,7 +626,7 @@ public sealed partial class AgentRunner(IAgentStore store)
             final = null;
         if (final != null)
             output.Add(final);
-        trace?.Settled(run);
+        trace?.Settled(run, agent.Identity.Id, turn.Linked?.SourceTaskId ?? turn.Linked?.DetachedTaskId);
         return new(run, [.. output]) { Usage = response?.Usage, Rejections = [.. rejected], DetachedTaskId = turn.Linked?.DetachedTaskId };
 
         async ValueTask<SteeringDecision> SteerAsync(IQueuedAgentStore queue)
@@ -694,18 +694,20 @@ public sealed partial class AgentRunner(IAgentStore store)
                         failed = true;
                     if (!mixed && !failed && !uncertain && !stop.IsCancellationRequested && !stalled)
                         stalled = loops?.Block(call) == true;
-                    if (!mixed && !failed && !uncertain && !stop.IsCancellationRequested && !stalled &&
-                        plan.BindForDispatch(agent) is { } prepared)
+                    var eligible = !mixed && !failed && !uncertain && !stop.IsCancellationRequested && !stalled;
+                    if (eligible && plan.BindForDispatch(agent) is { } prepared)
                     {
                         ToolResultBlock result;
+                        bool dispatched;
                         try
                         {
-                            result = await InvokeAsync(call, plan, prepared);
+                            (result, dispatched) = await InvokeAsync(call, plan, prepared);
                         }
                         catch (DispatchStoppedException)
                         {
                             await CheckpointAsync(Message(MessageRole.Tool,
                                 [new ToolResultBlock(call.CallId, call.Name, structured ? ToolErrorMiddleware.Reject("dispatch_stopped") : "Stopped before execution.", true)]));
+                            trace?.Receipt(call, false, InvocationStatus.Rejected, "dispatch_stopped");
                             await plan.Scope.ExitAsync(MiddlewareOutcome.Rejected);
                             failed = true;
                             continue;
@@ -717,6 +719,7 @@ public sealed partial class AgentRunner(IAgentStore store)
                             turn.Linked.Control = call;
                         var ended = new ToolEnded(run.Id, call.CallId, result.Text, result.IsError);
                         await CheckpointAsync(Message(MessageRole.Tool, [result]), ended);
+                        trace?.Receipt(call, dispatched, uncertain ? InvocationStatus.Uncertain : InvocationStatus.Succeeded);
                         session?.Observe(result, plan.Context);
                         loops?.Observe(result);
                         outcome = uncertain ? MiddlewareOutcome.Interrupted : MiddlewareOutcome.Succeeded;
@@ -727,6 +730,8 @@ public sealed partial class AgentRunner(IAgentStore store)
                             stalled ? ToolErrorMiddleware.Reject("no_progress") : plan.RejectionText(), true);
                         if (!stalled) loops?.Observe(rejection);
                         await CheckpointAsync(Message(MessageRole.Tool, [rejection]));
+                        trace?.Receipt(call, false, InvocationStatus.Rejected,
+                            stalled ? "no_progress" : eligible ? plan.RejectionCode : "skipped");
                         if (outcome == MiddlewareOutcome.Succeeded)
                             outcome = MiddlewareOutcome.Rejected;
                     }
@@ -748,7 +753,7 @@ public sealed partial class AgentRunner(IAgentStore store)
                 Fail(RunFailure.Limit);
         }
 
-        async ValueTask<ToolResultBlock> InvokeAsync(ToolCallBlock call, ToolPlan plan,
+        async ValueTask<(ToolResultBlock, bool)> InvokeAsync(ToolCallBlock call, ToolPlan plan,
             ToolDescriptor.PreparedCall prepared)
         {
             if (turn.HostAllows?.Invoke(call.Name) == false)
@@ -772,17 +777,17 @@ public sealed partial class AgentRunner(IAgentStore store)
                     throw new UnauthorizedAccessException();
                 var value = await prepared(plan.Context, stop, dispatch);
                 stop.ThrowIfCancellationRequested();
-                return new(call.CallId, call.Name, value.GetRawText(), false, value);
+                return (new(call.CallId, call.Name, value.GetRawText(), false, value), true);
             }
             catch (Exception)
             {
-                dispatch.TrySetResult(false);
+                var dispatched = !dispatch.TrySetResult(false);
                 // Fence worker admission before checkpoint I/O or after-call
                 // middleware can delay reporting an uncertain external effect.
                 if (turn.Linked?.WorkerOwned == true)
                     Dispatch.Quarantine(run.Id);
-                return new(call.CallId, call.Name, structured ? ToolErrorMiddleware.Uncertain :
-                    "Tool outcome uncertain. Do not retry.", true);
+                return (new(call.CallId, call.Name, structured ? ToolErrorMiddleware.Uncertain :
+                    "Tool outcome uncertain. Do not retry.", true), dispatched);
             }
         }
 

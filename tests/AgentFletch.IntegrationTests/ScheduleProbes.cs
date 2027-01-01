@@ -49,9 +49,10 @@ internal static class ScheduleProbes
         }
     }
 
-    internal static AgentRegistry WithProbe(ScriptedChatClient model, Probe probe, Func<bool>? permit = null) =>
+    internal static AgentRegistry WithProbe(ScriptedChatClient model, Probe probe, Func<bool>? permit = null, RunTelemetryMiddleware? telemetry = null) =>
         new([new AgentRegistration(new AgentDefinition("News", "Synthetic only", model, tools: [probe],
-            limits: new RunLimits(maxModelCalls: 2, maxToolCalls: 1), allowTool: (_, call) => call.Name == probe.Name && permit?.Invoke() != false))]);
+            limits: new RunLimits(maxModelCalls: 2, maxToolCalls: 1), allowTool: (_, call) => call.Name == probe.Name && permit?.Invoke() != false,
+            middleware: new() { Telemetry = telemetry }))]);
 
     internal static ChatScript RequestProbe(ChatBarrier? barrier = null) =>
         new([new ChatResponseUpdate(ChatRole.Assistant,

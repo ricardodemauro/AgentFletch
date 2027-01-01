@@ -2,6 +2,8 @@
 
 One ASP.NET Core 10 process serves the Angular browser build, a same-origin API and the existing Pi protocol over WSS. This is a private, single-owner desktop development host. Local demos work without credentials. Assistant and Editor support opt-in cloud text chat. Echo returns the input. Outline streams a numbered version of the nonempty lines.
 
+For optional local troubleshooting, see [structured operational logs](../docs/operational-logs.md).
+
 ## Run the published app
 
 Use SDK 10.0.405 and Node 24.22.3 for the build. The [Angular compatibility table](https://angular.dev/reference/versions) pairs Angular 22 with Node 24.15+ on the 24 line and TypeScript 6.0.x. The client locks its own dependency graph. For a first conversation on a trusted Linux workstation, use Bash from the repository root. Build and publish once. Stop if a command fails. Trust only your own local development certificate.

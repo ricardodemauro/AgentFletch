@@ -13,7 +13,7 @@ import sqlite3
 import ssl
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 import time
 import uuid
 
@@ -29,7 +29,7 @@ class Site:
         self.cookies = SimpleCookie()
 
     @contextmanager
-    def running(self, fixture=None, *, directory=False, checklist=False, hosted=False, personal=False, workspace=None, test_plan=None, research=False, author=None, notes=None, files=None, lab=False, planner=False, schedules=None, prior_reviews=False):
+    def running(self, fixture=None, *, directory=False, checklist=False, hosted=False, personal=False, workspace=None, test_plan=None, research=False, author=None, notes=None, files=None, lab=False, planner=False, schedules=None, prior_reviews=False, diagnostics=None):
         self.cookies.clear()
         env = {k: v for k, v in os.environ.items() if k not in ('AGENTFLETCH_PLANNER', 'AGENTFLETCH_LOCAL_SCHEDULES', 'OLLAMA_API_KEY', 'OPENROUTER_API_KEY', 'AGENTFLETCH_EDITOR', 'AGENTFLETCH_EDITOR_FILES', 'AGENTFLETCH_SKILL_AUTHOR', 'AGENTFLETCH_RESEARCH', 'AGENTFLETCH_DIRECTORY', 'AGENTFLETCH_CHECKLIST', 'AGENTFLETCH_PERSONAL', 'AGENTFLETCH_WORKSPACE', 'AGENTFLETCH_TEST_PLAN', 'AGENTFLETCH_REVIEW_BUDGET')}
         executable = self.output / 'AgentFletch.Web.dll'
@@ -75,8 +75,11 @@ class Site:
         if lab:
             assert fixture and not hosted and not extra
             extra = ["--schedule-fold" if lab == "fold" else "--schedule-lab"]
+        env.pop("AGENTFLETCH_LOG", None)
+        if diagnostics is not None:
+            env["AGENTFLETCH_LOG"] = "json"
         process = subprocess.Popen(['dotnet', executable, *mode, str(self.data) + ("/" if author else ""), str(self.port), *extra],
-                                   cwd=self.output, stdout=subprocess.DEVNULL, env=env)
+                                   cwd=self.output, stdout=subprocess.DEVNULL, stderr=diagnostics, env=env)
         try:
             for _ in range(150):
                 if process.poll() is not None:
@@ -94,6 +97,25 @@ class Site:
             if process.poll() is None:
                 process.terminate()
                 assert process.wait(timeout=15) == 0
+
+    @contextmanager
+    def observed(self, *private, **settings):
+        events = []
+        with TemporaryFile() as sink:
+            with self.running(diagnostics=sink, **settings):
+                code = self.code()
+                yield events
+            sink.seek(0)
+            output = sink.read().decode()
+        assert all(value not in output for value in (*private, code, str(self.data)))
+        for line in output.splitlines():
+            entry = json.loads(line)
+            assert entry["Category"] == "AgentFletch.Operations"
+            assert entry["Timestamp"].endswith(("Z", "+00:00"))
+            events.append((entry["EventId"], entry["State"]))
+        runs = [e["RunId"] for kind, e in events if kind == 1001]
+        assert runs and len(set(runs)) == len(runs)
+        assert all(e["RunId"] in runs for kind, e in events if kind in (1002, 1003))
 
     def crash(self):
         # Only the disposable host started by this test. Skip graceful shutdown.

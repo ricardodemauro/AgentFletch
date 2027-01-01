@@ -210,7 +210,7 @@ def verify(site, browser):
         }
       };
     """)
-    with site.running():
+    with site.observed("Check seating", "Send a recap") as logs:
         desktop.goto(site.origin)
         pair(desktop, site)
         state(desktop, "Ready")
@@ -289,6 +289,8 @@ def verify(site, browser):
         assert mobile.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
     # A new process must not resume automatically or accept the previous cookie.
+    assert any(kind == 1001 and event["Status"] == "Cancelled" for kind, event in logs)
+    assert any(kind == 1002 and event["InputTokens"] is None for kind, event in logs)
     with site.running():
         mobile.goto(link)
         pair(mobile, site)
@@ -667,6 +669,17 @@ def workshop_submit(tab, path, action, payload):
     })).status""", [path, action, payload])
 
 
+def check_deliveries(site, logs, task):
+    import sqlite3
+    with sqlite3.connect(site.data / "agentfletch.db") as db:
+        expected = db.execute("""SELECT lower(d.Delivery), lower(r.Run) FROM Deliveries d JOIN Receipts r
+                              ON d.Delivery=r.Delivery AND d.Root=r.Root AND d.Destination=r.Destination WHERE d.Task=?""", (task.upper(),)).fetchall()
+    assert len(expected) == 4
+    assert set(expected) == {(e["DeliveryId"], e["RunId"]) for kind, e in logs
+                             if kind == 1001 and e["TaskId"] == task and e["DeliveryId"]}
+    assert any(kind == 1003 and e["Status"] == "Succeeded" and e["Dispatched"] for kind, e in logs)
+
+
 def verify_linked(site, browser):
     import sqlite3
 
@@ -694,7 +707,7 @@ def verify_linked(site, browser):
     def db():
         return sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True)
 
-    with site.running():
+    with site.observed(report, "Check chairs") as logs:
         tab.goto(site.origin)
         pair(tab, site)
         state(tab, "Ready")
@@ -786,6 +799,7 @@ def verify_linked(site, browser):
         button(tab, "Queue note").click()
         expect(tab.get_by_role("region", name="Queued for Planner")).to_contain_text("Extra table")
         site.crash()
+    check_deliveries(site, logs, initial["taskId"])
     with site.running():
         tab.goto(interrupted)
         pair(tab, site)
@@ -896,7 +910,7 @@ def verify_background(site, browser):
     def send(action, snapshot, task):
         return workshop_submit(tab, "background", action, {"snapshot": snapshot, "taskId": task})
 
-    with site.running():
+    with site.observed(report, "When does check-in open?") as logs:
         tab.goto(site.origin)
         pair(tab, site)
         state(tab, "Ready")
@@ -993,6 +1007,7 @@ def verify_background(site, browser):
         ["dotnet", fixture, site.data, "web-hold"], text=True, timeout=40).strip())
     effects = (site.data / "effects").read_bytes()
     assert len(effects.splitlines()) == 1
+    check_deliveries(site, logs, task)
     with site.running():
         tab.goto(interrupted)
         pair(tab, site)

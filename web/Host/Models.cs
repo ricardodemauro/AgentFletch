@@ -29,8 +29,11 @@ internal sealed class Models
 
     internal Dictionary<string, AgentDefinition> DraftAgents { get; } = new();
 
-    public Models(SqliteAgentStore store, string directory, Func<HttpMessageHandler> transport, TimeSpan? workspaceFixtureTimeout, ResearchSample? research)
+    public RunTelemetryMiddleware? LocalTelemetry { get; }
+
+    public Models(SqliteAgentStore store, string directory, Func<HttpMessageHandler> transport, TimeSpan? workspaceFixtureTimeout, ResearchSample? research, OperationalLog operations)
     {
+        LocalTelemetry = operations.Local;
         if (Environment.GetEnvironmentVariable("AGENTFLETCH_EDITOR") == null)
         {
             if (Environment.GetEnvironmentVariable("AGENTFLETCH_EDITOR_FILES") != null)
@@ -44,7 +47,7 @@ internal sealed class Models
         if (Workspace != null) Agents = [.. Agents, .. Workspace.Choices.Keys];
         foreach (var id in new[] { "Outline", "Echo" })
         {
-            var local = new AgentDefinition(id, "", id == "Echo" ? new EchoClient() : new OutlineClient());
+            var local = new AgentDefinition(id, "", id == "Echo" ? new EchoClient() : new OutlineClient(), middleware: new() { Telemetry = LocalTelemetry });
             DraftAgents.Add(id, local);
             Bindings.Add(id, new(id, id, null, new PiDispatcher(store, local, new PiModel("local", "mock", id))));
         }
@@ -60,7 +63,7 @@ internal sealed class Models
             if (mode != "offline-ddgs-v1") throw new InvalidOperationException("Unsupported research profile.");
             const string label = Researcher.Label;
             Agents = [.. Agents, label];
-            var reader = Researcher.Profile(store, id => Conversations.CatalogAgent(directory, id) == label, research ?? new());
+            var reader = Researcher.Profile(store, id => Conversations.CatalogAgent(directory, id) == label, research ?? new(), LocalTelemetry);
             Bindings.Add(label, new(label, label, null, new PiDispatcher(store, reader, new PiModel("local", "mock", label))));
         }
 
@@ -75,7 +78,7 @@ internal sealed class Models
         }
 
         const string checklist = ChecklistClient.Agent;
-        var definition = ChecklistClient.Profile(store, id => Conversations.CatalogAgent(directory, id) == checklist);
+        var definition = ChecklistClient.Profile(store, id => Conversations.CatalogAgent(directory, id) == checklist, LocalTelemetry);
         Bindings.Add(checklist, new(checklist, checklist, null, new PiDispatcher(store, definition,
             new PiModel("local", "mock", checklist))));
 
@@ -150,7 +153,7 @@ internal sealed class Models
                         ReviewsByRoute.Add(edge, edge.Registry(store, directory, Workspace.Readers, client,
                             (usage, granted, number, state, stage) => new ProviderClient(option, key!, slots,
                                 transport, usage, granted, number, state, true, stage,
-                                reason => Stops.Record(state.Thread.ActiveRunId!.Value, number, reason), edge.Budget), workspaceFixtureTimeout));
+                                reason => Stops.Record(state.Thread.ActiveRunId!.Value, number, reason), edge.Budget), workspaceFixtureTimeout, operations.Observe(provider, model)));
                         Agents = [.. Agents, edge.Label];
                     }
                 }
@@ -196,7 +199,8 @@ internal sealed class Models
                                 next(new ProviderClient(option, key!, slots, transport,
                                     usage => usage.Save(directory, run, number), () => Granted(thread), number, state, inspecting,
                                     onStop: reason => Stops.Record(run, number, reason)));
-                        }]))
+                        }])
+                        { Telemetry = operations.Observe(provider, model) })
                     { Identity = new AgentIdentity(publicName, publicName) };
                     if (inspecting && Workspace!.Choices[agent] is { Length: > 0 } skills)
                         profile = WorkspaceAgents.Resolve(profile, skills);

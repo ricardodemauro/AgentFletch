@@ -62,13 +62,14 @@ internal static class WebEntry
         });
         var app = builder.Build();
         var stopping = app.Lifetime.ApplicationStopping;
-        var schedules = ScriptSession.Configure(directory, hosted, stopping);
+        using var operations = new OperationalLog();
+        var schedules = ScriptSession.Configure(directory, hosted, stopping, operations);
         if (sample != null && schedules != null) throw new InvalidOperationException("Conflicting schedule modes.");
         await using var session = sample ?? schedules;
         if (Environment.GetEnvironmentVariable("AGENTFLETCH_PLANNER") is string planner &&
             (planner is not ("weekly-v1" or "weekly-ollama-v1") || hosted || session != null))
             throw new InvalidOperationException("The weekly planner requires local planning-only mode.");
-        var models = new Models(store, directory, transport, workspaceFixtureTimeout, research);
+        var models = new Models(store, directory, transport, workspaceFixtureTimeout, research, operations);
         var threads = new Conversations(store, models, directory, stopping);
         await threads.InspectStartupAsync();
         app.UseWebSockets();

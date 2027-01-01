@@ -122,8 +122,10 @@ public sealed class DeferredToolTests : IDisposable
         FunctionCallContent Invoke(string id, object limit) => Call(id, limit, proxy, probe.Name);
         using var model = new ScriptedChatClient([.. hybrid ? new[] { Batch(Load()) } : [], Batch(Invoke("wrong", 4)),
             Batch(Invoke("refusal", proxy ? "2" : 2)), Batch(Invoke("lost", 1), Invoke("later", 1))]);
-        var agent = hybrid ? Registry(probe, model).Get("lead").Definition :
-            new AgentDefinition("lead", "", model, [probe], middleware: new() { ToolErrors = new() });
+        List<RunMeasurement> measured = [];
+        var policy = new AgentMiddleware { ToolErrors = new(), Telemetry = new(measured.Add) };
+        var agent = hybrid ? Registry(probe, model, policy).Get("lead").Definition :
+            new AgentDefinition("lead", "", model, [probe], middleware: policy);
         var state = Path.Join(_root.FullName, "db");
         Guid thread;
         Guid run;
@@ -138,6 +140,22 @@ public sealed class DeferredToolTests : IDisposable
         var calls = model.Requests[^1].Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>();
         var reopened = await SqliteAgentStore.OpenAsync(state, Token);
         var snapshot = await reopened.ReadAsync(thread, Token);
+        var terminal = Assert.Single(measured);
+        Assert.Equal(run, terminal.RunId);
+        Assert.Equal(RunStatus.Interrupted, terminal.Status);
+        Assert.DoesNotContain("secret-marker", JsonSerializer.Serialize(terminal));
+        foreach (var invocation in snapshot.Invocations)
+        {
+            var digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(invocation.Call.CallId)));
+            var metric = Assert.Single(terminal.Receipts, m => m.CallHash == digest);
+            Assert.Equal(invocation.Status, metric.Status);
+            Assert.Equal(invocation.Call.CallId is not ("wrong" or "later"), metric.Dispatched);
+            if (invocation.Call.CallId == "wrong") Assert.Equal("invalid_arguments", metric.Reason);
+            if (invocation.Call.CallId == "later") Assert.Equal("skipped", metric.Reason);
+            if (invocation.Call.CallId == "lost") Assert.Equal("uncertain_effect", metric.Reason);
+            if (invocation.Call.CallId == "refusal") Assert.Null(metric.Reason);
+        }
         Assert.Equal(["refusal", "lost"], probe.Calls.Select(c => c.CallId));
         Assert.All(probe.Calls, c => Assert.Equal(run, c.RunId));
         var receipts = snapshot.Invocations.ToDictionary(i => i.Call.CallId);

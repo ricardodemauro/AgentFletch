@@ -68,7 +68,8 @@ public sealed partial class ScheduleLedgerTests
         var wake = await Due(ledger, plan, 0);
         using var model = new ScriptedChatClient(RequestProbe(gate));
         var probe = new Probe(_ => Task.CompletedTask);
-        var registry = WithProbe(model, probe, () => !nativeOnly || policy.Current);
+        List<RunMeasurement> records = [];
+        var registry = WithProbe(model, probe, () => !nativeOnly || policy.Current, new(records.Add));
         bool current = true;
         var grant = new WakeGrant(wake, registry.Get("News"), _ => current && (nativeOnly || policy.Current), probe);
         var pending = ledger.AdmitAsync(wake, registry, grant, new Clock(plan.Next!.Resolved), Token);
@@ -80,6 +81,9 @@ public sealed partial class ScheduleLedgerTests
         finally { gate.Release(); }
         await pending.WaitAsync(TimeSpan.FromSeconds(15), Token);
         var snapshot = await store.ReadAsync(wake.Root.ThreadId, Token);
+        var metric = Assert.Single(Assert.Single(records).Receipts);
+        Assert.False(metric.Dispatched);
+        Assert.Equal(Assert.Single(snapshot.Invocations).Status, metric.Status);
         Assert.Equal(atCheckpoint ? InvocationStatus.Uncertain : InvocationStatus.Rejected,
             Assert.Single(snapshot.Invocations).Status);
         Assert.Equal(0, probe.Calls);
