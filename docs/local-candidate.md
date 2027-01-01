@@ -16,10 +16,14 @@ python3 scripts/verify-packages.py
 
 The [verification script](../scripts/verify-packages.py) packs Release libraries into an empty temporary
 feed and creates independent console projects with dotnet new. It copies only sample and
-fixture sources and trusted sample skills. Each project uses exact package references, a private temporary NuGet cache and
+fixture sources and trusted sample skills. Each project uses exact package references and
 source mapping that reserves AgentFletch* for the feed. The script compares installed nupkgs byte
 for byte with the feed, checks resolved assets, builds, verifies formatting and runs each program.
-It deletes the feed, consumers and databases on exit. Any failed assertion exits nonzero.
+FileSystem, SkillCreator and Delegation each restore into a fresh private package cache.
+The other projects share a temporary cache and restore one at a time. After Fixture passes,
+Delegation runs alongside the skill and retrieval samples, so their logs can interleave.
+Both paths must pass before the terminal check. The script deletes the feed, consumers and
+databases on exit. Any failed assertion exits nonzero.
 
 1. **Standalone C#** prints `Hello from C#`. [Program](../samples/Standalone/Program.cs) constructs
    a definition, a runner and a thread with a caller-owned [EchoClient](../samples/AgentFletch.Stdio/EchoClient.cs).

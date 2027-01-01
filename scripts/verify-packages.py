@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -197,14 +198,7 @@ def check_snapshot_mismatch(work):
         raise AssertionError("Audit accepted a different checkout's README")
 
 
-def verify(temp):
-    work = Path(temp)
-    pack(work, ROOT)
-    check_snapshot_mismatch(work)
-    consumer(work, "FileSystem", [FS], [
-        "tests/FileSystemConsumer/Program.cs", "tests/FileSystemConsumer/EditingTask.cs"])
-    consumer(work, "Standalone", [CORE], [
-        "samples/Standalone/Program.cs", "samples/AgentFletch.Stdio/EchoClient.cs"])
+def verify_skill_and_retrieval(work):
     consumer(work, "SkillCreator", [FS], ["samples/SkillCreator/Program.cs", "samples/SkillCreator/Authoring.cs"])
     consumer(work, "FetchPage", [CORE], ["samples/FetchPage/Program.cs", "samples/FetchPage/FetchPage.cs", "samples/FetchPage/Standalone.cs"])
     consumer(work, "SearchWeb", [CORE], [
@@ -213,6 +207,16 @@ def verify(temp):
     consumer(work, "Retrieval", [CORE], [
         "tests/RetrievalConsumer/Program.cs", "samples/SearchWeb/SearchTool.cs",
         "samples/SearchWeb/OllamaSearchTool.cs", "samples/FetchPage/FetchPage.cs", "samples/FetchPage/Standalone.cs"])
+
+
+def verify(temp):
+    work = Path(temp)
+    pack(work, ROOT)
+    check_snapshot_mismatch(work)
+    consumer(work, "FileSystem", [FS], [
+        "tests/FileSystemConsumer/Program.cs", "tests/FileSystemConsumer/EditingTask.cs"])
+    consumer(work, "Standalone", [CORE], [
+        "samples/Standalone/Program.cs", "samples/AgentFletch.Stdio/EchoClient.cs"])
     consumer(work, "Sqlite", [SQL], [
         "samples/Sqlite/Program.cs", "samples/AgentFletch.Stdio/EchoClient.cs",
         "samples/Todo/TodoTool.cs", "samples/Todo/ChecklistClient.cs"])
@@ -226,8 +230,13 @@ def verify(temp):
 
     from delegation import prepare, verify_cli
     from terminal import stage
-    driver = prepare(work)
-    verify_cli(driver, work / "Fixture/bin/Release/net10.0/Fixture.dll")
+    # Delegation restores into its own fresh cache and needs the completed Fixture.
+    # Keep shared-cache consumers serial and join before Terminal uses that cache.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        samples = pool.submit(verify_skill_and_retrieval, work)
+        driver = prepare(work)
+        verify_cli(driver, work / "Fixture/bin/Release/net10.0/Fixture.dll")
+        samples.result()
     subprocess.run(["dotnet", str(driver), "--phase-b-test", str(stage(work))], check=True, timeout=90)
 
 
