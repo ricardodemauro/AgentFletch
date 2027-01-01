@@ -15,9 +15,22 @@ internal sealed record AgentDetails(string Agent, string Kind, string[] ModelIds
     private static AgentDetails Describe(Models models, string agent)
     {
         if (models.Bindings.TryGetValue(agent, out var binding) && binding.DefinitionId.HasValue)
+        {
+            if (binding.Scope is { } scope)
+            {
+                var guidance = (scope.Alias != null ? "Send read README.md to preview up to 20 lines. " : "") +
+                    (!scope.Skills.IsEmpty ? "Send skill to view the approved recipe. " : "") +
+                    "Local commands only. Saved instructions are ignored. Access ends on sign-out or restart.";
+                return new AgentDetails(agent, "reader", [], "Local reader · No key", scope.Alias,
+                    [.. scope.Skills.Select(id => Skill(id, "On demand"))],
+                    string.Join(", ", scope.Readers.Select(Operation).Concat(scope.Skills.IsEmpty ? [] : new[] { "load recipe" })),
+                    "None", guidance)
+                { Display = binding.Display };
+            }
             return new AgentDetails(agent, "custom", [], "Local Outline · No key", null, [], "None", "None",
                 "Outline numbers lines locally. It does not interpret saved instructions.")
             { Display = binding.Display };
+        }
         var routes = models.Options.Select(m => models.Bindings.TryGetValue($"{agent}/{m.Id}", out var route) ? route : null)
             .OfType<Binding>().ToArray();
         // Show only operations shared by every selectable route for this profile.

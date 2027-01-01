@@ -1,0 +1,122 @@
+"""Optional published editor walkthrough. Only a temporary local HTTPS host."""
+import shutil
+import sqlite3
+import sys
+from tempfile import TemporaryDirectory
+
+from browser import button, editor, pair, state
+from published import Site, reader_export
+from playwright.sync_api import expect, sync_playwright
+
+
+def run(site, browser):
+    export, folder = reader_export(site)
+    (folder / 'README.md').write_text('Local fact <img src="/never">')
+    outside = site.data / 'outside.txt'
+    outside.write_text('not for readers')
+    (folder / 'link').symlink_to(outside)
+    context = browser.new_context(ignore_https_errors=True, viewport={'width': 1200, 'height': 850})
+    external = []
+    context.route('**/*', lambda r: r.continue_() if r.request.url.startswith(site.origin + '/')
+                  else (external.append(r.request.resource_type), r.abort()))
+    desktop = context.new_page()
+    phone = context.new_page()
+    phone.set_viewport_size({'width': 320, 'height': 720})
+
+    def manage(page, name=None):
+        if page == phone:
+            button(page, 'Conversations').click()
+        button(page, 'My agents').click()
+        modal = page.get_by_role('dialog')
+        if name:
+            modal.get_by_role('button').filter(has_text=name).click()
+        else:
+            button(page, 'Create agent').click()
+        return modal
+
+    def create(page, name, recipe, read):
+        modal = manage(page)
+        page.get_by_label('Name', exact=True).fill(name)
+        expect(page.get_by_role('checkbox')).not_to_be_checked()
+        expect(page.locator('#recipe')).to_have_value('')
+        if read:
+            page.get_by_label('Read files in manual').check()
+        page.locator('#recipe').select_option(recipe)
+        button(page, 'Review permissions').click()
+        expect(modal).to_contain_text('Current access')
+        expect(modal).to_contain_text(recipe)
+        assert modal.evaluate('d => d.scrollWidth <= d.clientWidth')
+        expect(button(page, 'Back to edit')).to_be_focused()
+        button(page, 'Approve and save').click()
+        expect(modal).to_contain_text('Saved.')
+        button(page, 'Close').click()
+        page.locator('aside .primary').click()
+        picker = page.get_by_label('Agent', exact=True)
+        picker.select_option(label=picker.locator('option').filter(has_text=name).inner_text())
+        page.locator('.agent-details summary').click()
+        expect(page.locator('.agent-details')).to_contain_text('manual' if read else 'None')
+
+    def send(page, command, text):
+        editor(page).fill(command)
+        button(page, 'Send').click()
+        expect(page.locator('article:not(.user):not(.stream)').last).to_contain_text(text)
+        state(page, 'Ready')
+
+    with site.running(export=export):
+        desktop.goto(site.origin)
+        pair(desktop, site)
+        state(desktop, 'Ready')
+        phone.goto(site.origin)
+        create(phone, 'Reporter', 'project-brief-v1', True)
+        send(phone, 'read README.md', 'Local fact <img')
+        expect(phone.locator('article img')).to_have_count(0)
+        send(phone, 'skill', 'Loaded project-brief-v1')
+        send(phone, 'read ../outside.txt', 'Not read')
+        send(phone, 'read link', 'Not read')
+        expect(phone.locator('article:not(.user):not(.stream)')).to_have_count(4)
+        expect(phone.locator('article.user')).to_have_count(4)
+        first = phone.url
+        create(desktop, 'Reviewer', 'test-plan-v1', False)
+        send(desktop, 'skill', 'Loaded test-plan-v1')
+        send(desktop, 'read README.md', 'Command unavailable')
+        second = desktop.url
+        manage(phone, 'Reporter')
+        phone.get_by_label('Instructions', exact=True).fill('Competing draft')
+        button(phone, 'Review permissions').click()
+        expect(button(phone, 'Approve and save')).to_be_visible()
+        modal = manage(desktop, 'Reporter')
+        desktop.get_by_role('checkbox').uncheck()
+        button(desktop, 'Review permissions').click()
+        expect(modal).to_contain_text('Read files in manual')
+        button(desktop, 'Approve and save').click()
+        expect(modal).to_contain_text('Saved.')
+        button(phone, 'Approve and save').click()
+        button(phone, 'Review current version').click()
+        expect(phone.get_by_label('Instructions', exact=True)).to_have_value('Competing draft')
+        phone.reload()
+        state(phone, 'Read only')
+        expect(phone.locator('article.user')).to_have_count(4)
+    with site.running(export=export):
+        desktop.goto(second)
+        pair(desktop, site)
+        state(desktop, 'Read only')
+        expect(desktop.locator('article.user')).to_have_count(2)
+        phone.goto(first)
+        state(phone, 'Read only')
+        expect(phone.locator('article.user')).to_have_count(4)
+        expect(phone.locator('article img')).to_have_count(0)
+        expect(phone.locator('body')).not_to_contain_text('not for readers')
+    with sqlite3.connect(site.data / 'agentfletch.db') as db:
+        assert db.execute('select count(*) from Runs').fetchone() == (6,)
+        assert db.execute('select Name, count(*) from ToolInvocations where StartedUtc is not null '
+                          'group by Name order by Name').fetchall() == [('load_skill', 2), ('read_file', 3)]
+    context.close()
+    assert not external
+
+
+if __name__ == '__main__':
+    with TemporaryDirectory() as directory, sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=shutil.which('chromium'))
+        run(Site(sys.argv[1], directory), browser)
+        browser.close()
+    print('Owner reader permissions, native commands and restart passed.')

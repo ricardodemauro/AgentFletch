@@ -2,7 +2,10 @@ import { afterNextRender, Component, DestroyRef, ElementRef, inject, Injector, o
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 
-interface Summary { id: string; name: string; revision: number; binding: string; profileId: string; archived: boolean }
+interface Menu { alias: string; skills: string[]; generation: string }
+interface Access { alias: string; skill: string }
+interface Review extends Access { ticket: string }
+interface Summary { alias: string | null; skill: string | null; retired: boolean; id: string; name: string; revision: number; binding: string; profileId: string; archived: boolean }
 interface Detail { agent: Summary; instructions: string }
 interface Draft { name: string; instructions: string }
 const api = '/api/definitions';
@@ -20,6 +23,9 @@ export class AgentEditor {
   private injector = inject(Injector);
   private destroy = inject(DestroyRef);
   private modal = viewChild.required<ElementRef<HTMLDialogElement>>('modal');
+  menu = signal<Menu | null>(null);
+  access = signal<Access>({alias:'', skill:''});
+  review = signal<Review | null>(null);
   agents = signal<Summary[]>([]);
   available = signal(false);
   busy = signal(false);
@@ -31,7 +37,7 @@ export class AgentEditor {
   draft = signal<Draft>({name: '', instructions: ''});
   conflict = signal(false);
   latest = signal<Detail | null>(null);
-  previous = signal<Draft | null>(null);
+  previous = signal<(Draft & Access) | null>(null);
   uncertain = signal(false);
 
   constructor() {
@@ -46,14 +52,22 @@ export class AgentEditor {
       {injector: this.injector});
   }
 
+  describe(value?: Access | Summary) {
+    return [value?.alias && 'Read files in ' + value.alias,
+      value?.skill && 'Load ' + value.skill].filter(Boolean).join(' · ') || 'None';
+  }
+
   dirty() {
-    return this.draft().name !== (this.saved()?.agent.name ?? '') ||
+    return this.access().alias !== (this.saved()?.agent.alias ?? '') ||
+      this.access().skill !== (this.saved()?.agent.skill ?? '') ||
+      this.draft().name !== (this.saved()?.agent.name ?? '') ||
       this.draft().instructions !== (this.saved()?.instructions ?? '');
   }
 
   cancel(event: Event) {
     event.preventDefault();
     if (this.busy()) return;
+    if (this.review()) return this.back();
     if (this.confirming()) return this.confirm(false);
     if (this.editing() && (this.dirty() || this.previous())) {
       this.error.set('Choose Discard draft to leave without saving.');
@@ -81,7 +95,10 @@ export class AgentEditor {
       if (this.destroy.destroyed) return;
       const status = e instanceof HttpErrorResponse ? e.status : 0;
       if (status === 401) { this.expired.emit(); return undefined; }
-      if (status === 409 && e instanceof HttpErrorResponse && e.error?.code === 'revision_conflict') {
+      this.review.set(null);
+      if (status === 409 && e instanceof HttpErrorResponse && e.error?.code === 'review_expired') {
+        this.error.set('Review expired or replaced in another tab. Review permissions again.');
+      } else if (status === 409 && e instanceof HttpErrorResponse && e.error?.code === 'revision_conflict') {
         this.confirming.set(false);
         this.conflict.set(true);
         this.focus('#compare');
@@ -107,10 +124,12 @@ export class AgentEditor {
     this.latest.set(null);
     this.confirming.set(false);
     this.agents.set([]);
+    this.menu.set(null);
     this.available.set(false);
-    const result = await this.request<{profiles: string[]; agents: Summary[]}>(api);
+    const result = await this.request<{profiles: string[]; agents: Summary[]; menu: Menu | null}>(api);
     if (!result) return;
     this.agents.set(result.agents);
+    this.menu.set(result.menu);
     this.available.set(result.profiles.includes(profileId));
     this.notice.set(message);
     this.focus('h2');
@@ -124,6 +143,7 @@ export class AgentEditor {
 
   private begin(detail: Detail | null) {
     this.saved.set(detail);
+    this.access.set({alias: detail?.agent.alias ?? '', skill: detail?.agent.skill ?? ''});
     this.draft.set({name: detail?.agent.name ?? '', instructions: detail?.instructions ?? ''});
     this.conflict.set(false);
     this.uncertain.set(false);
@@ -143,7 +163,7 @@ export class AgentEditor {
   }
 
   reload() {
-    this.previous.set(this.draft());
+    this.previous.set({...this.draft(), ...this.access()});
     this.begin(this.latest()!);
   }
 
@@ -152,14 +172,32 @@ export class AgentEditor {
     this.focus(value ? '#keep-agent' : '#archive-agent');
   }
 
+  back() {
+    this.review.set(null);
+    this.focus('#agent-name');
+  }
+
   async save(archive: boolean) {
     const base = this.saved()?.agent;
     if (this.busy() || this.conflict() || this.uncertain() || base?.archived ||
         (archive ? !base || !this.confirming() || this.dirty() : !this.available() || !this.dirty())) return;
     const body = base ? {expectedBinding: base.binding} : {};
-    const result = await this.request<Summary>(api + (base ? '/' + base.id : '') + (archive ? '/archive' : ''),
-      archive ? body : {...body, ...this.draft(), profileId});
+    const url = api + (base ? '/' + base.id : '');
+    const scoped = !archive && (this.access().alias || this.access().skill);
+    const fields = {...body, ...this.draft(), profileId,
+      ...(scoped ? {...this.access(), generation:this.menu()?.generation} : {})};
+    if (scoped && !this.review()) {
+      const preview = await this.request<Review>(url + '/review', fields);
+      if (preview) {
+        this.review.set(preview);
+        this.focus('#back-to-agent');
+      }
+      return;
+    }
+    const result = await this.request<Summary>(url + (archive ? '/archive' : ''),
+      archive ? body : {...fields, ticket:this.review()?.ticket});
     if (!result) return;
+    this.review.set(null);
     this.changed.emit();
     await this.list(archive ? 'Archived. Previous chats are read-only.' :
       'Saved. Choose this agent in a new chat.');
