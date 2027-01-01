@@ -8,6 +8,6 @@ Recorded 2026-12-31 · Shipped locally · Supersedes none · Superseded by none
 
 **Alternatives** — Treating every request as a transfer would expose the same thread to independent workers. Automatically inheriting parent permissions would make an assignment an escalation path.
 
-**Consequences** — The application must present the correct mode, parent queue and history. A scoped brief and approved history are data only. Parent abort does not terminate detached work. Full live linked and detached delivery remain unverified.
+**Consequences** — The application must present the correct mode, parent queue and history. A scoped brief and approved history are data only. Parent abort does not terminate detached work. Full live linked and detached browser delivery remain unverified.
 
 **Evidence** — [Registry](../v2-design.md), [handoff](../t02-handoff.md), [linked](../t03-linked-delegation.md), [detached](../t04-detached-workers.md), [filesystem](../filesystem-tools.md).

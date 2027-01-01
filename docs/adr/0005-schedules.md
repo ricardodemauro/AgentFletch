@@ -4,7 +4,7 @@ Recorded 2026-12-31 · Shipped locally · Supersedes none · Superseded by none
 
 **Context** — Recurrence must survive restarts without turning duplicate callbacks into duplicate effects.
 
-**Decision** — EF owns definitions, immutable revisions, the occurrence ledger and history. Quartz persists a separate timing projection with ID-only work. Each schedule has one persistent thread and registered target. Admission correlates each occurrence to a distinct run. Keep only the latest unclaimed busy slot. Offline catch-up defaults to the latest within 60 minutes. Resolve a clock gap to the first valid minute and a fold once at the earlier instant. A 20-minute default deadline starts at admission, subject to tighter agent limits.
+**Decision** — EF owns definitions, immutable revisions, the occurrence ledger and history. Quartz persists a separate timing projection with ID-only work. Each schedule has one persistent thread and registered target. Admission correlates each occurrence to a distinct run. Keep only the latest unclaimed busy slot. Offline catch-up defaults to the latest within 60 minutes. By default, resolve a clock gap to the first valid minute and a fold once at the earlier instant. An owner may instead skip a gap or choose the later instant. A 20-minute default deadline starts at admission, subject to tighter agent limits.
 
 **Alternatives** — Keeping business history in Quartz would couple operator evidence to a replaceable timer. Queueing all missed slots would cause bursts and process stale instructions.
 

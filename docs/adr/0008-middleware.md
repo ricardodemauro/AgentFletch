@@ -8,7 +8,7 @@ Recorded 2027-01-01 · Shipped locally · Supersedes none · Superseded by none
 
 **Alternatives** — Editing stored results would corrupt recovery evidence. Blanket retries cannot distinguish temporary reads from an unknown effect. Importing another agent runtime would duplicate execution ownership.
 
-**Consequences** — Projection must preserve call/result pairs and critical evidence. The optional summary selector extracts existing lines of older ordinary assistant replies. It preserves user text and must keep qualifications with claims. The approval callback must verify the current owner and revision before and after checkpointing. Streaming inspection buffers a bounded response and protects only the core boundary. Context budgets are estimates. Deterministic comparisons can establish mechanics only. Model routing, transient retries, rubric evaluation and emulation remain separate proposals.
+**Consequences** — Projection must preserve call/result pairs and critical evidence. The optional summary selector extracts existing lines of older ordinary assistant replies. It preserves user text and must keep qualifications with claims. The approval callback must verify the current owner and revision before and after checkpointing. Streaming inspection buffers a bounded response and protects only the core boundary. Context budgets are estimates. Deterministic comparisons can establish mechanics only. ModelNext already permits client selection and a limited retry before the first update. Expanded routing and retry policies, rubric evaluation and emulation remain separate proposals.
 
 **Implementation sequence**
 
