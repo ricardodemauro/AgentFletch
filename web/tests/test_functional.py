@@ -145,6 +145,32 @@ class PublicReview(unittest.TestCase):
                     self.assertEqual(stop.exception.args, (expected,))
             self.assertEqual(output.getvalue(), "")
 
+    def test_alternate_review_is_pinned_and_offline_only(self):
+        import readiness as r
+        request = dict(model=r.DEEPSEEK, stream=True, max_completion_tokens=1536,
+                       messages=[dict(role="system", content=r.SYSTEM), dict(role="user", content=r.PROMPT)])
+        body = json.dumps(request).encode()
+        with patch("socket.socket.connect", side_effect=AssertionError("network")) as connect:
+            payload = r.admission(body, r.DEEPSEEK)
+            self.assertEqual(len(payload), 1418)
+            with self.assertRaisesRegex(ValueError, "scope"):
+                r.admission(body)
+            with self.assertRaisesRegex(ValueError, "review-model"):
+                r.admission(body, "deepseek-v4.1-flash")
+            with patch.dict(r.FINGERPRINTS, {r.DEEPSEEK: r.REQUEST}):
+                with self.assertRaisesRegex(ValueError, "fingerprint"):
+                    r.admission(body, r.DEEPSEEK)
+            with self.assertRaisesRegex(ValueError, "review-model"):
+                r.exercise(None, None, None, r.ReviewMeter(), r.DEEPSEEK)
+            raw = r.mock("reply", model=r.DEEPSEEK)
+            r.offline_usage(raw, len(payload), r.DEEPSEEK)
+            for sample, reason in ((r.mock("reply"), "model"),
+                                   (raw.replace(b"430", b"431"), "usage-total"),
+                                   (raw.replace(b"64", b"63"), "fixture-usage")):
+                with self.assertRaisesRegex(ValueError, reason):
+                    r.offline_usage(sample, len(payload), r.DEEPSEEK)
+            connect.assert_not_called()
+
     def test_only_frozen_excerpts_and_one_tool_free_exchange(self):
         import readiness as r
         import workspace_stages as w
