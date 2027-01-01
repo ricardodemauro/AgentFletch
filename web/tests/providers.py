@@ -694,6 +694,7 @@ def verify(site, fixture, browser):
         state(tab, "Read only")
         expect(tab.locator("article:not(.user)").last).to_contain_text("README.md lines 2 and 4")
         assert snapshot(tab)["checklist"] == skilled["checklist"]
+        expect(tab.get_by_text("original workspace and skill grants", exact=False)).to_be_visible()
         current = tab.request.get(site.origin + '/api/agents/details').json()
         assert not {qa, analyst, both}.intersection(d['agent'] for d in current)
         denied(tab, agentId=qa)

@@ -152,7 +152,7 @@ class Chat {
   cloudPlanner() { return this.agent() === 'Schedule planner · Ollama GPT-OSS 120B'; }
   planning() { return this.cloudPlanner() || this.agent() === 'Schedule planner · local'; }
   editing() { return this.details()?.kind === 'editor' || (!!this.active()?.archived && this.agent().startsWith("Workspace Editor · ")); }
-  workspace() { return this.details()?.kind === 'workspace' || (!!this.active()?.archived && this.agent().startsWith('Workspace · ')); }
+  workspace() { return this.details()?.kind === 'workspace' || (this.active()?.model?.configured === false && this.agent().startsWith('Workspace · ')); }
   hasSkill(id: string) { return this.workspace() && this.details()?.skills.some(s => s.id === id); }
   personal() { return this.workspace() || this.agent() === 'Personal assistant'; }
   cloudList() { return this.personal() || this.agent() === 'Cloud checklist'; }
