@@ -27,3 +27,9 @@ For example, `ContextBudget = new ContextBudgetMiddleware(8192, 1536, 3)` estima
 ## Distinguish refusal from uncertainty
 
 `ToolErrors = new ToolErrorMiddleware()` applies the hybrid error contract to ordinary agents. Invalid input returns a safe correction with `executed:false`. A tool may successfully return a typed refusal, so check the actual result before relying on evidence. Lost settlement gives `uncertain_effect` with unknown execution and no retry. The runner refuses new ordinary dispatch on a thread with an unresolved uncertain receipt while the policy is enabled. Keep it enabled on reopen. Linked work retains its existing explicit clearance workflow. Middleware grants no clearance.
+
+## Require owner confirmation
+
+Set `ToolPolicy = new ToolPolicyMiddleware(["edit_file"], lookup)`. Use effective native names, including those behind the proxy. The host owns the authenticated decision store. In a final tool callback, match a single-use owner-approved change against the exact operation, atomically bind that decision to the newly assigned thread/run/call, and save `ToolApproval.For(owner, grantRevision, agent.Id, context)`. Alternatively obtain explicit confirmation during that callback. A model proposal, tool output or digest alone cannot approve anything.
+
+The lookup receives only the receipt key. It must return null for a different owner, expired or revoked decision, stale resource revision or unavailable evidence. It must be fast, safe to repeat and independent of user/model claims. The runner compares the exact effective JSON digest and binding before the executing checkpoint and checks again immediately before invocation. A late change retains uncertainty and blocks further ordinary runs with this policy on reopen. Keep native revision checks and effect fencing at the destination. No callback can atomically revoke an already dispatched operation.

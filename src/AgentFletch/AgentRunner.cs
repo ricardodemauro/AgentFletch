@@ -413,7 +413,7 @@ public sealed partial class AgentRunner(IAgentStore store)
             ? [new RunContext(run.ThreadId, run.Id, run.Input) { IsHostInitiated = turn.HostInput != null, ContinuationOf = run.ContinuationOf, DeliveryId = run.DeliveryId }]
             : Identities(claim);
         var scope = new MiddlewareScope(stop);
-        bool structured = agent.Discovery != null || agent.Middleware.ToolErrors != null;
+        bool structured = agent.Discovery != null || agent.Middleware.ToolErrors != null || agent.Middleware.ToolPolicy != null;
         var loops = agent.Middleware.LoopDetection is { } policy ? new LoopDetectionMiddleware.Tracker(policy) : null;
         bool retrying = false;
         try

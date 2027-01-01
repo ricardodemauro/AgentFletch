@@ -11,6 +11,7 @@ internal sealed class ToolPlan(ToolCallBlock original, ToolContext context, Canc
     public ToolCallBlock Call { get => _call ?? original; private set => _call = value; }
     public MiddlewareScope Scope { get; } = new(stop);
     private bool _approved;
+    private ToolApproval? _confirmation;
     private bool Proxy => session != null && original.Name == "call_tool";
     public string RequestedName => Proxy ? DeferredCalls.Target(original) ?? original.Name : original.Name;
     private string Rejection { get; set; } = !structured ? "Tool request rejected." : ToolErrorMiddleware.Reject("permission_denied");
@@ -30,9 +31,13 @@ internal sealed class ToolPlan(ToolCallBlock original, ToolContext context, Canc
 
     public ToolCallBlock Projected => Proxy && Call.Name != original.Name ? DeferredCalls.Wrap(Call) : Call;
 
-    public bool StillAllowed(AgentDefinition agent) => session == null ||
-        session.Denial(context, Call.Name, Proxy) == null && agent.Discovery!.Permits(context, Call) &&
-        agent.AllowTool?.Invoke(context, Call) != false;
+    private bool Confirmed(AgentDefinition agent) =>
+        agent.Middleware.ToolPolicy?.Allows(agent.Id, context, Call, ref _confirmation) != false;
+
+    public bool StillAllowed(AgentDefinition agent) =>
+        (session == null || session.Denial(context, Call.Name, Proxy) == null && agent.Discovery!.Permits(context, Call)) &&
+        (session == null && agent.Middleware.ToolPolicy == null || agent.AllowTool?.Invoke(context, Call) != false) &&
+        Confirmed(agent);
 
     public async ValueTask PrepareAsync(AgentDefinition agent)
     {
@@ -109,7 +114,8 @@ internal sealed class ToolPlan(ToolCallBlock original, ToolContext context, Canc
         {
             if ((session != null || !agent.Middleware.Tool.IsEmpty) && !_approved)
                 return null;
-            return Validate(agent, Call);
+            var prepared = Validate(agent, Call);
+            return Confirmed(agent) ? prepared : null;
         }
         catch (Exception)
         {

@@ -246,4 +246,53 @@ public sealed class DeferredToolTests : IDisposable
             Assert.Contains("no_progress", receipt.Result!.Text);
         }
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OwnerConfirmationBindsEffectiveArgumentsRunAndBothSidesOfExecutingCheckpoint(bool proxy)
+    {
+        var probe = new Probe(proxy ? "fetch_page" : "read_file");
+        ChatScript Invoke() => Batch(Call("repeat", proxy ? "2" : 2, proxy, probe.Name));
+        ChatScript Done() => new([new(ChatRole.Assistant, "done") { FinishReason = ChatFinishReason.Stop }]);
+        using var model = new ScriptedChatClient(Batch(Load()), Invoke(), Done(), Batch(Load()), Invoke(), Done(),
+            Batch(Load()), Invoke(), Done(), Batch(Load()), Invoke());
+        ToolApproval? approved = null;
+        int checks = 0;
+        int attempt = 0;
+        ValueTask Confirm(ToolCallContext context, ToolNext next, CancellationToken token)
+        {
+            if (context.Call.Name == probe.Name)
+            {
+                attempt++;
+                if (attempt != 2) approved = ToolApproval.For("owner", "r1", "lead", context);
+                if (attempt == 3)
+                {
+                    next(JsonElement.Parse("""{"queries":[{"limit":3}]}"""));
+                    return ValueTask.CompletedTask;
+                }
+            }
+            next();
+            return ValueTask.CompletedTask;
+        }
+        ToolApproval? Lookup(ToolContext key)
+        {
+            if (attempt == 4 && ++checks == 2) return approved! with { Revision = "r2" };
+            return approved;
+        }
+        var agent = Registry(probe, model, new(tool: [Confirm]) { ToolPolicy = new([probe.Name], Lookup) })
+            .Get("lead").Definition;
+        var path = Path.Join(_root.FullName, "db");
+        var runner = new AgentRunner(await SqliteAgentStore.OpenAsync(path, Token));
+        var thread = await runner.CreateThreadAsync(agent.Id, Token);
+        for (int i = 0; i < 4; i++) await runner.RunAsync(agent, thread.Id, "check", Token);
+        var reopened = await SqliteAgentStore.OpenAsync(path, Token);
+        var snapshot = await reopened.ReadAsync(thread.Id, Token);
+        var receipts = snapshot.Runs.Select(r => snapshot.Invocations.Single(i => i.RunId == r.Id && i.Call.CallId == "repeat")).ToArray();
+        Assert.Equal([InvocationStatus.Succeeded, InvocationStatus.Rejected, InvocationStatus.Rejected,
+            InvocationStatus.Uncertain], receipts.Select(i => i.Status));
+        Assert.Equal(receipts[0].RunId, Assert.Single(probe.Calls).RunId);
+        Assert.Equal(RunFailure.Rejected, (await new AgentRunner(reopened).RunAsync(agent, thread.Id, "stop", Token)).Run.Failure);
+        Assert.Equal(11, model.Requests.Length);
+    }
 }
