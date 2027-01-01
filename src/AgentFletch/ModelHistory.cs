@@ -35,6 +35,8 @@ internal static class ModelHistory
     {
         var brief = frames?.PendingInput is { } input ? Label(input.Text, input.Target == null) : linked?.Mandatory;
         if (hostInput != null) brief = HostLabel(hostInput);
+        var limit = agent.Middleware.ToolResultLimit;
+        if (limit != null) current = current.ConvertAll(limit.Project);
         var remaining = Available(agent, brief) - current.Sum(Size);
         if (remaining < 0)
             return null;
@@ -136,6 +138,7 @@ internal static class ModelHistory
 
         AgentMessage Previous(AgentMessage message)
         {
+            if (limit != null) message = limit.Project(message);
             if (dispatched == null || !message.Content.OfType<ToolCallBlock>().Any(IsInner))
                 return message;
             return new(message.ThreadId, message.RunId, message.Ordinal, message.CreatedUtc, message.Role,

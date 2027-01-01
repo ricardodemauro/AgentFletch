@@ -39,6 +39,7 @@ public sealed class AgentMiddleware(IEnumerable<RunMiddleware>? run = null,
 {
     public ImmutableArray<RunMiddleware> Run { get; } = Snapshot(run);
     public ImmutableArray<ModelMiddleware> Model { get; } = Snapshot(model);
+    public ToolResultLimitMiddleware? ToolResultLimit { get; init; }
     public ImmutableArray<ToolMiddleware> Tool { get; } = Snapshot(tool);
 
     private static ImmutableArray<T> Snapshot<T>(IEnumerable<T>? source) where T : Delegate
