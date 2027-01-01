@@ -97,7 +97,7 @@ def verify_markdown(site, browser):
         state(tab, "Ready")
         expect(tab.locator("article ol a")).to_have_text("Docs")
         tab.locator("aside .primary").click()
-        tab.get_by_label("Agent").select_option("Echo")
+        tab.get_by_label("Agent", exact=True).select_option("Echo")
         source = r"""## Trip plan
 
 > *Note* and ~~old~~ `code`
@@ -128,16 +128,27 @@ def verify_markdown(site, browser):
         editor(tab).press("Enter")
         expect(stream).to_contain_text("Departure station")
         expect(stream.locator("table")).to_have_count(0)
+        log = tab.get_by_role("main", name="Conversation history")
+        tab.wait_for_function("document.querySelector('main').scrollTop > 50")
+        log.evaluate("el => el.scrollTop = 10")
+        latest = button(tab, "Latest reply")
+        expect(latest).to_be_in_viewport()
         tab.evaluate("window.advance()")
         expect(stream.locator("table")).to_have_count(1)
         tab.evaluate("window.advance()")
         expect(stream.locator("pre")).to_be_visible()
+        assert log.evaluate("el => el.scrollTop") == 10
         expect(stream.locator("a,script,img,svg[onload]")).to_have_count(0)
         tab.evaluate("window.advance()")
         reply = tab.locator("article:not(.stream) af-markdown")
         expect(reply.get_by_role("heading", level=2)).to_have_text("Trip plan")
         state(tab, "Ready")
         expect(tab.locator("article.user")).to_have_text(source)
+        assert log.evaluate("el => el.scrollTop") == 10
+        latest.focus()
+        latest.press("Enter")
+        expect(reply.locator("..")).to_be_focused()
+        expect(reply.get_by_role("heading", name="Trip plan")).to_be_in_viewport()
         expect(tab.locator("article.user table,article.user a")).to_have_count(0)
         expect(reply.locator("blockquote em")).to_have_text("Note")
         expect(reply.locator("blockquote code")).to_have_text("code")
@@ -216,7 +227,7 @@ def verify(site, browser):
         state(desktop, "Ready")
         # The longest agent option sets the intrinsic width even before selection.
         desktop.set_viewport_size({"width": 320, "height": 568})
-        desktop.get_by_label("Agent").select_option("Background workshop")
+        desktop.get_by_label("Agent", exact=True).select_option("Background workshop")
         expect(button(desktop, "New background check")).to_be_visible()
         assert desktop.evaluate("document.documentElement.scrollWidth <= 320")
         expect(desktop.get_by_role("status")).to_be_in_viewport(ratio=1)
@@ -226,7 +237,7 @@ def verify(site, browser):
         desktop.keyboard.press("Escape")
         expect(menu).to_be_focused()
         desktop.set_viewport_size({"width": 1380, "height": 900})
-        desktop.get_by_label("Agent").select_option("Outline")
+        desktop.get_by_label("Agent", exact=True).select_option("Outline")
         start(desktop)
         link = desktop.url
         with mobile.expect_websocket() as connection:
@@ -550,7 +561,7 @@ def verify_handoff(site, browser):
         tab.goto(site.origin)
         pair(tab, site)
         state(tab, "Ready")
-        tab.get_by_label("Agent").select_option("Task review")
+        tab.get_by_label("Agent", exact=True).select_option("Task review")
         button(tab, "Start task review").click()
         state(tab, "Lead · Ready")
         link = tab.url
@@ -689,7 +700,7 @@ def verify_linked(site, browser):
     report = "Prepare 18 packs for 16 attendees, including 2 spares."
 
     def launch(available=False):
-        tab.get_by_label("Agent").select_option("Workshop planner")
+        tab.get_by_label("Agent", exact=True).select_option("Workshop planner")
         button(tab, "Start workshop").click()
         tab.get_by_label("Attendees").fill("16")
         if available:
@@ -865,7 +876,7 @@ def verify_background(site, browser):
     report = "Prepare 26 packs for 24 attendees, including 2 spares."
 
     def launch(manual, *, switch=False):
-        tab.get_by_label("Agent").select_option("Background workshop")
+        tab.get_by_label("Agent", exact=True).select_option("Background workshop")
         button(tab, "New background check").click()
         attendees = tab.get_by_label("Attendees")
         attendees.fill("24")

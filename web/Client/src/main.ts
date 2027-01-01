@@ -5,7 +5,7 @@ import { Schedules } from './schedules';
 import { DraftReview } from './draft-review';
 import { Markdown } from './markdown';
 import { ReviewPanel } from './review';
-import { afterNextRender, Component, HostListener, inject, Injector, signal } from '@angular/core';
+import { afterNextRender, Component, ElementRef, HostListener, inject, Injector, signal, viewChild } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { HttpClient, HttpErrorResponse, provideHttpClient, withXsrfConfiguration } from '@angular/common/http';
 import { bootstrapApplication } from '@angular/platform-browser';
@@ -48,6 +48,9 @@ class Chat {
   private injector = inject(Injector);
   private socket?: WebSocket;
   private generation = 0;
+  private transcript = viewChild<ElementRef<HTMLElement>>('transcript');
+  private lastTop = 0;
+  readingEarlier = signal(false);
   pending = signal<Mutation | null>(null);
   uncertain = signal(false);
   queue = signal<Queue>({steering: [], followUp: []});
@@ -233,6 +236,8 @@ class Chat {
     clearTimeout(this.acknowledgement);
     this.catchingUp.set(false);
     this.generation++;
+    this.lastTop = 0;
+    this.readingEarlier.set(false);
     this.socket?.close();
     this.socket = undefined;
     this.messages.set([]);
@@ -523,6 +528,9 @@ class Chat {
       if (gen !== this.generation) return;
       this.messages.set(messages);
       this.state.set('Read only');
+      afterNextRender(() => {
+        if (gen === this.generation && !this.readingEarlier()) this.scrollToLatest();
+      }, {injector: this.injector});
     } catch (e) {
       if (gen !== this.generation) return;
       if (e instanceof HttpErrorResponse && e.status === 401) return this.accessEnded();
@@ -625,7 +633,7 @@ class Chat {
           this.flushTimer = undefined;
           this.partial.update(text => text + this.pendingText);
           this.pendingText = '';
-          requestAnimationFrame(() => this.scrollToLatest());
+          requestAnimationFrame(() => { if (gen === this.generation) this.scrollToLatest(); });
         }, 75);
         return;
       } else if (event.type === 'agent_settled') {
@@ -635,7 +643,7 @@ class Chat {
           if (gen === this.generation) this.error.set('Thread list out of date. Refresh to check.');
         });
       }
-      requestAnimationFrame(() => this.scrollToLatest());
+      requestAnimationFrame(() => { if (gen === this.generation) this.scrollToLatest(); });
     };
   }
 
@@ -649,9 +657,29 @@ class Chat {
     this.partial.set('');
   }
 
+  trackReading(log: HTMLElement) {
+    // A growing reply can increase the gap without the reader scrolling up.
+    if (log.scrollHeight - log.clientHeight - log.scrollTop <= 2) this.readingEarlier.set(false);
+    else if (log.scrollTop < this.lastTop) this.readingEarlier.set(true);
+    this.lastTop = log.scrollTop;
+  }
+
   private scrollToLatest() {
-    const log = document.querySelector('main');
-    if (log) log.scrollTop = log.scrollHeight;
+    const log = this.transcript()?.nativeElement;
+    if (!log || this.readingEarlier()) return;
+    this.trackReading(log);
+    if (!this.readingEarlier()) {
+      log.scrollTop = log.scrollHeight;
+      this.lastTop = log.scrollTop;
+    }
+  }
+
+  latestReply(log: HTMLElement) {
+    const reply = Array.from(log.querySelectorAll<HTMLElement>('article.reply')).at(-1);
+    if (!reply) return;
+    reply.focus({preventScroll: true});
+    reply.scrollIntoView({block: 'start'});
+    this.trackReading(log);
   }
 
   key(event: KeyboardEvent) {

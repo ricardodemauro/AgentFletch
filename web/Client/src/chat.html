@@ -145,7 +145,7 @@
         </details>
       }
     }
-    <main>
+    <main #transcript (scroll)="trackReading(transcript)" tabindex="0" aria-label="Conversation history">
       @if (!messages().length && state() === 'Ready') {
         <div class="center welcome">
           <svg class="large"><use href="#bird"/></svg>
@@ -236,7 +236,8 @@
       }
       <div class="column" role="log" aria-label="Messages">
         @for (message of messages(); track $index) {
-          <article [class.user]="message.role === 'user'">
+          <article [class.user]="message.role === 'user'" [class.reply]="message.role === 'assistant'"
+                   [attr.tabindex]="message.role === 'assistant' ? -1 : null">
             @if (message.role === 'assistant') { <b><svg><use href="#bird"/></svg>{{agentLabel()}}</b> }
             @for (block of message.content; track $index) {
               @if (block.type === 'text') {
@@ -274,11 +275,14 @@
             </div>
           }
         }
-        @if (partial()) { <article class="stream"><b><svg><use href="#bird"/></svg>{{agentLabel()}}</b>@if (active()?.reader || editing() || planning()) { <div>{{partial()}}</div> } @else { <af-markdown [source]="partial()" [streaming]="true" /> }</article> }
+        @if (partial()) { <article class="stream reply" tabindex="-1"><b><svg><use href="#bird"/></svg>{{agentLabel()}}</b>@if (active()?.reader || editing() || planning()) { <div>{{partial()}}</div> } @else { <af-markdown [source]="partial()" [streaming]="true" /> }</article> }
         @else if (catchingUp() && state() === 'Working') { <p>Reconnected during a reply. Waiting for the saved conversation…</p> }
         @else if (state() === 'Working') { <p>Preparing reply…</p> }
       </div>
     </main>
+    @if (readingEarlier() && (partial() || messages().at(-1)?.role === 'assistant')) {
+      <button class="latest" (click)="latestReply(transcript)"><span aria-hidden="true">↓</span>Latest reply</button>
+    }
     <div class="column bottom">
       @let busy = state() === 'Working';
       @let paused = state() === 'Paused';
