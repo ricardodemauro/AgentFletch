@@ -134,6 +134,11 @@
               <p>{{configured() ? 'This selection stays with the conversation. Start a new chat to change models.' : cloudList() ? 'Configure Ollama on the host and restart, or choose the local Checklist.' : 'Configure Ollama or OpenRouter on the host and restart it, or choose a local agent.'}}</p>
               }
             }
+          } @else if (planning()) {
+            <h1>Plan a weekly Outline draft</h1>
+            <p>Local commands only. Start with <code>list</code> to check for existing drafts. Example for Mondays (0 Sunday to 6 Saturday)</p>
+            <p><code>create | Status | Europe/Lisbon | 09:00 | 1 | Outline blockers</code></p>
+            <p>20 minute timeout · 60 minute catch-up. Drafts stay inactive. Repeating a create command finds the same draft, even after archive. Sign out to revoke chat access.</p>
           } @else if (agent() === 'Researcher · DDGS 9.16.1 (offline)') {
             <h1>Check a documentation source</h1>
             <p>Try “What limits the number of results?” This local demo searches synthetic DDGS metadata and cites the approved PyPI link. No live lookup.</p>
@@ -167,7 +172,7 @@
             @if (message.role === 'assistant') { <b><svg><use href="#bird"/></svg>{{agent()}}</b> }
             @for (block of message.content; track $index) {
               @if (block.type === 'text') {
-                @if (message.role === 'assistant' && !editing()) { <af-markdown [source]="block.text" /> }
+                @if (message.role === 'assistant' && !editing() && !planning()) { <af-markdown [source]="block.text" /> }
                 @else { <div>{{block.text}}</div> }
               }
             }
@@ -196,7 +201,7 @@
             </div>
           }
         }
-        @if (partial()) { <article class="stream"><b><svg><use href="#bird"/></svg>{{agent()}}</b>@if (editing()) { <div>{{partial()}}</div> } @else { <af-markdown [source]="partial()" [streaming]="true" /> }</article> }
+        @if (partial()) { <article class="stream"><b><svg><use href="#bird"/></svg>{{agent()}}</b>@if (editing() || planning()) { <div>{{partial()}}</div> } @else { <af-markdown [source]="partial()" [streaming]="true" /> }</article> }
         @else if (catchingUp() && state() === 'Working') { <p>Reconnected during a reply. Waiting for the saved conversation…</p> }
         @else if (state() === 'Working') { <p>Preparing reply…</p> }
       </div>
@@ -208,10 +213,17 @@
       @let count = queue().steering.length + queue().followUp.length;
       @let blocked = !!pending() || uncertain();
       @if (active()?.archived) {
+        @if (planning()) {
+          <p class="notice">Read-only planner history. Start a new authorized planner chat to manage drafts.</p>
+        } @else {
         <p class="notice">Read-only history. The editor grant changed. Start a new chat to use the currently approved files.</p>
+        }
       } @else if (active()?.model?.configured === false) {
         <p class="notice">Saved history only. Restore the {{target()?.provider}} key{{workspace() ? ' and original workspace and skill grants' : agent() === 'Directory' ? ' and Directory grant' : personal() ? ' and Personal assistant grant' : cloudList() ? ' and checklist grant' : ''}} on the host and restart to continue this chat.</p>
       } @else {
+      @if (planning()) {
+        <div class="routing">Inactive drafts · list · show | ID · edit | ID | version | title | zone | HH:mm | days | instructions · archive | ID | version</div>
+      }
       @if (editing()) {
         <div class="routing">{{files().join(' · ')}} · Create and Edit send instructions and edit contents to Ollama Cloud.
           Charges may apply. Public data only. Approval stays local.</div>
@@ -275,7 +287,7 @@
       }
       @if (!recovery) {
         <div class="composer">
-          <textarea rows="2" aria-label="Message" maxlength="4000" [placeholder]="'Message ' + agent() + '…'" [value]="draft()"
+          <textarea rows="2" aria-label="Message" [attr.maxlength]="planning() ? 1024 : 4000" [placeholder]="'Message ' + agent() + '…'" [value]="draft()"
             (input)="draft.set($any($event.target).value)" (keydown)="key($event)" [readOnly]="pending() === 'prompt' || pending() === 'steer' || pending() === 'follow_up' || state() === 'Connecting' || (!active() && state() !== 'Ready')"></textarea>
           @if (!busy) {
             <button aria-label="Send" [disabled]="blocked || (remote() && !target()?.configured) || !draft().trim() || state() !== 'Ready'" (click)="send()">
@@ -284,7 +296,7 @@
           }
         </div>
       }
-      @if (busy) {
+      @if (busy && !planning()) {
         <div class="choices">
           <button [disabled]="blocked || !draft().trim()" (click)="act('steer')">Steer<span>Next safe turn</span></button>
           <button [disabled]="blocked || !draft().trim()" (click)="act('follow_up')">Follow up<span>After this work</span></button>

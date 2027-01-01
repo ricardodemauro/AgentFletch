@@ -10,4 +10,6 @@ Recorded 2026-12-31 · Shipped locally · Supersedes none · Superseded by none
 
 **Consequences** — A reconciliation step is necessary. Pause prevents new admissions. A deadline signal cannot release an unsettled lease. A separate finite revocable grant survives browser logout. The ordinary app defaults to planning, with explicit local scripted execution only. The one-shot model pilot did not enable recurring paid work.
 
+**Local planner amendment** — [Owner-selected draft chat](../../web/README.md#manage-drafts-in-local-chat) reuses the scheduling-v1 disclosure, typed draft tools and owner ledger. A local command interpreter makes each change explicit. Each conversation binds to one browser session and refuses queued inputs. New sessions require a new chat. A grant to plan cannot issue an execution permit. The planner has no timing loop or provider access. We chose this over a cloud planning agent to keep draft content local and avoid inferred mutation authority. The tradeoff is explicit command syntax and a single supported weekly target.
+
 **Evidence** — [Design](../v3-scheduling.md), [walkthrough and pilot](../v3-handoff.md), [local controls](https://github.com/ricardodemauro/AgentFletch/pull/178).

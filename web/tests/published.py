@@ -29,9 +29,9 @@ class Site:
         self.cookies = SimpleCookie()
 
     @contextmanager
-    def running(self, fixture=None, *, directory=False, checklist=False, hosted=False, personal=False, workspace=None, test_plan=None, research=False, author=None, notes=None, files=None, lab=False, schedules=None, prior_reviews=False):
+    def running(self, fixture=None, *, directory=False, checklist=False, hosted=False, personal=False, workspace=None, test_plan=None, research=False, author=None, notes=None, files=None, lab=False, planner=False, schedules=None, prior_reviews=False):
         self.cookies.clear()
-        env = {k: v for k, v in os.environ.items() if k not in ('AGENTFLETCH_LOCAL_SCHEDULES', 'OLLAMA_API_KEY', 'OPENROUTER_API_KEY', 'AGENTFLETCH_EDITOR', 'AGENTFLETCH_EDITOR_FILES', 'AGENTFLETCH_SKILL_AUTHOR', 'AGENTFLETCH_RESEARCH', 'AGENTFLETCH_DIRECTORY', 'AGENTFLETCH_CHECKLIST', 'AGENTFLETCH_PERSONAL', 'AGENTFLETCH_WORKSPACE', 'AGENTFLETCH_TEST_PLAN', 'AGENTFLETCH_REVIEW_BUDGET')}
+        env = {k: v for k, v in os.environ.items() if k not in ('AGENTFLETCH_PLANNER', 'AGENTFLETCH_LOCAL_SCHEDULES', 'OLLAMA_API_KEY', 'OPENROUTER_API_KEY', 'AGENTFLETCH_EDITOR', 'AGENTFLETCH_EDITOR_FILES', 'AGENTFLETCH_SKILL_AUTHOR', 'AGENTFLETCH_RESEARCH', 'AGENTFLETCH_DIRECTORY', 'AGENTFLETCH_CHECKLIST', 'AGENTFLETCH_PERSONAL', 'AGENTFLETCH_WORKSPACE', 'AGENTFLETCH_TEST_PLAN', 'AGENTFLETCH_REVIEW_BUDGET')}
         executable = self.output / 'AgentFletch.Web.dll'
         if test_plan:
             assert fixture
@@ -67,6 +67,8 @@ class Site:
         if prior_reviews:
             assert fixture and personal and workspace and not extra and not hosted
             extra = ["--prior-reviews"]
+        if planner:
+            env["AGENTFLETCH_PLANNER"] = "weekly-v1"
         if schedules:
             assert not hosted and not fixture
             env['AGENTFLETCH_LOCAL_SCHEDULES'] = schedules

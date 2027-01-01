@@ -120,6 +120,7 @@ class Chat {
   models = signal<ModelOption[]>([]);
   modelId = signal('');
   completed(list: Checklist) { return list.items.filter(item => item.status === 'completed').length; }
+  planning() { return this.agent() === 'Schedule planner · local'; }
   editing() { return this.agent().startsWith("Workspace Editor · "); }
   workspace() { return this.agent().startsWith('Workspace · '); }
   hasSkill(name: string) { return this.workspace() && this.agent().split(' · ').at(-2)?.split(' + ').includes(name); }
@@ -299,7 +300,7 @@ class Chat {
   async send() {
     if (this.remote() && !this.target()?.configured) return;
     const message = this.draft().trim();
-    if ((!message && !this.panel()) || message.length > 4000 || this.pending() || this.uncertain() || this.state() !== 'Ready') return;
+    if ((!message && !this.panel()) || message.length > (this.planning() ? 1024 : 4000) || this.pending() || this.uncertain() || this.state() !== 'Ready') return;
     this.error.set('');
     const gen = this.generation;
     if (!this.active()) {

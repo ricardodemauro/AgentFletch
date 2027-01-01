@@ -20,6 +20,43 @@ Open https://localhost:7246 on that machine. Trust the local development certifi
 
 Use a trusted workstation and browser profile without untrusted local HTTPS services. Cookies are scoped to localhost, **not isolated by port**. Do not expose via a tunnel, reverse proxy, public binding or shared environment. The host checks the exact Host and mutation Origin, requires a secure strict XSRF cookie plus Angular header, and independently checks session and Origin on WebSocket upgrade. Sign out closes sockets and rotates the pairing code. Restart invalidates sessions. Eight hours after pairing the socket expires and the next session check generates a new code. If browser cookies are lost, restart the process.
 
+### Manage drafts in local chat
+
+Start the published host from its output directory with
+`AGENTFLETCH_PLANNER=weekly-v1 dotnet AgentFletch.Web.dll "$HOME/.agentfletch-chat"`.
+Leave `AGENTFLETCH_LOCAL_SCHEDULES` unset. The planner requires the ordinary
+local planning-only host. Pair, select **Schedule planner · local** in a new
+chat and send one command at a time. The first send authorizes this chat for
+the current owner session. The local client interprets explicit commands
+without a cloud model. No provider key is needed.
+
+```text
+list
+create | Monday review | Europe/Lisbon | 09:00 | 1 | Outline blockers from the supplied status notes
+show | ID
+edit | ID | 2 | Team review | Europe/Lisbon | 10:30 | 1,3 | Outline blockers for the team
+archive | ID | 3
+```
+
+Replace ID with the returned UUID and use the latest **Version** from
+`show`, which differs from the revision number. Check the list before
+creating. Use the returned `list | offset` command for another page.
+Times use a 24-hour clock and an IANA zone. Days run from Sunday (0) through
+Saturday (6). Commands are lowercase, limited to 1,024 characters, and
+fields cannot contain a pipe. New drafts use a 20-minute timeout and
+60-minute catch-up. Edits preserve both. Repeating a create command after
+trimming its fields returns the same draft, even after archival. Changing
+the fields creates a separate draft. To change an existing draft use `edit`.
+
+Each command runs alone. Review the saved result in **Schedules** after
+an interruption or conflict. Only this owner's planner-created weekly
+Outline drafts in the supported planning scope are visible to the agent.
+Archiving keeps history. These commands cannot enable, execute, or issue
+grants. Sign out to revoke access for all open planner chats. Session expiry
+and restart also leave old chats read-only. A newly authorized planner chat
+can manage the same eligible drafts. Unset the flag and restart to remove
+the planner from new chats.
+
 ### Offline distribution notices
 
 Keep the entire published `notices/` folder beside the host. It includes the [package inventory](Notices/README.txt), the project license, the Angular build's exact `3rdpartylicenses.txt` and the .NET license and notice files. These files stay outside the HTTP asset routes. The package test compares the inventory to the framework-dependent host's published dependency manifest. Review the inventory, source pins and notice files when upgrading the SDK, dependencies or frontend build. Reassess native assets for the target platform before redistribution. Self-contained and custom runtime builds require their own review.

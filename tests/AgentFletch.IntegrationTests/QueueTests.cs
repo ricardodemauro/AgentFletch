@@ -295,6 +295,27 @@ public class QueueTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task SingleCommandDoesNotQueueCompetingInputs(bool durable)
+    {
+        var (owner, other) = await StoresAsync(durable);
+        var runner = new AgentRunner(owner);
+        using var model = new ScriptedChatClient(Answer("done"));
+        var agent = new AgentDefinition("id", "", model, limits: new(maxQueuedInputs: 0));
+        var id = (await runner.CreateThreadAsync("id", Token)).Id;
+        await using var events = runner.StreamAsync(agent, id, "original", Token).GetAsyncEnumerator(Token);
+        Assert.True(await events.MoveNextAsync());
+        foreach (var kind in new[] { QueuedInputKind.Steering, QueuedInputKind.FollowUp })
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                new AgentRunner(other).EnqueueAsync(agent, id, kind, "replace", null, Token).AsTask());
+        while (await events.MoveNextAsync()) { }
+        var state = await owner.ReadAsync(id, Token);
+        Assert.Empty(state.PendingInputs);
+        Assert.Equal(RunStatus.Completed, Assert.Single(state.Runs).Status);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task BoundedAcceptanceAndCompetingClaims(bool durable)
     {
         var (owner, other) = await StoresAsync(durable);

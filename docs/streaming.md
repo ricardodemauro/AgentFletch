@@ -152,6 +152,8 @@ var pending = (await store.ReadAsync(thread.Id, token)).PendingInputs;
   Each input also has a UTF-8 limit of 262,144 bytes. The pending queues together
   default to 64 inputs and 1,048,576 UTF-8 bytes of text plus command IDs.
   Configure `maxInputBytes`, `maxQueuedInputs` and `maxQueueBytes` on `RunLimits`.
+  Set `maxQueuedInputs` to zero for single-command agents that cannot accept
+  steering or follow-up input. Ordinary prompts still require an idle thread.
 - At a completed assistant response or after **all** tool results, the owner
   checks steering before the next round. Each mode defaults to one FIFO item.
   `All` takes every currently pending item of that kind as separate user messages

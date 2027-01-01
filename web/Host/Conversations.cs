@@ -107,7 +107,10 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
 
     // The ordinary agent binding is immutable. Recheck the private marker
     // on every command and output record, including already-open sockets.
-    private bool Archived(Guid id, string binding) => models.Notes is { } notes && binding == notes.Label && !notes.Grant.Active(id);
+    private readonly ConcurrentDictionary<Guid, CancellationToken> _planning = new();
+    private bool Archived(Guid id, string binding) => binding == DraftPlanner.Label
+        ? !_planning.TryGetValue(id, out var session) || session.IsCancellationRequested
+        : models.Notes is { } notes && binding == notes.Label && !notes.Grant.Active(id);
     public bool StillAuthorized(Summary thread) => CatalogAgent(directory, thread.Id) == thread.Binding && !Archived(thread.Id, thread.Binding);
 
     private async Task<ThreadSnapshot?> Authorized(Guid id, CancellationToken token)
@@ -123,6 +126,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             _ when models.Workspace?.HasBinding(agent) == true => WorkspaceProfile.Known(state),
             _ when models.Notes?.Label == agent => WorkspaceEditor.Known(state),
             SkillAuthor.Label or SkillProposal.Label => SkillAuthor.Known(state),
+            DraftPlanner.Label => DraftPlanner.Known(state),
             Researcher.Label => Researcher.Known(state),
             DirectoryProfile.Binding => DirectoryProfile.Known(state),
             ChecklistClient.Agent or Models.ListBinding or Models.PersonalBinding => state.Invocations.All(i => i.Call.Name == TodoTool.ToolName) &&
@@ -181,7 +185,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         return Results.Ok(threads.OrderByDescending(t => t.Updated));
     }
 
-    public async Task<IResult> Create(CreateRequest request, CancellationToken token)
+    public async Task<IResult> Create(CreateRequest request, CancellationToken session, CancellationToken token)
     {
         if (!models.Agents.Contains(request.AgentId))
             return Results.BadRequest();
@@ -207,6 +211,12 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             _ => (await store.CreateThreadAsync(target, token), target)
         };
         if (models.Notes is { } notes && binding == notes.Label) notes.Grant.Bind(thread.Id);
+        if (binding == DraftPlanner.Label)
+        {
+            session.ThrowIfCancellationRequested();
+            _attached[thread.Id] = await DraftPlanner.Bind(store, models, directory, thread.Id, session);
+            _planning[thread.Id] = session;
+        }
         var path = Marker(thread.Id);
         await File.WriteAllTextAsync(path + ".tmp", binding, token);
         File.Move(path + ".tmp", path);
@@ -269,7 +279,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             return Results.NotFound();
         if (request.Snapshot != Snapshot(state))
             return Results.Conflict();
-        if (models.Bindings[state.Thread.AgentId].Dispatcher is not { } available)
+        if (Dispatcher(id, state.Thread.AgentId) is not { } available)
             return Results.Conflict();
         var dispatcher = _attached.GetOrAdd(id, available);
         return await dispatcher.TryDrainAsync(id, new(state.Thread, state.PendingInputs), token)
@@ -349,7 +359,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
     public async Task<IResult> History(Guid id, CancellationToken token)
     {
         if (await Authorized(id, token) is not { } state ||
-            (models.Bindings[state.Thread.AgentId].Dispatcher != null && !Archived(id, state.Thread.AgentId)) || CatalogAgent(directory, id) != state.Thread.AgentId)
+            (Dispatcher(id, state.Thread.AgentId) != null && !Archived(id, state.Thread.AgentId)) || CatalogAgent(directory, id) != state.Thread.AgentId)
             return Results.NotFound();
         return Results.Ok(state.Messages.Where(m => m.Role != MessageRole.Tool && m.Content.All(b => b is TextBlock))
             .Select(m => new
@@ -359,8 +369,11 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             }));
     }
 
+    private PiDispatcher? Dispatcher(Guid id, string binding) =>
+        binding == DraftPlanner.Label ? _attached.GetValueOrDefault(id) : models.Bindings[binding].Dispatcher;
+
     public Task<PiConnection> Attach(Summary thread, CancellationToken token) =>
-        _attached.GetOrAdd(thread.Id, models.Bindings[thread.Binding].Dispatcher!)
+        _attached.GetOrAdd(thread.Id, Dispatcher(thread.Id, thread.Binding)!)
             .AttachAsync(thread.Id, allowNewSession: false, token);
 
     public Task Stop() => Task.WhenAll(_attached.Select(entry => entry.Value.StopSessionAsync(entry.Key)).Append(Coordinator.Stop()).Append(_handoff?.Stop() ?? Task.CompletedTask).Append(Planner.Stop()).Append(Background.Stop()).Concat(_named.Values.Select(panel => panel.Stop())));

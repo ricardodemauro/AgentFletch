@@ -9,8 +9,99 @@ import sys
 from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
-from browser import button, pair
+from browser import button, pair, editor, state
 from published import Site
+
+
+def planner(site, browser):
+    label = "Schedule planner · local"
+    context = browser.new_context(ignore_https_errors=True, has_touch=True)
+    tab = context.new_page()
+    peer = context.new_page()
+
+    def send(command, expected):
+        replies = tab.locator("article:not(.user):not(.stream)")
+        before = replies.count()
+        editor(tab).fill(command)
+        button(tab, "Send").click()
+        expect(replies).to_have_count(before + 1)
+        expect(replies.last).to_contain_text(expected)
+        state(tab, "Ready")
+
+    def receipts():
+        with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
+            return db.execute("SELECT RunId,Name,Status FROM ToolInvocations ORDER BY rowid").fetchall()
+
+    with site.running(planner=True):
+        tab.goto(site.origin)
+        pair(tab, site)
+        state(tab, "Ready")
+        agents = tab.get_by_label("Agent", exact=True)
+        agents.select_option("Echo")
+        command = "create | Status | Europe/Lisbon | 09:00 | 1 | Outline blockers"
+        send(command, "Status")
+        assert not receipts()
+        button(tab, "＋ New chat").click()
+        agents.select_option(label)
+        send(command, "Paused · Revision 1 · Version 2")
+        link = tab.url
+        first = receipts()
+        assert len(set(r[0] for r in first)) == 1
+        assert [(name, status) for _, name, status in first] == [
+            ("list_skills", 3), ("load_skill", 3), ("list_agents", 3), ("create_schedule", 3)]
+        peer.goto(site.origin + "/schedules")
+        button_name = peer.get_by_role("main").get_by_role("button", name="Status")
+        button_name.click()
+        expect(peer.get_by_text("Paused · Revision 1")).to_be_visible()
+        key = peer.url.split("/")[-1]
+        send(command, key)
+        send("list", key)
+        send("show | " + key, "Europe/Lisbon")
+        tab.set_viewport_size({"width": 390, "height": 844})
+        send(f"edit | {key} | 2 | Monday review | Europe/Lisbon | 10:30 | 1 | Review blockers", "Revision 2 · Version 3")
+        assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        peer.get_by_label("Title", exact=True).fill("Stale")
+        button(peer, "Preview times").click()
+        button(peer, "Save draft").click()
+        expect(peer.get_by_role("alert")).to_contain_text("another tab")
+        send(f"archive | {key} | 2", "Draft changed")
+        assert not any(name == "archive_schedule" for _, name, _ in receipts())
+        send(f"archive | {key} | 3", "Archived · Revision 2 · Version 4")
+        peer.reload()
+        expect(peer.get_by_text("Archived · Revision 2")).to_be_visible()
+        expect(peer.get_by_text("Draft edited", exact=False).first).to_be_visible()
+        # Even a known ID for another Outline draft is outside the planner's namespace.
+        button(peer, "← All schedules").click()
+        button(peer, "＋ New schedule").click()
+        peer.get_by_label("Title", exact=True).fill("Owner only")
+        peer.get_by_label("Assigned agent").select_option("Outline")
+        peer.get_by_label("Instructions").fill("Private owner instructions")
+        button(peer, "Preview times").click()
+        button(peer, "Save draft").click()
+        expect(peer.get_by_text("Paused · Revision 1")).to_be_visible()
+        other = peer.url.split("/")[-1]
+        send(f"archive | {other} | 2", "Draft unavailable")
+        expect(tab.get_by_text("Private owner instructions")).to_have_count(0)
+        peer.reload()
+        expect(peer.get_by_text("Paused · Revision 1")).to_be_visible()
+        saved = receipts()
+        assert sum(name == "archive_schedule" for _, name, _ in saved) == 1
+        button(peer, "Sign out").click()
+        expect(tab.get_by_label("Pairing code")).to_be_visible()
+        tab.goto(link)
+        pair(tab, site)
+        state(tab, "Read only")
+        expect(editor(tab)).to_have_count(0)
+    with site.running():
+        tab.goto(link)
+        pair(tab, site)
+        state(tab, "Read only")
+        expect(tab.get_by_text("Archived · Revision 2 · Version 4", exact=False).last).to_be_visible()
+        assert label not in tab.request.get(site.origin + "/api/agents").json()
+        assert receipts() == saved
+        with sqlite3.connect(site.data / "agentfletch.db") as db:
+            assert db.execute("SELECT count(*) FROM Schedules").fetchone() == (2,)
+    context.close()
 
 
 def drafts(site, fixture, browser):
@@ -266,6 +357,8 @@ if __name__ == "__main__":
         verify(Site(Path(sys.argv[1]), folder), Path(sys.argv[2]).resolve(), browser)
         with TemporaryDirectory() as data:
             drafts(Site(Path(sys.argv[1]), data), Path(sys.argv[2]).resolve(), browser)
+        with TemporaryDirectory() as data:
+            planner(Site(Path(sys.argv[1]), data), browser)
         with TemporaryDirectory() as lab:
             rehearse(Site(Path(sys.argv[1]), lab), Path(sys.argv[2]).resolve(), browser)
         print("PASS schedules", browser.version)
