@@ -91,7 +91,9 @@ public sealed partial class AgentRunner(IAgentStore store)
         ArgumentNullException.ThrowIfNull(agent);
         var queue = Queue;
         var snapshot = await _store.ReadAsync(threadId, cancellationToken);
-        if (Validate(snapshot, agent) == null && _linked == null)
+        var history = Validate(snapshot, agent);
+        await agent.RequireCurrentReadScopeAsync(cancellationToken);
+        if (history == null && _linked == null)
             return await queue.EnqueueAsync(threadId, agent.Id, kind, input, commandId, agent.Limits, cancellationToken);
         ValueTask<QueuedInput> Write() => queue.EnqueueAsync(threadId, agent.Id, kind, input, commandId, agent.Limits,
             new(snapshot.Thread, snapshot.PendingInputs), cancellationToken);
@@ -235,8 +237,7 @@ public sealed partial class AgentRunner(IAgentStore store)
                 if (agent == null)
                     throw new InvalidOperationException("Missing owner.");
                 turn = new Turn(Validate(snapshot, agent));
-                if (agent.ReadAuthorized != null && !await agent.ReadAuthorized(startToken))
-                    throw new InvalidOperationException("Agent revision unavailable.");
+                await agent.RequireCurrentReadScopeAsync(startToken);
                 fromQueue = input == null && resume == null;
                 if (fromQueue)
                     queued--;

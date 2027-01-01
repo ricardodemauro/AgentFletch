@@ -85,14 +85,17 @@ public sealed class RevisionReaderTests : IDisposable
             Call("link", "read_file", new { root, path = "link" }), Done(), Done());
         using var b = new ScriptedChatClient(Call("wrong", "load_skill", new { skill_id = "summary" }),
             Call("read", "read_file", new { root, path = "guide.txt" }), Done());
-        ValueTask<AgentRegistration> Bind(AgentRevision row, IChatClient model, string? alias) =>
+        ValueTask<AgentRegistration> Bind(AgentRevision row, IChatClient model, string? alias, string? global = null) =>
             RevisionReaders.ResolveAsync(store, row.Binding, model, r => r.Id == row.Id && r.ProfileId == "demo-v1",
                 alias, _folder.FullName, ["read_file"], [new("summary", "Summarize"), new("review", "Review")],
-                _folder.FullName, null, Token);
+                null, global ?? _folder.FullName, Token);
+        await Assert.ThrowsAsync<ArgumentException>(() => Bind(reader, a, "manual", "relative").AsTask());
         await Assert.ThrowsAsync<InvalidOperationException>(() => Bind(reader, a, "changed").AsTask());
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             AgentRevision.ResolveAsync(store, reader.Binding, (_, _) => a, Token).AsTask());
-        var registry = new AgentRegistry([await Bind(reader, a, "manual"), await Bind(reviewer, b, null)]);
+        var registered = await Bind(reader, a, "manual");
+        File.WriteAllText(Path.Join(_folder.FullName, "summary", "SKILL.md"), "changed");
+        var registry = new AgentRegistry([registered, await Bind(reviewer, b, null)], _folder.FullName);
         var agent = registry.Get(reader.Binding).Definition;
         Assert.Throws<ArgumentException>(() => new AgentRegistry([new(agent, allowedSkills: ["review"])]));
         var runner = new AgentRunner(store);
@@ -137,7 +140,13 @@ public sealed class RevisionReaderTests : IDisposable
         var running = runner.RunAsync(agent, thread.Id, "read", Token);
         await barrier.Entered.WaitAsync(TimeSpan.FromSeconds(10), Token);
         live = false;
-        barrier.Release();
+        try
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                runner.EnqueueAsync(agent, thread.Id, QueuedInputKind.FollowUp, "later", cancellationToken: Token).AsTask());
+            Assert.Empty((await store.ReadAsync(thread.Id, Token)).PendingInputs);
+        }
+        finally { barrier.Release(); }
         await running;
         var receipt = Assert.Single((await store.ReadAsync(thread.Id, Token)).Invocations);
         Assert.Equal(InvocationStatus.Rejected, receipt.Status);

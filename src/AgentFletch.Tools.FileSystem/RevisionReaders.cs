@@ -53,7 +53,7 @@ public static class RevisionReaders
             OnDemand = menu.Length == 0 ? null : new SkillMenu(menu)
         };
         // Freeze the authorized recipes once. A later registry cannot substitute a global root.
-        var resolved = AgentSkills.Resolve(selection, globalSkillRoot);
+        var resolved = AgentSkills.Resolve(selection, globalSkillRoot == null ? null : AgentWorkspace.Normalize(globalSkillRoot));
         return new AgentRegistration(resolved.Definition, allowedSkills: scope.Skills, workspace: workspace)
         {
             OnDemand = resolved.OnDemand,

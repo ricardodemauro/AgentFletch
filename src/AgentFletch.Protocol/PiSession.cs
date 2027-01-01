@@ -171,6 +171,7 @@ internal sealed class PiSession
                 !_stop!.IsCancellationRequested && (command.Type != "prompt" || command.StreamingBehavior != null):
                 var kind = command.Type == "steer" || command.StreamingBehavior == "steer"
                     ? QueuedInputKind.Steering : QueuedInputKind.FollowUp;
+                await _host.Agent.RequireCurrentReadScopeAsync(token);
                 var item = await _host.Store.EnqueueAsync(Id, _host.Agent.Id, kind, command.Message!, command.Id,
                     _host.Agent.Limits, new(state.Thread, state.PendingInputs), token);
                 client.Respond(command.Reply(new { disposition = "queued" }));
