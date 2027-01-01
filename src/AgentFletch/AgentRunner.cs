@@ -414,6 +414,7 @@ public sealed partial class AgentRunner(IAgentStore store)
             : Identities(claim);
         var scope = new MiddlewareScope(stop);
         bool structured = agent.Discovery != null || agent.Middleware.ToolErrors != null || agent.Middleware.ToolPolicy != null;
+        var guard = agent.Middleware.SensitiveData;
         var loops = agent.Middleware.LoopDetection is { } policy ? new LoopDetectionMiddleware.Tracker(policy) : null;
         bool retrying = false;
         try
@@ -453,7 +454,7 @@ public sealed partial class AgentRunner(IAgentStore store)
                     break;
                 }
 
-                response = new(remaining, agent.Limits.MaxToolCalls - run.ToolCalls, seen);
+                response = new(remaining, agent.Limits.MaxToolCalls - run.ToolCalls, seen, guard);
                 IReadOnlyList<MessageBlock>? blocks = null;
                 bool awaitingFirstUpdate = false;
                 bool retry = false;
@@ -468,7 +469,7 @@ public sealed partial class AgentRunner(IAgentStore store)
                         break;
                     }
                     stop.ThrowIfCancellationRequested();
-                    if (turn.HostAllows?.Invoke(null) == false || session?.StillVisible() == false)
+                    if (guard?.Allowed(agent, context) == false || turn.HostAllows?.Invoke(null) == false || session?.StillVisible() == false)
                     {
                         await attempt.Scope.ExitAsync(MiddlewareOutcome.Rejected);
                         Fail(RunFailure.Rejected);
@@ -502,12 +503,17 @@ public sealed partial class AgentRunner(IAgentStore store)
                 retrying = false;
                 if (blocks == null || outcome != MiddlewareOutcome.Succeeded)
                 {
-                    foreach (var id in response.ProposedIds)
-                        rejected.Add(new(run.Id, id, "Tool request rejected."));
+                    if (guard == null)
+                        foreach (var id in response.ProposedIds)
+                            rejected.Add(new(run.Id, id, "Tool request rejected."));
                     Fail(response.Failure);
                     break;
                 }
 
+                if (guard != null)
+                    for (int i = 0; i < blocks.Count; i++)
+                        if (blocks[i] is TextBlock text)
+                            await EmitAsync(new TextDelta(run.Id, text.Text) { ContentIndex = i, Usage = response.Usage });
                 remaining -= response.Characters;
                 if (response.ProposedIds.Count == 0)
                     final = Message(MessageRole.Assistant, blocks);

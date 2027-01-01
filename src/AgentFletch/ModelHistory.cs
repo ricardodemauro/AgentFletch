@@ -36,7 +36,15 @@ internal static class ModelHistory
         var brief = frames?.PendingInput is { } input ? Label(input.Text, input.Target == null) : linked?.Mandatory;
         if (hostInput != null) brief = HostLabel(hostInput);
         var limit = agent.Middleware.ToolResultLimit;
-        if (limit != null) current = current.ConvertAll(limit.Project);
+        if (limit != null) current = current.ConvertAll(Limit);
+        AgentMessage Limit(AgentMessage message)
+        {
+            var projected = limit!.Project(message);
+            if (projected != message && agent.Middleware.SensitiveData is { } guard &&
+                message.Content.OfType<ToolResultBlock>().Any(result => !guard.Allowed(result)))
+                return message;
+            return projected;
+        }
         var remaining = Available(agent, brief) - current.Sum(Size);
         if (remaining < 0)
             return null;
@@ -100,7 +108,9 @@ internal static class ModelHistory
             for (var i = start; i < end; i++)
             {
                 var projected = Previous(history[i]);
-                if (summarize && i == start + 1) projected = summary!.Project(projected);
+                if (summarize && i == start + 1 && projected.Content is [TextBlock reply] &&
+                    agent.Middleware.SensitiveData?.Allowed(reply.Text) != false)
+                    projected = summary!.Project(projected);
                 turn[i - start] = projected;
                 remaining -= Size(projected);
             }
@@ -154,7 +164,7 @@ internal static class ModelHistory
         AgentMessage Previous(AgentMessage message)
         {
             if (old is { Count: > 0 }) message = ClearOldToolResultsMiddleware.Project(message, old);
-            if (limit != null) message = limit.Project(message);
+            if (limit != null) message = Limit(message);
             if (dispatched == null || !message.Content.OfType<ToolCallBlock>().Any(IsInner))
                 return message;
             return new(message.ThreadId, message.RunId, message.Ordinal, message.CreatedUtc, message.Role,

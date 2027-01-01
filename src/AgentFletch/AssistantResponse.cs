@@ -6,7 +6,7 @@ namespace AgentFletch;
 
 // Accumulate one response. Only the runner, after clean enumeration and disposal,
 // can promote these provisional blocks to a transcript and invoke tools.
-internal sealed class AssistantResponse(int remainingChars, int remainingCalls, HashSet<string> seen)
+internal sealed class AssistantResponse(int remainingChars, int remainingCalls, HashSet<string> seen, SensitiveDataMiddleware? guard)
 {
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private ChatFinishReason? _finish;
@@ -51,7 +51,7 @@ internal sealed class AssistantResponse(int remainingChars, int remainingCalls, 
                         break;
                     StrictUtf8.GetByteCount(text);
                     _text.Append(text);
-                    await events.WriteAsync(new TextDelta(runId, text) { ContentIndex = _blocks.Count, Usage = Usage }, stop);
+                    if (guard == null) await events.WriteAsync(new TextDelta(runId, text) { ContentIndex = _blocks.Count, Usage = Usage }, stop);
                     break;
                 // Some adapters emit assembled calls after a tool finish and usage,
                 // repeating the same finish reason on the assembled update.
@@ -100,6 +100,16 @@ internal sealed class AssistantResponse(int remainingChars, int remainingCalls, 
         var expected = ProposedIds.Count == 0 ? ChatFinishReason.Stop : ChatFinishReason.ToolCalls;
         if (_finish != expected || _blocks.Count == 0)
             throw new InvalidDataException();
+        if (guard != null && _blocks.Any(b => b switch
+            {
+                TextBlock text => !guard.Allowed(text.Text),
+                ToolCallBlock call => !guard.Allowed(call),
+                _ => true
+            }))
+        {
+            Failure = RunFailure.Rejected;
+            throw new InvalidDataException();
+        }
         return _blocks;
     }
 
