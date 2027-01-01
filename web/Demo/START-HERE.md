@@ -79,3 +79,11 @@ Only Assistant and Editor use this route. For each model request the host sends 
 5. Each request checks the tag again before sending chat data. If the daemon or tag changes, stop and inspect the installation before rechecking in settings. Rechecking successfully, removing access, signing out, expiry and restart leave previous conversations read-only. Removing access requests cancellation but cannot retract a sent message.
 
 The inventory and chat calls are separate. A changed or dishonest daemon can misreport the tag or switch after verification. No strict local-only certification is implied.
+
+## Why OpenRouter is unavailable here
+
+None of the three launch modes enables OpenRouter. An unavailable model can still appear in the demo. Leave it disabled and keep keys out of chat. Use Outline or Echo to try the app without sending messages to any provider.
+
+The separate developer route sends instructions, messages and recent history through OpenRouter to a requested CoreWeave endpoint. A working key and a provider name cannot establish how the request will be handled. OpenRouter's [zero data retention (ZDR) setting](https://openrouter.ai/docs/guides/features/zdr#allowing-or-excluding-safety-retention) can still allow Safety Retention for abuse prevention, even for an unflagged request. [OpenRouter records usage metadata](https://openrouter.ai/docs/guides/privacy/data-collection) and describes opt-in logging and legal exceptions.
+
+If you need strict retention controls, do not use that developer route. Before reconsidering setup, the account owner would need to verify **ZDR only** for the applicable model group and key, exclude Safety Retention, training and optional content logging, and confirm the exact downstream endpoint's terms. The app cannot currently verify those combined conditions. No account changes are required for the demo.
