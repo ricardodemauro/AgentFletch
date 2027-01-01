@@ -84,7 +84,7 @@ public sealed class RunTelemetryMiddleware(Action<RunMeasurement> observe)
         {
             if (_dispatch == 0) return;
             _attempts.Add(new(number, Stopwatch.GetElapsedTime(_dispatch), estimate, usage, outcome)
-            { Offset = Stopwatch.GetElapsedTime(_start, _dispatch) });
+            { Offset = policy.EnableDiagnostics ? Stopwatch.GetElapsedTime(_start, _dispatch) : default });
             _dispatch = 0;
         }
 
