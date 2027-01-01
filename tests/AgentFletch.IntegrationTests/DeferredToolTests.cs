@@ -217,4 +217,31 @@ public sealed class DeferredToolTests : IDisposable
         Assert.False(_allowed);
         Assert.Empty(probe.Calls);
     }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task StopRepeatedUnchangedCallsUnlessExplicitlyPolling(bool proxy, bool polling)
+    {
+        var probe = new Probe(proxy ? "fetch_page" : "read_file");
+        ChatScript Invoke(string id, object limit) => Batch(Call(id, limit, proxy, probe.Name));
+        using var model = new ScriptedChatClient(Batch(Load()), Invoke("invalid", 4), Invoke("a", 1),
+            Invoke("b", proxy ? "1" : 1), Invoke("c", 1),
+            new ChatScript([new(ChatRole.Assistant, "Unavailable") { FinishReason = ChatFinishReason.Stop }]));
+        var agent = Registry(probe, model, new() { LoopDetection = new(2, polling ? [probe.Name] : []) }).Get("lead").Definition;
+        var store = await SqliteAgentStore.OpenAsync(Path.Join(_root.FullName, "db"), Token);
+        var runner = new AgentRunner(store);
+        var thread = await runner.CreateThreadAsync(agent.Id, Token);
+        var outcome = await runner.RunAsync(agent, thread.Id, "check", Token);
+        Assert.Equal(polling ? RunStatus.Completed : RunStatus.Failed, outcome.Run.Status);
+        Assert.Equal(polling ? 3 : 2, probe.Calls.Count);
+        var receipt = (await store.ReadAsync(thread.Id, Token)).Invocations.Single(i => i.Call.CallId == "c");
+        Assert.Equal(polling ? InvocationStatus.Succeeded : InvocationStatus.Rejected, receipt.Status);
+        if (!polling)
+        {
+            Assert.Equal(RunFailure.Limit, outcome.Run.Failure);
+            Assert.Contains("no_progress", receipt.Result!.Text);
+        }
+    }
 }

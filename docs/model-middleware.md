@@ -19,3 +19,7 @@ Set `ClearOldToolResults = new ClearOldToolResultsMiddleware(4000, 3, ["document
 ## Budget the final model request
 
 For example, `ContextBudget = new ContextBudgetMiddleware(8192, 1536, 3)` estimates payload bytes at three bytes per token, rounds up and reserves 1,536 output tokens. It counts the effective identity and instructions, visible tool schemas, projected messages including skill results and call IDs, plus fixed framing estimates (16 bytes per message or result and 32 per call or declaration). Excess returns `ContextLimit` before that dispatch. This estimate supplements the existing byte limit. It cannot measure provider-specific tokenization, set a provider output cap or establish billed usage. Configure actual provider limits separately.
+
+## Stop consecutive loops
+
+`LoopDetection = new LoopDetectionMiddleware(3, ["poll_status"])` stops the fourth consecutive identical effective call after three identical results or rejections. It compares argument objects in ordinal key order after middleware and proxy normalization, retaining array order and numeric spelling. Different arguments or a changed outcome reset the streak. Explicit polling exemptions use native names. The runner records a paired refusal for the blocked call and remaining batch and ends with the limit failure. State is per run. This detects consecutive stalls only, and never substitutes for idempotency, approval or the existing call and time limits.

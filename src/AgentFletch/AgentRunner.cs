@@ -413,6 +413,7 @@ public sealed partial class AgentRunner(IAgentStore store)
             ? [new RunContext(run.ThreadId, run.Id, run.Input) { IsHostInitiated = turn.HostInput != null, ContinuationOf = run.ContinuationOf, DeliveryId = run.DeliveryId }]
             : Identities(claim);
         var scope = new MiddlewareScope(stop);
+        var loops = agent.Middleware.LoopDetection is { } policy ? new LoopDetectionMiddleware.Tracker(policy) : null;
         bool retrying = false;
         try
         {
@@ -629,7 +630,7 @@ public sealed partial class AgentRunner(IAgentStore store)
         {
             var effective = blocks.ToArray();
             List<ToolPlan> plans = [];
-            bool uncertain = false, failed = false;
+            bool uncertain = false, failed = false, stalled = false;
             try
             {
                 if (turn.Linked is { } preparing && effective.OfType<ToolCallBlock>().Any(c => _linked!.IsControl(session == null ? c.Name : DeferredCalls.Target(c) ?? c.Name)))
@@ -665,7 +666,9 @@ public sealed partial class AgentRunner(IAgentStore store)
                         await dispatching.Tree.RefreshAsync(dispatching);
                     if (turn.HostAllows?.Invoke(call.Name) == false)
                         failed = true;
-                    if (!mixed && !failed && !uncertain && !stop.IsCancellationRequested &&
+                    if (!mixed && !failed && !uncertain && !stop.IsCancellationRequested && !stalled)
+                        stalled = loops?.Block(call) == true;
+                    if (!mixed && !failed && !uncertain && !stop.IsCancellationRequested && !stalled &&
                         plan.BindForDispatch(agent) is { } prepared)
                     {
                         ToolResultBlock result;
@@ -689,11 +692,14 @@ public sealed partial class AgentRunner(IAgentStore store)
                         var ended = new ToolEnded(run.Id, call.CallId, result.Text, result.IsError);
                         await CheckpointAsync(Message(MessageRole.Tool, [result]), ended);
                         session?.Observe(result, plan.Context);
+                        loops?.Observe(result);
                         outcome = uncertain ? MiddlewareOutcome.Interrupted : MiddlewareOutcome.Succeeded;
                     }
                     else
                     {
-                        var rejection = new ToolResultBlock(call.CallId, call.Name, plan.RejectionText(), true);
+                        var rejection = new ToolResultBlock(call.CallId, call.Name,
+                            stalled ? DeferredCalls.Reject("no_progress") : plan.RejectionText(), true);
+                        if (!stalled) loops?.Observe(rejection);
                         await CheckpointAsync(Message(MessageRole.Tool, [rejection]));
                         if (outcome == MiddlewareOutcome.Succeeded)
                             outcome = MiddlewareOutcome.Rejected;
@@ -712,6 +718,8 @@ public sealed partial class AgentRunner(IAgentStore store)
                 run = run with { Status = RunStatus.Interrupted };
             else if (failed)
                 Fail(RunFailure.Tool);
+            else if (stalled)
+                Fail(RunFailure.Limit);
         }
 
         async ValueTask<ToolResultBlock> InvokeAsync(ToolCallBlock call, ToolPlan plan,
