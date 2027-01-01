@@ -215,7 +215,7 @@ internal static class WebEntry
             await using var connection = await threads.Attach(thread, selected, stop.Token);
             using var socket = await context.WebSockets.AcceptWebSocketAsync();
             await SocketTransport.RunAsync(socket, connection, 32 * 1024, stop.Token, () => threads.StillAuthorized(thread),
-                selected.Scope != null ? ChatProjection.Project :
+                selected.Scope != null || selected.Destination != null ? ChatProjection.Project :
                 models.Workspace?.HasBinding(thread.Binding) == true ? ChatProjection.Workspace :
                 models.Notes?.Label == thread.Binding || thread.Binding is DraftPlanner.Label or CloudPlanner.Label or DirectoryProfile.Binding or Models.ListBinding or Models.PersonalBinding or ChecklistClient.Agent or Researcher.Label or SkillAuthor.Label or SkillProposal.Label ? ChatProjection.Project : null);
             return Results.Empty;

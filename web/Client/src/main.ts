@@ -16,7 +16,7 @@ interface AgentDetails {
   workspace: string | null; skills: {id: string; label: string; scope: string}[]; direct: string; deferred: string; guidance: string;
 }
 interface ModelOption {revision?: string; id: string; provider: string; model: string; label: string; configured: boolean}
-interface Thread { reader?: boolean; display?: string; plannerRecovery?: string | null; archived?: boolean; model: ModelOption | null; kind: "chat" | "handoff" | "linked" | "detached"; id: string; agentId: string; title: string; updated: string; status: string | null }
+interface Thread { destination?: string; reader?: boolean; display?: string; plannerRecovery?: string | null; archived?: boolean; model: ModelOption | null; kind: "chat" | "handoff" | "linked" | "detached"; id: string; agentId: string; title: string; updated: string; status: string | null }
 interface Message { role: 'user' | 'assistant'; stopReason?: string; content: {type: string; text: string}[] }
 type Mutation = 'prompt' | 'steer' | 'follow_up' | 'abort' | 'clear_queue' | 'drain' | 'recover';
 interface Checklist { version: number; items: {id: string; title: string; status: 'pending' | 'in_progress' | 'completed'}[] }
@@ -174,6 +174,7 @@ class Chat {
   hasSkill(id: string) { return this.workspace() && this.details()?.skills.some(s => s.id === id); }
   personal() { return this.workspace() || this.agent() === 'Personal assistant'; }
   cloudList() { return this.personal() || this.agent() === 'Cloud checklist'; }
+  sessionAgent() { return !!this.active()?.destination || this.details()?.kind === 'session'; }
   remote() { return !!this.active()?.model || !!this.details()?.modelIds.length; }
   choices() { return this.models().filter(m => this.details()?.modelIds.includes(m.id)); }
   configured() { return this.choices().some(m => m.configured); }
@@ -202,7 +203,7 @@ class Chat {
   constructor() {
     this.sessions.onmessage = event => {
       if (event.data === 'agents-changed') void this.refreshAgents();
-      if (event.data === 'ollama-changed' && this.sessionModel()) this.providerStale.set(true);
+      if (event.data === 'ollama-changed' && this.sessionModel()) { this.providerStale.set(true); void this.refreshAgents(); }
       if (event.data === 'logout') this.lock();
       else if (this.active() && event.data?.recovered === this.active()?.id &&
                this.socket?.readyState === WebSocket.OPEN) this.sync();
@@ -386,6 +387,7 @@ class Chat {
 
   async send() {
     if (!this.active() && !this.details()) return;
+    if (this.sessionAgent() && this.providerStale()) return;
     if (this.remote() && (this.providerStale() || !this.target()?.configured)) return;
     const message = this.draft().trim();
     if ((!message && !this.panel()) || message.length > (this.planning() ? 1024 : 4000) || this.pending() || this.uncertain() || this.state() !== 'Ready') return;

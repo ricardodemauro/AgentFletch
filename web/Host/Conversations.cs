@@ -17,6 +17,8 @@ internal record Summary(Guid Id, string AgentId, string Title, DateTimeOffset Up
     public string? Display { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Reader { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Destination { get; init; }
     internal string Binding => Model == null ? AgentId : $"{AgentId}/{Model.Id}";
 }
 
@@ -116,7 +118,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
     private readonly ConcurrentDictionary<Guid, CloudPlanner> _cloud = new();
     private readonly ConcurrentDictionary<Guid, CancellationToken> _planning = new();
     private bool Archived(Guid id, string binding) => models.Bindings.TryGetValue(binding, out var custom) && custom.DefinitionId.HasValue
-        ? !custom.Available
+        ? !custom.Available || custom.Destination != null && models.Session?.Allows(id) != true
         : binding is DraftPlanner.Label or CloudPlanner.Label
         ? !_planning.TryGetValue(id, out var session) || session.IsCancellationRequested
         : SessionOllama.Managed(binding) ? models.Session?.Allows(id) != true
@@ -187,7 +189,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             _atStartup.TryGetValue(id, out var startup) && startup == Snapshot(state) ? startup : null;
         return new(id, binding.Agent, title, state.Messages.LastOrDefault()?.CreatedUtc ?? File.GetLastWriteTimeUtc(Marker(id)),
             state.Runs.LastOrDefault()?.Status.ToString(), Model: binding.Model, Archived: Archived(id, binding.Id), PlannerRecovery: recovery)
-        { Display = binding.Display, Reader = binding.Scope != null };
+        { Display = binding.Display, Reader = binding.Scope != null, Destination = binding.Destination };
     }
 
     public async Task<IResult> List(CancellationToken token)
@@ -225,6 +227,9 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             try
             {
                 var created = await store.CreateThreadAsync(target, token);
+                if (definition!.Destination != null &&
+                    (!definition.Available || models.Session?.Bind(created.Id, definition.ProviderRevision, session) != true))
+                    return Results.Conflict();
                 return await Publish(created.Id, target, token);
             }
             catch (InvalidOperationException)

@@ -126,6 +126,22 @@ def browser_check(site, server):
             assert server.cancelled.wait(5)
             state(page, 'Read only')
             assert server.paths.count('/v1/chat/completions') == 3
+        from owner_model import create
+        server.tags, server.reply = [TAG], MODEL
+        with site.running(ollama='loopback'):
+            page.goto(site.origin)
+            pair(page, site)
+            button(page, 'Ollama loopback · Set up').click()
+            page.get_by_role('checkbox').check()
+            with page.expect_navigation():
+                button(page, 'Check tag and use for this session').click()
+            before = len(server.paths)
+            create(page, site, 'Local', 'Ollama loopback · llama3.2:1b')
+            assert len(server.paths) == before
+            editor(page).fill('Local message')
+            button(page, 'Send').click()
+            expect(page.get_by_text('Loopback greeting', exact=True)).to_be_visible()
+            assert server.paths[before:] == ['/api/tags', '/v1/chat/completions']
         count = len(server.paths)
         mobile = browser.new_page(ignore_https_errors=True, viewport={'width': 320, 'height': 720}, has_touch=True)
         with site.running(ollama='loopback'):

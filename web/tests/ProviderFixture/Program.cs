@@ -190,6 +190,19 @@ internal sealed class Offline(string log) : HttpMessageHandler
 
         var editor = messages[0].GetProperty("content").GetString()!.StartsWith("Edit ", StringComparison.Ordinal);
         var agent = editor ? "Editor" : "Assistant";
+        if (prompt is "Owner Alpha" or "Owner Beta")
+        {
+            var name = prompt[6..];
+            var system = messages[0].GetProperty("content").GetString()!;
+            var prefix = name + " guide\n\nExecuting agent (identity data only): ";
+            if (router || !system.StartsWith(prefix, StringComparison.Ordinal) ||
+                root.TryGetProperty("tools", out _) || messages.GetArrayLength() != 2)
+                throw new InvalidDataException();
+            using var identity = JsonDocument.Parse(system[prefix.Length..]);
+            if (!identity.RootElement.GetProperty("name").ValueEquals(name))
+                throw new InvalidDataException();
+            agent = name + " " + identity.RootElement.GetProperty("id").GetString();
+        }
         if (prompt == "Hold")
         {
             try { await Task.Delay(Timeout.Infinite, token); }

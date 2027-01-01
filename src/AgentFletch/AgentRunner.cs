@@ -480,7 +480,7 @@ public sealed partial class AgentRunner(IAgentStore store)
                         break;
                     }
                     stop.ThrowIfCancellationRequested();
-                    if (agent.ReadAuthorized != null && !await agent.ReadAuthorized(stop) ||
+                    if (agent.RevisionAuthorized != null && !await agent.RevisionAuthorized(stop) ||
                         guard?.Allowed(agent, context) == false || turn.HostAllows?.Invoke(null) == false || session?.StillVisible() == false)
                     {
                         await attempt.Scope.ExitAsync(MiddlewareOutcome.Rejected);
@@ -767,7 +767,7 @@ public sealed partial class AgentRunner(IAgentStore store)
             ToolDescriptor.PreparedCall prepared)
         {
             if (turn.HostAllows?.Invoke(call.Name) == false ||
-                agent.ReadAuthorized != null && !await agent.ReadAuthorized(CancellationToken.None))
+                agent.RevisionAuthorized != null && !await agent.RevisionAuthorized(CancellationToken.None))
                 throw new DispatchStoppedException();
             lease = await _store.BeginToolAsync(run.ThreadId, run.Id, lease.Revision,
                 call.CallId, CancellationToken.None);
@@ -784,7 +784,7 @@ public sealed partial class AgentRunner(IAgentStore store)
                 if (turn.HostAllows is { } allowed &&
                     (agent.AllowTool?.Invoke(plan.Context, call) != true || !allowed(call.Name)))
                     throw new InvalidOperationException();
-                if (agent.ReadAuthorized != null && !await agent.ReadAuthorized(stop) || !plan.StillAllowed(agent))
+                if (agent.RevisionAuthorized != null && !await agent.RevisionAuthorized(stop) || !plan.StillAllowed(agent))
                     throw new UnauthorizedAccessException();
                 var value = await prepared(plan.Context, stop, dispatch);
                 stop.ThrowIfCancellationRequested();

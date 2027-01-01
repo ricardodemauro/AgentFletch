@@ -18,7 +18,7 @@ public sealed class AgentRegistry
             ArgumentNullException.ThrowIfNull(agent);
             if (agent.Definition.Id.StartsWith(AgentRevision.Prefix, StringComparison.Ordinal) &&
                 (agent.Definition.RevisionStore == null || !agent.AllowedTargets.IsEmpty ||
-                 !agent.PinnedReadScope && (agent.Definition.ReadAuthorized != null || !agent.AllowedSkills.IsEmpty ||
+                 !agent.PinnedReadScope && (!agent.Definition.Tools.IsEmpty || agent.Definition.Discovery != null || !agent.AllowedSkills.IsEmpty ||
                     agent.OnDemand != null || agent.Workspace != null || agent.SkillRoot != null)))
                 throw new ArgumentException("Expected an unmodified resolved revision.", nameof(agents));
             registrations.Add(agent.Definition.Id, agent);

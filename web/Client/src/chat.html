@@ -59,7 +59,7 @@
           @for (item of agents(); track item.agent) { <option [value]="item.agent" [selected]="agent() === item.agent">{{item.display ?? item.agent}}</option> }
         </select>
       }
-      @if (remote()) {
+      @if (sessionAgent()) { <span class="tag remote">{{active()?.destination || details()?.fixedModel}}</span> } @else if (remote()) {
         <span class="tag remote">{{target()?.provider || (loopback() ? 'Loopback' : 'Cloud')}}{{target() ? ' · ' + target()?.label : ''}}</span>
       } @else if (projectReview() || cloudPlanner() || editing() || agent() === 'Skill Author · Ollama GPT-OSS 120B') { <span class="tag remote">Ollama · GPT-OSS 120B</span>
       } @else { <span class="tag">Local mock</span> }
@@ -148,6 +148,7 @@
           @if (!active() && !details()) {
             <h1>Choose a current agent</h1>
             <p>Your selection changed or was archived. Check the agent before sending your message.</p>
+          } @else if (sessionAgent()) { <h1>Chat with {{agentLabel()}}</h1>
           } @else if (remote()) {
             <h1>{{hasSkill('test-plan-v1') ? 'What should we verify?' : personal() ? 'What can I help you with?' : cloudList() ? 'What should go on your checklist?' : agent() === 'Directory' ? 'Look up synthetic entry 7' : agent() === 'Editor' ? 'Polish a draft' : 'What can I help with?'}}</h1>
             @if (!active()) {
@@ -293,7 +294,7 @@
             <p class="notice">Read-only planner history. Start a new authorized planner chat to manage drafts.</p>
           }
         } @else if (active()?.display) {
-          <p class="notice">Read-only history. This agent revision is unavailable. Start a new chat with a current agent.</p>
+          <p class="notice">Read-only history. {{active()?.destination ? 'Review the current model in My agents before starting a new chat.' : 'This agent revision is unavailable. Start a new chat with a current agent.'}}</p>
           @if (uncertain()) {
             <p role="alert">Delivery unconfirmed. Check saved history before sending anything again.</p>
           }
@@ -322,6 +323,9 @@
           Charges may apply. Public data only. Approval stays local.</div>
       } @else if (agent() === 'Skill Author · Ollama GPT-OSS 120B') {
         <div class="routing">First message only · Ollama Cloud · Charges may apply. Approval stays local.</div>
+      } @else if (sessionAgent()) {
+        <div class="routing">Agent details, instructions, messages and history go to {{active()?.destination || details()?.fixedModel}}.
+          {{loopback() ? 'Locality unverified. The daemon could forward data.' : 'Charges may apply.'}} No tools.</div>
       } @else if (remote() && target()) {
         @if (loopback()) {
           <div class="routing">Messages, instructions and history go to 127.0.0.1:11434. Locality unverified. The daemon could forward data.</div>
@@ -393,7 +397,7 @@
           <textarea rows="2" aria-label="Message" [attr.maxlength]="planning() ? 1024 : 4000" [placeholder]="'Message ' + agentLabel() + '…'" [value]="draft()"
             (input)="draft.set($any($event.target).value)" (keydown)="key($event)" [readOnly]="pending() === 'prompt' || pending() === 'steer' || pending() === 'follow_up' || state() === 'Connecting' || (!active() && state() !== 'Ready')"></textarea>
           @if (!busy) {
-            <button aria-label="Send" [disabled]="(!active() && !details()) || blocked || (remote() && (providerStale() || !target()?.configured)) || !draft().trim() || state() !== 'Ready'" (click)="send()">
+            <button aria-label="Send" [disabled]="(!active() && !details()) || blocked || (sessionAgent() && providerStale()) || (remote() && (providerStale() || !target()?.configured)) || !draft().trim() || state() !== 'Ready'" (click)="send()">
               <svg class="icon" viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></svg>
             </button>
           }

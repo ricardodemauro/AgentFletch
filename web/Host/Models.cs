@@ -7,7 +7,7 @@ using AgentFletch.Storage.Sqlite;
 // Bump the version instead of repurposing a saved route or instruction set.
 internal record ModelOption(string Id, string Provider, string Model, string Label, bool Configured);
 internal record Binding(string Id, string Agent, ModelOption? Model, PiDispatcher? Dispatcher, string[]? DirectTools = null,
-    Guid? DefinitionId = null, string? Display = null, CancellationTokenSource? Lifetime = null, AgentReadScope? Scope = null)
+    Guid? DefinitionId = null, string? Display = null, CancellationTokenSource? Lifetime = null, AgentReadScope? Scope = null, Guid? ProviderRevision = null, string? Destination = null)
 {
     internal bool Available => Dispatcher != null && Lifetime?.IsCancellationRequested != true;
 }
@@ -29,6 +29,15 @@ internal sealed class Models
         .. Environment.GetEnvironmentVariable("AGENTFLETCH_DIRECTORY") == "1" ? new[] { DirectoryProfile.Agent } : Array.Empty<string>(),
         .. Environment.GetEnvironmentVariable("AGENTFLETCH_CHECKLIST") == "1" ? new[] { CloudList } : Array.Empty<string>()];
     public SessionOllama? Session { get; }
+    private readonly SemaphoreSlim slots = new(2);
+    private readonly Func<HttpMessageHandler> transport;
+    internal RunTelemetryMiddleware? SessionTelemetry { get; }
+    internal ProviderClient Placeholder(ModelOption option) => new(option, null, slots, transport);
+    internal ProviderClient? Acquire(ModelContext context, ModelOption option, CancellationToken lifetime) =>
+        Session?.Client(context.Run.ThreadId, option, slots, transport,
+            reason => Stops.Record(context.Run.RunId, context.CallNumber, reason), lifetime);
+    internal static RunLimits TextLimits() => new(maxModelCalls: 1, maxToolCalls: 0, timeout: TimeSpan.FromSeconds(90),
+        maxInputChars: 4000, maxContextBytes: 32768, maxResponseChars: 16384, maxQueuedInputs: 4, maxQueuedRuns: 4);
     public List<ModelOption> Options { get; } = [];
     public IDictionary<string, Binding> Bindings { get; } = new System.Collections.Concurrent.ConcurrentDictionary<string, Binding>();
     public IEnumerable<string> Choices() => Agents.Concat(Bindings.Values
@@ -89,12 +98,13 @@ internal sealed class Models
         Bindings.Add(checklist, new(checklist, checklist, null, new PiDispatcher(store, definition,
             new PiModel("local", "mock", checklist))));
 
-        var slots = new SemaphoreSlim(2);
+        this.transport = transport;
         Session = session;
         if (session != null)
         {
             if (session.Loopback) Add("Ollama", LoopbackOllama.Model, "Loopback · Llama 3.2 1B", "loopback-ollama", null);
             else Add("Ollama", SessionOllama.Model, "GPT-OSS 120B", "session-ollama", null);
+            SessionTelemetry = operations.Observe(Options.Single().Provider, Options.Single().Model);
             return;
         }
         Add("Ollama", "kimi-k2.7-code", "Kimi K2.7 Code", "ollama", "OLLAMA_API_KEY");
@@ -183,7 +193,7 @@ internal sealed class Models
                 var todo = inspecting || agent is CloudList or Personal;
                 var enabled = !(lookup || todo) || Agents.Contains(agent);
                 bool Granted(Guid thread) => enabled && Conversations.CatalogAgent(directory, thread) == id;
-                var limits = new RunLimits(maxModelCalls: inspecting ? 5 : lookup || todo ? 2 : 1, maxToolCalls: inspecting ? 4 : lookup || todo ? 1 : 0, timeout: inspecting && workspaceFixtureTimeout.HasValue ? workspaceFixtureTimeout : TimeSpan.FromSeconds(90),
+                var limits = !lookup && !todo ? TextLimits() : new RunLimits(maxModelCalls: inspecting ? 5 : 2, maxToolCalls: inspecting ? 4 : 1, timeout: inspecting && workspaceFixtureTimeout.HasValue ? workspaceFixtureTimeout : TimeSpan.FromSeconds(90),
                     maxInputChars: 4000, maxContextBytes: 32768, maxResponseChars: 16384,
                     maxQueuedInputs: 4, maxQueuedRuns: 4);
                 ITool[] tools = inspecting ? [.. Workspace!.Readers, new TodoTool(store)] :

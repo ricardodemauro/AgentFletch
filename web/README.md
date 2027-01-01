@@ -1349,14 +1349,14 @@ Open a saved agent to inspect or edit it. **Save changes** creates a revision an
 
 **Archive agent** asks you to confirm the displayed revision. Archiving is permanent. Both earlier and latest chats remain readable and cannot receive new messages.
 
-The editor uses the same-origin owner API. The only supported profile, `outline-v1`, runs the built-in local Outline demo without a key. It numbers input lines and ignores instructions. Instructions are private local text, included in the model request. Never paste credentials into a definition. The local database and its backups contain the text.
+The editor uses the same-origin owner API. The default profile, `outline-v1`, runs the built-in local Outline demo without a key. It numbers input lines and ignores instructions. Instructions are private local text, included in the model request. Never paste credentials into a definition. The local database and its backups contain the text.
 
 | Request | Owner operation |
 | --- | --- |
 | GET `/api/definitions` | List active summaries and permitted profiles. No instruction text. |
 | GET `/api/definitions/{id}` | Read the current summary and saved instructions, including after archive. |
-| POST `/api/definitions` | Create with exactly `name`, `instructions`, `profileId`. |
-| POST `/api/definitions/{id}` | Replace the name and instructions. Send those same three fields plus `expectedBinding` from the last read. The profile stays fixed. |
+| POST `/api/definitions` | Create an unscoped agent with `name`, `instructions`, `profileId`. |
+| POST `/api/definitions/{id}` | Replace the name and instructions. Send those same three fields plus `expectedBinding` from the last read. Review access separately when switching profiles. |
 | POST `/api/definitions/{id}/archive` | Send only `expectedBinding`. Archive is permanent. |
 
 Use the existing paired session, original HTTPS origin and XSRF header. POST bodies are flat JSON with unique keys up to 32 KiB. Names allow 1–64 letters, digits, interior spaces, underscores and hyphens. Instructions allow up to 8192 UTF-8 bytes. The summary's `id` survives renames. Its opaque `binding` changes on every save. Use it as `agentId` in the existing new-chat API. Never use the display name as an ID.
@@ -1389,3 +1389,13 @@ Start the direct host as usual with that directory. The setting is one alias, a 
 The definitions list includes a session-independent startup menu with an opaque generation. A scoped POST first goes to the create or edit route with `/review` appended. Include the regular fields plus `generation`, `alias` and `skill` (empty strings for omitted choices). After owner confirmation, repeat those exact fields on the normal route with the returned single-use `ticket`. A plain save without permission fields selects tool-free Outline. Treat a conflict as a reason to inspect and review again. Never replay an uncertain write.
 
 See the [read-only revision contract](../docs/adr/0006-authority.md#read-only-selection-for-ordinary-saved-revisions). Run `python3 web/tests/owner_read.py PUBLISH_DIRECTORY` with the existing local Chromium test setup to exercise this flow.
+
+### Tool-free session models for saved agents
+
+In the Linux session launcher, configure **Ollama Cloud** or **Ollama loopback** first. Open **My agents**, create or edit a tool-free agent and choose **Agent model**. Local Outline remains the default. The only other option is the current session destination. Review the instructions and destination, then choose **Approve and save**. Saving never contacts a provider. Select that revision in **New chat** and press **Send** to use it. The existing text limits apply, including one model call per turn, 1,536 completion tokens and 90 seconds.
+
+- Cloud sends the agent ID, name, instructions, messages and recent history to Ollama Cloud for `gpt-oss:120b`. Provider policy, metadata collection and charges may apply.
+- Loopback sends to the fixed daemon at `127.0.0.1:11434` for `llama3.2:1b`. The daemon may forward data. Follow the loopback precautions above. This does not verify offline inference.
+- You control the local history and backups. AgentFletch receives no analytics or telemetry. No environment-key profiles, OpenRouter, extra endpoints, tools, files, skills, delegation or schedules are eligible. To switch between session models and reader permissions, first save plain Outline without any access.
+
+The list API returns `provider` only as a choice for an eligible session, otherwise null. Use its exact `profileId` and `generation` with the name, instructions and edit binding at the review endpoint, then submit those fields with the ticket. Do not send alias, skill, key or model overrides. Only the latest review is valid for two minutes. Replacement, revocation, sign-out, expiry and restart end access. Earlier chats are read-only. Reconfigure, review a fresh revision and start a new chat. Never assume cancellation retracts a request already sent.
