@@ -34,7 +34,8 @@ EDIT = '552c0c295e71051395ecbd708d4dae2004cd913977806dc2ad0f3d2e9ba4b0e0'
 
 
 class Stages(Meter):
-    limit = 6 * RESERVE
+    requests = 6
+    limit = requests * RESERVE
 
     def verify_plan(self, plan):
         super().verify_plan(plan)
@@ -70,9 +71,9 @@ class Stages(Meter):
         def ready():
             check(alive() and time.monotonic()-baseline < 20, 'stale')
             check(int(time.time() // 3600) == self.hour and time.gmtime().tm_min < 55, 'hour')
-            check(0 <= i < 6 and deadline-time.monotonic() >= (6-i)*80, 'remaining')
+            check(0 <= i < self.requests <= 6 and deadline-time.monotonic() >= (self.requests-i)*80, 'remaining')
             check(self.spent <= i*RESERVE and (i+1)*RESERVE <= self.limit, 'reservation')
-            check(self.before[3] >= (6-i)*RESERVE, 'credit')
+            check(self.before[3] >= (self.requests-i)*RESERVE, 'credit')
         ready()
         reserve(root, i+1, body)
         ready()

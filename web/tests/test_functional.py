@@ -124,6 +124,28 @@ class WorkspaceStages(unittest.TestCase):
             w.prices("gpt-oss:120b $0.15 $0.014 $0.61")
 
 
+class PublicReview(unittest.TestCase):
+    def test_only_frozen_excerpts_and_one_tool_free_exchange(self):
+        import readiness as r
+        import workspace_stages as w
+        request = dict(model=r.MODEL, stream=True, max_completion_tokens=1536,
+                       messages=[dict(role="system",content=r.SYSTEM), dict(role="user",content=r.PROMPT)])
+        body = r.admission(json.dumps(request).encode())
+        self.assertEqual(digest(body), r.REQUEST)
+        for change in [dict(tools=[]), dict(model="other"), dict(messages=[]), dict(stream=1)]:
+            with self.assertRaisesRegex(ValueError, "scope"):
+                r.admission(json.dumps(request | change).encode())
+        meter = r.ReviewMeter()
+        meter.before = BEFORE
+        meter.hour = int(w.time.time() // 3600)
+        now = w.time.monotonic()
+        with patch.object(meter,"metadata"), patch.object(w,"settled_exchange") as send, \
+                patch.object(w.time,"gmtime",return_value=w.time.gmtime(0)):
+            with self.assertRaisesRegex(ValueError,"remaining"):
+                meter.send(None,1,body,now,now+520,lambda: True)
+            send.assert_not_called()
+
+
 class SyntheticEvidence(unittest.TestCase):
     def test_effect_survives_missing_or_conflicting_language_evidence(self):
         variants = {"Three items remain.": Outcome.PASS, "There are 3 left": Outcome.PASS,

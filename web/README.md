@@ -1465,3 +1465,26 @@ A separately authorized single-use test requires an independently reviewed build
 - `saved-file-bytes` and `reopened-file-bytes` mean a direct disk check failed after approval or on restart. Stop and reconcile. Never retry an uncertain operation.
 
 The codes contain no submitted values or unknown field names. Earlier generic stops cannot be classified retrospectively.
+
+## Check a first-tester note against two public records
+
+Use the same published sibling `Host` and `ProviderFixture` directories as the reviewed edit walkthrough.
+Run `python3 web/tests/readiness.py --offline "$build"` with Chromium. This uses a scripted
+review reply, so it checks the workflow and persistence only. The exercise reads two
+curated summaries in [FILES](tests/readiness.py), frozen against these public sources.
+
+| Record | What to check independently |
+|---|---|
+| [#278 Researcher](https://github.com/ricardodemauro/AgentFletch/blob/25dd7bffd04880cfc638cc5dd979d468bfa0ee96/web/tests/providers.py#L1203-L1313) | Scoped offline search and fetch supported a citation with synthetic data. Refusal added none. Cancelling a held fetch left uncertainty and restart did not replay it. External retrieval remains open. |
+| [#279 History](https://github.com/ricardodemauro/AgentFletch/blob/37c4267a0ced431e794f365d6f3d65db8afeb015/web/tests/scripted.py#L132-L213) | Real Quartz and SQLite with deterministic Echo recovered only the last of three missed slots after simulated downtime. Each run showed its own saved result. Live model recurrence remains open. |
+
+1. In an isolated profile, grant a saved reader only **Read files in manual** with the two summary files. Confirm `read ../outside.md` returns no content, then use `read research.md` and `read history.md`. Check each result against its source.
+2. As owner carry just those public excerpts into a fresh tool-free Assistant conversation with the intentionally unreliable draft in `PROMPT`. A real hosted review sends the prompt and system identity to the chosen provider. This is manual transfer across separate threads. No tool authority follows the excerpts.
+3. Read the visible answer against both rows. Accept equivalent phrasing only when every claim is mapped correctly and both live gaps are clear. Flag any contradiction, missing fact or invented result. Missing review means unknown. A chat reply persists as history. Saving a report or checklist requires a separate exact owner decision outside this exercise. No such save is approved here.
+4. Restart without a key and reopen the review on a narrow screen. Check the same answer and empty checklist. The controller also compares run identities, three read receipts and source bytes.
+
+An explicitly authorized private comparison can use the existing single-use workspace manifest
+with build, request and file hashes, managed proxy fingerprint, model and UTC hour.
+Only the isolated transport adds streamed usage reporting. It admits one frozen GPT-OSS 120B
+request and buffers until reconciliation. Keep any comparison and account data private.
+Never invoke the paid mode in CI or retry an uncertain exchange.
