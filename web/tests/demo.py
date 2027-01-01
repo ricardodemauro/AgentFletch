@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import socket
@@ -42,6 +43,57 @@ def launch(site, env, *args):
         logs = process.stdout.read()
         assert code.encode() not in logs and b'private-sentinel' not in logs
         assert not (site.data / 'timers.sqlite').exists()
+
+
+def prepare_reader(site, env):
+    result = subprocess.run([site.output / 'start-demo', '--prepare-reader'], env=env,
+                            capture_output=True, timeout=15, check=True, text=True)
+    revision, = re.findall(r'^\./start-demo --reader ([0-9a-f]{32})$', result.stdout, re.M)
+    note = site.data / 'owner-exports' / revision / 'manual' / 'README.md'
+    assert note.read_text() == 'The demo opens on Tuesday.\n'
+    return revision, note
+
+
+def reader_check(site, env):
+    revision, note = prepare_reader(site, env)
+    def refuse(value=revision):
+        result = subprocess.run([site.output / 'start-demo', '--reader', value], env=env,
+                                capture_output=True, timeout=15)
+        assert result.returncode and not (site.data / 'agentfletch.db').exists()
+
+    refuse('../manual')
+    refuse('0' * 32)
+    note.parent.chmod(0o755)
+    refuse()
+    note.parent.chmod(0o700)
+    note.chmod(0o644)
+    refuse()
+    note.chmod(0o600)
+    hidden = note.with_name('.hidden')
+    hidden.touch()
+    refuse()
+    hidden.unlink()
+    outside = site.data / 'outside.txt'
+    note.rename(outside)
+    note.symlink_to(outside)
+    refuse()
+    note.unlink()
+    note.hardlink_to(outside)
+    refuse()
+    note.unlink()
+    outside.rename(note)
+    with launch(site, env, '--reader', revision) as code:
+        site.request('/api/session', 204, 'POST', {'code': code})
+        assert not any(m['configured'] for m in json.loads(site.request('/api/models')))
+        menu = json.loads(site.request('/api/definitions'))['menu']
+        assert menu['alias'] == 'manual' and menu['skills'] == ['project-brief-v1', 'test-plan-v1']
+    other, _ = prepare_reader(site, env)
+    assert other != revision
+    with launch(site, env, '--reader', other) as code:
+        site.request('/api/session', 204, 'POST', {'code': code})
+        fields = dict(name='Reader', profileId='outline-v1', instructions='', generation=menu['generation'],
+                      alias='manual', skill='')
+        site.request('/api/definitions/review', 409, 'POST', fields)
 
 
 def browser_check(site, env):
@@ -198,14 +250,22 @@ def browser_check(site, env):
                 expect(tab.locator('article.user')).to_have_count(1)
                 expect(editor(tab)).to_have_count(0)
                 assert 'private-sentinel' not in tab.locator('body').inner_text()
-        browser.close()
         assert not outside
+        from owner_read import exercise
+        site.data = home / 'AgentFletch-Reader'
+        revision, note = prepare_reader(site, env)
+        note.write_text('Local fact <img src="/never">')
+        other, _ = prepare_reader(site, env)
+        revisions = iter([revision, other])
+        exercise(site, browser, lambda: launch(site, env, '--reader', next(revisions)))
+        browser.close()
+        site.data = home / '.agentfletch-demo'
 
 
 def verify(output, home, chromium):
     env = dict(PATH=os.environ['PATH'], HOME=str(home), DOTNET_CLI_TELEMETRY_OPTOUT='1',
                DOTNET_GENERATE_ASPNET_CERTIFICATE='false', DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE='true',
-               AGENTFLETCH_LOCAL_SCHEDULES='Echo,Outline', AGENTFLETCH_PERSONAL='1',
+               AGENTFLETCH_LOCAL_SCHEDULES='Echo,Outline', AGENTFLETCH_PERSONAL='1', AGENTFLETCH_OWNER_EXPORT='invalid-inherited',
                OLLAMA_API_KEY='private-sentinel', OPENROUTER_API_KEY='private-sentinel')
     site = Site(output, home / '.agentfletch-demo')
     site.port, site.origin = 7246, 'https://localhost:7246'
@@ -233,7 +293,10 @@ def verify(output, home, chromium):
             assert not any(m['configured'] for m in json.loads(site.request('/api/models')))
             assert 'Personal assistant' not in json.loads(site.request('/api/agents'))
             assert not json.loads(site.request('/api/schedules/page/0'))['scripts']
+            assert json.loads(site.request('/api/definitions'))['menu'] is None
         demo = site.data
+        site.data = home / 'AgentFletch-Reader'
+        reader_check(site, env)
         site.data = home / '.agentfletch-ollama'
         with launch(site, env, '--ollama') as cloud:
             site.request('/api/session', 204, 'POST', {'code': cloud})

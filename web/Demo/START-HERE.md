@@ -16,6 +16,8 @@ Use your normal account, a private home on a local disk with file locking, and a
 DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet dev-certs https --trust
 ```
 
+**Partial trust on Debian 13.** If the SDK reports partial trust and prints a user-local OpenSSL certificate directory, verify it belongs to you and contains only certificates you trust. In that terminal, set `SSL_CERT_DIR` to the reported directory **and** the system CA directory, separated by a colon (for example `export SSL_CERT_DIR="/replace/with/reported/directory:/etc/ssl/certs"`). Preserve any required trusted CA directories. Repeat the trust command above and check with `DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet dev-certs https --check --trust`. This affects OpenSSL clients in that environment. It does not establish browser trust.
+
 Some Linux browsers need a separate trust step. Check that you trust only your own localhost certificate. Never bypass a browser certificate warning or share a private key.
 
 ## Start and try it
@@ -50,6 +52,17 @@ AgentFletch collects no analytics, uploads no crash reports and sends no demo pr
 
 Windows has no supported launcher in this preview. The Linux checks rely on Unix ownership and permissions. A Windows launcher needs separate testing of private ACLs, SQLite locks, browser certificate trust, restart and backup.
 
+## Optional local reader
+
+Stop the other launcher first. This separate Linux mode uses a private, link-free home and the same certificate. It needs no environment settings. It creates one small example file and never imports a project.
+
+1. Run `./start-demo --prepare-reader`. It prints a fresh README location under `~/AgentFletch-Reader/owner-exports` and an exact launch command, then exits. Review the example locally. You may replace the contents with non-sensitive UTF-8 notes while stopped. Keep only **README.md**, nonempty and at most 64 KiB, owned by you with mode 0600. Directories must be 0700. No links, hidden entries, subdirectories or editor backups.
+2. Run the printed `./start-demo --reader …` command with its 32-character ID. No paths are accepted. Keep the export private and unchanged until shutdown. The single-file check is at launch. The underlying grant covers the exported directory, so never let another process populate it.
+3. Pair at the same localhost address using `~/AgentFletch-Reader/pairing.txt`. In **My agents** create **Reporter**, check **Read files in manual**, choose **project-brief-v1**, review and approve. In a new Reporter chat choose **Insert read example** then **Send**. Expect Tuesday with the original example. The reader previews up to 20 lines within the result limit.
+4. Try **Reviewer** with only **test-plan-v1**. Send `skill` to see its instructions. `read README.md` is unavailable. Both agents use fixed commands. Neither interprets instructions, writes files, uses a model or schedules work.
+
+Clear permissions and save to remove access. Sign-out, expiry or a restart retires reader access. Review a new revision to read again. Old chats can still include plaintext previews and recipes. For a different export, stop and prepare a new ID. Earlier exports stay on disk. Apply the backup and cleanup steps above to the whole `~/AgentFletch-Reader` folder. Plain `./start-demo` still uses its separate workspace.
+
 ## Optional Ollama Cloud session
 
 Stop the demo before switching modes. Use the same trusted Linux account, browser and HTTPS setup.
@@ -82,7 +95,7 @@ The inventory and chat calls are separate. A changed or dishonest daemon can mis
 
 ## Why OpenRouter is unavailable here
 
-None of the three launch modes enables OpenRouter. An unavailable model can still appear in the demo. Leave it disabled and keep keys out of chat. Use Outline or Echo to try the app without sending messages to any provider.
+None of these launch modes enables OpenRouter. An unavailable model can still appear in the demo. Leave it disabled and keep keys out of chat. Use Outline or Echo to try the app without sending messages to any provider.
 
 The separate developer route sends instructions, messages and recent history through OpenRouter to a requested CoreWeave endpoint. A working key and a provider name cannot establish how the request will be handled. OpenRouter's [zero data retention (ZDR) setting](https://openrouter.ai/docs/guides/features/zdr#allowing-or-excluding-safety-retention) can still allow Safety Retention for abuse prevention, even for an unflagged request. [OpenRouter records usage metadata](https://openrouter.ai/docs/guides/privacy/data-collection) and describes opt-in logging and legal exceptions.
 
