@@ -94,7 +94,11 @@ def validate(name, args, state):
         check(set(args) == {'text'}, 'question-fields')
         check(args['text'] == QUESTION, 'question-text')
     elif name == 'answer_child':
-        check(set(args) == {'taskId','questionId','text'}, 'answer-fields')
+        # Field labels are fixed here, never copied from a response.
+        for key, label in (('taskId','task'), ('questionId','question'), ('text','text')):
+            check(key in args, 'answer-missing-'+label)
+            check(isinstance(args[key], str), 'answer-type-'+label)
+        check(len(args) == 3, 'answer-unknown-field')
         check(args['taskId'] == state.task.lower(), 'answer-task')
         check(args['questionId'] == state.question.lower(), 'answer-question')
         check(args['text'] == ANSWER, 'answer-text')

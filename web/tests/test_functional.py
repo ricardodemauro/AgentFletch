@@ -200,10 +200,10 @@ class Workspace(unittest.TestCase):
                     hybrid.validate(frame('ask_parent'),allowed(),None)
             discovery[1].append(hybrid.validate(frame('load_skill'),allowed(),None))
             self.assertEqual(hybrid.validate(frame('ask_parent'),allowed(),None)[1],'ask_parent')
-            with self.assertRaisesRegex(ResponseError,'proxy-target'):
+            with self.assertRaisesRegex(ResponseError,'proxy-out-of-scope'):
                 hybrid.validate(frame('list_agents'),allowed(),None)
             # The child load cannot authorize a parent answer in a later run.
-            with self.assertRaisesRegex(ResponseError,'undisclosed-proxy'):
+            with self.assertRaisesRegex(ResponseError,'proxy-out-of-scope'):
                 hybrid.validate(frame('ask_parent'),hybrid.next_action(hybrid.linked,2,discovery),None)
 
     def test_only_one_exact_parent_correction_before_disclosure(self):
@@ -219,12 +219,31 @@ class Workspace(unittest.TestCase):
         def packet(payload):
             frame['choices'][0]['delta']['tool_calls'][0]['function']['arguments']=json.dumps(payload)
             return ('data: '+json.dumps(frame)+'\n\ndata: [DONE]\n\n').encode()
-        for bad in [outer | dict(name='detach_task'),outer | dict(extra=1),
-                    outer | dict(arguments=args | dict(taskId='other')),
-                    outer | dict(arguments=args | dict(questionId='old')),
-                    outer | dict(arguments=args | dict(text='Use preview'))]:
-            with self.assertRaises(ResponseError):
-                hybrid.validate(packet(bad),offer(),state)
+        private = 'private-marker'
+        for bad, reason in [
+                ({'arguments':args},'proxy-missing-name'),
+                ({'name':'answer_child'},'proxy-missing-arguments'),
+                (outer | {private:1},'proxy-unknown-field'),
+                (outer | dict(name=[private]),'proxy-name-type'),
+                (outer | dict(name=' '),'proxy-name-blank'),
+                (outer | dict(name=private),'proxy-unknown-target'),
+                (outer | dict(name='call_tool'),'proxy-native-or-recursive'),
+                (outer | dict(name='grep'),'proxy-native-or-recursive'),
+                (outer | dict(name='detach_task'),'proxy-out-of-scope'),
+                (outer | dict(arguments=private),'proxy-arguments-type'),
+                (outer | dict(arguments=args | {private:1}),'answer-unknown-field'),
+                (outer | dict(arguments=args | dict(taskId='other')),'answer-task'),
+                (outer | dict(arguments=args | dict(questionId='old')),'answer-question'),
+                (outer | dict(arguments=args | dict(text='Use preview')),'answer-text')]:
+            for expected in (offer(), 'answer_child'):
+                with self.assertRaises(ResponseError) as caught, hybrid.h.gate(5,'response'):
+                    hybrid.validate(packet(bad),expected,state)
+                self.assertEqual(caught.exception.args, ('exchange',6,'response',reason))
+        for field,label in [('taskId','task'),('questionId','question'),('text','text')]:
+            for inner,category in [({k:v for k,v in args.items() if k!=field},'missing'),
+                                   (args | {field:{private:1}},'type')]:
+                with self.assertRaisesRegex(ResponseError,'^answer-'+category+'-'+label+'$'):
+                    hybrid.validate(packet(outer | dict(arguments=inner)),offer(),state)
         early = packet(outer)
         path[2].append(hybrid.validate(early,offer(),state))
         self.assertEqual(offer(),'load_skill')
@@ -234,6 +253,17 @@ class Workspace(unittest.TestCase):
         with self.assertRaisesRegex(ResponseError,'duplicate-call-id'):
             hybrid.validate(early,offer(),state,path[2])
         self.assertEqual(13,hybrid.MAX_REQUESTS)
+
+    def test_assignment_disclosure_does_not_waive_directory_order(self):
+        import hybrid_check as hybrid
+        from functional_meter import ResponseError
+        for case, action, other in [(hybrid.linked,'delegate_task','detach_task'),
+                                    (hybrid.detached,'detach_task','delegate_task')]:
+            for target, reason in [(action,'proxy-out-of-order'),(other,'proxy-out-of-scope')]:
+                with self.assertRaisesRegex(ResponseError,reason):
+                    hybrid.validate(hybrid.script(0,target,None),'list_agents',None,case=case)
+            with self.assertRaisesRegex(ResponseError,'proxy-out-of-order'):
+                hybrid.validate(hybrid.script(0,'list_agents',None),action,None,case=case)
 
     def test_correction_requires_settled_nonexecution(self):
         import hybrid_check as hybrid

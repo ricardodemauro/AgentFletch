@@ -1179,6 +1179,35 @@ and exact scoped disclosure before any proxy call. Only the assigning parent
 uses `list_agents` and must do so before assignment. Discovery never carries
 over to a new run.
 
+**Reading a controller stop.** The controller withholds unexpected proposals
+before the app can dispatch or correct them. Each diagnostic contains only the
+exchange number, stage and a fixed reason. No model-supplied field or value
+belongs in an issue or a log. The earlier `proxy-target` and `answer-fields`
+stops remain ambiguous.
+
+- `argument-json` or `argument-object` means decoding or object shape failed.
+  `proxy-missing-*`, `proxy-unknown-field`, `proxy-name-type`, `proxy-name-blank`
+  and `proxy-arguments-type` distinguish envelope errors.
+- `undisclosed-proxy` means the controller forbids the proxy at this step,
+  even though the fixed wire menu advertises `call_tool`.
+  `proxy-out-of-order` means the assignment run disclosed both operations but
+  the proposal skipped directory lookup or repeated it. `proxy-out-of-scope`
+  identifies another known coordination target outside this step's disclosure.
+  `proxy-native-or-recursive` and `proxy-unknown-target` are refused too.
+- `answer-missing-*`, `answer-type-*` and `answer-unknown-field` concern shape.
+  `answer-task`, `answer-question` and `answer-text` concern exact fixture values.
+  The first failed guard cannot establish any other property of the proposal.
+
+For a product check, use fresh synthetic inputs only. Run the offline correction
+below and compare the first rejected invocation with the one corrected answer
+in SQLite. For a malformed argument after disclosure, use an isolated scripted
+provider with a missing questionId, verify a settled invalid_arguments result
+and zero answers, then supply the current IDs under a fresh call ID. Verify
+one answer and delivery. Keep that negative case separate from the metered
+controller. A withheld response has no corresponding app receipt. A committed
+refusal can be correlated using the [operational log](../docs/operational-logs.md)
+in an instrumented host. Neither permits replay of uncertain work.
+
 Append `--correction` instead of `--direct` to script a premature parent
 answer on the first Question exchange. Only the exact current synthetic
 `answer_child` proposal can take this path. It consumes the optional list slot.

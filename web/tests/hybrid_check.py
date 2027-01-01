@@ -14,13 +14,15 @@ import handoff_check as h
 import linked_check as linked
 import detached_check as detached
 from functional import MODEL, digest, process, require
-from functional_meter import DEEPSEEK, EXTENDED, check, parse, completion_limit
+from functional_meter import DEEPSEEK, EXTENDED, ResponseError, check, parse, completion_limit
 from reopen import usage
 from rubric import Outcome, review
 
 STEPS = (4, 3, 3, 2, 1)
 MAX_REQUESTS = sum(STEPS)
 DIRECT = ('list_skills','load_skill','read_file',None)
+# Classification only. Never offer additional actions through next_action.
+NATIVE = ('list_skills','load_skill','glob','grep','read_file','edit_file','write_file','write_todo')
 SKILL = 'delegation-v1'
 REPORT_LIMIT = 400
 REPORT_RULE = f'Report only filename, environment, component and required state in at most {REPORT_LIMIT} characters.'
@@ -210,7 +212,28 @@ def rejected_text(row,cid):
     return text
 
 
-def validate(raw,name,state,previous=()):
+def proxy_arguments(args, expected, case):
+    # These codes leave the controller. Never interpolate provider names or keys.
+    check('name' in args, 'proxy-missing-name')
+    check('arguments' in args, 'proxy-missing-arguments')
+    check(len(args) == 2, 'proxy-unknown-field')
+    target = args['name']
+    check(isinstance(target, str), 'proxy-name-type')
+    check(target.strip(), 'proxy-name-blank')
+    check(isinstance(args['arguments'], dict), 'proxy-arguments-type')
+    if target != expected:
+        # Only the assigning parent was shown two operations in the same load.
+        assignment = 'detach_task' if case is detached else 'delegate_task'
+        check({expected, target} != {'list_agents', assignment}, 'proxy-out-of-order')
+        check(target not in ('list_agents','delegate_task','detach_task','ask_parent','answer_child',
+                             'transfer_to_agent','return_to_agent'),
+              'proxy-out-of-scope')
+        check(target not in NATIVE and target != 'call_tool', 'proxy-native-or-recursive')
+        raise ResponseError('proxy-unknown-target')
+    return args['arguments']
+
+
+def validate(raw,name,state,previous=(),*,case=linked):
     allowed = name if isinstance(name,tuple) else (name if name in DIRECT else 'call_tool',)
     proposal=h.response(raw,None if name is None else allowed)
     if name is None:
@@ -219,16 +242,12 @@ def validate(raw,name,state,previous=()):
     cid,wire,args=proposal
     check(all(c[0]!=cid for c in previous),'duplicate-call-id')
     if name == FIRST_ANSWER and wire == 'call_tool':
-        check(set(args)=={'name','arguments'} and args['name']=='answer_child','undisclosed-proxy')
-        check(isinstance(args['arguments'],dict),'proxy-arguments')
-        linked.validate('answer_child',args['arguments'],state)
+        linked.validate('answer_child',proxy_arguments(args,'answer_child',case),state)
         return cid,wire,args
     if isinstance(name,tuple):
         name=wire
     if wire=='call_tool':
-        check(set(args)=={'name','arguments'} and args['name']==name,'proxy-target')
-        args=args['arguments']
-        check(isinstance(args,dict),'proxy-arguments')
+        args=proxy_arguments(args,name,case)
     if name in ('list_skills','list_agents','load_skill'):
         check(args==(dict(skill_id=SKILL) if name=='load_skill' else {}),'discovery-arguments')
     else:
@@ -336,7 +355,7 @@ def exercise(build, case, transport=None, *, direct_runs=(), correction=False, m
                                 check(count == settled,'settled-usage')
                             check(0 < count['Input'] <= 8192 and
                                   0 < count['Output'] <= completion_limit(model,policy),'usage-budget')
-                            value=validate(raw,name,prior,discovery[run])
+                            value=validate(raw,name,prior,discovery[run],case=case)
                             if name is None:
                                 prior=prior._replace(reports=prior.reports+(value,))
                                 step+=1
