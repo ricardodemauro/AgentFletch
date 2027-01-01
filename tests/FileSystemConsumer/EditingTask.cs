@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Text.Json;
 using AgentFletch.Tools.FileSystem;
 using Microsoft.Extensions.AI;
@@ -8,37 +9,60 @@ namespace AgentFletch.FileSystemConsumer;
 // Run the same seven tool calls in integration tests and in a package-only console.
 internal sealed class EditingTask : IChatClient
 {
-    public static async Task VerifyAsync(CancellationToken token)
+    public static async Task<Guid> VerifyAsync(DirectoryInfo project, IAgentStore store, CancellationToken token)
     {
-        var project = Directory.CreateTempSubdirectory();
-        try
+        var docs = project.CreateSubdirectory("docs");
+        string guide = Path.Join(docs.FullName, "guide.md");
+        string sibling = Path.Join(docs.FullName, "other.md");
+        string decoy = Path.Join(project.FullName, "decoy.txt");
+        File.WriteAllBytes(guide, "\uFEFFBuild\r\nbuild-old\n"u8.ToArray());
+        File.WriteAllText(sibling, "unchanged");
+        File.WriteAllText(decoy, "build-old");
+        using var model = new EditingTask();
+        var tools = FileSystemTools.Create(new(project.FullName), [new("project", project.FullName, true)]);
+        var agent = new AgentDefinition("editor", "", model, tools);
+        var runner = new AgentRunner(store);
+        var thread = await runner.CreateThreadAsync(agent.Id, token);
+        var result = await runner.RunAsync(agent, thread.Id,
+            "Correct the build command in the markdown guide, add a change note and verify both.", token);
+        Check(result.Run.Status == RunStatus.Completed && result.Run.ToolCalls == 7);
+        VerifyReceipts(await store.ReadAsync(thread.Id, token));
+        VerifyTree(project);
+        return thread.Id;
+    }
+
+    internal static void VerifyReceipts(ThreadSnapshot snapshot)
+    {
+        Check(snapshot.Thread.ActiveRunId == null);
+        var run = snapshot.Runs[0];
+        var calls = snapshot.Invocations.Where(c => c.RunId == run.Id).ToArray();
+        string[] names = ["glob", "grep", "read_file", "edit_file", "write_file", "read_file", "read_file"];
+        Check(run.Status == RunStatus.Completed && calls.Length == names.Length);
+        for (int i = 0; i < calls.Length; i++)
         {
-            var docs = project.CreateSubdirectory("docs");
-            string guide = Path.Join(docs.FullName, "guide.md");
-            string sibling = Path.Join(docs.FullName, "other.md");
-            string decoy = Path.Join(project.FullName, "decoy.txt");
-            File.WriteAllBytes(guide, "\uFEFFBuild\r\nbuild-old\n"u8.ToArray());
-            File.WriteAllText(sibling, "unchanged");
-            File.WriteAllText(decoy, "build-old");
-            using var model = new EditingTask();
-            var tools = FileSystemTools.Create(new(project.FullName), [new("project", project.FullName, true)]);
-            var agent = new AgentDefinition("editor", "", model, tools);
-            var store = new InMemoryAgentStore();
-            var runner = new AgentRunner(store);
-            var thread = await runner.CreateThreadAsync(agent.Id, token);
-            var result = await runner.RunAsync(agent, thread.Id,
-                "Correct the build command in the markdown guide, add a change note and verify both.", token);
-            Check(result.Run.Status == RunStatus.Completed && result.Run.ToolCalls == 7);
-            var calls = (await store.ReadAsync(thread.Id, token)).Invocations;
-            Check(calls.Length == 7 && calls.All(c => c.Status == InvocationStatus.Succeeded &&
-                c.Result?.CallId == c.Call.CallId));
-            Check(Directory.GetFileSystemEntries(project.FullName, "*", SearchOption.AllDirectories).Length == 5);
-            Check(File.ReadAllBytes(guide).AsSpan().SequenceEqual("\uFEFFBuild\r\nbuild-new\n"u8));
-            Check(File.ReadAllBytes(Path.Join(project.FullName, "changes.txt")).AsSpan().SequenceEqual("Updated build command.\n"u8));
-            Check(File.ReadAllBytes(sibling).AsSpan().SequenceEqual("unchanged"u8));
-            Check(File.ReadAllBytes(decoy).AsSpan().SequenceEqual("build-old"u8));
+            var c = calls[i];
+            Check(c.Status == InvocationStatus.Succeeded && c.StartedUtc.HasValue && c.Call.CallId == $"call{i}" && c.Call.Name == names[i] &&
+                c.Result is { IsError: false } r && r.Name == c.Call.Name && r.CallId == c.Call.CallId);
         }
-        finally { project.Delete(true); }
+
+        void VerifyFile(int index, ReadOnlySpan<byte> bytes)
+        {
+            var result = JsonElement.Parse(calls[index].Result!.Text);
+            Check(result.GetProperty("bytes").GetInt32() == bytes.Length &&
+                result.GetProperty("revision").ValueEquals(Convert.ToHexStringLower(SHA256.HashData(bytes))));
+        }
+        VerifyFile(2, "\uFEFFBuild\r\nbuild-old\n"u8);
+        foreach (int i in new[] { 3, 5 }) VerifyFile(i, "\uFEFFBuild\r\nbuild-new\n"u8);
+        foreach (int i in new[] { 4, 6 }) VerifyFile(i, "Updated build command.\n"u8);
+    }
+
+    internal static void VerifyTree(DirectoryInfo project)
+    {
+        Check(Directory.GetFileSystemEntries(project.FullName, "*", SearchOption.AllDirectories).Length == 5);
+        Check(File.ReadAllBytes(Path.Join(project.FullName, "docs", "guide.md")).AsSpan().SequenceEqual("\uFEFFBuild\r\nbuild-new\n"u8));
+        Check(File.ReadAllBytes(Path.Join(project.FullName, "changes.txt")).AsSpan().SequenceEqual("Updated build command.\n"u8));
+        Check(File.ReadAllBytes(Path.Join(project.FullName, "docs", "other.md")).AsSpan().SequenceEqual("unchanged"u8));
+        Check(File.ReadAllBytes(Path.Join(project.FullName, "decoy.txt")).AsSpan().SequenceEqual("build-old"u8));
     }
 
     private static void Check(bool ok)

@@ -25,6 +25,21 @@ Linux support requires a local, case-sensitive UTF-8 filesystem, libc `statx` wi
 
 Run `python3 scripts/verify-packages.py` after the solution restore to exercise the [scripted temporary-project task](../tests/FileSystemConsumer/EditingTask.cs) through a clean package consumer.
 
+The isolated consumer uses a disposable writable project. It locates a command with
+`glob` and `grep`, reads the matching guide, edits by revision, creates a note and
+reads both files back. The [SQLite integration case](../tests/AgentFletch.IntegrationTests/FileSystemRecoveryTests.cs)
+reopens that same kind of project and checks stale edits, duplicate creation and
+traversal. A successful invocation can return a typed refusal. After the host
+rebinds the same agent read-only, a proposed write is rejected before it starts.
+Match receipts by run ID and call ID together. A prior receipt grants no authority.
+
+The [web editor](../web/README.md#workspace-editor-opt-in-local-linux) has a
+separate allowlist and requires approval of the exact change. The ordinary
+workspace profile grants file inspection only. Neither profile inherits this
+test project's writable root. The [historical packaged Phase D run](https://github.com/ricardodemauro/AgentFletch/issues/56#issuecomment-8134058992)
+used GPT-OSS and a restricted skill. The reopen regression uses scripted responses.
+
+
 A useful first task is to find a stale command in a project guide, correct it and write a short change note. The five capabilities take inspiration from the [Claude Code tool list](https://code.claude.com/docs/en/hooks). The contracts below are native to AgentFletch.
 
 ## Composition and authority

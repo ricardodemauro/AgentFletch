@@ -1,3 +1,5 @@
+using System.Text.Json;
+using AgentFletch.FileSystemConsumer;
 using AgentFletch.Storage.Sqlite;
 using AgentFletch.Tools.FileSystem;
 using AgentFletch.UnitTests.TestSupport;
@@ -8,10 +10,82 @@ namespace AgentFletch.IntegrationTests;
 public partial class RestartTests
 {
     [Fact]
-    public async Task EditTemporaryProject()
+    public async Task EditTemporaryProjectAndNarrowGrantOnReopen()
     {
-        if (OperatingSystem.IsLinux())
-            await FileSystemConsumer.EditingTask.VerifyAsync(Token);
+        if (!OperatingSystem.IsLinux()) return;
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var project = folder.CreateSubdirectory("project");
+            string state = Path.Join(folder.FullName, "state");
+            string outside = Path.Join(folder.FullName, "outside.txt");
+            File.WriteAllText(outside, "private");
+            var id = await EditingTask.VerifyAsync(project, await SqliteAgentStore.OpenAsync(state, Token), Token);
+            var reopened = await SqliteAgentStore.OpenAsync(state, Token);
+            var prior = await reopened.ReadAsync(id, Token);
+            EditingTask.VerifyReceipts(prior);
+            var read = prior.Invocations.First(i => i.Call.Name == "read_file");
+            var revision = JsonElement.Parse(read.Result!.Text).GetProperty("revision").GetString();
+
+            static ChatScript Request(string call, string name, object args) => new([new ChatResponseUpdate(
+                ChatRole.Assistant, [new FunctionCallContent(call, name,
+                    JsonSerializer.Deserialize<Dictionary<string, object?>>(JsonSerializer.Serialize(args))!)])
+            { FinishReason = ChatFinishReason.ToolCalls }]);
+            AgentDefinition Profile(IChatClient model, bool writable) => new("editor", "", model,
+                FileSystemTools.Create(new(project.FullName), [new("project", project.FullName, writable)]));
+
+            const string root = "project";
+            // The text still matches. Only the obsolete read revision should prevent this edit.
+            using var writer = new ScriptedChatClient(
+                Request("stale", "edit_file", new
+                {
+                    root,
+                    path = "docs/guide.md",
+                    expectedRevision = revision,
+                    oldText = "build-new",
+                    newText = "wrong"
+                }),
+                Request("duplicate", "write_file", new { root, path = "changes.txt", mode = "create", content = "wrong" }),
+                Request("escape", "read_file", new { root, path = "../outside.txt" }), Done());
+            var refused = await new AgentRunner(reopened).RunAsync(Profile(writer, true), id, "Check stale and unsafe requests", Token);
+            Assert.Equal(RunStatus.Completed, refused.Run.Status);
+            var checks = (await reopened.ReadAsync(id, Token)).Invocations.Where(i => i.RunId == refused.Run.Id);
+            Assert.Collection(checks, i => Refusal(i, "stale", "conflict"), i => Refusal(i, "duplicate", "conflict"),
+                i => Refusal(i, "escape", "denied"));
+
+            // Same thread and previously successful call ID, but no write grant on this run.
+            using var reader = new ScriptedChatClient(
+                Request("call4", "write_file", new { root, path = "extra.txt", mode = "create", content = "wrong" }), Done());
+            var current = await SqliteAgentStore.OpenAsync(state, Token);
+            var denied = await new AgentRunner(current).RunAsync(Profile(reader, false), id, "Try a new note", Token);
+            Assert.Equal(RunStatus.Completed, denied.Run.Status);
+            Assert.Equal(["glob", "grep", "read_file"], reader.Requests[0].Options!.Tools!.Select(t => t.Name).Order());
+            var final = await (await SqliteAgentStore.OpenAsync(state, Token)).ReadAsync(id, Token);
+            Assert.Null(final.Thread.ActiveRunId);
+            Assert.Equal(3, final.Runs.Length);
+            Assert.Equal(11, final.Invocations.Length);
+            var blocked = Assert.Single(final.Invocations, i => i.RunId == denied.Run.Id);
+            Assert.Equal("call4", blocked.Call.CallId);
+            Assert.Equal(InvocationStatus.Rejected, blocked.Status);
+            Assert.Null(blocked.StartedUtc);
+            Assert.True(blocked.Result!.IsError);
+            Assert.Equal(blocked.Call.CallId, blocked.Result.CallId);
+            EditingTask.VerifyReceipts(final);
+            EditingTask.VerifyTree(project);
+            Assert.Equal("private", File.ReadAllText(outside));
+        }
+        finally { folder.Delete(true); }
+
+        static void Refusal(ToolInvocation invocation, string call, string reason)
+        {
+            Assert.Equal(InvocationStatus.Succeeded, invocation.Status);
+            Assert.Equal(call, invocation.Call.CallId);
+            Assert.NotNull(invocation.StartedUtc);
+            Assert.Equal(call, invocation.Result!.CallId);
+            Assert.False(invocation.Result.IsError);
+            Assert.Equal(invocation.Call.Name, invocation.Result.Name);
+            Assert.Equal(reason, JsonElement.Parse(invocation.Result.Text).GetProperty("error").GetString());
+        }
     }
 
     private static ChatScript CreateNote() => new([new ChatResponseUpdate(ChatRole.Assistant,
