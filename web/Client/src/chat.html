@@ -60,13 +60,13 @@
     @if (signOutWarning && !drawer()) { <p class="mobile column" role="alert">{{signOutWarning}}</p> }
     @if (schedulePath()) {
       @for (path of [schedulePath()]; track path) {
-        <af-schedules [path]="path" (open)="schedules($event)" (locked)="lock()" />
+        <af-schedules [path]="path" (open)="schedules($event)" (locked)="accessEnded()" />
       }
     } @else {
     @if (active() && active()?.kind !== 'chat') {
       @for (thread of [active()!]; track thread.id) {
         <af-review [linked]="thread.kind !== 'handoff'" [detached]="thread.kind === 'detached'" [id]="thread.id" [(draft)]="draft" [(uncertain)]="uncertain"
-          (mark)="mark($event)" (denied)="unavailable(thread.id)" (locked)="lock()" />
+          (mark)="mark($event)" (denied)="unavailable(thread.id)" (locked)="accessEnded()" />
       }
     } @else if (panel()) {
       <main>
@@ -189,7 +189,7 @@
         }
         @if ((editing() || agent() === 'Skill Author · ddgs-docs' || agent() === 'Skill Author · Ollama GPT-OSS 120B') && (state() === 'Ready' || active()?.archived && state() === 'Read only') && active()) {
           @for (thread of [active()!]; track thread.id) {
-            <af-draft-review [file]="editing()" [id]="thread.id" (written)="refreshDraft($event)" (locked)="lock()" />
+            <af-draft-review [file]="editing()" [id]="thread.id" (written)="refreshDraft($event)" (locked)="accessEnded()" />
           }
         }
         @if (queue().directoryUsage; as usage) {
@@ -242,7 +242,7 @@
         <div class="routing">Ollama receives your request, recipe and cloud draft IDs. Sharing an existing draft requires separate approval. Up to five paid calls per send. Verify changes in Schedules.</div>
         @if ((busy || catchingUp()) && active()) {
           @for (thread of [active()!]; track thread.id) {
-            <af-schedule-approval [id]="thread.id" (locked)="lock()" />
+            <af-schedule-approval [id]="thread.id" (locked)="accessEnded()" />
           }
         }
       } @else if (planning()) {

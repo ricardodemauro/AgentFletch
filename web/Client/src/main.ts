@@ -108,7 +108,7 @@ class Chat {
       }
     } catch (e) {
       if (ticket === this.queueRead) {
-        if (e instanceof HttpErrorResponse && e.status === 401) return this.lock();
+        if (e instanceof HttpErrorResponse && e.status === 401) return this.accessEnded();
         if (e instanceof HttpErrorResponse && e.status === 404) return this.unavailable(id);
         this.error.set('Could not verify the queue. Reconnect to check pending work.');
         this.socket?.close();
@@ -231,7 +231,7 @@ class Chat {
       this.files.set(files);
       this.models.set(models);
       this.agents.set(agents);
-      this.sessionGeneration++;
+      if (this.session() !== 'open') this.sessionGeneration++;
       this.session.set('open');
       await this.refresh(gen);
       if (gen === this.generation) this.route();
@@ -247,24 +247,26 @@ class Chat {
     } catch { this.lock(); this.error.set('Pairing failed. Check the current code and refresh.'); }
   }
 
+  // A 401 (including the refresh after socket closure) can confirm loss of
+  // access even when the initiating DELETE response never arrives.
+  accessEnded() {
+    const signingOut = this.signOutState() !== 'idle';
+    this.lock();
+    if (signingOut) this.sessions.postMessage('logout');
+  }
+
   async logout() {
     if (this.session() !== 'open' || this.signOutState() === 'pending') return;
     const session = this.sessionGeneration;
     this.signOutState.set('pending');
     try {
       const response = await firstValueFrom(this.http.delete('/api/session', {observe: 'response', timeout: 10000}));
-      if (session !== this.sessionGeneration) return;
-      if (response.status !== 204) {
-        if (this.session() === 'open') this.signOutState.set('unconfirmed');
-        return;
-      }
-      // Socket closure can lock this tab before the DELETE response arrives.
-      // Tabs without a socket still need the confirmation for this session.
-      if (this.session() === 'open') this.lock();
-      this.sessions.postMessage('logout');
+      if (session !== this.sessionGeneration || this.session() !== 'open') return;
+      if (response.status === 204) this.accessEnded();
+      else this.signOutState.set('unconfirmed');
     } catch (error) {
       if (session !== this.sessionGeneration || this.session() !== 'open') return;
-      if (error instanceof HttpErrorResponse && error.status === 401) this.lock();
+      if (error instanceof HttpErrorResponse && error.status === 401) this.accessEnded();
       else this.signOutState.set('unconfirmed');
     }
   }
@@ -338,7 +340,7 @@ class Chat {
         this.connect(thread, message);
       } catch (e) {
         if (gen !== this.generation) return;
-        if (e instanceof HttpErrorResponse && e.status === 401) return this.lock();
+        if (e instanceof HttpErrorResponse && e.status === 401) return this.accessEnded();
         this.state.set('Ready');
         this.error.set(e instanceof HttpErrorResponse && [400,409].includes(e.status)
           ? 'Selection unavailable. Refresh to check configured models.'
@@ -386,7 +388,7 @@ class Chat {
       if (gen === this.generation) await this.refresh(gen);
     } catch (e) {
       if (gen !== this.generation) return;
-      if (e instanceof HttpErrorResponse && e.status === 401) return this.lock();
+      if (e instanceof HttpErrorResponse && e.status === 401) return this.accessEnded();
       this.error.set('Recovery unconfirmed. Reload and inspect Schedules before acting.');
     } finally {
       if (gen === this.generation) this.pending.set(null);
@@ -408,7 +410,7 @@ class Chat {
       if (gen === this.generation) this.checked();
     } catch (e) {
       if (gen !== this.generation) return;
-      if (e instanceof HttpErrorResponse && e.status === 401) return this.lock();
+      if (e instanceof HttpErrorResponse && e.status === 401) return this.accessEnded();
       if (e instanceof HttpErrorResponse && e.status === 404) return this.unavailable(id);
       if (e instanceof HttpErrorResponse && e.status === 409) {
         this.checked();
@@ -460,7 +462,7 @@ class Chat {
       this.state.set('Read only');
     } catch (e) {
       if (gen !== this.generation) return;
-      if (e instanceof HttpErrorResponse && e.status === 401) return this.lock();
+      if (e instanceof HttpErrorResponse && e.status === 401) return this.accessEnded();
       this.unavailable(thread.id);
     }
   }
@@ -493,7 +495,7 @@ class Chat {
       this.resetPartial();
       if (!this.error()) this.error.set('Connection lost. Check saved messages before sending again.');
       try { await this.refresh(gen); }
-      catch (e) { if (gen === this.generation && e instanceof HttpErrorResponse && e.status === 401) this.lock(); }
+      catch (e) { if (gen === this.generation && e instanceof HttpErrorResponse && e.status === 401) this.accessEnded(); }
     };
     socket.onmessage = frame => {
       if (gen !== this.generation || socket.readyState !== WebSocket.OPEN) return;
