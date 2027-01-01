@@ -72,16 +72,21 @@ public sealed partial class SqliteAgentStore : IAgentRevisionStore
         AgentReadScope? selection, CancellationToken token) =>
         AppendAsync(id, expectedBinding, name, instructions, false, selection, token);
 
+    /// <summary>Explicit profile switch on a tool-free revision only. Never inherit reader selection.</summary>
+    public ValueTask<AgentRevision> ReviseModelAsync(Guid id, string expectedBinding, string name, string instructions,
+        string profileId, CancellationToken token) =>
+        AppendAsync(id, expectedBinding, name, instructions, false, null, token, profileId);
+
     private async ValueTask<AgentRevision> AppendAsync(Guid id, string expected, string name, string instructions,
-        bool archive, AgentReadScope? selection, CancellationToken token)
+        bool archive, AgentReadScope? selection, CancellationToken token, string? profileId = null)
     {
         using var db = new ConversationDb(_options);
         using var transaction = await db.Database.BeginTransactionAsync(token);
         var current = await Current(db, id, token);
-        if (current == null || current.Archived || current.Binding != expected)
+        if (current == null || current.Archived || current.Binding != expected || profileId != null && current.ReadScope != null)
             throw new InvalidOperationException("Agent revision unavailable.");
         var next = new AgentRevision(id, checked(current.Revision + 1), NewBinding(),
-            archive ? current.Name : name, archive ? current.Instructions : instructions, current.ProfileId, archive,
+            archive ? current.Name : name, archive ? current.Instructions : instructions, profileId ?? current.ProfileId, archive,
             archive ? current.Selection : selection?.Encode());
         db.AgentRevisions.Add(next);
         await db.SaveChangesAsync(token);

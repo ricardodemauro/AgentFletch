@@ -45,7 +45,7 @@ public static class RevisionReaders
         var definition = new AgentDefinition(binding, row.Instructions, model, tools)
         {
             RevisionStore = store,
-            ReadAuthorized = Current,
+            RevisionAuthorized = Current,
             Identity = new(row.Id.ToString("N"), row.Name)
         };
         var selection = new AgentRegistration(definition, allowedSkills: scope.Skills, skillRoot: skillRoot, workspace: workspace)

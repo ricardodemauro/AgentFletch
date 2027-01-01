@@ -4,8 +4,9 @@ import { firstValueFrom } from 'rxjs';
 
 interface Menu { alias: string; skills: string[]; generation: string }
 interface Access { alias: string; skill: string }
-interface Review extends Access { ticket: string }
-interface Summary { alias: string | null; skill: string | null; retired: boolean; id: string; name: string; revision: number; binding: string; profileId: string; archived: boolean }
+interface Provider { profileId: string; destination: string; generation: string; loopback: boolean }
+interface Review extends Access { provider: Provider | null; ticket: string }
+interface Summary { destination: string | null; alias: string | null; skill: string | null; retired: boolean; id: string; name: string; revision: number; binding: string; profileId: string; archived: boolean }
 interface Detail { agent: Summary; instructions: string }
 interface Draft { name: string; instructions: string }
 const api = '/api/definitions';
@@ -23,6 +24,9 @@ export class AgentEditor {
   private injector = inject(Injector);
   private destroy = inject(DestroyRef);
   private modal = viewChild.required<ElementRef<HTMLDialogElement>>('modal');
+  provider = signal<Provider | null>(null);
+  profile = signal(profileId);
+  selected() { return this.profile() === this.provider()?.profileId ? this.provider() : null; }
   menu = signal<Menu | null>(null);
   access = signal<Access>({alias:'', skill:''});
   review = signal<Review | null>(null);
@@ -37,7 +41,7 @@ export class AgentEditor {
   draft = signal<Draft>({name: '', instructions: ''});
   conflict = signal(false);
   latest = signal<Detail | null>(null);
-  previous = signal<(Draft & Access) | null>(null);
+  previous = signal<(Draft & Access & {destination?: string}) | null>(null);
   uncertain = signal(false);
 
   constructor() {
@@ -52,13 +56,13 @@ export class AgentEditor {
       {injector: this.injector});
   }
 
-  describe(value?: Access | Summary) {
-    return [value?.alias && 'Read files in ' + value.alias,
+  describe(value?: (Access & {destination?: string}) | Summary) {
+    return value?.destination || [value?.alias && 'Read files in ' + value.alias,
       value?.skill && 'Load ' + value.skill].filter(Boolean).join(' · ') || 'None';
   }
 
   dirty() {
-    return this.access().alias !== (this.saved()?.agent.alias ?? '') ||
+    return this.profile() !== this.initial(this.saved()) || this.access().alias !== (this.saved()?.agent.alias ?? '') ||
       this.access().skill !== (this.saved()?.agent.skill ?? '') ||
       this.draft().name !== (this.saved()?.agent.name ?? '') ||
       this.draft().instructions !== (this.saved()?.instructions ?? '');
@@ -128,10 +132,11 @@ export class AgentEditor {
     this.agents.set([]);
     this.menu.set(null);
     this.available.set(false);
-    const result = await this.request<{profiles: string[]; agents: Summary[]; menu: Menu | null}>(api);
+    const result = await this.request<{profiles: string[]; agents: Summary[]; menu: Menu | null; provider: Provider | null}>(api);
     if (!result) return;
     this.agents.set(result.agents);
     this.menu.set(result.menu);
+    this.provider.set(result.provider);
     this.available.set(result.profiles.includes(profileId));
     this.notice.set(message);
     this.focus('h2');
@@ -143,8 +148,14 @@ export class AgentEditor {
     this.begin(detail);
   }
 
+  private initial(detail: Detail | null) {
+    if (!detail?.agent.destination) return profileId;
+    return detail.agent.retired ? '' : detail.agent.profileId;
+  }
+
   private begin(detail: Detail | null) {
     this.saved.set(detail);
+    this.profile.set(this.initial(detail));
     this.access.set({alias: detail?.agent.alias ?? '', skill: detail?.agent.skill ?? ''});
     this.draft.set({name: detail?.agent.name ?? '', instructions: detail?.instructions ?? ''});
     this.conflict.set(false);
@@ -165,7 +176,7 @@ export class AgentEditor {
   }
 
   reload() {
-    this.previous.set({...this.draft(), ...this.access()});
+    this.previous.set({...this.draft(), ...this.access(), destination:this.selected()?.destination});
     this.begin(this.latest()!);
   }
 
@@ -186,9 +197,12 @@ export class AgentEditor {
     const body = base ? {expectedBinding: base.binding} : {};
     const url = api + (base ? '/' + base.id : '');
     const scoped = !archive && (this.access().alias || this.access().skill);
-    const fields = {...body, ...this.draft(), profileId,
+    const provider = this.selected();
+    if (!archive && !this.profile()) return;
+    const fields = {...body, ...this.draft(), profileId:this.profile(),
+      ...(provider ? {generation:provider.generation} : {}),
       ...(scoped ? {...this.access(), generation:this.menu()?.generation} : {})};
-    if (scoped && !this.review()) {
+    if ((scoped || provider) && !archive && !this.review()) {
       const preview = await this.request<Review>(url + '/review', fields);
       if (preview) {
         this.review.set(preview);

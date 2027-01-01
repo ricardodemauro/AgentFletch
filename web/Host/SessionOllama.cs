@@ -37,6 +37,16 @@ internal sealed class SessionOllama(bool loopback)
         lock (gate) return expected == revision && owner == session && Active;
     }
 
+    internal Guid? Eligible(CancellationToken owner)
+    {
+        lock (gate) return CanBind(revision, owner) ? revision : null;
+    }
+
+    internal CancellationToken Grant(Guid expected, CancellationToken owner)
+    {
+        lock (gate) return CanBind(expected, owner) ? lease!.Token : new CancellationToken(true);
+    }
+
     internal bool Bind(Guid thread, Guid? expected, CancellationToken owner)
     {
         lock (gate)
@@ -124,25 +134,26 @@ internal sealed class SessionOllama(bool loopback)
     }
 
     internal ProviderClient? Client(Guid thread, ModelOption option, SemaphoreSlim slots,
-        Func<HttpMessageHandler> transport, Action<CompletionStop> stopped)
+        Func<HttpMessageHandler> transport, Action<CompletionStop> stopped, CancellationToken definition = default)
     {
         lock (gate)
         {
             if (!Allows(thread) || option.Id != (Loopback ? LoopbackOllama.Route : Route)) return null;
             var token = lease!.Token;
-            return new ProviderClient(option, key, slots, () => new Fence(this, thread, token, Loopback ? ProviderClient.Transport(true) : transport()),
-                onStop: stopped, revocation: token, loopbackDigest: digest);
+            return new ProviderClient(option, key, slots, () => new Fence(this, thread, token, definition, Loopback ? ProviderClient.Transport(true) : transport()),
+                onStop: stopped, revocation: definition.CanBeCanceled ? definition : token, loopbackDigest: digest);
         }
     }
 
     // Revalidate at the actual transport handoff, including after waiting for a slot.
-    private sealed class Fence(SessionOllama settings, Guid thread, CancellationToken lease,
+    private sealed class Fence(SessionOllama settings, Guid thread, CancellationToken lease, CancellationToken definition,
         HttpMessageHandler inner) : DelegatingHandler(inner)
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             lock (settings.gate)
             {
+                definition.ThrowIfCancellationRequested();
                 token.ThrowIfCancellationRequested();
                 if (settings.Lifetime(thread) != lease) throw new OperationCanceledException();
                 return base.SendAsync(request, token);

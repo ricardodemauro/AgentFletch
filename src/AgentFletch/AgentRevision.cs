@@ -80,4 +80,34 @@ public sealed class AgentRevision
             middleware: new(model: [Check]))
         { RevisionStore = store, Identity = new(snapshot.Id.ToString("N"), snapshot.Name) });
     }
+
+    /// <summary>Resolve a tool-free session revision. The host provides a credential-free placeholder,
+    /// an exact live grant check and a per-request client. A missing client always rejects.</summary>
+    public static async ValueTask<AgentRegistration> ResolveSessionAsync(IAgentRevisionStore store, string binding,
+        IChatClient placeholder, RunLimits limits, Func<AgentRevision, bool> allowed,
+        Func<ModelContext, IChatClient?> acquire, CancellationToken token, RunTelemetryMiddleware? telemetry = null)
+    {
+        if (limits.MaxToolCalls != 0 || limits.MaxModelCalls != 1)
+            throw new ArgumentException("Expected one tool-free model call.", nameof(limits));
+        var row = await store.ReadAgentAsync(binding, token);
+        if (row is not { ReadScope: null, Archived: false } || row.Binding != binding || !await Current(token))
+            throw new InvalidOperationException("Agent revision unavailable.");
+
+        async ValueTask<bool> Current(CancellationToken cancellation) =>
+            (await store.CurrentAgentAsync(row.Id, cancellation))?.Binding == binding && allowed(row);
+
+        async ValueTask Check(ModelContext context, ModelNext next, CancellationToken cancellation)
+        {
+            if (await Current(cancellation) && acquire(context) is { } current)
+                next(current);
+        }
+
+        return new(new AgentDefinition(binding, row.Instructions, placeholder, limits: limits,
+            middleware: new(model: [Check]) { Telemetry = telemetry })
+        {
+            RevisionStore = store,
+            RevisionAuthorized = Current,
+            Identity = new(row.Id.ToString("N"), row.Name)
+        });
+    }
 }

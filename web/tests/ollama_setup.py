@@ -35,7 +35,24 @@ def api(site):
                     dict(endpoint='https://example.invalid'), dict(key=None)]:
             change({**body, **bad}, 400)
         assert option() == old
+        definitions = '/api/definitions'
+        assert json.loads(call(definitions))['provider'] is None
         change(body, 204)
+        choice = json.loads(call(definitions))['provider']
+        review = definitions + '/review'
+        proposal = dict(profileId=choice['profileId'], generation=choice['generation'], name='Test', instructions='Help')
+        call(review, 403, 'POST', proposal, xsrf=False)
+        call(review, 403, 'POST', proposal, origin=False)
+        for extra in [dict(skill='test-plan-v1', alias='manual'), dict(modelId='remote'), dict(profileId='other')]:
+            call(review, 400, 'POST', {**proposal, **extra})
+        def reviewed():
+            ticket = json.loads(call(review, 200, 'POST', proposal))['ticket']
+            return dict(proposal, ticket=ticket)
+        commit = reviewed()
+        call(definitions, 409, 'POST', dict(commit, instructions='Changed'))
+        saved = json.loads(call(definitions, 200, 'POST', commit))
+        call(definitions, 409, 'POST', commit)
+        old_ticket = reviewed()
         active = option()
         assert active['configured'] and active['revision'] != old['revision']
         change(body, 409)
@@ -58,7 +75,10 @@ def api(site):
         change(body, 401, before_body=lambda: call('/api/session', 204, 'DELETE'))
         call('/api/session', 204, 'POST', {'code': site.code()})
         assert not option()['configured']
+        call(definitions, 409, 'POST', old_ticket)
         change(dict(body, revision=option()['revision']), 204)
+        call(definitions, 409, 'POST', old_ticket)
+        call('/api/threads', 409, 'POST', dict(agentId=saved['binding']))
         assert json.loads(call('/api/threads'))[0]['archived']
         call('/ws/' + thread['id'], 404, upgrade=True)
     with site.running(ollama=True):

@@ -16,6 +16,10 @@ internal sealed record AgentDetails(string Agent, string Kind, string[] ModelIds
     {
         if (models.Bindings.TryGetValue(agent, out var binding) && binding.DefinitionId.HasValue)
         {
+            if (binding.Destination != null)
+                return new AgentDetails(agent, "session", [], binding.Destination, null, [], "None", "None",
+                    "Tool-free. Sends this agent’s identity, instructions, messages and recent history. Session approval only.")
+                { Display = binding.Display };
             if (binding.Scope is { } scope)
             {
                 var guidance = (scope.Alias != null ? "Send read README.md to preview up to 20 lines. " : "") +

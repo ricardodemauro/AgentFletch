@@ -60,6 +60,36 @@ public sealed class AgentRevisionTests : IDisposable
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public async Task SessionGrantCheckedAfterAdmissionAndBeforeQueue(bool revoked)
+    {
+        var store = await SqliteAgentStore.OpenAsync(_folder.FullName, Token);
+        var first = await store.CreateAgentAsync("Helper", "Guide", "demo-v1", Token);
+        var row = await store.ReviseModelAsync(first.Id, first.Binding, first.Name, first.Instructions, "session-v1", Token);
+        using var placeholder = new ScriptedChatClient();
+        using var client = new ScriptedChatClient();
+        var current = true;
+        var registration = await AgentRevision.ResolveSessionAsync(store, row.Binding, placeholder,
+            new(maxToolCalls: 0, maxModelCalls: 1), r => current && r.ProfileId == "session-v1", _ => client, Token);
+        var agent = new AgentRegistry([registration]).Get(row.Binding).Definition;
+        var runner = new AgentRunner(store);
+        var thread = await runner.CreateThreadAsync(agent.Id, Token);
+        await foreach (var item in runner.StreamAsync(agent, thread.Id, "hello", Token))
+        {
+            if (item is not RunStarted) continue;
+            if (revoked) current = false;
+            else await store.ArchiveAgentAsync(row.Id, row.Binding, Token);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => runner.EnqueueAsync(agent, thread.Id,
+                QueuedInputKind.FollowUp, "later", cancellationToken: Token).AsTask());
+        }
+        Assert.Empty(placeholder.Requests);
+        Assert.Empty(client.Requests);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => runner.RunAsync(agent, thread.Id, "again", Token));
+        Assert.Single((await store.ReadAsync(thread.Id, Token)).Runs);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public async Task RevocationAfterAdmissionStopsModelDispatch(bool archive)
     {
         var store = await SqliteAgentStore.OpenAsync(_folder.FullName, Token);
