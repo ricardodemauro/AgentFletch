@@ -5,7 +5,60 @@ No public release, tag, package publication or deployment is part of this proces
 
 ## Private browser demo
 
-The [web build](../web/README.md#run-the-published-app) produces a separate framework-dependent folder, including the [Linux launcher guide](../web/Demo/START-HERE.md). Keep this disposable artifact private. Verify it with `python3 web/tests/demo.py "$output"`. For the real Chromium journey add `--chromium` on a Linux workstation already equipped with Chromium, Playwright and NSS certutil. The browser check trusts a temporary localhost certificate only in a disposable profile. Both checks require port 7246 to be free. The NuGet checks below exercise separate library consumers.
+Build the framework-dependent Linux x86-64 demo from **committed HEAD**.
+Use a trusted clean checkout, a normal user, a trusted private home with
+at least 1 GiB of temporary space and room for two archives, Bash, Git, Python 3, GNU tar,
+coreutils and gzip. Match SDK 10.0.405, Node 24.22.3 and npm 11.19.1. Angular
+22.3.4 and CLI 22.3.2 are pinned by the client lock. Keep the same compiler,
+native tools and platform for comparisons.
+
+Start with the existing approved caches. A cache miss stops the build. To prepare
+empty caches, only with registry access approved, first export
+`DOTNET_CLI_TELEMETRY_OPTOUT=1` and `NG_CLI_ANALYTICS=false`, then run
+`(cd web/Client && npm ci --ignore-scripts)` and
+`dotnet restore web/Host --locked-mode -warnaserror -p:NuGetAuditMode=all`.
+The offline build is separate from current advisory checks. Use absolute paths
+for custom `npm_config_cache` and `NUGET_PACKAGES` directories.
+
+From the checkout root, use a new private destination for each build. Run the
+block in a subshell. The browser check needs Chromium, Playwright, NSS certutil
+and a free port 7246. Without them omit `--chromium` for the HTTP smoke only.
+
+```bash
+(
+  set -eu
+  umask 077
+  export DOTNET_CLI_TELEMETRY_OPTOUT=1 NG_CLI_ANALYTICS=false
+  candidate=$(mktemp -d)
+  echo "Private working directory $candidate"
+  for copy in first second; do
+    bash scripts/private-demo.sh "$candidate/$copy"
+    (cd "$candidate/$copy" && sha256sum -c SHA256SUMS)
+  done
+  cmp "$candidate/first/SHA256SUMS" "$candidate/second/SHA256SUMS"
+  cmp "$candidate/first/"*.tar.gz "$candidate/second/"*.tar.gz
+  mkdir "$candidate/demo"
+  tar -xzf "$candidate/first/"*.tar.gz -C "$candidate/demo"
+  test "$(cat "$candidate/demo/COMMIT")" = "$(git rev-parse HEAD)"
+  python3 web/tests/demo.py "$candidate/demo" --chromium
+)
+```
+
+The [builder](../scripts/private-demo.sh) uses fresh Git exports, strips ambient
+provider settings, maps debug paths and checks license notices against the
+published dependency inventory. Tar ordering, ownership, timestamps and gzip
+headers are normalized. Inspect contents before retaining the archive. A matching
+checksum detects changes but cannot authenticate the sender. Never include owner
+data. Keep only a verified archive and its checksum privately. After the process
+exits, discard only your disposable working directory.
+
+The [first-tester worksheet](first-tester.md) ships as `FIRST-TESTER.md` beside
+[START-HERE.md](../web/Demo/START-HERE.md). End users need the .NET 10 SDK with
+ASP.NET Core and normal browser trust for their own localhost certificate. The
+automated check trusts a temporary certificate only in a disposable profile and
+restores a stopped backup. This does not establish a cold desktop install. The
+[developer publish path](../web/README.md#run-the-published-app) and NuGet
+quickstarts below remain separate. No upload, distribution or invitation here.
 
 ## Run the quickstarts
 
