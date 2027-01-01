@@ -8,7 +8,7 @@ For guided **Ollama Cloud** setup on Linux use [the opt-in session walkthrough](
 
 ## Run the published app
 
-For a complete private Linux x86-64 publish folder, follow [START-HERE.md](Demo/START-HERE.md) and use `./start-demo`. This starts a separate demo under `~/.agentfletch-demo`. Use the developer path below to build the folder or configure optional profiles.
+For a complete private Linux x86-64 publish folder, follow [START-HERE.md](Demo/START-HERE.md) and use `./start-demo`. This starts a separate demo under `~/.agentfletch-demo`. For the isolated single-file reader use [the optional local reader steps](Demo/START-HERE.md#optional-local-reader). Use the developer path below to build the folder or configure optional profiles.
 
 Use SDK 10.0.405 and Node 24.22.3 for the build. The [Angular compatibility table](https://angular.dev/reference/versions) pairs Angular 22 with Node 24.15+ on the 24 line and TypeScript 6.0.x. The client locks its own dependency graph. For a first conversation on a trusted Linux workstation, use Bash from the repository root. Build and publish once. Stop if a command fails. Trust only your own local development certificate.
 

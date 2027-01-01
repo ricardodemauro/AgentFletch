@@ -3,10 +3,25 @@
 set -eu
 umask 077
 fail() { printf '%s\n' "$1" >&2; exit 1; }
-[[ ($# == 0 || ($# == 1 && ($1 == --ollama || $1 == --loopback))) && $OSTYPE == linux* && $(uname -m) == x86_64 ]] ||
-    fail 'Run ./start-demo with no arguments, --ollama or --loopback on Linux x86-64.'
+[[ $OSTYPE == linux* && $(uname -m) == x86_64 ]] || fail 'Requires Linux x86-64.'
+folder=.agentfletch-demo
+case "${1:-}" in
+    '') [[ $# == 0 ]] || fail 'Unexpected argument.' ;;
+    --ollama|--loopback|--prepare-reader)
+        [[ $# == 1 ]] || fail 'Unexpected argument.'
+        folder=.agentfletch-${1#--}
+        if [[ $1 == --prepare-reader ]]; then folder=AgentFletch-Reader; fi ;;
+    --reader)
+        [[ $# == 2 && $2 =~ ^[0-9a-f]{32}$ && $2 != 00000000000000000000000000000000 ]] ||
+            fail 'Use the exact export ID printed by ./start-demo --prepare-reader.'
+        folder=AgentFletch-Reader ;;
+    *) fail 'See START-HERE.md for supported launch modes.' ;;
+esac
 [[ $EUID != 0 && ${HOME:-} == /* && -d $HOME && -O $HOME ]] ||
     fail 'Use your normal account and a private local home directory.'
+if [[ $folder == AgentFletch-Reader ]]; then
+    [[ $(realpath -e -- "$HOME") == "$HOME" && $HOME != */.* && $(stat -c %a -- "$HOME") =~ ^[0-7]?[0-7][0145][0145]$ ]] || fail 'Use an owner-controlled home without hidden directories, links or shared write access.'
+fi
 unset CDPATH
 cd -P -- "$(dirname -- "$0")"
 [[ -f AgentFletch.Web.dll && -f wwwroot/index.html ]] || fail 'Keep the entire published folder together.'
@@ -20,12 +35,9 @@ clean=(env -i HOME="$HOME" PATH="$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOL
 "${clean[@]}" dotnet dev-certs https --check --quiet >/dev/null ||
     fail 'No usable development certificate. Follow the HTTPS step in START-HERE.md.'
 
-folder=.agentfletch-demo
-if [[ $# == 1 ]]; then folder=.agentfletch-ollama; fi
-if [[ ${1:-} == --loopback ]]; then folder=.agentfletch-loopback; fi
 data="$HOME/$folder"
 marker="$data/.demo-v1"
-if [[ ! -e $data && ! -L $data ]]; then
+if [[ ${1:-} != --reader && ! -e $data && ! -L $data ]]; then
     mkdir -m 700 -- "$data"
     printf 'AgentFletch demo v1\n' > "$marker"
 fi
@@ -33,13 +45,52 @@ fi
    -f $marker && ! -L $marker && -O $marker && $(head -c 32 -- "$marker") == 'AgentFletch demo v1' ]] ||
     fail 'Refusing an unrecognized or insecure demo folder. See START-HERE.md before moving or restoring data.'
 
+if [[ $folder == AgentFletch-Reader ]]; then
+    private_dir() {
+        [[ ! -L $1 && -d $1 && -O $1 && $(stat -c %a -- "$1") == 700 ]] ||
+            fail 'Refusing missing, linked or insecure reader directory.'
+    }
+    exports="$data/owner-exports"
+    if [[ $1 == --prepare-reader ]]; then
+        if [[ ! -e $exports && ! -L $exports ]]; then mkdir -m 700 -- "$exports"; fi
+        private_dir "$exports"
+        read -r uuid < /proc/sys/kernel/random/uuid
+        revision=${uuid//-/}
+        [[ $revision =~ ^[0-9a-f]{32}$ ]] || fail 'Cannot generate an export ID.'
+        root="$exports/$revision/manual"
+        mkdir -m 700 -- "$exports/$revision" "$root"
+        (set -C; printf 'The demo opens on Tuesday.\n' > "$root/README.md")
+        printf 'Prepared ~/AgentFletch-Reader/owner-exports/%s/manual/README.md\n' "$revision"
+        printf 'Review this file locally. No secrets. Stop editing before launch.\n./start-demo --reader %s\n' "$revision"
+        exit 0
+    fi
+    private_dir "$exports"
+    private_dir "$exports/$2"
+    root="$exports/$2/manual"
+    private_dir "$root"
+    # Include dotfiles and reject subdirectories without walking them.
+    set +f
+    unset GLOBIGNORE
+    shopt -s nullglob dotglob
+    entries=("$root"/*)
+    file="$root/README.md"
+    [[ ${#entries[@]} == 1 && ${entries[0]} == "$file" && ! -L $file && -f $file && -O $file &&
+       $(stat -c '%a:%h' -- "$file") == 600:1 && -s $file && $(stat -c %s -- "$file") -le 65536 ]] ||
+        fail 'Reader requires only a private, nonempty README.md up to 64 KiB. No links or other entries.'
+    clean+=("AGENTFLETCH_OWNER_EXPORT=manual:$2:project-brief-v1,test-plan-v1")
+fi
+
 printf 'Open https://localhost:7246 and enter the one-use code from ~/%s/pairing.txt.\n' "$folder"
 echo 'Try Outline for a local demo. Stop with Ctrl+C.'
 if [[ ${1:-} == --loopback ]]; then
     echo 'Optional Ollama loopback · Locality unverified. Check cloud is disabled before setup.'
     exec "${clean[@]}" dotnet AgentFletch.Web.dll --loopback "$data"
 fi
-if [[ $# == 1 ]]; then
+if [[ ${1:-} == --reader ]]; then
+    echo 'Local reader · Approve manual access in My agents. Keep the export unchanged until shutdown.'
+    exec "${clean[@]}" dotnet AgentFletch.Web.dll "$data"
+fi
+if [[ ${1:-} == --ollama ]]; then
     echo 'Optional Ollama Cloud · Pair and open Ollama Cloud settings. No key loaded.'
     # Preserve operator proxy and CA settings without placing proxy credentials on argv.
     while IFS= read -r name; do

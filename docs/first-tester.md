@@ -39,8 +39,12 @@ Try another synthetic task of your choice. Which action was hardest to find?
 
 The no-key demo sends no prompts to a provider. Optional provider sessions have
 separate data and billing policies. Leave those options off. Fresh Linux user
-profiles have been exercised. Independent cold installation and ordinary desktop
-certificate trust remain unverified.
+profiles have been exercised. A [separate Debian 13 check](https://github.com/ricardodemauro/AgentFletch/issues/260#issuecomment-8291756866)
+of the #283 package with a fresh official SDK passed certificate-validated
+HTTPS/WSS, two chats and history restoration after the user-local OpenSSL
+trust step in START-HERE.md. Chromium was missing and its installer returned
+HTTP 403. Ordinary desktop browser trust and independent browser acceptance
+of the #284 build remain open.
 
 Sign out and stop the process before backup or cleanup. Local history and backups
 are plaintext. Follow **START-HERE.md** to copy the whole private data directory,

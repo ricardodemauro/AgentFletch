@@ -15,7 +15,11 @@ def run(site, browser):
     outside = site.data / 'outside.txt'
     outside.write_text('not for readers')
     (folder / 'link').symlink_to(outside)
-    context = browser.new_context(ignore_https_errors=True, viewport={'width': 1200, 'height': 850})
+    exercise(site, browser, lambda: site.running(export=export), direct=True)
+
+
+def exercise(site, browser, start, *, direct=False):
+    context = browser.new_context(ignore_https_errors=direct, viewport={'width': 1200, 'height': 850})
     external = []
     context.route('**/*', lambda r: r.continue_() if r.request.url.startswith(site.origin + '/')
                   else (external.append(r.request.resource_type), r.abort()))
@@ -93,7 +97,7 @@ def run(site, browser):
         expect(page.locator('article:not(.user):not(.stream)').last).to_contain_text(text)
         state(page, 'Ready')
 
-    with site.running(export=export):
+    with start():
         desktop.goto(site.origin)
         pair(desktop, site)
         state(desktop, 'Ready')
@@ -127,7 +131,7 @@ def run(site, browser):
         phone.reload()
         state(phone, 'Read only')
         expect(phone.locator('article.user')).to_have_count(4)
-    with site.running(export=export):
+    with start():
         desktop.goto(second)
         pair(desktop, site)
         state(desktop, 'Read only')
