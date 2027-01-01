@@ -23,3 +23,7 @@ For example, `ContextBudget = new ContextBudgetMiddleware(8192, 1536, 3)` estima
 ## Stop consecutive loops
 
 `LoopDetection = new LoopDetectionMiddleware(3, ["poll_status"])` stops the fourth consecutive identical effective call after three identical results or rejections. It compares argument objects in ordinal key order after middleware and proxy normalization, retaining array order and numeric spelling. Different arguments or a changed outcome reset the streak. Explicit polling exemptions use native names. The runner records a paired refusal for the blocked call and remaining batch and ends with the limit failure. State is per run. This detects consecutive stalls only, and never substitutes for idempotency, approval or the existing call and time limits.
+
+## Distinguish refusal from uncertainty
+
+`ToolErrors = new ToolErrorMiddleware()` applies the hybrid error contract to ordinary agents. Invalid input returns a safe correction with `executed:false`. A tool may successfully return a typed refusal, so check the actual result before relying on evidence. Lost settlement gives `uncertain_effect` with unknown execution and no retry. The runner refuses new ordinary dispatch on a thread with an unresolved uncertain receipt while the policy is enabled. Keep it enabled on reopen. Linked work retains its existing explicit clearance workflow. Middleware grants no clearance.

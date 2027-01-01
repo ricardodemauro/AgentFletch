@@ -90,19 +90,4 @@ internal sealed class DeferredCalls(SkillDiscovery discovery)
     public static ToolCallBlock Wrap(ToolCallBlock call) =>
         new(call.CallId, "call_tool", JsonSerializer.SerializeToElement(new { name = call.Name, arguments = call.Arguments },
             ToolDescriptor.Json));
-
-    public static string Reject(string code, JsonElement? schema = null) =>
-        JsonSerializer.Serialize(new
-        {
-            code,
-            executed = false,
-            field = code == "invalid_arguments" ? "arguments" : null,
-            expected = schema,
-            hint = code switch
-            {
-                "invalid_arguments" => "Correct arguments to match the declared fields, types and bounds.",
-                "skill_not_loaded" => "Load the permitted skill in this run first.",
-                _ => "Stop. Check the available skills and permissions."
-            }
-        });
 }

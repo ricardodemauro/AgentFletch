@@ -113,15 +113,17 @@ public sealed class DeferredToolTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task CorrectThenRefuseThenLoseSettlementAndReopen(bool proxy)
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task CorrectThenRefuseThenLoseSettlementAndReopen(bool proxy, bool hybrid)
     {
         var probe = new Probe(proxy ? "fetch_page" : "read_file");
         FunctionCallContent Invoke(string id, object limit) => Call(id, limit, proxy, probe.Name);
-        using var model = new ScriptedChatClient(Batch(Load()), Batch(Invoke("wrong", 4)),
-            Batch(Invoke("refusal", proxy ? "2" : 2)), Batch(Invoke("lost", 1), Invoke("later", 1)));
-        var agent = Registry(probe, model).Get("lead").Definition;
+        using var model = new ScriptedChatClient([.. hybrid ? new[] { Batch(Load()) } : [], Batch(Invoke("wrong", 4)),
+            Batch(Invoke("refusal", proxy ? "2" : 2)), Batch(Invoke("lost", 1), Invoke("later", 1))]);
+        var agent = hybrid ? Registry(probe, model).Get("lead").Definition :
+            new AgentDefinition("lead", "", model, [probe], middleware: new() { ToolErrors = new() });
         var state = Path.Join(_root.FullName, "db");
         Guid thread;
         Guid run;
@@ -162,7 +164,7 @@ public sealed class DeferredToolTests : IDisposable
         Assert.DoesNotContain("secret-marker", receipts["lost"].Result!.Text);
         Assert.Equal(InvocationStatus.Rejected, receipts["later"].Status);
         Assert.Equal(RunFailure.Rejected, (await new AgentRunner(reopened).RunAsync(agent, thread, "again", Token)).Run.Failure);
-        Assert.Equal(4, model.Requests.Length);
+        Assert.Equal(hybrid ? 4 : 3, model.Requests.Length);
     }
 
     [Fact]
