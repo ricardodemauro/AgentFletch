@@ -11,3 +11,9 @@ Recorded 2026-12-31 · Shipped locally · Supersedes none · Superseded by none
 **Consequences** — The host must refresh grants and keep incompatible caller scopes separate. Agents cannot activate a planning draft. The proxy transition changes model-facing invocation separately from the typed service.
 
 **Evidence** — [Draft contract](../v3-handoff.md), [CRUD](https://github.com/ricardodemauro/AgentFletch/pull/179), [recipe](https://github.com/ricardodemauro/AgentFletch/pull/180), [identity](https://github.com/ricardodemauro/AgentFletch/pull/181).
+
+## Owner discovery · [#257](https://github.com/ricardodemauro/AgentFletch/issues/257)
+
+Keep `GET /api/agents` compatible. The paired owner's [read-only details projection](../../web/Host/AgentDetails.cs) starts from the same enabled choices. Resolve selectable routes and their common direct operations from host bindings, project skill IDs and workspace aliases from the startup snapshot, and review roles and deferred operations from the registered edge. Fixed workflows have concise descriptions of their host controls. Join availability from the existing model catalog. Displaying an operation does not authorize it. Thread creation, session revocation, disclosure, approval and dispatch checks remain authoritative.
+
+Parsing a display label loses skill scope. A second editable catalog could diverge from actual permissions. Return only public fields, excluding retired bindings, paths, instructions and credentials. Keep read-only history separate. [Published host tests](../../web/tests/published.py) and [scripted profiles](../../web/tests/providers.py) exercise the boundary. Stable agent IDs independent of names, revisioned definition changes, explicit grant expansion and an editor remain separate work.

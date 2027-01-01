@@ -356,6 +356,7 @@ def verify(site):
         get = site.request
         get('/', 403, host='untrusted.invalid')
         get('/api/agents', 401)
+        get('/api/agents/details', 401)
         get('/api/models', 401)
         code = {'code': site.code()}
         get('/api/session', 403, 'POST', code, xsrf=False)
@@ -376,7 +377,12 @@ def verify(site):
         owner = site.cookies['__Host-Fletch']
         assert owner['secure'] and owner['httponly'] and owner['samesite'].lower() == 'strict'
         assert json.loads(get('/api/agents')) == ['Outline', 'Echo', 'Task review', 'Workshop planner', 'Background workshop', 'Assistant', 'Editor', 'Checklist']
+        details = json.loads(get('/api/agents/details'))
+        assert [d['agent'] for d in details] == json.loads(get('/api/agents'))
+        assert details[0]['modelIds'] == [] and details[0]['direct'] == details[0]['deferred'] == 'None'
+        assert all(not d['workspace'] and not d['skills'] for d in details)
         options = json.loads(get('/api/models'))
+        assert details[5]['modelIds'] == [item['id'] for item in options]
         assert len(options) == 3 and not any(option['configured'] for option in options)
         for option in options:
             assert set(option) == {'id', 'provider', 'model', 'label', 'configured'}
@@ -467,6 +473,7 @@ def verify(site):
         get(detached + '/detach', 409, 'POST', launch)
         get('/api/session', 204, 'DELETE')
         get(detached, 401)
+        get('/api/agents/details', 401)
         get(detached + '/cancel', 401, 'POST', launch)
         get(plan, 401)
         get(plan + '/wait', 401, 'POST', launch)

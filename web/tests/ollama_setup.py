@@ -102,11 +102,14 @@ def browser_check(site, fixture):
             tab.goto(site.origin)
             pair(tab, site)
             state(tab, 'Ready')
+            tab.get_by_label('Agent', exact=True).select_option('Assistant')
+            expect(tab.locator('.agent-details summary')).to_contain_text('Session setup required')
             open_settings(tab, False)
             save(tab, False, SECRET)
             expect(button(tab, 'Ollama Cloud · Key set')).to_be_visible()
             tab.get_by_label('Agent', exact=True).select_option('Assistant')
             tab.get_by_label('Model', exact=True).select_option(ROUTE)
+            expect(tab.locator('.agent-details summary')).to_contain_text('Session configured · Ollama · GPT-OSS 120B')
             button(tab, 'Insert test message').click()
             assert not dispatches()
             button(tab, 'Send').click()
@@ -146,7 +149,7 @@ def browser_check(site, fixture):
             button(tab, 'Remove key from session').click()
             expect(button(tab, 'Ollama Cloud · Set up')).to_be_visible()
             state(peer, 'Disconnected')
-            for path in ('models', 'threads', 'agents'):
+            for path in ('models', 'threads', 'agents', 'agents/details'):
                 wire.append(tab.request.get(site.origin + '/api/' + path).text())
             assert SECRET not in ''.join(wire) + tab.content() + peer.content()
             assert dispatches() == ['Ollama'] * 3

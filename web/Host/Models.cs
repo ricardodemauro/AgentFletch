@@ -6,7 +6,7 @@ using AgentFletch.Storage.Sqlite;
 // A route includes the upstream selection, not just the marketing model name.
 // Bump the version instead of repurposing a saved route or instruction set.
 internal record ModelOption(string Id, string Provider, string Model, string Label, bool Configured);
-internal record Binding(string Id, string Agent, ModelOption? Model, PiDispatcher? Dispatcher);
+internal record Binding(string Id, string Agent, ModelOption? Model, PiDispatcher? Dispatcher, string[]? DirectTools = null);
 
 internal sealed class Models
 {
@@ -180,12 +180,14 @@ internal sealed class Models
                 var limits = new RunLimits(maxModelCalls: inspecting ? 5 : lookup || todo ? 2 : 1, maxToolCalls: inspecting ? 4 : lookup || todo ? 1 : 0, timeout: inspecting && workspaceFixtureTimeout.HasValue ? workspaceFixtureTimeout : TimeSpan.FromSeconds(90),
                     maxInputChars: 4000, maxContextBytes: 32768, maxResponseChars: 16384,
                     maxQueuedInputs: 4, maxQueuedRuns: 4);
+                ITool[] tools = inspecting ? [.. Workspace!.Readers, new TodoTool(store)] :
+                    lookup ? [new DirectoryProfile()] : todo ? [new TodoTool(store)] : [];
                 PiDispatcher? dispatcher = null;
                 if (enabled && client != null)
                 {
                     var publicName = inspecting ? WorkspaceAgents.PublicName(agent) : agent;
                     var profile = new AgentDefinition(id, instructions, client, limits: limits,
-                        tools: inspecting ? [.. Workspace!.Readers, new TodoTool(store)] : lookup ? [new DirectoryProfile()] : todo ? [new TodoTool(store)] : null,
+                        tools: tools,
                         allowTool: (context, call) => Granted(context.ThreadId) &&
                             (inspecting && WorkspaceProfile.Reader(call.Name) || (todo ? call.Name == TodoTool.ToolName : lookup &&
                                 call.Name == DirectoryProfile.Lookup && DirectoryProfile.Valid(call.Arguments))),
@@ -220,7 +222,8 @@ internal sealed class Models
                         profile = WorkspaceAgents.Resolve(profile, skills);
                     dispatcher = new PiDispatcher(store, profile, new PiModel("openai-completions", provider, model));
                 }
-                Bindings.Add(id, new(id, agent, option with { Configured = dispatcher != null }, dispatcher));
+                Bindings.Add(id, new(id, agent, option with { Configured = dispatcher != null }, dispatcher,
+                    [.. tools.Where(tool => tool is not IDeferredTool).Select(tool => tool.Name)]));
             }
         }
     }
