@@ -451,7 +451,7 @@ internal sealed class Offline(string log) : HttpMessageHandler
     private static string Schedule(JsonElement messages, Func<object, string?, string> frame)
     {
         var text = messages[1].GetProperty("content").GetString()!;
-        const string question = "Which local time and IANA zone for Monday?";
+        const string question = "Please provide the local time and IANA time zone for Monday.";
         var follow = messages.GetArrayLength() >= 4 && messages[3].GetProperty("role").ValueEquals("user");
         var shift = follow ? 2 : 0;
         if (follow)
