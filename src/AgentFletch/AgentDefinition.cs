@@ -51,11 +51,22 @@ public sealed class AgentDefinition
     // Keep re-registration independent of previously selected skills. Reusing the
     // descriptors also avoids running application tool metadata code a second time.
     internal IAgentRevisionStore? RevisionStore { get; init; }
+    internal Func<CancellationToken, ValueTask<bool>>? ReadAuthorized { get; init; }
+    /// <summary>Check the optional revision reader grant before accepting new input.
+    /// This cannot replace host session authorization or the store's revision checks.</summary>
+    public async ValueTask RequireCurrentReadScopeAsync(CancellationToken token)
+    {
+        if (ReadAuthorized != null && !await ReadAuthorized(token))
+            throw new InvalidOperationException("Agent revision unavailable.");
+    }
+
     internal AgentDefinition Original { get; }
 
     internal AgentDefinition(AgentDefinition source, string instructions)
     {
         Original = source.Original;
+        RevisionStore = source.RevisionStore;
+        ReadAuthorized = source.ReadAuthorized;
         Id = source.Id;
         Identity = source.Identity;
         Discovery = source.Discovery;

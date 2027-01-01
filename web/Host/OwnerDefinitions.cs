@@ -26,7 +26,7 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
 
     private async Task Register(AgentRevision row)
     {
-        if (!enabled || row.Archived || row.ProfileId != Profile) return;
+        if (!enabled || row.ReadScope != null || row.Archived || row.ProfileId != Profile) return;
         var lifetime = new CancellationTokenSource();
         var agent = await AgentRevision.ResolveAsync(store, row.Binding,
             (id, profile) => id == row.Id && profile == Profile && !lifetime.IsCancellationRequested
@@ -48,10 +48,10 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
         routes.MapGet("", async (CancellationToken token) => Results.Ok(new
         {
             profiles = enabled ? new[] { Profile } : [],
-            agents = (await store.ActiveAgentsAsync(token)).Where(r => r.ProfileId == Profile).Select(Summary)
+            agents = (await store.ActiveAgentsAsync(token)).Where(r => r.ProfileId == Profile && r.ReadScope == null).Select(Summary)
         }));
         routes.MapGet("/{id:guid}", async (Guid id, CancellationToken token) =>
-            await store.CurrentAgentAsync(id, token) is { ProfileId: Profile } row
+            await store.CurrentAgentAsync(id, token) is { ProfileId: Profile, ReadScope: null } row
                 ? Results.Ok(new { agent = Summary(row), row.Instructions }) : Results.NotFound());
         routes.MapPost("", (Delegate)((HttpContext context) => Change(context, null, false))).WithMetadata(new ReviewBody());
         routes.MapPost("/{id:guid}", (Guid id, HttpContext context) => Change(context, id, false)).WithMetadata(new ReviewBody());
@@ -94,7 +94,7 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
                 if (id is Guid key)
                 {
                     var current = await store.CurrentAgentAsync(key, token);
-                    if (current is not { ProfileId: Profile }) return Results.NotFound();
+                    if (current is not { ProfileId: Profile, ReadScope: null }) return Results.NotFound();
                     if (current.Archived || current.Binding != expected) return Conflict();
                     next = archive ? await store.ArchiveAgentAsync(key, expected, token)
                         : await store.ReviseAgentAsync(key, expected, name, instructions, token);

@@ -17,9 +17,10 @@ public sealed class AgentRegistry
         {
             ArgumentNullException.ThrowIfNull(agent);
             if (agent.Definition.Id.StartsWith(AgentRevision.Prefix, StringComparison.Ordinal) &&
-                (agent.Definition.RevisionStore == null || !agent.AllowedTargets.IsEmpty || !agent.AllowedSkills.IsEmpty ||
-                 agent.OnDemand != null || agent.Workspace != null || agent.SkillRoot != null))
-                throw new ArgumentException("Expected a tool-free agent revision.", nameof(agents));
+                (agent.Definition.RevisionStore == null || !agent.AllowedTargets.IsEmpty ||
+                 !agent.PinnedReadScope && (agent.Definition.ReadAuthorized != null || !agent.AllowedSkills.IsEmpty ||
+                    agent.OnDemand != null || agent.Workspace != null || agent.SkillRoot != null)))
+                throw new ArgumentException("Expected an unmodified resolved revision.", nameof(agents));
             registrations.Add(agent.Definition.Id, agent);
         }
         foreach (var agent in registrations.Values)
@@ -28,7 +29,7 @@ public sealed class AgentRegistry
                     throw new ArgumentException($"Unknown target '{target}'.", nameof(agents));
 
         _agents = registrations.Values.ToFrozenDictionary(agent => agent.Definition.Id,
-            agent => AgentSkills.Resolve(agent, global), StringComparer.Ordinal);
+            agent => agent.PinnedReadScope ? agent : AgentSkills.Resolve(agent, global), StringComparer.Ordinal);
     }
 
     /// <summary>Unrestricted lookup for the trusted application.</summary>

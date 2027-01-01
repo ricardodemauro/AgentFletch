@@ -44,6 +44,9 @@ namespace AgentFletch.Storage.Sqlite.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Selection")
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id", "Revision");
 
                     b.HasIndex("Binding")
