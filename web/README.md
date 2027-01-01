@@ -1148,7 +1148,20 @@ run. Each run can list once before loading or load the explicitly known
 `delegation-v1` immediately. Both paths require the matching same-run receipt
 and exact scoped disclosure before any proxy call. Only the assigning parent
 uses `list_agents` and must do so before assignment. Discovery never carries
-over to a new run. Both agents use the normal hybrid menu and the controller
+over to a new run.
+
+Append `--correction` instead of `--direct` to script a premature parent
+answer on the first Question exchange. Only the exact current synthetic
+`answer_child` proposal can take this path. It consumes the optional list slot.
+Before another exchange the controller checks a settled outer `call_tool`
+rejection with no execution start, `skill_not_loaded`, `executed: false`,
+the open question and no answer or delivery. The parent must load the approved
+recipe and submit a new call with a distinct ID in this run. Repetition, stale
+IDs, a different operation, missing settlement or any uncertain effect stops
+the test. Report this correction separately from first-attempt compliance.
+The same three Question exchanges and thirteen total remain the maximum.
+
+Both agents use the normal hybrid menu and the controller
 checks complete serialized requests including repeated disclosures, task notices,
 paired calls, the four factual fields and exact approval scope. The synthetic
 owner gets the result in Chromium and reopens the same thread after host replacement.
