@@ -8,6 +8,18 @@ Follow [Run the published app](../web/README.md#run-the-published-app) and [Chec
 
 Keep the app on loopback. Localhost cookies span ports. Avoid untrusted local HTTPS services, shared storage, sync clients and concurrent external writers. Stop the host before copying **the entire private directory** for backup. A database-only restore loses authorization and effect records. See [operator recovery](../web/README.md#operator-guide-for-unresolved-effects) before touching an interrupted operation.
 
+### First session without provider keys
+
+After pairing, try these [#89](https://github.com/ricardodemauro/AgentFletch/issues/89) workflows on the local host.
+
+| Try | Check |
+| --- | --- |
+| Send several lines to Outline, add a follow-up and press Stop while streaming. | Check the saved outcome and any paused input separately before choosing **Resume queue** ([#238](https://github.com/ricardodemauro/AgentFletch/pull/238)). |
+| Start [Task review](../web/README.md#same-thread-task-review) with one task per line and an @name on each. | Read the current owner above the timeline and follow Lead → Reviewer → Lead in the same chat ([#240](https://github.com/ricardodemauro/AgentFletch/pull/240)). |
+| Open two [Workshop planner](../web/README.md#linked-workshop-plan) chats. Change the unsent settings in one and switch back. | Each chat keeps its own draft settings during the switch ([#242](https://github.com/ricardodemauro/AgentFletch/pull/242)). Submit once and check the linked Supplies result. |
+
+These are scripted local agents. For optional [schedule drafts](../web/README.md#manage-drafts-in-local-chat), restart with the documented planner option and keep execution disabled.
+
 ## Which agent can do what?
 
 | Choice | Authority and first useful action |
@@ -22,7 +34,7 @@ Keep provider keys server-side. Send only public material to cloud profiles, inc
 
 ## Evidence and limits
 
-The verified runtime baseline is [2382774a](https://github.com/ricardodemauro/AgentFletch/commit/2382774a69ff399e3960a20c873483e4ce799993). [#151](https://github.com/ricardodemauro/AgentFletch/pull/151) rechecks the owner session after binding a new conversation request. [PR CI](https://github.com/ricardodemauro/AgentFletch/actions/runs/52904582047) and [main CI](https://github.com/ricardodemauro/AgentFletch/actions/runs/52905696908) passed on identical trees. The published-host regression holds the body until sign-out and requires HTTP 401 with no additional SQLite thread or catalog marker.
+The original handoff baseline was [2382774a](https://github.com/ricardodemauro/AgentFletch/commit/2382774a69ff399e3960a20c873483e4ce799993). [#151](https://github.com/ricardodemauro/AgentFletch/pull/151) rechecks the owner session after binding a new conversation request. [PR CI](https://github.com/ricardodemauro/AgentFletch/actions/runs/52904582047) and [main CI](https://github.com/ricardodemauro/AgentFletch/actions/runs/52905696908) passed on identical trees. The published-host regression holds the body until sign-out and requires HTTP 401 with no additional SQLite thread or catalog marker.
 
 The earlier audit baseline [71aa9689](https://github.com/ricardodemauro/AgentFletch/commit/71aa9689c7d61976c40190e28edeb4cb04061564) passed [CI](https://github.com/ricardodemauro/AgentFletch/actions/runs/52902959763). The audit used an isolated Release publish. Chromium showed all three newer profile guides and the composer at 1280×820 and 390×844 without page-width overflow. This was viewport evidence only.
 
@@ -31,7 +43,7 @@ The earlier audit baseline [71aa9689](https://github.com/ricardodemauro/AgentFle
 | Library and packages | Isolated consumers, durable SQLite recovery, ordered Pi parity across stdio and WebSocket. [#56](https://github.com/ricardodemauro/AgentFletch/issues/56) records live CLI C1–C3 and compound filesystem work. | CLI success cannot certify Angular delivery or other database providers. |
 | Local chat and tools | Scripted browser sessions cover queues, cancellation, restart, consent and denied grants. Live Directory recall, checklist completion and a disposable Workspace Editor edit passed bounded checks. | Historical estimate discrepancies remain open. Revised Skill Author passed separate live proposal flows for owner rejection and digest-approved local creation. Neither activated a skill. |
 | Named agents | Live Analyst read-only brief with citation typography and restart wording caveats. DeepSeek same-thread transfer and return passed four settled exchanges, three runs and reopen. | Metered responses were buffered. Interactive streaming latency remains unmeasured by those runs. |
-| Linked and detached | Scripted panels cover complete delivery and reopen. Linked live admitted the child and stopped before its tool dispatch. Detached live reached clarification, wake and read. | Neither full live path passed. The discarded linked array shape is unknown. A synthetic report refusal alone establishes no runtime defect. |
+| Linked and detached | Scripted panels cover complete delivery and reopen. An early live linked run stopped before child tool dispatch. A later [#211](https://github.com/ricardodemauro/AgentFletch/issues/211) run reached parent answer and child read, then exceeded an unstated fixture length limit. Detached live reached clarification, wake and read. | Neither full live path passed. The discarded array shape and later report facts remain unknown. A synthetic report refusal alone establishes no runtime defect. |
 | Retrieval | Offline package and web provenance, destination checks and refusal handling. | [#84](https://github.com/ricardodemauro/AgentFletch/issues/84) requires independently verified egress. The DDGS challenge and unexpected search HTML remain separate blockers. |
 
 Use the [delivery gate and historical stops](../web/README.md#v2-delivery-acceptance-record) for any stronger claim. Keep the linked gate open until the scripted budgets and a separately authorized complete live delivery satisfy it. Evaluate detached delivery separately. Do not repeat paid trials to optimize wording.

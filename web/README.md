@@ -1183,8 +1183,23 @@ checks complete serialized requests including repeated disclosures, task notices
 paired calls, the four factual fields and exact approval scope. The synthetic
 owner gets the result in Chromium and reopens the same thread after host replacement.
 For [#211](https://github.com/ricardodemauro/AgentFletch/issues/211), the hybrid
-prompt asks both agents for the filename, environment, component and required
-state. The product accepts prose. The controller checks both settled reports
+owner asks for only the filename, environment, component and required state
+in at most 400 characters. The parent must copy this instruction exactly into
+`brief.expectedResult`. This checks instruction delivery without prescribing
+JSON for the answer. Before each Analyst exchange the controller compares the
+serialized brief with the accepted assignment, including after the README read.
+It rejects missing instructions at assignment, changed history before inference,
+401–512 characters at the requested limit and longer reports at the original
+512-character safety gate. A size rejection leaves factual accuracy unknown.
+
+The [#232 fixture](https://github.com/ricardodemauro/AgentFletch/pull/232)
+enforced 512 characters without conveying the limit. Both assignment modes
+accepted “Give a report” in an otherwise valid brief. The linked report
+request still carries six tool definitions and paired tool history. Removing
+those would change the pinned input, so a tool-free standalone request cannot
+verify this path. No additional inference was used for this diagnostic.
+
+The product accepts prose. The controller checks both settled reports
 before release against complete reviewed sentences, four exact labeled lines in
 any order or the original strict JSON object. Unknown wording stops the test
 with facts unverified. A pass on this request cannot establish compliance with

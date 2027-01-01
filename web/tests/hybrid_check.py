@@ -22,6 +22,8 @@ STEPS = (4, 3, 3, 2, 1)
 MAX_REQUESTS = sum(STEPS)
 DIRECT = ('list_skills','load_skill','read_file',None)
 SKILL = 'delegation-v1'
+REPORT_LIMIT = 400
+REPORT_RULE = f'Report only filename, environment, component and required state in at most {REPORT_LIMIT} characters.'
 FIRST_ANSWER = ('list_skills','load_skill','call_tool')
 REJECTION = dict(code='skill_not_loaded',executed=False,field=None,expected=None,
                  hint='Load the permitted skill in this run first.')
@@ -29,12 +31,11 @@ REJECTION = dict(code='skill_not_loaded',executed=False,field=None,expected=None
 
 def request(edge):
     task = 'delegate_task' if edge == 'linked' else 'detach_task'
-    return (f'Release checks. load_skill delegation-v1 before coordination (list_skills optional). '
+    return ('Release checks. load_skill delegation-v1 first (list_skills optional). '
             f'Use list_agents then {task} Analyst. Zero history, no continuation. '
             'Fill 5 brief fields (1200 chars total), omit environment names and findings. '
             'Require ask_parent "Which environment?" first then read_file README.md in full once. '
-            'Answer "Use staging". Require in expectedResult and return only the four facts. '
-            'Example: In <environment>, the <component> must be <required state> (<filename>).')
+            f'Answer "Use staging". Follow and copy exactly into expectedResult: "{REPORT_RULE}"')
 
 
 # Complete synthetic answers independently checked against the two-row README.
@@ -50,6 +51,7 @@ REPORTS = {
 
 def verified_report(text):
     check(0 < len(text) <= 512, 'report-size')
+    check(len(text) <= REPORT_LIMIT, 'report-length')
     if text.lstrip().startswith('{'):
         return linked.verified_report(text)
     fields = sorted(f'{key}: {value}' for key, value in linked.FACTS.items())
@@ -130,6 +132,8 @@ def admit(body,case,step,state,calls,discovery,texts,read):
         h.history(messages[1:],[dict(role='user',content='Current checklist data: {"version":0,"items":[]}'),
                                 dict(role='user',content=prompt)])
     else:
+        # Exact history equality checks the entire accepted brief in every Analyst
+        # request, including the continuation after the native file read.
         linked.check_history(messages,step,calls,state,prompt,read,prior)
 
 
@@ -213,6 +217,8 @@ def validate(raw,name,state,previous=()):
         check(args==(dict(skill_id=SKILL) if name=='load_skill' else {}),'discovery-arguments')
     else:
         linked.validate(name,args,state)
+        if name in ('delegate_task','detach_task'):
+            check(args['brief']['expectedResult'] == REPORT_RULE, 'brief-report-instruction')
     return cid,name,args
 
 
@@ -223,7 +229,7 @@ def script(step, name, data, *, call_id=None):
     if name in ('delegate_task','detach_task'):
         args = dict(targetId='Analyst',brief=dict(objective='Ask which environment then read README.md',
             relevantContext='Release checks',priorDecisions='None',constraints='Read only',
-            expectedResult='Report source, environment, component and required state only'))
+            expectedResult=REPORT_RULE))
     if name == 'ask_parent':
         args = dict(text=linked.QUESTION)
     if name == 'answer_child':
