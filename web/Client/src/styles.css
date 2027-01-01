@@ -192,3 +192,12 @@ af-schedules { min-height:0; flex:1; display:flex }
 .agenda dl { display:grid; grid-template-columns:minmax(80px,1fr) 2fr; gap:14px }
 .agenda dd { margin:0 }
 @media(max-width:600px) { .agenda fieldset { grid-template-columns:minmax(0,1fr) } }
+
+af-ollama-settings dialog { max-width:min(92vw,32rem); border:1px solid #b7ccc5; border-radius:14px; padding:1.25rem; color:inherit; overflow-wrap:anywhere; max-height:88dvh }
+af-ollama-settings dialog::backdrop { background:#14262066 }
+af-ollama-settings dialog h2 { margin:0; font-size:1.1rem; text-transform:none; letter-spacing:normal }
+af-ollama-settings label { display:block; margin-top:1rem }
+af-ollama-settings input[type=password],af-ollama-settings button { width:100% }
+af-ollama-settings input[type=password] { display:block; font-size:16px }
+af-ollama-settings input[type=checkbox] { width:1.1rem; height:1.1rem; vertical-align:middle }
+af-ollama-settings [role=alert] { color:#99311e }

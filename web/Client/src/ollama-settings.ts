@@ -32,17 +32,6 @@ import { firstValueFrom } from 'rxjs';
       </button>
       <button [disabled]="saving()" (click)="settings.close()">Close</button>
     </dialog>
-  `,
-  styles: `
-    dialog { max-width:min(92vw,32rem); border:1px solid #b7ccc5; border-radius:14px; padding:1.25rem;
-      color:inherit; overflow-wrap:anywhere; max-height:88dvh }
-    dialog::backdrop { background:#14262066 }
-    dialog h2 { margin:0; font-size:1.1rem; text-transform:none; letter-spacing:normal }
-    label { display:block; margin-top:1rem }
-    input[type=password],button { width:100% }
-    input[type=password] { display:block; font-size:16px }
-    input[type=checkbox] { width:1.1rem; height:1.1rem; vertical-align:middle }
-    [role=alert] { color:#99311e }
   `
 })
 export class OllamaSettings {

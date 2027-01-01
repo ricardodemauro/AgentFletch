@@ -81,6 +81,8 @@ def browser_check(site, fixture):
     def open_settings(page, enabled):
         button(page, 'Ollama Cloud · ' + ('Key set' if enabled else 'Set up')).click()
         expect(page.get_by_role('dialog')).to_contain_text('usage metadata')
+        # Hosted CSP rejects inline component styles. Verify the published stylesheet took effect.
+        expect(page.get_by_role('dialog')).to_have_css('border-radius', '14px')
 
     def save(page, enabled, secret):
         page.get_by_label('Ollama API key').fill(secret)
