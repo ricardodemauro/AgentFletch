@@ -127,7 +127,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             _ when models.Workspace?.HasBinding(agent) == true => WorkspaceProfile.Known(state),
             _ when models.Notes?.Label == agent => WorkspaceEditor.Known(state),
             SkillAuthor.Label or SkillProposal.Label => SkillAuthor.Known(state),
-            DraftPlanner.Label or CloudPlanner.Label => DraftPlanner.Known(state),
+            DraftPlanner.Label or CloudPlanner.Label => DraftPlanner.Known(state, !_planning.ContainsKey(id)),
             Researcher.Label => Researcher.Known(state),
             DirectoryProfile.Binding => DirectoryProfile.Known(state),
             ChecklistClient.Agent or Models.ListBinding or Models.PersonalBinding => state.Invocations.All(i => i.Call.Name == TodoTool.ToolName) &&

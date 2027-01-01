@@ -13,15 +13,17 @@ from browser import button, pair, editor, state
 from published import Site
 
 
-def interrupted_planner(site, fixture, browser):
+def interrupted_planner(site, fixture, browser, approve):
     context = browser.new_context(ignore_https_errors=True)
     tab = context.new_page()
     database = site.data / "agentfletch.db"
 
+    name, initial, settled = ("create_schedule", 1, 4) if approve else ("call_tool", 0, 2)
+
     def receipts(status):
         with sqlite3.connect(database) as db:
-            assert db.execute("SELECT Revision, Version, State FROM Schedules").fetchall() == [(1, 2, "Paused")]
-            assert db.execute("SELECT Status FROM ToolInvocations WHERE Name='create_schedule'").fetchall() == [(status,)]
+            assert db.execute("SELECT Revision, Version, State FROM Schedules").fetchall() == ([(1, 2, "Paused")] if approve else [])
+            assert db.execute("SELECT Status FROM ToolInvocations WHERE Name=?", (name,)).fetchall() == [(status,)]
 
     with site.running(fixture, planner="cloud"):
         tab.goto(site.origin)
@@ -32,21 +34,22 @@ def interrupted_planner(site, fixture, browser):
         button(tab, "Send").click()
         expect(button(tab, "Approve draft change")).to_be_visible(timeout=12000)
         url = tab.url
-        # Fail only the post-effect checkpoint on this disposable database.
+        # Fail only the result checkpoint on this disposable database.
         with sqlite3.connect(database) as db:
-            db.execute("""CREATE TRIGGER lose_receipt BEFORE UPDATE ON ToolInvocations
-                WHEN OLD.Name='create_schedule' AND OLD.Status=1 AND NEW.Status<>1
+            db.execute(f"""CREATE TRIGGER lose_receipt BEFORE UPDATE ON ToolInvocations
+                WHEN OLD.Name='{name}' AND OLD.Status={initial} AND NEW.Status<>{initial}
                 BEGIN SELECT RAISE(ABORT,'test checkpoint loss'); END""")
-        button(tab, "Approve draft change").click()
+        button(tab, "Approve draft change" if approve else "Reject").click()
         for _ in range(150):
             with sqlite3.connect(database) as db:
-                if db.execute("SELECT 1 FROM Schedules WHERE State='Paused'").fetchone():
+                if db.execute("SELECT 1 FROM Schedules WHERE State='Paused'" if approve else
+                              "SELECT 1 FROM ToolInvocations WHERE Name='call_tool'").fetchone():
                     break
             tab.wait_for_timeout(50)
         site.crash()
         with sqlite3.connect(database) as db:
             db.execute("DROP TRIGGER lose_receipt")
-        receipts(1)
+        receipts(initial)
         calls = (site.data / "dispatches").read_bytes()
 
     for recover in (True, False):
@@ -57,7 +60,7 @@ def interrupted_planner(site, fixture, browser):
             expect(tab.get_by_text("A draft change may already be saved", exact=False)).to_be_visible()
             action = button(tab, "Mark interrupted without retry")
             if recover:
-                receipts(1)
+                receipts(initial)
                 with tab.expect_response("**/recover") as response:
                     action.click()
                 assert response.value.status == 204
@@ -68,8 +71,10 @@ def interrupted_planner(site, fixture, browser):
                     body:JSON.stringify(data)})).status""", stale) == 409
             expect(action).to_have_count(0)
             expect(editor(tab)).to_have_count(0)
-            receipts(4)
+            receipts(settled)
             assert (site.data / "dispatches").read_bytes() == calls
+            if not approve:
+                continue
             button(tab, "Schedules").click()
             tab.get_by_role("main").get_by_role("button", name="Team review").click()
             expect(tab.get_by_text("Paused · Revision 1")).to_be_visible()
@@ -545,8 +550,9 @@ if __name__ == "__main__":
             planner(Site(Path(sys.argv[1]), data), browser)
         with TemporaryDirectory() as data:
             cloud_planner(Site(Path(sys.argv[1]), data), Path(sys.argv[2]).resolve(), browser)
-        with TemporaryDirectory() as data:
-            interrupted_planner(Site(Path(sys.argv[1]), data), Path(sys.argv[2]).resolve(), browser)
+        for approved in (False, True):
+            with TemporaryDirectory() as data:
+                interrupted_planner(Site(Path(sys.argv[1]), data), Path(sys.argv[2]).resolve(), browser, approved)
         with TemporaryDirectory() as lab:
             rehearse(Site(Path(sys.argv[1]), lab), Path(sys.argv[2]).resolve(), browser)
         print("PASS schedules", browser.version)
