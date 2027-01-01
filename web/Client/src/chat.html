@@ -220,6 +220,15 @@
           } @else if (details()?.kind === 'reader') {
             <h1>Local reader</h1>
             <p>{{details()?.guidance}}</p>
+            @if (!active()) {
+              @if (details()?.workspace; as alias) {
+                <p>Use a known file in {{alias}}. Edit the example filename before sending.</p>
+                <button class="primary" [disabled]="!!draft()" (click)="insertReaderCommand('read README.md')">Insert read example</button>
+              }
+              @if (details()?.skills?.length) {
+                <button class="primary" [disabled]="!!draft()" (click)="insertReaderCommand('skill')">Insert skill command</button>
+              }
+            }
           } @else if (agent() === 'Checklist') {
             <h1>Make a checklist</h1>
             <p>Start with Plan on its own line. Add one item per line, up to 20. A new plan replaces this chat’s list.</p>
@@ -403,7 +412,7 @@
         @if (!busy && !verifying()) { <p>{{queue().plannerReceipt}} Check Schedules for the saved state. Start a new chat for another request.</p> }
       } @else if (!recovery) {
         <div class="composer">
-          <textarea rows="2" aria-label="Message" [attr.maxlength]="planning() ? 1024 : 4000" [placeholder]="'Message ' + agentLabel() + '…'" [value]="draft()"
+          <textarea #composer rows="2" aria-label="Message" [attr.maxlength]="planning() ? 1024 : 4000" [placeholder]="'Message ' + agentLabel() + '…'" [value]="draft()"
             (input)="draft.set($any($event.target).value)" (keydown)="key($event)" [readOnly]="pending() === 'prompt' || pending() === 'steer' || pending() === 'follow_up' || state() === 'Connecting' || (!active() && state() !== 'Ready')"></textarea>
           @if (!busy) {
             <button aria-label="Send" [disabled]="(!active() && !details()) || blocked || (sessionAgent() && providerStale()) || (remote() && (providerStale() || !target()?.configured)) || !draft().trim() || state() !== 'Ready'" (click)="send()">

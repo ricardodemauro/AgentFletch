@@ -223,7 +223,8 @@ af-agent-editor p { font-size:14px }
 af-agent-editor p:empty { display:none }
 af-agent-editor .row,af-agent-editor .entry { display:flex; justify-content:space-between; flex-wrap:wrap; align-items:center; gap:6px; margin:10px 0 }
 af-agent-editor .entry { width:100%; text-align:left; border:1px solid #cfddd8 }
-af-agent-editor .entry span:last-child { color:#53635e; font-size:13px }
+af-agent-editor .entry small { width:100%; overflow-wrap:anywhere }
+af-agent-editor .entry small,af-agent-editor .entry span:nth-child(2) { color:#53635e; font-size:13px }
 af-agent-editor button { min-height:44px; font-weight:500; color:#125448 }
 af-agent-editor .save { color:white; background:#126556 }
 af-agent-editor .save:hover { background:#0a5144 }

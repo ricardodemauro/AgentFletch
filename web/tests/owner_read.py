@@ -54,6 +54,13 @@ def run(site, browser):
         expect(button(page, 'Back to edit')).to_be_focused()
         button(page, 'Approve and save').click()
         expect(modal).to_contain_text('Saved.')
+        entry = modal.locator('.entry').filter(has_text=name)
+        expect(entry).to_contain_text(recipe)
+        if read:
+            expect(entry).to_contain_text('Read files in manual')
+        else:
+            expect(entry).not_to_contain_text('manual')
+        assert modal.evaluate('d => d.scrollWidth <= d.clientWidth')
         button(page, 'Close').click()
         page.locator('aside .primary').click()
         picker = page.get_by_label('Agent', exact=True)
@@ -61,8 +68,27 @@ def run(site, browser):
         page.locator('.agent-details summary').click()
         expect(page.locator('.agent-details')).to_contain_text('manual' if read else 'None')
 
+        read_example = button(page, 'Insert read example')
+        recipe_example = button(page, 'Insert skill command')
+        expect(read_example).to_have_count(1 if read else 0)
+        expect(recipe_example).to_be_visible()
+        editor(page).fill('My unsent message')
+        expect(recipe_example).to_be_disabled()
+        if read:
+            expect(read_example).to_be_disabled()
+        editor(page).fill('')
+        insert = read_example if read else recipe_example
+        expect(insert).to_be_enabled()
+        insert.focus()
+        expect(insert).to_be_focused()
+        insert.press('Enter')
+        expect(editor(page)).to_be_focused()
+        expect(editor(page)).to_have_value('read README.md' if read else 'skill')
+        assert page.locator('main').evaluate('m => m.scrollWidth <= m.clientWidth')
+
     def send(page, command, text):
-        editor(page).fill(command)
+        if command:
+            editor(page).fill(command)
         button(page, 'Send').click()
         expect(page.locator('article:not(.user):not(.stream)').last).to_contain_text(text)
         state(page, 'Ready')
@@ -73,7 +99,7 @@ def run(site, browser):
         state(desktop, 'Ready')
         phone.goto(site.origin)
         create(phone, 'Reporter', 'project-brief-v1', True)
-        send(phone, 'read README.md', 'Local fact <img')
+        send(phone, None, 'Local fact <img')
         expect(phone.locator('article img')).to_have_count(0)
         send(phone, 'skill', 'Loaded project-brief-v1')
         send(phone, 'read ../outside.txt', 'Not read')
@@ -82,7 +108,7 @@ def run(site, browser):
         expect(phone.locator('article.user')).to_have_count(4)
         first = phone.url
         create(desktop, 'Reviewer', 'test-plan-v1', False)
-        send(desktop, 'skill', 'Loaded test-plan-v1')
+        send(desktop, None, 'Loaded test-plan-v1')
         send(desktop, 'read README.md', 'Command unavailable')
         second = desktop.url
         manage(phone, 'Reporter')
