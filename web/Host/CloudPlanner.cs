@@ -41,7 +41,7 @@ internal sealed class CloudPlanner
             (i.Status != InvocationStatus.Succeeded || i.Result is not { IsError: false } ||
              i.Call.Name is not ("list_skills" or "load_skill" or "list_agents" or "list_schedules")))) return null;
         return state.Messages.LastOrDefault(m => m.RunId == first.Id) is
-            { Role: MessageRole.Assistant, Content: [TextBlock { Text.Length: > 0 and <= 1024 } reply] }
+        { Role: MessageRole.Assistant, Content: [TextBlock { Text.Length: > 0 and <= 1024 } reply] }
             ? reply.Text : null;
     }
 
