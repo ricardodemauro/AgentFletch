@@ -81,7 +81,7 @@ def verify(site, fixture, browser):
         return (site.data / "dispatches").read_text().splitlines()
 
     def clean():
-        for path in ["/api/models", "/api/agents", "/api/threads"]:
+        for path in ["/api/models", "/api/agents", "/api/agents/details", "/api/threads"]:
             wire.append(tab.request.get(site.origin + path).text())
         for sentinel in ("fixture-ollama-secret", "fixture-router-secret", "private-reasoning", "private-preamble"):
             assert sentinel not in json.dumps(wire) and sentinel not in tab.content()
@@ -606,11 +606,26 @@ def verify(site, fixture, browser):
         tab.goto(site.origin)
         pair(tab, site)
         state(tab, "Ready")
+        initial = count()
+        catalog_response = tab.request.get(site.origin + '/api/agents/details')
+        public = {d['agent']: d for d in catalog_response.json()}
+        assert public[qa]['modelIds'] == public[analyst]['modelIds'] == ['v1/ollama/gpt-oss:120b']
+        assert public[qa]['workspace'] == 'handbook' and public[qa]['deferred'] == 'None'
+        for private in (str(site.data), '## Skill:', 'fixture-ollama-secret', 'fixture-router-secret',
+                        'Help inspect the read-only project root', 'delegation-v1', 'Delegation v1'):
+            assert private not in catalog_response.text()
         denied(tab, agentId=qa.replace("QA Lead", "Analyst"))
         denied(tab, agentId=qa, skillRoot="../other")
         tab.get_by_label("Agent", exact=True).select_option(qa)
         expect(tab.locator(".routing")).to_contain_text("GPT-OSS 120B")
         expect(tab.locator(".welcome")).to_contain_text("expected results")
+        access = tab.locator('.agent-details')
+        access.locator('summary').click()
+        expect(access).to_contain_text('Test plan v1 · Agent')
+        expect(access).not_to_contain_text('Project brief')
+        for text in ('read files', 'search text', 'find files', 'handbook', '[plan]'):
+            expect(access).to_contain_text(text)
+        assert count() == initial
         send(tab, "[plan] Turn the README into acceptance checks.")
         state(tab, "Ready")
         qa_url = tab.url
@@ -619,6 +634,11 @@ def verify(site, fixture, browser):
         phone.goto(site.origin)
         state(phone, "Ready")
         phone.get_by_label("Agent", exact=True).select_option(analyst)
+        access = phone.locator('.agent-details')
+        access.locator('summary').click()
+        expect(access).to_contain_text('Project brief v1 · Shared')
+        expect(access).not_to_contain_text('Test plan')
+        assert access.evaluate('e => e.scrollWidth <= e.clientWidth')
         expect(phone.locator(".routing")).to_contain_text(analyst)
         expect(phone.locator(".welcome")).to_contain_text("open questions")
         send(phone, "Brief me")
@@ -674,6 +694,9 @@ def verify(site, fixture, browser):
         state(tab, "Read only")
         expect(tab.locator("article:not(.user)").last).to_contain_text("README.md lines 2 and 4")
         assert snapshot(tab)["checklist"] == skilled["checklist"]
+        expect(tab.get_by_text("original workspace and skill grants", exact=False)).to_be_visible()
+        current = tab.request.get(site.origin + '/api/agents/details').json()
+        assert not {qa, analyst, both}.intersection(d['agent'] for d in current)
         denied(tab, agentId=qa)
         denied(tab, agentId=analyst)
         denied(tab, agentId=both)
@@ -757,6 +780,9 @@ def verify(site, fixture, browser):
         tab.goto(site.origin)
         pair(tab, site)
         state(tab, "Ready")
+        panel = next(d for d in tab.request.get(site.origin + '/api/agents/details').json() if d['agent'] == linked)
+        assert 'assign linked task' in panel['deferred'] and 'ask lead' in panel['deferred']
+        assert 'read files' in panel['direct'] and 'background' not in panel['deferred']
         denied(tab, agentId=linked.replace("Analyst", "Other"))
         url = assignment(tab, "Review staging requirements in README.md")
         parent = url.split("/")[-1].upper()

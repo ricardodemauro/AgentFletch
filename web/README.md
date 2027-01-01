@@ -37,6 +37,8 @@ Use a trusted workstation and browser profile without untrusted local HTTPS serv
 
 ### Check your first conversation
 
+In **New chat**, select an agent and open **Agent access**. The heading shows model availability. A configured route does not confirm credit or provider access. Inspect the workspace alias, direct operations, skills, operations available after loading a skill and any approval rules before sending. A shared skill still requires a grant to that agent. Model selection and opening this panel send no inference request. Reload after configuration changes.
+
 1. Select **Echo**, send a sentence and reload. Reopen the chat and check for one reply. Schedules are planning-only.
 2. Stop the host with Ctrl+C. In the same shell run `start_local_chat` again, pair with the new code and reopen the saved chat. Check history and pending input before resending anything with a missing acknowledgement.
 3. **Sign out** and check that pairing is required again. Stop the host before enabling optional profiles. For the commands below, use the published directory (`cd "$output"`) when running the DLL.

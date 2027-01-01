@@ -14,6 +14,7 @@ internal sealed class WorkspaceEditor
     private readonly SemaphoreSlim gate = new(1, 1);
     internal EditorGrant Grant { get; }
     private static readonly AgentIdentity Editor = new("workspace-editor", "Workspace Editor");
+    internal string Alias => alias;
     internal string Label => $"Workspace Editor · {alias} · v1";
     private const string Refused = "No proposal. Check the file, request and text limits. Start a new chat for another change.";
     private const string Help = "Start a new chat with Create or Edit, then an authorized filename and your instructions. Use List to inspect filenames.";

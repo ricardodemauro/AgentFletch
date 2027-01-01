@@ -126,6 +126,7 @@ internal static class WebEntry
         app.MapPost("/api/session", owner.Pair);
         app.MapDelete("/api/session", owner.Logout);
         app.MapGet("/api/agents", () => models.Agents);
+        app.MapGet("/api/agents/details", () => AgentDetails.List(models));
         app.MapGet("/api/editor/files", () => models.Notes?.Grant.Files ?? []);
         if (ollama == null) app.MapGet("/api/models", () => models.Options);
         else

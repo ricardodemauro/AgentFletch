@@ -51,16 +51,36 @@
       @if (active()) { <b>{{agent()}}</b> }
       @else {
         <select aria-label="Agent" [disabled]="state() !== 'Ready'" (change)="choose($any($event.target).value)">
-          @for (name of agents(); track name) { <option [selected]="agent() === name">{{name}}</option> }
+          @for (item of agents(); track item.agent) { <option [selected]="agent() === item.agent">{{item.agent}}</option> }
         </select>
       }
       @if (remote()) {
-        <span class="tag remote">{{target()?.provider || 'Cloud'}}{{target() ? ' · ' + target()?.label : ''}}</span>
+        <span class="tag remote">{{target()?.provider || (loopback() ? 'Loopback' : 'Cloud')}}{{target() ? ' · ' + target()?.label : ''}}</span>
       } @else if (projectReview() || cloudPlanner() || editing() || agent() === 'Skill Author · Ollama GPT-OSS 120B') { <span class="tag remote">Ollama · GPT-OSS 120B</span>
       } @else { <span class="tag">Local mock</span> }
       @if (!active() || active()?.kind === 'chat') { <span class="status" [class.ready]="state() === 'Ready'" role="status">{{state()}}</span> }
       }
     </header>
+    @if (!active() && !schedulePath()) {
+      @if (details(); as profile) {
+        <details class="agent-details">
+          <summary>Agent access <span>{{availability()}}</span></summary>
+          <section aria-label="Selected agent access" aria-live="polite">
+            <dl>
+              <dt>Workspace</dt><dd>{{profile.workspace || 'None'}}</dd>
+              <dt>Skills</dt><dd>
+                @for (skill of profile.skills; track $index) {
+                  <div>{{skill.label}} · {{skill.scope}}</div>
+                } @empty { None }
+              </dd>
+              <dt>Direct</dt><dd>{{profile.direct}}</dd>
+              <dt>After skill load</dt><dd>{{profile.deferred}}</dd>
+            </dl>
+            <p>{{profile.guidance}}</p>
+          </section>
+        </details>
+      }
+    }
     @if (signOutWarning && !drawer()) { <p class="mobile column" role="alert">{{signOutWarning}}</p> }
     @if (providerStale()) { <p class="notice" role="alert">Ollama settings changed. Copy unsent work and reload before using Ollama.</p> }
     @if (schedulePath()) {
@@ -121,7 +141,7 @@
         <div class="center welcome">
           <svg class="large"><use href="#bird"/></svg>
           @if (remote()) {
-            <h1>{{hasSkill('Test plan v1') ? 'What should we verify?' : personal() ? 'What can I help you with?' : cloudList() ? 'What should go on your checklist?' : agent() === 'Directory' ? 'Look up synthetic entry 7' : agent() === 'Editor' ? 'Polish a draft' : 'What can I help with?'}}</h1>
+            <h1>{{hasSkill('test-plan-v1') ? 'What should we verify?' : personal() ? 'What can I help you with?' : cloudList() ? 'What should go on your checklist?' : agent() === 'Directory' ? 'Look up synthetic entry 7' : agent() === 'Editor' ? 'Polish a draft' : 'What can I help with?'}}</h1>
             @if (!active()) {
               <label class="model">Model for this conversation
                 <select aria-label="Model" [disabled]="!configured() || state() !== 'Ready'" (change)="modelId.set($any($event.target).value)">
@@ -142,11 +162,11 @@
                   <p>Open Ollama Cloud in the conversations menu to set a session key, or choose Outline for a local demo.</p>
                   }
                 }
-              } @else if (hasSkill('Test plan v1') && hasSkill('Project brief v1') && configured()) {
+              } @else if (hasSkill('test-plan-v1') && hasSkill('project-brief-v1') && configured()) {
                 <p>Try “<code>[plan]</code> Brief me on the README, flag open questions and save acceptance checks with expected results.”</p>
-              } @else if (hasSkill('Test plan v1') && configured()) {
+              } @else if (hasSkill('test-plan-v1') && configured()) {
                 <p>Test plan turns documented requirements into checks with expected results. Try “<code>[plan]</code> Read the README and add acceptance checks to my checklist.”</p>
-              } @else if (hasSkill('Project brief v1') && configured()) {
+              } @else if (hasSkill('project-brief-v1') && configured()) {
                 <p>Get a short brief with sources and open questions. Try “Read the README and explain the first steps for a new teammate.”</p>
               } @else if (workspace() && configured()) {
                 <p>Try “Read the README and summarize setup.” To replace this chat’s checklist once, start with <code>[plan]</code> and a space.</p>

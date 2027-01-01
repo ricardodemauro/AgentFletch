@@ -10,6 +10,10 @@ import { HttpClient, HttpErrorResponse, provideHttpClient, withXsrfConfiguration
 import { bootstrapApplication } from '@angular/platform-browser';
 import { firstValueFrom } from 'rxjs';
 
+interface AgentDetails {
+  agent: string; kind: string; modelIds: string[]; fixedModel: string | null;
+  workspace: string | null; skills: {id: string; label: string; scope: string}[]; direct: string; deferred: string; guidance: string;
+}
 interface ModelOption {revision?: string; id: string; provider: string; model: string; label: string; configured: boolean}
 interface Thread { plannerRecovery?: string | null; archived?: boolean; model: ModelOption | null; kind: "chat" | "handoff" | "linked" | "detached"; id: string; agentId: string; title: string; updated: string; status: string | null }
 interface Message { role: 'user' | 'assistant'; stopReason?: string; content: {type: string; text: string}[] }
@@ -124,7 +128,16 @@ class Chat {
 
   session = signal<'loading' | 'locked' | 'open'>('loading');
   files = signal<string[]>([]);
-  agents = signal<string[]>([]);
+  agents = signal<AgentDetails[]>([]);
+  details() { return this.agents().find(item => item.agent === this.agent()); }
+  availability() {
+    if (this.details()?.fixedModel) return this.details()?.fixedModel;
+    if (this.providerStale()) return 'Settings changed · Reload';
+    if (!this.configured()) return this.sessionModel() ? 'Session setup required' : 'Model unavailable';
+    const selected = this.target();
+    const status = this.sessionModel() ? 'Session configured' : 'Host configured';
+    return selected ? status + ' · ' + selected.provider + ' · ' + selected.label : status + ' · Choose model';
+  }
   agent = signal('');
   models = signal<ModelOption[]>([]);
   loopback() { return this.sessionModel()?.id === 'v1/loopback-ollama/llama3.2:1b'; }
@@ -138,13 +151,13 @@ class Chat {
   completed(list: Checklist) { return list.items.filter(item => item.status === 'completed').length; }
   cloudPlanner() { return this.agent() === 'Schedule planner · Ollama GPT-OSS 120B'; }
   planning() { return this.cloudPlanner() || this.agent() === 'Schedule planner · local'; }
-  editing() { return this.agent().startsWith("Workspace Editor · "); }
-  workspace() { return this.agent().startsWith('Workspace · '); }
-  hasSkill(name: string) { return this.workspace() && this.agent().split(' · ').at(-2)?.split(' + ').includes(name); }
+  editing() { return this.details()?.kind === 'editor' || (!!this.active()?.archived && this.agent().startsWith("Workspace Editor · ")); }
+  workspace() { return this.details()?.kind === 'workspace' || (this.active()?.model?.configured === false && this.agent().startsWith('Workspace · ')); }
+  hasSkill(id: string) { return this.workspace() && this.details()?.skills.some(s => s.id === id); }
   personal() { return this.workspace() || this.agent() === 'Personal assistant'; }
   cloudList() { return this.personal() || this.agent() === 'Cloud checklist'; }
-  remote() { return this.cloudList() || ['Assistant', 'Editor', 'Directory'].includes(this.agent()); }
-  choices() { return this.models().filter(m => (!this.cloudList() && this.agent() !== 'Directory') || m.id === 'v1/ollama/gpt-oss:120b'); }
+  remote() { return !!this.active()?.model || !!this.details()?.modelIds.length; }
+  choices() { return this.models().filter(m => this.details()?.modelIds.includes(m.id)); }
   configured() { return this.choices().some(m => m.configured); }
   target() { return this.active()?.model ?? this.choices().find(m => m.id === this.modelId()); }
   choose(agent: string) {
@@ -190,7 +203,7 @@ class Chat {
     this.threads.update(list => list.filter(t => t.id !== id));
     this.clear();
     this.draft.set('');
-    this.choose(this.agents()[0]);
+    this.choose(this.agents()[0].agent);
     this.state.set('Ready');
     history.replaceState(null, '', '/');
     this.error.set('Access to this conversation is unavailable. Start a new chat.');
@@ -224,6 +237,8 @@ class Chat {
     this.clear();
     this.drafts.clear();
     this.threads.set([]);
+    this.agents.set([]);
+    this.models.set([]);
     this.files.set([]);
     this.draft.set('');
     this.session.set('locked');
@@ -238,11 +253,11 @@ class Chat {
       this.hasSchedules.set(info.schedules);
       window.clearTimeout(this.sessionTimer);
       this.sessionTimer = window.setTimeout(() => this.lock(), info.remainingMs + 1);
-      const agents = await firstValueFrom(this.http.get<string[]>('/api/agents'));
+      const agents = await firstValueFrom(this.http.get<AgentDetails[]>('/api/agents/details'));
       if (gen !== this.generation) return;
       const models = await firstValueFrom(this.http.get<ModelOption[]>('/api/models'));
       if (gen !== this.generation) return;
-      const files = agents.some(a => a.startsWith('Workspace Editor · '))
+      const files = agents.some(a => a.kind === 'editor')
         ? await firstValueFrom(this.http.get<string[]>('/api/editor/files')) : [];
       if (gen !== this.generation) return;
       this.files.set(files);
@@ -339,14 +354,14 @@ class Chat {
       this.autoResult.set(saved.autoResult);
       this.keepOpen.set(saved.keepOpen);
     }
-    this.choose(thread?.agentId ?? this.agents()[0]);
+    this.choose(thread?.agentId ?? this.agents()[0].agent);
     if (navigate) history.pushState(null, '', thread ? '/t/' + thread.id : '/');
     if (thread) this.connect(thread);
     else this.state.set('Ready');
   }
 
-  projectReview() { return this.agent().startsWith('Handoff · ') || this.agent().startsWith('Linked · ') || this.agent().startsWith('Background · '); }
-  panel() { return this.projectReview() || this.agent() === 'Task review' || this.agent() === 'Workshop planner' || this.agent() === 'Background workshop'; }
+  projectReview() { return this.details()?.kind === 'review'; }
+  panel() { return this.projectReview() || this.details()?.kind === 'panel'; }
 
   async send() {
     if (this.remote() && (this.providerStale() || !this.target()?.configured)) return;
