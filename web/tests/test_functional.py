@@ -20,6 +20,53 @@ def state(receipts, cost, debit=None):
     return ('hour',totals,{},D(1)-D(debit if debit is not None else cost))
 
 
+class WorkspaceStages(unittest.TestCase):
+    def test_only_a_read_checklist_and_exact_editor_response(self):
+        import workspace_stages as w
+        read = w.proposal(w.scripted(2), [], False)
+        todo = w.proposal(w.scripted(3), [read], False)
+        self.assertIsNone(w.proposal(w.scripted(4), [read,todo], False))
+        self.assertIsNone(w.proposal(w.scripted(5), [read,todo], True))
+        for raw, calls, editing in [(w.scripted(3), [], False), (w.scripted(2), [read], False),
+                (w.scripted(0), [read,todo], True), (w.scripted(2), [read,todo], False),
+                (w.scripted(3).replace(b"opens", b"fails"), [read], False),
+                (w.scripted(5).replace(b"opens", b"fails"), [read,todo], True)]:
+            with self.assertRaises(ValueError):
+                w.proposal(raw, calls, editing)
+
+    def test_stale_or_invalid_decision_cannot_reach_the_click(self):
+        import workspace_stages as w
+        approval = dict(status="pending",digest="reviewed")
+        for proposal, current in [(approval, b"changed"), (approval | dict(status="saved"),w.BEFORE.encode()),
+                                  (approval | dict(digest="other"),w.BEFORE.encode())]:
+            with self.assertRaises(ValueError):
+                w.confirm(proposal, "reviewed", current)
+
+    def test_stage_binding_and_reservation_before_dispatch(self):
+        import workspace_stages as w
+        body = json.dumps(dict(model=w.MODEL, stream=True, max_completion_tokens=1536)).encode().ljust(8192)
+        with patch.object(w, "EDIT", digest(body)):
+            w.admit(body, 3, True, None)
+            for i, edit in [(0,False), (2,True), (5,False), (6,True)]:
+                with self.assertRaises(ValueError):
+                    w.admit(body,i,edit,None)
+            with self.assertRaisesRegex(ValueError,"size"):
+                w.admit(body+b" ",3,True,None)
+        meter = w.Stages()
+        meter.before = BEFORE
+        meter.hour = int(w.time.time() // 3600)
+        now = w.time.monotonic()
+        meter.spent = D(".026")
+        with patch.object(meter,"metadata"), patch.object(w,"settled_exchange") as send, \
+                patch.object(w.time,"gmtime",return_value=w.time.gmtime(0)):
+            with self.assertRaisesRegex(ValueError, "reservation"):
+                meter.send(None,1,body,now,now+520,lambda: True)
+            send.assert_not_called()
+        w.prices("gpt-oss:120b $0.15 $0.014 $0.60")
+        with self.assertRaisesRegex(ValueError, "price"):
+            w.prices("gpt-oss:120b $0.15 $0.014 $0.61")
+
+
 class SyntheticEvidence(unittest.TestCase):
     def test_effect_survives_missing_or_conflicting_language_evidence(self):
         variants = {"Three items remain.": Outcome.PASS, "There are 3 left": Outcome.PASS,

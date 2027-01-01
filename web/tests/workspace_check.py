@@ -97,11 +97,11 @@ def proposal(raw, number, reads, written, analyst=False):
     return cid, name, args
 
 
-def receipt(data, calls, active, analyst=False):
+def receipt(data, calls, active, analyst=False, *, agent_id=AGENT):
     with closing(sqlite3.connect((data/'agentfletch.db').as_uri()+'?mode=ro', uri=True)) as db:
         (thread, agent, current), = db.execute('SELECT Id,AgentId,ActiveRunId FROM Threads')
         (run, owner, status), = db.execute('SELECT Id,ThreadId,Status FROM Runs')
-        require(owner == thread and agent == (ANALYST if analyst else AGENT) and current == (run if active else None) and status == (1 if active else 2))
+        require(owner == thread and agent == (ANALYST if analyst else agent_id) and current == (run if active else None) and status == (1 if active else 2))
         require(not db.execute('SELECT 1 FROM QueuedInputs').fetchone())
         rows = db.execute('SELECT RunId,CallId,Name,Arguments,Status,Result FROM ToolInvocations ORDER BY Position').fetchall()
         require(len(rows) == len(calls))
@@ -113,7 +113,7 @@ def receipt(data, calls, active, analyst=False):
         return thread.lower(), run.lower().replace('-',''), result['Text'] if calls else None
 
 
-def extend(obj, call, text, reads):
+def extend(obj, call, text, reads, *, files=FILES):
     cid, name, args = call
     result = parse(text)
     if name == 'write_todo':
@@ -125,10 +125,10 @@ def extend(obj, call, text, reads):
         require(result['error'] is None)
         if name == 'read_file':
             path = args['path']
-            require(''.join(line['text'] for line in result['lines']) == FILES[path])
+            require(''.join(line['text'] for line in result['lines']) == files[path])
             reads.add(path)
         else:
-            require(all(hit['path'] in FILES for hit in result['items']))
+            require(all(hit['path'] in files for hit in result['items']))
     obj['messages'].extend([
         dict(role='assistant',tool_calls=[dict(id=cid,type='function',function=dict(name=name,arguments=json.dumps(args,separators=(',',':'))))]),
         dict(role='tool',tool_call_id=cid,content=text)])
