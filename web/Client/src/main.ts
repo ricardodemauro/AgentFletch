@@ -10,7 +10,7 @@ import { bootstrapApplication } from '@angular/platform-browser';
 import { firstValueFrom } from 'rxjs';
 
 interface ModelOption {id: string; provider: string; model: string; label: string; configured: boolean}
-interface Thread { archived?: boolean; model: ModelOption | null; kind: "chat" | "handoff" | "linked" | "detached"; id: string; agentId: string; title: string; updated: string; status: string | null }
+interface Thread { plannerRecovery?: string | null; archived?: boolean; model: ModelOption | null; kind: "chat" | "handoff" | "linked" | "detached"; id: string; agentId: string; title: string; updated: string; status: string | null }
 interface Message { role: 'user' | 'assistant'; stopReason?: string; content: {type: string; text: string}[] }
 type Mutation = 'prompt' | 'steer' | 'follow_up' | 'abort' | 'clear_queue' | 'drain' | 'recover';
 interface Checklist { version: number; items: {id: string; title: string; status: 'pending' | 'in_progress' | 'completed'}[] }
@@ -350,6 +350,25 @@ class Chat {
     this.pending.set(type);
     this.mark(true);
     this.command(type, text ? this.draft().trim() : undefined);
+  }
+
+  async settlePlanner() {
+    const thread = this.active();
+    if (!thread?.archived || !thread.plannerRecovery || this.state() !== 'Read only' || this.pending()) return;
+    const gen = this.generation;
+    this.pending.set('recover');
+    this.error.set('');
+    try {
+      await firstValueFrom(this.http.post('/api/threads/' + thread.id + '/recover',
+        {snapshot: thread.plannerRecovery}, {timeout: 12000}));
+      if (gen === this.generation) await this.refresh(gen);
+    } catch (e) {
+      if (gen !== this.generation) return;
+      if (e instanceof HttpErrorResponse && e.status === 401) return this.lock();
+      this.error.set('Recovery unconfirmed. Reload and inspect Schedules before acting.');
+    } finally {
+      if (gen === this.generation) this.pending.set(null);
+    }
   }
 
   async reconcile(action: 'drain' | 'recover') {

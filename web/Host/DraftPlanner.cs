@@ -19,8 +19,13 @@ internal sealed class DraftPlanner(ChatResponse? response = null) : LocalControl
         "get_schedule", "create_schedule", "update_schedule", "archive_schedule"];
 
     internal static DraftPlanner Local(string text) => new(Say(text));
-    internal static bool Known(ThreadSnapshot state) =>
-        state.Invocations.All(i => Names.Contains(i.Call.Name) || state.Thread.AgentId == CloudPlanner.Label && i.Call.Name == "call_tool" && i.Status == InvocationStatus.Rejected) &&
+    internal static bool Known(ThreadSnapshot state, bool retired) =>
+        state.Invocations.All(i => Names.Contains(i.Call.Name) || state.Thread.AgentId == CloudPlanner.Label && i.Call.Name == "call_tool" &&
+            (i.Status == InvocationStatus.Rejected ||
+             // A refused proxy can be checkpointed before its rejection result.
+             retired && i is { Status: InvocationStatus.Pending, StartedUtc: null, EndedUtc: null, Result: null } &&
+             state.Thread.ActiveRunId == i.RunId && state.Runs.LastOrDefault() is { Status: RunStatus.Running } run &&
+             run.Id == i.RunId && i == state.Invocations[^1])) &&
         state.Messages.SelectMany(m => m.Content).All(b => b is TextBlock ||
             b is ToolCallBlock c && (Names.Contains(c.Name) || state.Thread.AgentId == CloudPlanner.Label && c.Name == "call_tool") ||
             b is ToolResultBlock r && (Names.Contains(r.Name) || state.Thread.AgentId == CloudPlanner.Label && r.Name == "call_tool"));

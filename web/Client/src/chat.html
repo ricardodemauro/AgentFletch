@@ -218,7 +218,15 @@
       @let blocked = !!pending() || uncertain();
       @if (active()?.archived) {
         @if (planning()) {
-          <p class="notice">Read-only planner history. Start a new authorized planner chat to manage drafts.</p>
+          @if (active()?.plannerRecovery || active()?.status === 'Interrupted') {
+            <p class="notice">Interrupted planner. A draft change may already be saved. Inspect Schedules and its history before making another request.</p>
+            @if (active()?.plannerRecovery && state() === 'Read only') {
+              <button [disabled]="!!pending()" (click)="settlePlanner()">Mark interrupted without retry</button>
+              @if (error()) { <p role="alert">{{error()}}</p> }
+            }
+          } @else {
+            <p class="notice">Read-only planner history. Start a new authorized planner chat to manage drafts.</p>
+          }
         } @else {
         <p class="notice">Read-only history. The editor grant changed. Start a new chat to use the currently approved files.</p>
         }

@@ -11,7 +11,7 @@ internal record DraftDecision(Guid Run, string Digest, string Action);
 internal record SnapshotRequest(string Snapshot);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal record CreateRequest(string AgentId, string? ModelId = null);
-internal record Summary(Guid Id, string AgentId, string Title, DateTimeOffset Updated, string? Status, string Kind = "chat", ModelOption? Model = null, bool Archived = false)
+internal record Summary(Guid Id, string AgentId, string Title, DateTimeOffset Updated, string? Status, string Kind = "chat", ModelOption? Model = null, bool Archived = false, string? PlannerRecovery = null)
 {
     internal string Binding => Model == null ? AgentId : $"{AgentId}/{Model.Id}";
 }
@@ -127,7 +127,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             _ when models.Workspace?.HasBinding(agent) == true => WorkspaceProfile.Known(state),
             _ when models.Notes?.Label == agent => WorkspaceEditor.Known(state),
             SkillAuthor.Label or SkillProposal.Label => SkillAuthor.Known(state),
-            DraftPlanner.Label or CloudPlanner.Label => DraftPlanner.Known(state),
+            DraftPlanner.Label or CloudPlanner.Label => DraftPlanner.Known(state, !_planning.ContainsKey(id)),
             Researcher.Label => Researcher.Known(state),
             DirectoryProfile.Binding => DirectoryProfile.Known(state),
             ChecklistClient.Agent or Models.ListBinding or Models.PersonalBinding => state.Invocations.All(i => i.Call.Name == TodoTool.ToolName) &&
@@ -173,8 +173,10 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             : first?.Split('\n')[0] ?? "New chat";
         if (title.Length > 70)
             title = title[..(char.IsHighSurrogate(title[69]) ? 69 : 70)] + "…";
+        var recovery = binding.Id is DraftPlanner.Label or CloudPlanner.Label && state.Thread.ActiveRunId != null &&
+            _atStartup.TryGetValue(id, out var startup) && startup == Snapshot(state) ? startup : null;
         return new(id, binding.Agent, title, state.Messages.LastOrDefault()?.CreatedUtc ?? File.GetLastWriteTimeUtc(Marker(id)),
-            state.Runs.LastOrDefault()?.Status.ToString(), Model: binding.Model, Archived: Archived(id, binding.Id));
+            state.Runs.LastOrDefault()?.Status.ToString(), Model: binding.Model, Archived: Archived(id, binding.Id), PlannerRecovery: recovery);
     }
 
     public async Task<IResult> List(CancellationToken token)
@@ -258,9 +260,15 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
 
     public async Task<IResult> Recover(Guid id, SnapshotRequest request, CancellationToken token)
     {
-        if (await Authorized(id, token) is not { } state || Archived(id, state.Thread.AgentId))
-            return Results.NotFound();
-        if (models.Bindings[state.Thread.AgentId].Dispatcher == null || state.Thread.ActiveRunId is not Guid runId || request.Snapshot != Snapshot(state) ||
+        if (await Authorized(id, token) is not { } state) return Results.NotFound();
+        // Retiring a planner chat removes dispatch authority. Only the interrupted
+        // startup run may be settled here, without creating a new planner session.
+        if (state.Thread.AgentId is not (DraftPlanner.Label or CloudPlanner.Label))
+        {
+            if (Archived(id, state.Thread.AgentId)) return Results.NotFound();
+            if (models.Bindings[state.Thread.AgentId].Dispatcher == null) return Results.Conflict();
+        }
+        if (state.Thread.ActiveRunId is not Guid runId || request.Snapshot != Snapshot(state) ||
             request.Snapshot != _atStartup.GetValueOrDefault(id))
             return Results.Conflict();
 
