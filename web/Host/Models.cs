@@ -103,9 +103,15 @@ internal sealed class Models
         Session = session;
         if (session != null)
         {
-            if (session.Loopback) Add("Ollama", LoopbackOllama.Model, "Loopback · Llama 3.2 1B", "loopback-ollama", null);
+            if (session.Loopback)
+            {
+                Add("Ollama", LoopbackOllama.Model, "Loopback · Llama 3.2 1B", "loopback-ollama", null);
+                Add("Ollama", LoopbackOllama.Larger, "Loopback · Llama 3.2 3B", "loopback-ollama", null);
+            }
             else Add("Ollama", SessionOllama.Model, "GPT-OSS 120B", "session-ollama", null);
-            SessionTelemetry = operations.Observe(Options.Single().Provider, Options.Single().Model);
+            // Saved definitions retain only their original approved session model.
+            var saved = Options.Single(o => o.Id == session.SavedRoute);
+            SessionTelemetry = operations.Observe(saved.Provider, saved.Model);
             return;
         }
         Add("Ollama", "kimi-k2.7-code", "Kimi K2.7 Code", "ollama", "OLLAMA_API_KEY");

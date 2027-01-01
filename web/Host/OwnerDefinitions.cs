@@ -70,7 +70,7 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
             // A persisted profile identifies historical routing only. Never restore a lease.
             if (choice == null || choice.ProfileId != row.ProfileId || Eligible(session) != choice) return;
             var provider = models.Session!;
-            var option = models.Options.Single();
+            var option = models.Options.Single(m => m.Id == provider.SavedRoute);
             var lease = provider.Grant(choice.Generation, session);
             var access = CancellationTokenSource.CreateLinkedTokenSource(session, lease);
             bool Allowed(AgentRevision current) => current.Binding == row.Binding && current.ProfileId == choice.ProfileId &&
