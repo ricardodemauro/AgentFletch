@@ -12,11 +12,14 @@ cd "$(dirname -- "$0")/.."
 commit=$(git rev-parse --verify HEAD)
 epoch=$(git show -s --format=%ct "$commit")
 name="AgentFletch-${commit:0:8}-linux-x64.tar.gz"
-work=$(mktemp -d /tmp/agentfletch.XXXXXXXXXX)
+[[ $HOME == /* && -O $HOME && -d $HOME ]] || fail 'Use a trusted local home owned by this user.'
+work=$(mktemp -d -- "$HOME/agentfletch.XXXXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 src="$work/src"
 app="$work/demo"
 mkdir "$src" "$work/home"
+# Stop MSBuild's upward search before it can import unrelated targets.
+printf '<Project />\n' > "$work/Directory.Build.targets"
 git archive "$commit" | tar -x -C "$src"
 
 # Keep developer settings, keys and local state out of the build. Cache misses must fail.
@@ -24,6 +27,7 @@ clean=(env -i PATH="$PATH" HOME="$work/home" LC_ALL=C.UTF-8
        DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=true
        DOTNET_GENERATE_ASPNET_CERTIFICATE=false NG_CLI_ANALYTICS=false
        NUGET_PACKAGES="${NUGET_PACKAGES:-$HOME/.nuget/packages}"
+       npm_config_offline=true npm_config_update_notifier=false
        npm_config_cache="${npm_config_cache:-$HOME/.npm}")
 cd "$src"
 [[ $("${clean[@]}" dotnet --version) == 10.0.405 && $("${clean[@]}" node --version) == v24.22.3 ]] ||

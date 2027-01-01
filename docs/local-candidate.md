@@ -6,8 +6,8 @@ No public release, tag, package publication or deployment is part of this proces
 ## Private browser demo
 
 Build the framework-dependent Linux x86-64 demo from **committed HEAD**.
-Use a trusted clean checkout, a normal user, private local storage with room for
-two archives and at least 1 GiB of temporary space, Bash, Git, Python 3, GNU tar,
+Use a trusted clean checkout, a normal user, a trusted private home with
+at least 1 GiB of temporary space and room for two archives, Bash, Git, Python 3, GNU tar,
 coreutils and gzip. Match SDK 10.0.405, Node 24.22.3 and npm 11.19.1. Angular
 22.3.4 and CLI 22.3.2 are pinned by the client lock. Keep the same compiler,
 native tools and platform for comparisons.
