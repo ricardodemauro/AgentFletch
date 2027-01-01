@@ -10,7 +10,7 @@ import time
 from typing import NamedTuple
 
 import handoff_check as h
-from functional import digest, require
+from functional import MODEL, digest, require
 from functional_meter import EXTENDED, completion_limit, DEEPSEEK, RESERVE, ResponseError, check, parse
 from workspace_check import run_case
 
@@ -184,7 +184,7 @@ def check_history(messages, index, calls, state, prompt, read, pair):
     h.history(messages[1:], expected)
 
 
-def inspect(db,index,calls,prior,detached=False, *, discovery=None):
+def inspect(db,index,calls,prior,detached=False, *, discovery=None, model=DEEPSEEK):
     def rows(query):
         return db.execute('SELECT '+query).fetchall()
 
@@ -198,7 +198,11 @@ def inspect(db,index,calls,prior,detached=False, *, discovery=None):
         check(wake_result == 1, 'wake-result')
         check(not rows('1 FROM Deliveries WHERE Requested != 0'), 'manual-wake')
     marker = 'qa-bg1:handbook:QA Lead:Analyst' if detached else PARENT
-    marker = (POLICY or 'deepseek-1214-1536-v1') + ':' + marker
+    if model == MODEL:
+        check(discovery is not None and not detached and POLICY is None, 'gpt-linked-profile')
+    else:
+        check(model == DEEPSEEK, 'review-model')
+        marker = (POLICY or 'deepseek-1214-1536-v1') + ':' + marker
     if discovery is not None:
         marker = 'h2/' + marker
     check(not paused, 'root-paused')
@@ -337,13 +341,13 @@ def panel(view,state,*,prompt=PROMPT,background=None):
         check(json.dumps(view[key],sort_keys=True) == json.dumps(expected[key],sort_keys=True), 'panel-'+key)
 
 
-def corruptions(data,prior,calls,body,*,detached=False,admission=admit,discovery=None):
+def corruptions(data,prior,calls,body,*,detached=False,admission=admit,discovery=None,model=DEEPSEEK):
     # Never write even transient faults to the browser database.
     with closing(sqlite3.connect(':memory:')) as db:
         with closing(sqlite3.connect((data/'agentfletch.db').as_uri()+'?mode=ro',uri=True)) as source:
             source.backup(db)
         def verify(state):
-            inspect(db,6,calls,state,detached,discovery=discovery)
+            inspect(db,6,calls,state,detached,discovery=discovery,model=model)
         verify(prior)
         # Even a semantically valid substitution must fail correlation.
         for n in (0,1):
