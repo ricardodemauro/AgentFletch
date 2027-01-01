@@ -330,6 +330,8 @@ a separate live integration. A search result never grants network access.
 
 ## Cloud chat
 
+**Developer configuration.** The [first-run launcher](Demo/START-HERE.md#why-openrouter-is-unavailable-here) ignores inherited keys. The developer OpenRouter binding below restricts routing but does not request strict zero data retention or disable provider data collection. Review [the privacy decision](../docs/adr/0003-clients.md#openrouter-first-run-decision) before using it.
+
 Make the desired key available to the **published host process only** through the server environment before launch. Keep keys out of build and test environments, command lines, files, browser storage and prompts. Restart after rotating keys. The host reads them once at startup. It makes no discovery or inference request when you open the app.
 
 | Provider | Server variable | Allowed models | HTTPS destination |
