@@ -125,7 +125,7 @@ public sealed class RunLimits
         MaxContextBytes = maxContextBytes;
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxInputBytes);
         MaxInputBytes = maxInputBytes;
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxQueuedInputs);
+        ArgumentOutOfRangeException.ThrowIfNegative(maxQueuedInputs);
         MaxQueuedInputs = maxQueuedInputs;
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxQueueBytes);
         MaxQueueBytes = maxQueueBytes;

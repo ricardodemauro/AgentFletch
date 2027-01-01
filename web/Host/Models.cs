@@ -48,6 +48,10 @@ internal sealed class Models
             Bindings.Add(id, new(id, id, null, new PiDispatcher(store, local, new PiModel("local", "mock", id))));
         }
 
+        Bindings.Add(DraftPlanner.Label, new(DraftPlanner.Label, DraftPlanner.Label, null, null));
+        if (Environment.GetEnvironmentVariable("AGENTFLETCH_PLANNER") != null)
+            Agents = [.. Agents, DraftPlanner.Label];
+
         var mode = Environment.GetEnvironmentVariable("AGENTFLETCH_RESEARCH");
         if (mode != null)
         {
