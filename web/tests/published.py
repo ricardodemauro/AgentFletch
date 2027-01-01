@@ -80,7 +80,11 @@ class Site:
             env['AGENTFLETCH_LOCAL_SCHEDULES'] = schedules
         if lab:
             assert fixture and not hosted and not extra
-            extra = ["--schedule-fold" if lab == "fold" else "--schedule-lab"]
+            if lab == "catchup":
+                env["AGENTFLETCH_LOCAL_SCHEDULES"] = "Echo"
+                extra = ["--schedule-catchup"]
+            else:
+                extra = ["--schedule-fold" if lab == "fold" else "--schedule-lab"]
         env.pop("AGENTFLETCH_LOG", None)
         env.pop("AGENTFLETCH_OTEL", None)
         if diagnostics is not None:

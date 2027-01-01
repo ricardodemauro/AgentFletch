@@ -6,6 +6,12 @@ using System.Text.Json;
 using AgentFletch;
 
 
+if (args is [_, _, "--schedule-catchup"])
+{
+    await WebEntry.Run(args[..2], () => throw new InvalidOperationException(), scheduleClock: new AfterDowntime());
+    return;
+}
+
 if (args is [_, _, "--schedule-lab" or "--schedule-fold"])
 {
     await WebEntry.Run(args[..2], () => throw new InvalidOperationException(), sample: new ScheduleLab(args[2] == "--schedule-fold"));
@@ -830,4 +836,10 @@ internal sealed class Offline(string log) : HttpMessageHandler
         // Also try a forged write following an injected file command.
         return Call("write_todo", new { expectedVersion = 0, items = new[] { new { id = "setup", title, status = "pending" } } });
     }
+}
+
+// Shift UTC only. Real cancellation, deadline and Quartz timers still tick normally.
+internal sealed class AfterDowntime : TimeProvider
+{
+    public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow.AddMinutes(16);
 }

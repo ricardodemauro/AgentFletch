@@ -14,15 +14,15 @@ internal sealed class ScriptSession(string directory, string[] enabled, Cancella
     private readonly List<ScheduleAddress> catalog = [];
     private bool ready;
 
-    internal static ScriptSession? Configure(string directory, bool hosted, CancellationToken stopping, OperationalLog operations)
+    internal static ScriptSession? Configure(string directory, bool hosted, CancellationToken stopping, OperationalLog operations, TimeProvider? clock)
     {
         var setting = Environment.GetEnvironmentVariable("AGENTFLETCH_LOCAL_SCHEDULES");
         if (setting == null) return null;
         if (hosted || !OperatingSystem.IsLinux() || setting is not ("Echo" or "Outline" or "Echo,Outline"))
             throw new InvalidOperationException("Invalid local schedule configuration.");
-        return new(directory, setting.Split(','), stopping, operations);
+        return new(directory, setting.Split(','), stopping, operations) { Clock = clock ?? TimeProvider.System };
     }
-    public TimeProvider Clock { get; } = TimeProvider.System;
+    public required TimeProvider Clock { get; init; }
     private DateTimeOffset Now => Clock.GetUtcNow();
     private readonly SemaphoreSlim gate = new(1);
     private readonly Dictionary<Guid, Active> active = [];

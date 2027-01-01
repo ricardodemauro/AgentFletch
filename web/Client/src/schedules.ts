@@ -15,7 +15,7 @@ interface Catalog {
 }
 interface Entry {
   briefing: string | null; action: string; recorded: string; version: number; revision: number; runId: string | null; run: Run | null;
-  slots: {state: string; resolved: string}[]; misses: {from: string; until: string} | null;
+  slots: {state: string; resolved: string}[]; misses: {from: string; until: string; includeEnd: boolean} | null;
 }
 interface Detail {
   draft: Draft; threadId: string; version: number; revision: number; state: string;
@@ -27,6 +27,7 @@ interface Run {
   deadline: string | null; effectiveDeadline: string | null; status: string; toolPending: boolean;
   effectHold: boolean; modelCalls: number; toolCalls: number;
 }
+interface RunDetail extends Run {briefing: string | null}
 interface Criteria {agent:string|null; day:string|null; manual:boolean|null}
 interface RunPage {
   rows: {schedule:string; agent:string; title:string; manual:boolean; planned:string; run:Run}[];
@@ -50,7 +51,7 @@ export class Schedules {
   days = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
   catalog = signal<Catalog | null>(null);
   detail = signal<Detail | null>(null);
-  run = signal<Run | null>(null);
+  run = signal<RunDetail | null>(null);
   preview = signal<Preview | null>(null);
   busy = signal(false);
   error = signal('');
@@ -112,7 +113,7 @@ export class Schedules {
       this.original = JSON.stringify(this.draft);
       this.archive.set(false);
       if (this.runId) queueMicrotask(() => this.request(
-        this.http.get<Run>(this.api + '/' + this.id + '/runs/' + this.runId), run => this.run.set(run)));
+        this.http.get<RunDetail>(this.api + '/' + this.id + '/runs/' + this.runId), run => this.run.set(run)));
       else if (detail.available && detail.state === 'Paused') queueMicrotask(() => this.check());
     });
   }

@@ -9,7 +9,7 @@ await WebEntry.Run(args, ProviderClient.Transport);
 
 internal static class WebEntry
 {
-    internal static async Task Run(string[] args, Func<HttpMessageHandler> transport, TimeSpan? workspaceFixtureTimeout = null, ResearchSample? research = null, IScheduleSample? sample = null)
+    internal static async Task Run(string[] args, Func<HttpMessageHandler> transport, TimeSpan? workspaceFixtureTimeout = null, ResearchSample? research = null, IScheduleSample? sample = null, TimeProvider? scheduleClock = null)
     {
         SessionOllama? ollama = null;
         if (args is ["--ollama" or "--loopback", _, ..])
@@ -76,7 +76,7 @@ internal static class WebEntry
         var stopping = app.Lifetime.ApplicationStopping;
         using var telemetry = new LocalTelemetry();
         using var operations = new OperationalLog(telemetry.Enabled);
-        var schedules = ScriptSession.Configure(directory, hosted, stopping, operations);
+        var schedules = ScriptSession.Configure(directory, hosted, stopping, operations, scheduleClock);
         if (sample != null && schedules != null) throw new InvalidOperationException("Conflicting schedule modes.");
         await using var session = sample ?? schedules;
         if (Environment.GetEnvironmentVariable("AGENTFLETCH_PLANNER") is string planner &&
