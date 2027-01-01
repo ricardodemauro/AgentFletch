@@ -111,6 +111,8 @@ def browser_check(site, server):
                 editor(page).fill('Check')
                 button(page, 'Send').click()
                 expect(page.get_by_role('alert')).to_contain_text('No fallback')
+                assert server.paths.count('/v1/chat/completions') == expected
+                assert 'private-sentinel' not in page.content()
                 button(page, '＋ New chat').click()
                 page.get_by_label('Agent', exact=True).select_option('Assistant')
                 page.get_by_label('Model', exact=True).select_option(ROUTE)
