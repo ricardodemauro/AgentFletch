@@ -342,12 +342,14 @@ def corruptions(data,prior,calls,body,*,detached=False,admission=admit,discovery
     with closing(sqlite3.connect(':memory:')) as db:
         with closing(sqlite3.connect((data/'agentfletch.db').as_uri()+'?mode=ro',uri=True)) as source:
             source.backup(db)
-        inspect(db,6,calls,prior,detached,discovery)
+        def verify(state):
+            inspect(db,6,calls,state,detached,discovery=discovery)
+        verify(prior)
         # Even a semantically valid substitution must fail correlation.
         for n in (0,1):
             changed = list(prior.reports)
             changed[n] += ' '
-            h.negative(inspect,db,6,calls,prior._replace(reports=tuple(changed)),detached,discovery)
+            h.negative(verify,prior._replace(reports=tuple(changed)))
         faults = ("DELETE FROM Questions", "DELETE FROM ToolInvocations WHERE Name='read_file'",
                   "UPDATE Deliveries SET State='Pending',Requested=1 WHERE Kind=4",
                   "UPDATE Receipts SET Authorized=0 WHERE Admission=3",
@@ -360,7 +362,7 @@ def corruptions(data,prior,calls,body,*,detached=False,admission=admit,discovery
                        "UPDATE Tasks SET Status=7,OutcomeText=NULL")
         for mutation in faults:
             require(db.execute(mutation).rowcount > 0)
-            h.negative(inspect,db,6,calls,prior,detached,discovery)
+            h.negative(verify,prior)
             db.rollback()
     # An authentic final request cannot contain a raw child history or a different task.
     request = parse(body)
