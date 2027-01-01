@@ -259,8 +259,11 @@ internal sealed class Offline(string log) : HttpMessageHandler
                 root.GetProperty("model").GetString() != "gpt-oss:120b") throw new InvalidDataException();
             using var input = JsonDocument.Parse(prompt!);
             var original = input.RootElement.GetProperty("original").GetString();
+            const string copy = "Copy this reviewed public note exactly: ";
             var candidate = input.RootElement.GetProperty("brief").GetString() switch
             {
+                string brief when original == null && brief.StartsWith(copy, StringComparison.Ordinal) =>
+                    JsonSerializer.Serialize(new { text = brief[copy.Length..] }),
                 "Summarize the release." when original == null => JsonSerializer.Serialize(new { text = "Offline release ready.\n" }),
                 "Add mobile coverage." when original != null => JsonSerializer.Serialize(new { text = original.TrimEnd('\n') + "\nTest on mobile.\n" }),
                 "Change the expected result to Dashboard opens." when original == "Staging build\nDashboard loads slowly\nRecord the time.\n" =>

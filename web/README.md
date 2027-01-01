@@ -1470,7 +1470,7 @@ The codes contain no submitted values or unknown field names. Earlier generic st
 
 Use the same published sibling `Host` and `ProviderFixture` directories as the reviewed edit walkthrough.
 Run `python3 web/tests/readiness.py --offline "$build"` with Chromium. This uses a scripted
-review reply, so it checks the workflow and persistence only. The exercise reads two
+review reply and a scripted Editor proposal. It checks workflow and persistence. A human still checks the facts. The exercise reads two
 curated summaries in [FILES](tests/readiness.py), frozen against these public sources.
 
 | Record | What to check independently |
@@ -1480,10 +1480,15 @@ curated summaries in [FILES](tests/readiness.py), frozen against these public so
 
 1. In an isolated profile, grant a saved reader only **Read files in manual** with the two summary files. Confirm `read ../outside.md` returns no content, then use `read research.md` and `read history.md`. Check each result against its source.
 2. As owner carry just those public excerpts into a fresh tool-free Assistant conversation with the intentionally unreliable draft in `PROMPT`. A real hosted review sends the prompt and system identity to the chosen provider. This is manual transfer across separate threads. No tool authority follows the excerpts.
-3. Read the visible answer against both rows. Accept equivalent phrasing only when every claim is mapped correctly and both live gaps are clear. Flag any contradiction, missing fact or invented result. Missing review means unknown. A chat reply persists as history. Saving a report or checklist requires a separate exact owner decision outside this exercise. No such save is approved here.
+3. Read the visible answer against both rows. Accept equivalent phrasing only when every claim is mapped correctly and both live gaps are clear. Flag any contradiction, missing fact or invented result. Missing review means unknown. A chat reply persists as history. The reviewer has no write authority. At this point no report or checklist has been approved.
 4. Restart without a key and reopen the review on a narrow screen. Check the same answer and empty checklist. The controller also compares run identities, three read receipts and source bytes.
+5. **Offline only**, after a successful review, carry the checked public note into a separate disposable Workspace Editor profile with only `report.txt` allowed. Use `Create report.txt Copy this reviewed public note exactly: ` followed by the note. The scripted provider copies the note. In **Review change**, check the target, full proposed text and digest before **Approve and save report.txt**. Stop on any difference. Reopen after restart and check the same historical receipt. The walkthrough independently reconstructs the digest and verifies one create, exact bytes and no second dispatch. The temporary folder is discarded. An ordinary configured Editor sends the brief to its provider and may incur charges.
 
-An explicitly authorized private comparison can use the existing single-use workspace manifest
+For a private dry run record how long it took to find the reply, whether the tester
+could tell proposal from saved receipt and which claims they could verify independently.
+Keep notes local. Omit transcripts, paths, identifiers and account details.
+
+An explicitly authorized private comparison ends before the Editor step. It can use the existing single-use workspace manifest
 with build, request and file hashes, managed proxy fingerprint, model and UTC hour.
 Only the isolated transport adds streamed usage reporting. It admits one frozen GPT-OSS 120B
 request and buffers until reconciliation. Keep any comparison and account data private.

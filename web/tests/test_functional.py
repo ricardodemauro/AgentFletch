@@ -125,6 +125,26 @@ class WorkspaceStages(unittest.TestCase):
 
 
 class PublicReview(unittest.TestCase):
+    def test_review_reason_preserves_release_boundary(self):
+        import re
+        import readiness as r
+        cases = [(r.ANSWER, None), ("é " * 2048, None), ("a_-" * 15 + "09", None),
+                 ("x " * 2048 + "x", "review-size"), ("a_-" * 16, "review-long-token"),
+                 ("example://marker", "review-scheme-separator"), ("<marker", "review-angle"),
+                 ("marker>", "review-angle"), ("user@marker", "review-at"),
+                 ("<user@marker> " + "a" * 48, "review-angle")]
+        for text, expected in cases:
+            allowed = len(text) <= 4096 and not re.search(r'://|[<>@]|[A-Za-z0-9_-]{48}', text)
+            with redirect_stdout(StringIO()) as output:
+                if allowed:
+                    self.assertIsNone(expected)
+                    r.guard_review(text)
+                else:
+                    with self.assertRaises(r.ResponseError) as stop:
+                        r.guard_review(text)
+                    self.assertEqual(stop.exception.args, (expected,))
+            self.assertEqual(output.getvalue(), "")
+
     def test_only_frozen_excerpts_and_one_tool_free_exchange(self):
         import readiness as r
         import workspace_stages as w
