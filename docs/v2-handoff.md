@@ -4,22 +4,7 @@
 
 ## Run one private conversation
 
-From a trusted Linux checkout with .NET SDK 10.0.405, Node 24.22.3 and npm, use a fresh directory on a private local disk. Use the checked-in npm lockfile. The published app needs the ASP.NET Core 10 runtime. The optional Skill Author validator also requires /usr/bin/python3. Start without cloud credentials or optional grants.
-
-```sh
-set -eu
-umask 077
-(cd web/Client && npm ci --ignore-scripts && npm run build)
-output="$(mktemp -d)"
-data="$HOME/agentfletch-local"
-mkdir -m 700 "$data"
-dotnet publish web/Host -c Release -o "$output" -warnaserror
-dotnet dev-certs https --trust
-cd "$output"
-dotnet AgentFletch.Web.dll "$data"
-```
-
-Open https://localhost:7246 in a trusted browser profile and enter the one-use code from `pairing.txt` in the data directory. Choose **Echo**, send a sentence, reload, then stop the host and rerun only the last command from the published folder with the same data path. Pair again and open the saved conversation. Inspect history and the queue before repeating anything with a missing acknowledgement.
+Follow [Run the published app](../web/README.md#run-the-published-app) and [Check your first conversation](../web/README.md#check-your-first-conversation) for a clean Linux launch, Echo, reload and re-pairing after restart. The published app needs the ASP.NET Core 10 runtime. The optional Skill Author validator also requires /usr/bin/python3.
 
 Keep the app on loopback. Localhost cookies span ports. Avoid untrusted local HTTPS services, shared storage, sync clients and concurrent external writers. Stop the host before copying **the entire private directory** for backup. A database-only restore loses authorization and effect records. See [operator recovery](../web/README.md#operator-guide-for-unresolved-effects) before touching an interrupted operation.
 

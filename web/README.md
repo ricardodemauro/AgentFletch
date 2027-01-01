@@ -4,21 +4,38 @@ One ASP.NET Core 10 process serves the Angular browser build, a same-origin API 
 
 ## Run the published app
 
-Use SDK 10.0.405 and Node 24.22.3 for the build. The [Angular compatibility table](https://angular.dev/reference/versions) pairs Angular 22 with Node 24.15+ on the 24 line and TypeScript 6.0.x. The client locks its own dependency graph. Run these commands from the repository root.
+Use SDK 10.0.405 and Node 24.22.3 for the build. The [Angular compatibility table](https://angular.dev/reference/versions) pairs Angular 22 with Node 24.15+ on the 24 line and TypeScript 6.0.x. The client locks its own dependency graph. For a first conversation on a trusted Linux workstation, use Bash from the repository root. Build and publish once. Stop if a command fails. Trust only your own local development certificate.
 
-```sh
+```bash
 (cd web/Client && npm ci --ignore-scripts && npm run build)
 output="$(mktemp -d)"
 dotnet publish web/Host -c Release -o "$output" -warnaserror
 dotnet dev-certs https --trust
-python3 web/tests/published.py "$output"
-cd "$output"
-dotnet AgentFletch.Web.dll "$HOME/.agentfletch-chat"
+```
+
+Choose a **new** directory on a private local disk. If it already exists, choose another name. The launch function runs in a subshell so optional profiles, schedule execution settings and provider keys stay out of this first session without changing your shell settings.
+
+```bash
+data="$HOME/agentfletch-local"
+start_local_chat() (
+    unset "${!AGENTFLETCH_@}" OLLAMA_API_KEY OPENROUTER_API_KEY || exit 1
+    cd "$output" || exit 1
+    dotnet AgentFletch.Web.dll "$data"
+)
+mkdir -m 700 "$data" && start_local_chat
 ```
 
 Open https://localhost:7246 on that machine. Trust the local development certificate in the browser if your platform requires a separate trust step. Use a dedicated owner-only local data directory outside the application. On Windows configure the directory ACL yourself. Read the one-use code from pairing.txt in that directory and enter it in the app. Keep it private. No credentials go in URLs. An optional second argument sets the loopback port.
 
 Use a trusted workstation and browser profile without untrusted local HTTPS services. Cookies are scoped to localhost, **not isolated by port**. Do not expose via a tunnel, reverse proxy, public binding or shared environment. The host checks the exact Host and mutation Origin, requires a secure strict XSRF cookie plus Angular header, and independently checks session and Origin on WebSocket upgrade. Sign out closes sockets and rotates the pairing code. Restart invalidates sessions. Eight hours after pairing the socket expires and the next session check generates a new code. If browser cookies are lost, restart the process.
+
+### Check your first conversation
+
+1. Select **Echo**, send a sentence and reload. Reopen the chat and check for one reply. Schedules are planning-only.
+2. Stop the host with Ctrl+C. In the same shell run `start_local_chat` again, pair with the new code and reopen the saved chat. Check history and pending input before resending anything with a missing acknowledgement.
+3. **Sign out** and check that pairing is required again. Stop the host before enabling optional profiles. For the commands below, use the published directory (`cd "$output"`) when running the DLL.
+
+**Optional developer check.** From the checkout root run `python3 web/tests/published.py "$output"` to exercise isolated test hosts. This uses temporary data and filters profile settings. It does not check your personal configuration or need to run before each launch.
 
 ### Manage drafts in local chat
 
