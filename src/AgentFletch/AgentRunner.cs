@@ -23,7 +23,7 @@ public sealed partial class AgentRunner(IAgentStore store)
     private HandoffHistory? Validate(ThreadSnapshot snapshot, AgentDefinition? agent = null)
     {
         if (agent != null && agent.Id.StartsWith(AgentRevision.Prefix, StringComparison.Ordinal) &&
-            (_policy != null || _linked != null || !ReferenceEquals(_store, agent.RevisionStore)))
+            (_policy != null || _linked != null || agent.RevisionStore == null || !_store.OwnsRevisions(agent.RevisionStore)))
             throw new InvalidOperationException("Expected a resolved ordinary agent revision.");
         if (_linked != null && snapshot.LinkedRootId != null)
         {

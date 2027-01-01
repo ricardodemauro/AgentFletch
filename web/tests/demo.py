@@ -56,9 +56,10 @@ def browser_check(site, env):
         subprocess.run(['certutil', '-d', 'sql:' + str(nss), *args], check=True, env=env)
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=shutil.which('chromium'), env=env)
-        tab = browser.new_page(viewport={'width': 1200, 'height': 800})
+        context = browser.new_context(viewport={'width': 1200, 'height': 800})
+        tab = context.new_page()
         outside = []
-        tab.on('request', lambda r: outside.append(True) if not r.url.startswith(site.origin + '/') else None)
+        context.on('request', lambda r: outside.append(True) if not r.url.startswith(site.origin + '/') else None)
         tab.on('websocket', lambda w: outside.append(True) if not w.url.startswith('wss://localhost:7246/') else None)
         with launch(site, env):
             tab.goto(site.origin)
@@ -97,6 +98,52 @@ def browser_check(site, env):
             tab.locator('aside .primary').click()
             expect(sample).to_be_in_viewport()
             assert tab.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            # Simulate a separate owner settings client while this chat is open.
+            settings = tab.context.new_page()
+            settings.goto(site.origin)
+            def post(path, data, expected=200):
+                status, result = settings.evaluate("""async ([path, data]) => {
+                    const token = document.cookie.split('; ').find(x => x.startsWith('__Host-XSRF-TOKEN=')).split('=')[1];
+                    const response = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json',
+                        'X-XSRF-TOKEN': token}, body: JSON.stringify(data)});
+                    return [response.status, await response.json()];
+                }""", [path, data])
+                assert status == expected
+                return result
+            endpoint = site.origin + '/api/definitions'
+            draft = dict(name='Note helper', instructions='private-sentinel', profileId='outline-v1')
+            agent = post(endpoint, draft)
+            tab.reload()
+            state(tab, 'Ready')
+            picker = tab.get_by_label('Agent', exact=True)
+            picker.select_option(agent['binding'])
+            expect(tab.locator('.agent-details')).to_contain_text('Local Outline')
+            editor(tab).fill('Check facts\nSend report')
+            button(tab, 'Send').click()
+            expect(answers).to_have_text(['Check facts', 'Send report'])
+            state(tab, 'Ready')
+            expect(tab.locator('header b')).to_contain_text('Note helper · r1')
+            item = endpoint + '/' + agent['id']
+            edit = draft | dict(expectedBinding=agent['binding'], name='Review helper')
+            latest = post(item, edit)
+            assert post(item, edit, 409) == {'code': 'revision_conflict'}
+            settings.close()
+            state(tab, 'Disconnected')
+        with launch(site, env):
+            tab.set_viewport_size({'width': 1200, 'height': 800})
+            tab.reload()
+            pair(tab, site)
+            state(tab, 'Read only')
+            expect(tab.locator('header b')).to_contain_text('Note helper · r1')
+            expect(answers).to_have_text(['Check facts', 'Send report'])
+            expect(tab.locator('article.user')).to_have_count(1)
+            tab.locator('aside .primary').click()
+            picker.select_option(latest['binding'])
+            editor(tab).fill('New revision')
+            button(tab, 'Send').click()
+            expect(answers).to_have_text(['New revision'])
+            expect(tab.locator('header b')).to_contain_text('Review helper · r2')
+            assert 'private-sentinel' not in tab.locator('body').inner_text()
         browser.close()
         assert not outside
 

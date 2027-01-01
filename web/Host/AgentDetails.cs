@@ -7,11 +7,18 @@ internal sealed record AgentSkill(string Id, string Label, string Scope);
 internal sealed record AgentDetails(string Agent, string Kind, string[] ModelIds, string? FixedModel,
     string? Workspace, AgentSkill[] Skills, string Direct, string Deferred, string Guidance)
 {
-    internal static AgentDetails[] List(Models models) => [.. models.Agents.Select(agent => Describe(models, agent))];
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Display { get; init; }
+
+    internal static AgentDetails[] List(Models models) => [.. models.Choices().Select(agent => Describe(models, agent))];
 
     private static AgentDetails Describe(Models models, string agent)
     {
-        var routes = models.Options.Select(m => models.Bindings.GetValueOrDefault($"{agent}/{m.Id}"))
+        if (models.Bindings.TryGetValue(agent, out var binding) && binding.Display != null)
+            return new AgentDetails(agent, "custom", [], "Local Outline · No key", null, [], "None", "None",
+                "Outline numbers lines locally. It does not interpret saved instructions.")
+            { Display = binding.Display };
+        var routes = models.Options.Select(m => models.Bindings.TryGetValue($"{agent}/{m.Id}", out var route) ? route : null)
             .OfType<Binding>().ToArray();
         // Show only operations shared by every selectable route for this profile.
         var direct = (routes.FirstOrDefault()?.DirectTools ?? [])

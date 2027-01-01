@@ -6,7 +6,8 @@ using AgentFletch.Storage.Sqlite;
 // A route includes the upstream selection, not just the marketing model name.
 // Bump the version instead of repurposing a saved route or instruction set.
 internal record ModelOption(string Id, string Provider, string Model, string Label, bool Configured);
-internal record Binding(string Id, string Agent, ModelOption? Model, PiDispatcher? Dispatcher, string[]? DirectTools = null);
+internal record Binding(string Id, string Agent, ModelOption? Model, PiDispatcher? Dispatcher, string[]? DirectTools = null,
+    string? Display = null, CancellationTokenSource? Lifetime = null);
 
 internal sealed class Models
 {
@@ -26,7 +27,9 @@ internal sealed class Models
         .. Environment.GetEnvironmentVariable("AGENTFLETCH_CHECKLIST") == "1" ? new[] { CloudList } : Array.Empty<string>()];
     public SessionOllama? Session { get; }
     public List<ModelOption> Options { get; } = [];
-    public Dictionary<string, Binding> Bindings { get; } = new();
+    public IDictionary<string, Binding> Bindings { get; } = new System.Collections.Concurrent.ConcurrentDictionary<string, Binding>();
+    public IEnumerable<string> Choices() => Agents.Concat(Bindings.Values
+        .Where(b => b.Display != null && b.Dispatcher != null).OrderBy(b => b.Display, StringComparer.Ordinal).Select(b => b.Id));
 
     internal Dictionary<string, AgentDefinition> DraftAgents { get; } = new();
 

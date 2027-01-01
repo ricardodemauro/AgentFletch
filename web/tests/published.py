@@ -346,7 +346,64 @@ def schedule_permissions(site, draft):
         assert not state(legacy)['available']
 
 
+def definitions(site):
+    api = '/api/definitions'
+    get = site.request
+    def pair():
+        get('/api/session')
+        get('/api/session', 204, 'POST', {'code': site.code()})
+    body = dict(name='Note maker', instructions='private-sentinel', profileId='outline-v1')
+    with site.running():
+        get(api, 401)
+        pair()
+        get(api, 403, 'POST', body, origin=False)
+        get(api, 403, 'POST', body, xsrf=False)
+        for extra in [dict(profileId='cloud'), dict(name='bad/path'), dict(instructions='x' * 8193),
+                      dict(tools=['glob']), dict(workspace='root'), dict(instructions=None)]:
+            get(api, 400, 'POST', body | extra)
+        first = json.loads(get(api, 200, 'POST', body))
+        item = api + '/' + first['id']
+        assert json.loads(get(item))['instructions'] == body['instructions']
+        for path in (api, '/api/agents/details', '/api/threads'):
+            assert b'private-sentinel' not in get(path)
+        get('/api/threads', 400, 'POST', dict(agentId=first['binding'], modelId='cloud'))
+        old = json.loads(get('/api/threads', 200, 'POST', dict(agentId=first['binding'])))
+        get('/ws/' + old['id'], 101, upgrade=True)
+        edit = body | dict(expectedBinding=first['binding'], name='New name')
+        second = json.loads(get(item, 200, 'POST', edit))
+        assert first['id'] == second['id'] and first['binding'] != second['binding']
+        get(item, 409, 'POST', edit)
+        get(item + '/archive', 409, 'POST', dict(expectedBinding=first['binding']))
+        get('/api/threads', 409, 'POST', dict(agentId=first['binding']))
+        get('/ws/' + old['id'], 404, upgrade=True)
+        new = json.loads(get('/api/threads', 200, 'POST', dict(agentId=second['binding'])))
+        get(item + '/archive', 401, 'POST', dict(expectedBinding=second['binding']),
+            before_body=lambda: get('/api/session', 204, 'DELETE'))
+        get(item, 401)
+    from unittest.mock import patch
+    with patch.dict(os.environ, AGENTFLETCH_OWNER_AGENTS='off'), site.running():
+        pair()
+        assert json.loads(get(api))['profiles'] == []
+        get(api, 409, 'POST', body)
+        get('/ws/' + new['id'], 404, upgrade=True)
+        assert all(t['archived'] for t in json.loads(get('/api/threads')))
+    with site.running():
+        pair()
+        assert json.loads(get(api))['agents'] == [second]
+        get(item + '/archive', 200, 'POST', dict(expectedBinding=second['binding']))
+        retired = json.loads(get(item))['agent']
+        assert retired['archived']
+        get(item, 409, 'POST', edit | dict(expectedBinding=retired['binding']))
+    with site.running():
+        pair()
+        assert not json.loads(get(api))['agents']
+        assert all(t['archived'] for t in json.loads(get('/api/threads')))
+        get('/ws/' + new['id'], 404, upgrade=True)
+
+
 def verify(site):
+    with TemporaryDirectory() as isolated:
+        definitions(Site(site.output, isolated))
     verify_notices(site.output)
     for skill in [Path('Skills/test-plan-v1/SKILL.md'), Path('SharedSkills/project-brief-v1/SKILL.md')]:
         assert (site.output / skill).read_bytes() == (Path(__file__).resolve().parents[1] / 'Host' / skill).read_bytes()

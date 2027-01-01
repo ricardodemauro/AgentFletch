@@ -54,6 +54,9 @@ public sealed record QueuedInput(long Position, QueuedInputKind Kind, string Tex
 /// Reject stale revisions and conflicting leases without partial writes.</summary>
 public interface IAgentStore
 {
+    /// <summary>True only for the same revision authority. A trusted store decorator must forward this check.</summary>
+    bool OwnsRevisions(IAgentRevisionStore revisions) => ReferenceEquals(this, revisions);
+
     ValueTask<AgentThread> CreateThreadAsync(string agentId, CancellationToken cancellationToken);
 
     ValueTask<ThreadSnapshot> ReadAsync(Guid threadId, CancellationToken cancellationToken);

@@ -1340,3 +1340,21 @@ send frames, reasoning, user data, credentials or tool payloads for review.
 Record only categories. No paid judge, prompt replay or automatic retries.
 Only three passes establish complete acceptance. This test helper grants
 no authority and does not change the existing live controllers.
+
+### Custom agents in local chat
+
+The paired owner can manage ordinary definitions through the same-origin API. The chat picker shows saved agents after refresh. The editing form is a separate step. The only supported profile, `outline-v1`, runs the built-in local Outline demo without a key. It numbers input lines and ignores instructions. Instructions are private local text, included in the model request. Never paste credentials into a definition. The local database and its backups contain the text.
+
+| Request | Owner operation |
+| --- | --- |
+| GET `/api/definitions` | List active summaries and permitted profiles. No instruction text. |
+| GET `/api/definitions/{id}` | Read the current summary and saved instructions, including after archive. |
+| POST `/api/definitions` | Create with exactly `name`, `instructions`, `profileId`. |
+| POST `/api/definitions/{id}` | Replace the name and instructions. Send those same three fields plus `expectedBinding` from the last read. The profile stays fixed. |
+| POST `/api/definitions/{id}/archive` | Send only `expectedBinding`. Archive is permanent. |
+
+Use the existing paired session, original HTTPS origin and XSRF header. POST bodies are flat JSON with unique keys up to 32 KiB. Names allow 1–64 letters, digits, interior spaces, underscores and hyphens. Instructions allow up to 8192 UTF-8 bytes. The summary's `id` survives renames. Its opaque `binding` changes on every save. Use it as `agentId` in the existing new-chat API. Never use the display name as an ID.
+
+On HTTP 409, reload before deciding what to do. A `revision_conflict` means the selection is stale. If disconnected while saving, inspect the list before submitting anything again. Refresh an old chat after an edit or archive to read its saved history. Start a new chat for the latest definition. Already dispatched replies can still settle. No queued work is transferred.
+
+Direct local host operators can set `AGENTFLETCH_OWNER_AGENTS=off` before startup for read-only access to existing definitions and chats, with archive still available. Removing the setting restores active definitions only. The isolated demo launcher starts with a clean environment. Hosted mode has no custom agent API. These definitions have no tools, files, skills, delegation, schedules or provider access.

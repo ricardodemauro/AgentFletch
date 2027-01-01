@@ -13,6 +13,8 @@ internal record SnapshotRequest(string Snapshot);
 internal record CreateRequest(string AgentId, string? ModelId = null, Guid? ProviderRevision = null);
 internal record Summary(Guid Id, string AgentId, string Title, DateTimeOffset Updated, string? Status, string Kind = "chat", ModelOption? Model = null, bool Archived = false, string? PlannerRecovery = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Display { get; init; }
     internal string Binding => Model == null ? AgentId : $"{AgentId}/{Model.Id}";
 }
 
@@ -60,7 +62,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
                 yield return id;
     }
 
-    public async Task InspectStartupAsync()
+    public async Task InspectStartupAsync(OwnerDefinitions? definitions)
     {
         foreach (var id in Catalog())
         {
@@ -75,6 +77,8 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
                 await _handoff.InspectStartup(id);
                 continue;
             }
+            if (definitions != null && marker != null && !models.Bindings.ContainsKey(marker))
+                await definitions.IncludeHistory(marker);
             models.IncludeHistory(marker);
             switch (marker)
             {
@@ -109,7 +113,9 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
     // on every command and output record, including already-open sockets.
     private readonly ConcurrentDictionary<Guid, CloudPlanner> _cloud = new();
     private readonly ConcurrentDictionary<Guid, CancellationToken> _planning = new();
-    private bool Archived(Guid id, string binding) => binding is DraftPlanner.Label or CloudPlanner.Label
+    private bool Archived(Guid id, string binding) => models.Bindings.TryGetValue(binding, out var custom) && custom.Display != null
+        ? custom.Dispatcher == null
+        : binding is DraftPlanner.Label or CloudPlanner.Label
         ? !_planning.TryGetValue(id, out var session) || session.IsCancellationRequested
         : SessionOllama.Managed(binding) ? models.Session?.Allows(id) != true
         : models.Notes is { } notes && binding == notes.Label && !notes.Grant.Active(id);
@@ -177,7 +183,8 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         var recovery = binding.Id is DraftPlanner.Label or CloudPlanner.Label && state.Thread.ActiveRunId != null &&
             _atStartup.TryGetValue(id, out var startup) && startup == Snapshot(state) ? startup : null;
         return new(id, binding.Agent, title, state.Messages.LastOrDefault()?.CreatedUtc ?? File.GetLastWriteTimeUtc(Marker(id)),
-            state.Runs.LastOrDefault()?.Status.ToString(), Model: binding.Model, Archived: Archived(id, binding.Id), PlannerRecovery: recovery);
+            state.Runs.LastOrDefault()?.Status.ToString(), Model: binding.Model, Archived: Archived(id, binding.Id), PlannerRecovery: recovery)
+        { Display = binding.Display };
     }
 
     public async Task<IResult> List(CancellationToken token)
@@ -191,7 +198,10 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
 
     public async Task<IResult> Create(CreateRequest request, CancellationToken session, CancellationToken token)
     {
-        if (!models.Agents.Contains(request.AgentId))
+        if (request.AgentId == null) return Results.BadRequest();
+        var custom = models.Bindings.TryGetValue(request.AgentId, out var definition) && definition.Display != null;
+        if (custom && definition!.Dispatcher == null) return Results.Conflict(new { code = "revision_conflict" });
+        if (!custom && !models.Agents.Contains(request.AgentId))
             return Results.BadRequest();
         var target = request.AgentId;
         if (models.Workspace?.HasAgent(target) == true || target is Models.Assistant or Models.Editor or DirectoryProfile.Agent or Models.CloudList or Models.Personal)
@@ -207,6 +217,20 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         if (SessionOllama.Managed(target) && models.Session?.CanBind(request.ProviderRevision, session) != true)
             return Results.Conflict();
         if (!SessionOllama.Managed(target) && request.ProviderRevision.HasValue) return Results.BadRequest();
+        if (custom)
+        {
+            try
+            {
+                var created = await store.CreateThreadAsync(target, token);
+                return await Publish(created.Id, target, token);
+            }
+            catch (InvalidOperationException)
+            {
+                if (await store.ReadAgentAsync(target, token) is not { } row ||
+                    (await store.CurrentAgentAsync(row.Id, token))?.Binding == target) throw;
+                return Results.Conflict(new { code = "revision_conflict" });
+            }
+        }
         var (thread, binding) = request.AgentId switch
         {
             _ when _handoff != null && _handoff.Edge!.Label == target => (await _handoff.Create(token), _handoff.Edge.Marker),
@@ -228,10 +252,15 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             if (cloud != null) _cloud[thread.Id] = cloud;
             _planning[thread.Id] = session;
         }
-        var path = Marker(thread.Id);
+        return await Publish(thread.Id, binding, token);
+    }
+
+    private async Task<IResult> Publish(Guid id, string binding, CancellationToken token)
+    {
+        var path = Marker(id);
         await File.WriteAllTextAsync(path + ".tmp", binding, token);
         File.Move(path + ".tmp", path);
-        return Results.Ok(await Find(thread.Id, token));
+        return Results.Ok(await Find(id, token));
     }
 
     // Queue edits need not advance the run revision. Bind resume to both.
@@ -400,8 +429,8 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
     private PiDispatcher? Dispatcher(Guid id, string binding) =>
         binding is DraftPlanner.Label or CloudPlanner.Label ? _attached.GetValueOrDefault(id) : models.Bindings[binding].Dispatcher;
 
-    public Task<PiConnection> Attach(Summary thread, CancellationToken token) =>
-        _attached.GetOrAdd(thread.Id, Dispatcher(thread.Id, thread.Binding)!)
+    public Task<PiConnection> Attach(Summary thread, Binding selected, CancellationToken token) =>
+        _attached.GetOrAdd(thread.Id, selected.Dispatcher ?? Dispatcher(thread.Id, thread.Binding)!)
             .AttachAsync(thread.Id, allowNewSession: false, token);
 
     public Task Stop() => Task.WhenAll(_attached.Select(entry => entry.Value.StopSessionAsync(entry.Key)).Append(Coordinator.Stop()).Append(_handoff?.Stop() ?? Task.CompletedTask).Append(Planner.Stop()).Append(Background.Stop()).Concat(_named.Values.Select(panel => panel.Stop())));
