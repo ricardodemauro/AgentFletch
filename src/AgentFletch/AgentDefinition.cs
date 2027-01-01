@@ -50,6 +50,7 @@ public sealed class AgentDefinition
 
     // Keep re-registration independent of previously selected skills. Reusing the
     // descriptors also avoids running application tool metadata code a second time.
+    internal bool LinkedOnly { get; init; }
     internal IAgentRevisionStore? RevisionStore { get; init; }
     internal Func<CancellationToken, ValueTask<bool>>? RevisionAuthorized { get; init; }
     /// <summary>Check the optional revision grant (reader or model) before accepting new input.
@@ -65,6 +66,7 @@ public sealed class AgentDefinition
     internal AgentDefinition(AgentDefinition source, string instructions)
     {
         Original = source.Original;
+        LinkedOnly = source.LinkedOnly;
         RevisionStore = source.RevisionStore;
         RevisionAuthorized = source.RevisionAuthorized;
         Id = source.Id;

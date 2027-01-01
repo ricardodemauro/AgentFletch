@@ -16,10 +16,7 @@ public sealed class AgentRegistry
         foreach (var agent in agents)
         {
             ArgumentNullException.ThrowIfNull(agent);
-            if (agent.Definition.Id.StartsWith(AgentRevision.Prefix, StringComparison.Ordinal) &&
-                (agent.Definition.RevisionStore == null || !agent.AllowedTargets.IsEmpty ||
-                 !agent.PinnedReadScope && (!agent.Definition.Tools.IsEmpty || agent.Definition.Discovery != null || !agent.AllowedSkills.IsEmpty ||
-                    agent.OnDemand != null || agent.Workspace != null || agent.SkillRoot != null)))
+            if (agent.Definition.Id.StartsWith(AgentRevision.Prefix, StringComparison.Ordinal) && !ValidRevision(agent))
                 throw new ArgumentException("Expected an unmodified resolved revision.", nameof(agents));
             registrations.Add(agent.Definition.Id, agent);
         }
@@ -30,6 +27,17 @@ public sealed class AgentRegistry
 
         _agents = registrations.Values.ToFrozenDictionary(agent => agent.Definition.Id,
             agent => agent.PinnedReadScope ? agent : AgentSkills.Resolve(agent, global), StringComparer.Ordinal);
+    }
+
+    private static bool ValidRevision(AgentRegistration agent)
+    {
+        if (agent.Definition.RevisionStore == null) return false;
+        if (agent.Definition.LinkedOnly)
+            return agent.PinnedLink && agent.AllowedTargets.Length == 1 && agent.Workspace == null &&
+                agent.Definition.Tools.IsEmpty && agent.OnDemand != null;
+        return agent.AllowedTargets.IsEmpty && (agent.PinnedReadScope ||
+            agent.Definition.Tools.IsEmpty && agent.Definition.Discovery == null && agent.AllowedSkills.IsEmpty &&
+            agent.OnDemand == null && agent.Workspace == null && agent.SkillRoot == null);
     }
 
     /// <summary>Unrestricted lookup for the trusted application.</summary>

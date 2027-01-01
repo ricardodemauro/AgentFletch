@@ -1399,3 +1399,13 @@ In the Linux session launcher, configure **Ollama Cloud** or **Ollama loopback**
 - You control the local history and backups. AgentFletch receives no analytics or telemetry. No environment-key profiles, OpenRouter, extra endpoints, tools, files, skills, delegation or schedules are eligible. To switch between session models and reader permissions, first save plain Outline without any access.
 
 The list API returns `provider` only as a choice for an eligible session, otherwise null. Use its exact `profileId` and `generation` with the name, instructions and edit binding at the review endpoint, then submit those fields with the ticket. Do not send alias, skill, key or model overrides. Only the latest review is valid for two minutes. Replacement, revocation, sign-out, expiry and restart end access. Earlier chats are read-only. Reconfigure, review a fresh revision and start a new chat. Never assume cancellation retracts a request already sent.
+
+### Saved agent delegation (library only)
+
+**My agents** does not enable delegation yet. The built-in task profiles retain their own controls. No existing saved agent acquires a target on upgrade.
+
+For a private scripted integration, see [RevisionLinkTests](../tests/AgentFletch.IntegrationTests/RevisionLinkTests.cs). A trusted host constructs a [RevisionLink](../src/AgentFletch/RevisionLink.cs) from its permitted target alias and fresh registry generation. Use its profile ID for the reviewed tool-free revision. After explicit owner approval, resolve that exact binding with the packaged skill root, local scripted clients and two independent cancellable grants. Reject an unmatched binding in the owner callback. Cancel the owner grant on logout, expiry or removal and the target grant before replacing the target, clients or recipe. Never recreate permission from stored data.
+
+The parent must load delegation-v1 this run and use the existing proxy for one linked assignment. Only the five brief fields go to the target as task input, up to 4,096 serialized characters. Include only necessary information. No prior exchanges, files, tools, questions, nested work or provider access for the child. The child returns up to 2,048 characters. Inspect pending tasks and receipts with `ReadTasksAsync` after restart. Never resubmit an uncertain assignment.
+
+The next editor increment needs a server-filtered local target, a review of the exact brief scope, mode, revision, session and generation, and a removal option. It must keep past tasks read-only and test competing reviews, session expiry and mobile layout before enabling the route.
