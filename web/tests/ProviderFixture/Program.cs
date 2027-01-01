@@ -739,6 +739,8 @@ internal sealed class Offline(string log) : HttpMessageHandler
         var root = "project";
         if (repeat)
             return Call("write_todo", new { expectedVersion = 1 + step, items = new[] { new { id = "setup", title = "Update " + step, status = "pending" } } });
+        if (request == "Correct offset" && step == 0)
+            return Call("read_file", new { root, path = "README.md", offset = 0 });
         if (request == "Try writing") return Call("write_file", new { root, path = "README.md", mode = "create", content = "unexpected" });
         if (step == 0)
             return plan ? Call("glob", new { root, pattern = "*.md" }) :
@@ -757,6 +759,14 @@ internal sealed class Offline(string log) : HttpMessageHandler
         if (last.GetProperty("tool_call_id").GetString() != $"private-work-{step - 1}")
             throw new InvalidDataException();
         var receipt = JsonSerializer.Deserialize<JsonElement>(last.GetProperty("content").GetString()!);
+        if (request == "Correct offset")
+        {
+            if (step == 1 && receipt.GetProperty("error").ValueEquals("invalid_argument"))
+                return Call("read_file", new { root, path = "README.md", offset = 1 });
+            if (step != 2 || !receipt.GetProperty("lines")[0].GetProperty("text").ValueEquals("Setup\n"))
+                throw new InvalidDataException();
+            return frame(new { content = "First heading: Setup." }, "stop");
+        }
         if (brief && request == "Brief me")
         {
             var action = receipt.GetProperty("lines")[1].GetProperty("text").GetString()!.Trim();

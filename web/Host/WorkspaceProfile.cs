@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AgentFletch;
 using AgentFletch.Tools.FileSystem;
 using AgentFletch.Tools.Todo;
@@ -36,6 +37,42 @@ internal sealed record WorkspaceProfile(string Alias, IReadOnlyDictionary<string
     }
 
     public static bool Reader(string? name) => name is "glob" or "grep" or "read_file";
+
+    // A completed invocation can return a typed refusal. Never project result text,
+    // paths or an unrecognized error value into the owner's receipt card.
+    public static string Outcome(ToolInvocation invocation)
+    {
+        const string unknown = "Outcome unavailable";
+        if (invocation.Result is not { IsError: false, Details: { } data } result ||
+            result.CallId != invocation.Call.CallId || result.Name != invocation.Call.Name ||
+            data.ValueKind != JsonValueKind.Object) return unknown;
+        if (result.Name == TodoTool.ToolName)
+        {
+            if (!data.TryGetProperty("outcome", out var outcome) || outcome.ValueKind != JsonValueKind.String)
+                return unknown;
+            return outcome.GetString() switch
+            {
+                "applied" => "Checklist updated",
+                "unchanged" => "Checklist unchanged",
+                "invalid" => "Invalid list · No change",
+                "conflict" => "Version conflict · No change",
+                _ => unknown
+            };
+        }
+        if (!Reader(result.Name) || !data.TryGetProperty("error", out var error)) return unknown;
+        if (error.ValueKind == JsonValueKind.Null)
+            return result.Name == "read_file" ? "Read completed" : "Search completed";
+        if (error.ValueKind != JsonValueKind.String) return unknown;
+        return error.GetString() switch
+        {
+            "denied" => "Access denied",
+            "invalid_argument" => "Invalid arguments",
+            "not_found" => "Not found",
+            "limit_exceeded" => "Limit exceeded",
+            "unsupported" => "Unsupported file",
+            _ => "Read failed"
+        };
+    }
 
     public static bool Known(ThreadSnapshot state)
     {

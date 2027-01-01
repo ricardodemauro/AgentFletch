@@ -508,7 +508,8 @@ def verify(site, fixture, browser):
         assert saved["checklist"] == dict(version=1, items=[dict(id="setup", title="Check the staging build", status="pending")])
         assert saved["directoryUsage"]["reported"] == 5
         assert [json.loads(f) for f in wire if json.loads(f)["type"] == "tool_execution_end"] == [{"type": "tool_execution_end"}] * 4
-        expect(tab.locator(".receipt")).to_contain_text("read_file")
+        expect(tab.locator(".receipt")).to_contain_text("read_file · Read completed")
+        expect(tab.locator(".receipt")).to_contain_text("write_todo · Checklist updated")
         expect(tab.locator("article:not(.user)").last).to_contain_text("Saved setup step.")
         link = tab.url
         button(tab, "＋ New chat").click()
@@ -565,6 +566,21 @@ def verify(site, fixture, browser):
             state(phone, "Ready")
             assert snapshot(phone)["status"] == "Completed"
             expect(phone.locator("article:not(.user)").last).to_contain_text("Access denied.")
+            expect(phone.locator(".receipt")).to_contain_text("read_file · Access denied")
+        # Both invocations settle. Only the corrected offset returns file data.
+        before = len(count())
+        send(phone, "Correct offset")
+        state(phone, "Ready")
+        expect(phone.locator("article:not(.user)").last).to_contain_text("First heading: Setup.")
+        corrected = snapshot(phone)
+        assert corrected["workspaceOutcomes"] == ["Access denied"] * 2 + ["Invalid arguments", "Read completed"]
+        assert corrected["checklist"] == saved["checklist"] and len(count()) == before + 3
+        phone.reload()
+        state(phone, "Ready")
+        expect(phone.locator(".receipt")).to_contain_text("read_file · Invalid arguments")
+        expect(phone.locator(".receipt")).to_contain_text("read_file · Read completed")
+        assert phone.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert snapshot(phone) == corrected and len(count()) == before + 3
         for prompt in ["Try writing", "Inspect"]:
             send(phone, prompt)
             state(phone, "Ready")
