@@ -1,3 +1,4 @@
+import { AgentEditor } from './agent-editor';
 import { OllamaSettings } from './ollama-settings';
 import { ScheduleApproval } from './schedule-approval';
 import { Schedules } from './schedules';
@@ -39,7 +40,7 @@ type Event =
 
 @Component({
   selector: 'af-chat',
-  imports: [OllamaSettings, ScheduleApproval, Schedules, DatePipe, ReviewPanel, Markdown, DraftReview],
+  imports: [AgentEditor, OllamaSettings, ScheduleApproval, Schedules, DatePipe, ReviewPanel, Markdown, DraftReview],
   templateUrl: './chat.html'
 })
 class Chat {
@@ -128,8 +129,24 @@ class Chat {
 
   session = signal<'loading' | 'locked' | 'open'>('loading');
   files = signal<string[]>([]);
+  managing = signal(false);
+  private catalogRead = 0;
+  async refreshAgents(announce = false) {
+    if (this.session() !== 'open') return;
+    if (announce) this.sessions.postMessage('agents-changed');
+    const ticket = ++this.catalogRead;
+    try {
+      const agents = await firstValueFrom(this.http.get<AgentDetails[]>('/api/agents/details', {timeout: 10000}));
+      if (ticket !== this.catalogRead) return;
+      this.agents.set(agents);
+    } catch (e) {
+      if (ticket !== this.catalogRead) return;
+      if (e instanceof HttpErrorResponse && e.status === 401) return this.accessEnded();
+      this.error.set('Could not refresh agents. Reload before starting another chat.');
+    }
+  }
   agents = signal<AgentDetails[]>([]);
-  agentLabel() { return this.active()?.display ?? this.details()?.display ?? this.agent(); }
+  agentLabel() { return this.active()?.display ?? this.details()?.display ?? (this.active() || this.details() ? this.agent() : "a current agent"); }
   details() { return this.agents().find(item => item.agent === this.agent()); }
   availability() {
     if (this.details()?.fixedModel) return this.details()?.fixedModel;
@@ -184,6 +201,7 @@ class Chat {
 
   constructor() {
     this.sessions.onmessage = event => {
+      if (event.data === 'agents-changed') void this.refreshAgents();
       if (event.data === 'ollama-changed' && this.sessionModel()) this.providerStale.set(true);
       if (event.data === 'logout') this.lock();
       else if (this.active() && event.data?.recovered === this.active()?.id &&
@@ -238,6 +256,8 @@ class Chat {
     this.clear();
     this.drafts.clear();
     this.threads.set([]);
+    this.catalogRead++;
+    this.managing.set(false);
     this.agents.set([]);
     this.models.set([]);
     this.files.set([]);
@@ -365,6 +385,7 @@ class Chat {
   panel() { return this.projectReview() || this.details()?.kind === 'panel'; }
 
   async send() {
+    if (!this.active() && !this.details()) return;
     if (this.remote() && (this.providerStale() || !this.target()?.configured)) return;
     const message = this.draft().trim();
     if ((!message && !this.panel()) || message.length > (this.planning() ? 1024 : 4000) || this.pending() || this.uncertain() || this.state() !== 'Ready') return;
@@ -534,7 +555,14 @@ class Chat {
       this.state.set('Disconnected');
       this.resetPartial();
       if (!this.error()) this.error.set('Connection lost. Check saved messages before sending again.');
-      try { await this.refresh(gen); }
+      try {
+        await this.refresh(gen);
+        const current = this.active();
+        if (gen === this.generation && current?.display && current.archived) {
+          this.error.set('');
+          await this.history(current, gen);
+        }
+      }
       catch (e) { if (gen === this.generation && e instanceof HttpErrorResponse && e.status === 401) this.accessEnded(); }
     };
     socket.onmessage = frame => {

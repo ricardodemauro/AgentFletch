@@ -1,0 +1,70 @@
+<dialog #modal aria-labelledby="agent-title" (cancel)="cancel($event)">
+  <div class="row">
+    <h2 id="agent-title" tabindex="-1">{{confirming() ? 'Archive agent?' : editing() ? (saved() ? 'Agent details' : 'Create agent') : 'My agents'}}</h2>
+    @if (!editing()) { <button (click)="close()" [disabled]="busy()">Close</button> }
+  </div>
+  <p role="status">{{busy() ? 'Working…' : notice()}}</p>
+  @if (error()) { <p role="alert" tabindex="-1">{{error()}}</p> }
+  @if (!editing()) {
+    <p>Manage your custom agents here. Built-in agents are available in chat and cannot be edited.</p>
+    <div class="row">
+      <button class="save" [disabled]="busy() || !available()" (click)="edit()">Create agent</button>
+      <button [disabled]="busy()" (click)="list()">Reload list</button>
+    </div>
+    @if (!available() && !busy() && !error()) { <p>Outline is disabled. You can inspect or archive existing agents.</p> }
+    @for (agent of agents(); track agent.id) {
+      <button class="entry" [disabled]="busy()" (click)="edit(agent.id)">
+        <span>{{agent.name}}</span><span>r{{agent.revision}} · {{agent.id.slice(0,8)}}</span>
+      </button>
+    } @empty {
+      @if (!busy() && !error()) { <p>No saved agents yet.</p> }
+    }
+  } @else if (confirming()) {
+    <p>Archive {{saved()!.agent.name}} · revision {{saved()!.agent.revision}} · {{saved()!.agent.id.slice(0,8)}}?</p>
+    <p>This is permanent. Previous chats remain readable, but you cannot send more messages to this agent.</p>
+    <div class="row">
+      <button id="keep-agent" [disabled]="busy()" (click)="confirm(false)">Keep agent</button>
+      <button class="archive" [disabled]="busy()" (click)="save(true)">Confirm archive</button>
+    </div>
+  } @else {
+    @if (saved(); as original) {
+      <p>Revision {{original.agent.revision}} · {{original.agent.id.slice(0,8)}}{{original.agent.archived ? ' · Archived' : ''}}</p>
+    }
+    <p class="hint">Local Outline · {{available() ? 'No key' : 'Disabled'}}<br>Numbers lines deterministically. It ignores saved instructions. No files, tools, skills or network.</p>
+    @if (conflict()) {
+      <section>
+        <p role="alert">This agent changed. Your draft is still below. Nothing was overwritten.</p>
+        @if (latest(); as current) {
+          <h3 id="comparison" tabindex="-1">Saved revision {{current.agent.revision}}{{current.agent.archived ? ' · Archived' : ''}}</h3>
+          <p>{{current.agent.name}}</p><pre>{{current.instructions}}</pre>
+          @if (!current.agent.archived) { <button (click)="reload()">Reload saved version and keep draft for reference</button> }
+        } @else { <button id="compare" [disabled]="busy()" (click)="compare()">Review current version</button> }
+      </section>
+    }
+    @if (previous(); as copy) {
+      <section><h3>Previous draft · copy any changes you want to keep</h3>
+        <p>{{copy.name}}</p><pre>{{copy.instructions}}</pre>
+      </section>
+    }
+    @let frozen = busy() || !available() || saved()?.agent?.archived || conflict() || uncertain();
+    <form (submit)="$event.preventDefault(); save(false)" autocomplete="off">
+      <label for="agent-name">Name</label>
+      <input #name id="agent-name" [value]="draft().name" [readOnly]="!!frozen" required maxlength="64"
+        aria-describedby="name-rule" (input)="draft.set({name:name.value, instructions:draft().instructions})">
+      <p id="name-rule">Up to 64 letters, digits, spaces, hyphens or underscores. No leading or trailing spaces.</p>
+      <label for="agent-instructions">Instructions</label>
+      <textarea #instructions id="agent-instructions" rows="5" [value]="draft().instructions" [readOnly]="!!frozen"
+        aria-describedby="instruction-rule" spellcheck="false" maxlength="8192"
+        (input)="draft.set({name:draft().name, instructions:instructions.value})"></textarea>
+      <p id="instruction-rule">Stored locally, up to 8192 UTF-8 bytes. Leave out secrets.</p>
+      @if (saved() && !saved()?.agent?.archived) { <p>Saving a revision makes earlier chats read-only.</p> }
+      <div class="row">
+        <button type="button" [disabled]="busy()" (click)="list()">{{dirty() || previous() ? 'Discard draft' : 'Back to agents'}}</button>
+        @if (!frozen) { <button class="save" type="submit" [disabled]="!dirty()">{{saved() ? 'Save changes' : 'Save agent'}}</button> }
+      </div>
+    </form>
+    @if (saved() && !saved()?.agent?.archived && !dirty() && !conflict() && !uncertain()) {
+      <button id="archive-agent" class="archive" [disabled]="busy()" (click)="confirm(true)">Archive agent</button>
+    }
+  }
+</dialog>
