@@ -46,10 +46,14 @@ public sealed partial class SqliteAgentStore : IAgentRevisionStore
         return await db.AgentRevisions.AsNoTracking().SingleOrDefaultAsync(r => r.Binding == binding, token);
     }
 
-    public async ValueTask<AgentRevision> CreateAgentAsync(string name, string instructions, string profileId, CancellationToken token)
+    public ValueTask<AgentRevision> CreateAgentAsync(string name, string instructions, string profileId, CancellationToken token) =>
+        CreateAgentAsync(name, instructions, profileId, null, token);
+
+    public async ValueTask<AgentRevision> CreateAgentAsync(string name, string instructions, string profileId,
+        AgentReadScope? selection, CancellationToken token)
     {
         using var db = new ConversationDb(_options);
-        var first = new AgentRevision(Guid.NewGuid(), 1, NewBinding(), name, instructions, profileId, false, null);
+        var first = new AgentRevision(Guid.NewGuid(), 1, NewBinding(), name, instructions, profileId, false, selection?.Encode());
         db.AgentRevisions.Add(first);
         await db.SaveChangesAsync(token);
         return first;

@@ -211,6 +211,9 @@
               This local demo previews the approved template without writing.</p>
             <p>In a new chat, send <code>Draft ddgs-docs</code> first to create and validate one SKILL.md from the reviewed DDGS 9.16.1 template.
               The draft stays inactive. Existing files are never replaced.</p>
+          } @else if (details()?.kind === 'reader') {
+            <h1>Local reader</h1>
+            <p>{{details()?.guidance}}</p>
           } @else if (agent() === 'Checklist') {
             <h1>Make a checklist</h1>
             <p>Start with Plan on its own line. Add one item per line, up to 20. A new plan replaces this chat’s list.</p>
@@ -231,7 +234,7 @@
             @if (message.role === 'assistant') { <b><svg><use href="#bird"/></svg>{{agentLabel()}}</b> }
             @for (block of message.content; track $index) {
               @if (block.type === 'text') {
-                @if (message.role === 'assistant' && !editing() && !planning()) { <af-markdown [source]="block.text" /> }
+                @if (message.role === 'assistant' && !active()?.reader && !editing() && !planning()) { <af-markdown [source]="block.text" /> }
                 @else { <div>{{block.text}}</div> }
               }
             }
@@ -265,7 +268,7 @@
             </div>
           }
         }
-        @if (partial()) { <article class="stream"><b><svg><use href="#bird"/></svg>{{agentLabel()}}</b>@if (editing() || planning()) { <div>{{partial()}}</div> } @else { <af-markdown [source]="partial()" [streaming]="true" /> }</article> }
+        @if (partial()) { <article class="stream"><b><svg><use href="#bird"/></svg>{{agentLabel()}}</b>@if (active()?.reader || editing() || planning()) { <div>{{partial()}}</div> } @else { <af-markdown [source]="partial()" [streaming]="true" /> }</article> }
         @else if (catchingUp() && state() === 'Working') { <p>Reconnected during a reply. Waiting for the saved conversation…</p> }
         @else if (state() === 'Working') { <p>Preparing reply…</p> }
       </div>

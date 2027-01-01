@@ -84,7 +84,7 @@ internal static class WebEntry
             throw new InvalidOperationException("The weekly planner requires local planning-only mode.");
         var models = new Models(store, directory, transport, workspaceFixtureTimeout, research, operations, ollama);
         var threads = new Conversations(store, models, directory, stopping);
-        var definitions = hosted ? null : new OwnerDefinitions(store, models, owner);
+        var definitions = hosted ? null : new OwnerDefinitions(store, models, owner, directory);
         if (definitions != null) await definitions.Map(app);
         await threads.InspectStartupAsync(definitions);
         app.UseWebSockets();
@@ -215,6 +215,7 @@ internal static class WebEntry
             await using var connection = await threads.Attach(thread, selected, stop.Token);
             using var socket = await context.WebSockets.AcceptWebSocketAsync();
             await SocketTransport.RunAsync(socket, connection, 32 * 1024, stop.Token, () => threads.StillAuthorized(thread),
+                selected.Scope != null ? ChatProjection.Project :
                 models.Workspace?.HasBinding(thread.Binding) == true ? ChatProjection.Workspace :
                 models.Notes?.Label == thread.Binding || thread.Binding is DraftPlanner.Label or CloudPlanner.Label or DirectoryProfile.Binding or Models.ListBinding or Models.PersonalBinding or ChecklistClient.Agent or Researcher.Label or SkillAuthor.Label or SkillProposal.Label ? ChatProjection.Project : null);
             return Results.Empty;

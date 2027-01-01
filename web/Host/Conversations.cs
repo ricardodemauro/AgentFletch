@@ -15,6 +15,8 @@ internal record Summary(Guid Id, string AgentId, string Title, DateTimeOffset Up
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Display { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Reader { get; init; }
     internal string Binding => Model == null ? AgentId : $"{AgentId}/{Model.Id}";
 }
 
@@ -114,7 +116,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
     private readonly ConcurrentDictionary<Guid, CloudPlanner> _cloud = new();
     private readonly ConcurrentDictionary<Guid, CancellationToken> _planning = new();
     private bool Archived(Guid id, string binding) => models.Bindings.TryGetValue(binding, out var custom) && custom.DefinitionId.HasValue
-        ? custom.Dispatcher == null
+        ? !custom.Available
         : binding is DraftPlanner.Label or CloudPlanner.Label
         ? !_planning.TryGetValue(id, out var session) || session.IsCancellationRequested
         : SessionOllama.Managed(binding) ? models.Session?.Allows(id) != true
@@ -131,6 +133,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             return null;
         bool known = agent switch
         {
+            _ when models.Bindings[agent].Scope is { } scope => OwnerExport.Known(state, scope),
             _ when models.Workspace?.HasBinding(agent) == true => WorkspaceProfile.Known(state),
             _ when models.Notes?.Label == agent => WorkspaceEditor.Known(state),
             SkillAuthor.Label or SkillProposal.Label => SkillAuthor.Known(state),
@@ -184,7 +187,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             _atStartup.TryGetValue(id, out var startup) && startup == Snapshot(state) ? startup : null;
         return new(id, binding.Agent, title, state.Messages.LastOrDefault()?.CreatedUtc ?? File.GetLastWriteTimeUtc(Marker(id)),
             state.Runs.LastOrDefault()?.Status.ToString(), Model: binding.Model, Archived: Archived(id, binding.Id), PlannerRecovery: recovery)
-        { Display = binding.Display };
+        { Display = binding.Display, Reader = binding.Scope != null };
     }
 
     public async Task<IResult> List(CancellationToken token)
@@ -200,7 +203,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
     {
         if (request.AgentId == null) return Results.BadRequest();
         var custom = models.Bindings.TryGetValue(request.AgentId, out var definition) && definition.DefinitionId.HasValue;
-        if (custom && definition!.Dispatcher == null) return Results.Conflict(new { code = "revision_conflict" });
+        if (custom && !definition!.Available) return Results.Conflict(new { code = "revision_conflict" });
         if (!custom && !models.Agents.Contains(request.AgentId))
             return Results.BadRequest();
         var target = request.AgentId;

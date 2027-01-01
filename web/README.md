@@ -1363,6 +1363,29 @@ Use the existing paired session, original HTTPS origin and XSRF header. POST bod
 
 On HTTP 409, reload before deciding what to do. A `revision_conflict` means the selection is stale. If disconnected while saving, inspect the list before submitting anything again. Refresh an old chat after an edit or archive to read its saved history. Start a new chat for the latest definition. Already dispatched replies can still settle. No queued work is transferred.
 
-Direct local host operators can set `AGENTFLETCH_OWNER_AGENTS=off` before startup for read-only access to existing definitions and chats, with archive still available. Removing the setting restores active definitions only. The isolated demo launcher starts with a clean environment. Hosted mode has no custom agent API. These definitions have no tools, files, skills, delegation, schedules or provider access.
+Direct local host operators can set `AGENTFLETCH_OWNER_AGENTS=off` before startup for read-only access to existing definitions and chats, with archive still available. Removing the setting restores active definitions only. The isolated demo launcher starts with a clean environment. Hosted mode has no custom agent API. By default these definitions have no tools, files, skills, delegation, schedules or provider access.
 
-The library's [read-only revision contract](../docs/adr/0006-authority.md#read-only-selection-for-ordinary-saved-revisions) is separate from this editor. A workspace or recipe configured for a named agent does not become available to custom agents. My agents cannot request these selections yet. An older chat remains history if its custom binding is unavailable.
+### Optional local reader for saved agents
+
+This option is for the direct Linux host. The isolated demo launcher ignores the setting. Use a private, stable export containing only documents suitable for everyone with access to this local owner account. Never include credentials or private working trees. No content scanner can guarantee that a document is safe to disclose. Keep the export isolated from concurrent changes, symlinks, mounted subtrees and untrusted writers. Backups and chat history can contain file previews and recipe text even after revocation.
+
+With the host stopped, use the same private data directory as your normal launch. Here is a disposable example. Choose a fresh generation for every new export.
+
+```sh
+umask 077
+generation=$(tr -d '-' </proc/sys/kernel/random/uuid)
+folder="${DATA_DIR:?set DATA_DIR to the private host directory}/owner-exports/$generation/manual"
+mkdir -p "$folder"
+printf '%s\n' 'Open the dashboard before testing.' > "$folder/README.md"
+export AGENTFLETCH_OWNER_EXPORT="manual:$generation:project-brief-v1,test-plan-v1"
+```
+
+Start the direct host as usual with that directory. The setting is one alias, a lowercase 32-hex generation and a comma-separated subset of those two packaged IDs. Leave the final field empty for file access only. The only selectable file operation is `read_file`. No access comes from existing named agents. Stop the process before changing the tree or removing the setting.
+
+1. Pair, open **My agents**, then create or edit a definition. Select file reading and/or one recipe. Review the current and proposed access, then choose **Approve and save**. Only the latest review across tabs is valid, for two minutes.
+2. Start a new chat with that revision. Send `read README.md` to see at most the first 20 lines of a small UTF-8 file. Send `skill` to load and display the selected instructions. These scripted commands do not interpret your saved prompt, execute recipes or call a provider. Each message starts a fresh run.
+3. To revoke access, clear both permissions and save, or archive the agent. Sign-out, session expiry and restart also retire reader revisions. Existing chats remain readable. Re-select and approve permissions on a new revision to use the reader again.
+
+The definitions list includes a session-independent startup menu with an opaque generation. A scoped POST first goes to the create or edit route with `/review` appended. Include the regular fields plus `generation`, `alias` and `skill` (empty strings for omitted choices). After owner confirmation, repeat those exact fields on the normal route with the returned single-use `ticket`. A plain save without permission fields selects tool-free Outline. Treat a conflict as a reason to inspect and review again. Never replay an uncertain write.
+
+See the [read-only revision contract](../docs/adr/0006-authority.md#read-only-selection-for-ordinary-saved-revisions). Run `python3 web/tests/owner_read.py PUBLISH_DIRECTORY` with the existing local Chromium test setup to exercise this flow.

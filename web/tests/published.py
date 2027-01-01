@@ -29,9 +29,12 @@ class Site:
         self.cookies = SimpleCookie()
 
     @contextmanager
-    def running(self, fixture=None, *, directory=False, checklist=False, hosted=False, personal=False, workspace=None, test_plan=None, research=False, author=None, notes=None, files=None, lab=False, planner=False, schedules=None, prior_reviews=False, diagnostics=None, ollama=False):
+    def running(self, fixture=None, *, directory=False, checklist=False, hosted=False, personal=False, workspace=None, test_plan=None, research=False, author=None, notes=None, files=None, lab=False, planner=False, schedules=None, prior_reviews=False, diagnostics=None, ollama=False, export=None):
         self.cookies.clear()
         env = {k: v for k, v in os.environ.items() if k not in ('AGENTFLETCH_PLANNER', 'AGENTFLETCH_LOCAL_SCHEDULES', 'OLLAMA_API_KEY', 'OPENROUTER_API_KEY', 'AGENTFLETCH_EDITOR', 'AGENTFLETCH_EDITOR_FILES', 'AGENTFLETCH_SKILL_AUTHOR', 'AGENTFLETCH_RESEARCH', 'AGENTFLETCH_DIRECTORY', 'AGENTFLETCH_CHECKLIST', 'AGENTFLETCH_PERSONAL', 'AGENTFLETCH_WORKSPACE', 'AGENTFLETCH_TEST_PLAN', 'AGENTFLETCH_REVIEW_BUDGET')}
+        env.pop('AGENTFLETCH_OWNER_EXPORT', None)
+        if export:
+            env['AGENTFLETCH_OWNER_EXPORT'] = export
         executable = self.output / 'AgentFletch.Web.dll'
         if test_plan:
             assert fixture
@@ -401,7 +404,69 @@ def definitions(site):
         get('/ws/' + new['id'], 404, upgrade=True)
 
 
+def reader_export(site):
+    revision = uuid.uuid4().hex
+    folder = site.data / 'owner-exports' / revision / 'manual'
+    folder.mkdir(parents=True)
+    return f'manual:{revision}:project-brief-v1,test-plan-v1', folder
+
+
+def reader_permissions(site):
+    api = '/api/definitions'
+    get = site.request
+    export, _ = reader_export(site)
+    def pair():
+        get('/api/session')
+        get('/api/session', 204, 'POST', {'code': site.code()})
+    with site.running(export=export):
+        get(api, 401)
+        pair()
+        menu = json.loads(get(api))['menu']
+        assert menu['alias'] == 'manual' and menu['skills'] == ['project-brief-v1', 'test-plan-v1']
+        fields = dict(name='Reader', profileId='outline-v1', instructions='text', generation=menu['generation'],
+                      alias='manual', skill='')
+        review = api + '/review'
+        get(review, 403, 'POST', fields, origin=False)
+        get(review, 403, 'POST', fields, xsrf=False)
+        for bad in [dict(alias='../manual'), dict(skill='delegation-v1'), dict(tools=['write_file'])]:
+            get(review, 400, 'POST', fields | bad)
+        get(api, 400, 'POST', fields)
+        get(api, 409, 'POST', fields | dict(ticket='forged'))
+        ticket = json.loads(get(review, 200, 'POST', fields))['ticket']
+        commit = fields | dict(ticket=ticket)
+        get(api, 409, 'POST', commit | dict(skill='test-plan-v1'))
+        get(api, 409, 'POST', commit | dict(instructions='changed'))
+        get(api, 403, 'POST', commit, xsrf=False)
+        assert not json.loads(get(api))['agents']
+        saved = json.loads(get(api, 200, 'POST', commit))
+        get(api, 409, 'POST', commit)
+        target = dict(agentId=saved['binding'])
+        thread = json.loads(get('/api/threads', 200, 'POST', target))
+        pending = json.loads(get(review, 200, 'POST', fields))['ticket']
+        get(api, 401, 'POST', fields | dict(ticket=pending),
+            before_body=lambda: get('/api/session', 204, 'DELETE'))
+        pair()
+        get(api, 409, 'POST', fields | dict(ticket=pending))
+        get('/api/threads', 409, 'POST', target)
+        get('/ws/' + thread['id'], 404, upgrade=True)
+        assert json.loads(get(api))['agents'][0]['retired']
+        assert saved['binding'].encode() not in get('/api/agents/details')
+    with site.running(export=export):
+        pair()
+        get(review, 409, 'POST', fields)
+        assert json.loads(get('/api/threads'))[0]['archived']
+    with site.running():
+        pair()
+        assert json.loads(get(api))['menu'] is None
+        assert b'manual' not in get(api)
+        get(review, 409, 'POST', fields)
+        get(api + '/' + saved['id'] + '/archive', 200, 'POST', dict(expectedBinding=saved['binding']))
+
+
 def verify(site):
+    if sys.platform == 'linux':
+        with TemporaryDirectory() as isolated:
+            reader_permissions(Site(site.output, isolated))
     with TemporaryDirectory() as isolated:
         definitions(Site(site.output, isolated))
     verify_notices(site.output)

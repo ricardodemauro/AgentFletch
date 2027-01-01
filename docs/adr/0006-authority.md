@@ -38,7 +38,7 @@ Future tool, workspace and skill selection must start without access and use exp
 
 ### Read-only selection for ordinary saved revisions
 
-Accepted for the library. The web editor remains Outline-only. The previous registry explicitly refused all tools and skills on saved revisions. The startup workspace catalog authorizes specific named agents. Reusing their union of permissions would let a new definition inherit another agent's authority.
+Accepted for the library. Initially the web editor remained Outline-only. The previous registry explicitly refused all tools and skills on saved revisions. The startup workspace catalog authorizes specific named agents. Reusing their union of permissions would let a new definition inherit another agent's authority.
 
 Store the requested [read scope](../../src/AgentFletch/AgentReadScope.cs) on an immutable revision. A nullable column upgrades existing stores to no selection. Migration is forward-only. To roll back, restore a consistent backup taken before upgrade. The versioned value contains only one logical alias, an exact subset of the three native readers and selected recipe IDs. A skill-only revision has no workspace. Archive keeps the historical selection. A plain definition save without a selection drops it. Neither saved selection nor historical receipts grant access.
 
@@ -46,4 +46,10 @@ Only the first-party [filesystem adapter](../../src/AgentFletch.Tools.FileSystem
 
 The trusted host must supply a current authorization check for the exact owner, binding, client, workspace export and recipe versions. Admission and each model and tool dispatch check current permission and revision. Already dispatched work can settle. Revocation after the executing checkpoint retains the existing conservative interruption policy. Hosts must isolate stable trees and revoke before remapping an alias. A different export needs a new binding. [Integration tests](../../tests/AgentFletch.IntegrationTests/RevisionReaderTests.cs) use scripted clients, SQLite and native readers.
 
-The local owner API refuses these selections until a separate editor change can present an operator-approved menu, require confirmation of added access and invalidate the selection when the export changes. No implicit permission from named profiles or saved instructions.
+The initial library change refused these selections at the owner API pending an approved export menu. No implicit permission from named profiles or saved instructions.
+
+### Session approval for custom readers
+
+[Local reader setup](../../web/README.md#optional-local-reader-for-saved-agents) uses one dedicated operator export. A fresh menu generation at startup binds the operator alias, immutable directory generation and permitted packaged recipes. The local owner can select the native file reader and one recipe independently. No implicit grants from the catalog. A server-issued review binds the exact draft, selection, current revision, menu and paired session. An approval replaces the entire selection. Only the latest review is valid and only once. The ordinary save path cannot add access.
+
+A persisted alias cannot prove that the same files are still authorized after restart. Instead of restoring grants, [OwnerDefinitions](../../web/Host/OwnerDefinitions.cs) binds the dispatcher only at approval to the session and revision lifetimes. Old reader chats use the history projection. Require a new approval on a fresh revision after restart or session expiry. The trusted operator must prevent replacement beneath a running export. Read results may remain in local history. The [scripted client](../../web/Host/OwnerExport.cs) follows only explicit owner commands and treats tool results as plain text. Existing Pi projection omits raw tool payloads. No provider, write, delegation or scheduling permission follows. [HTTP checks](../../web/tests/published.py) and [browser walkthrough](../../web/tests/owner_read.py) cover refusal, competing edits, native receipts and restart.
