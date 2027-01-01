@@ -98,7 +98,7 @@ internal sealed class ProviderClient(ModelOption target, string? key, SemaphoreS
         // The session profile has no default key. Only the per-call middleware supplies one.
         if (loopbackDigest != null)
         {
-            if (target.Id != LoopbackOllama.Route || target.Model != LoopbackOllama.Model || key != null ||
+            if (target.Id is not (LoopbackOllama.Route or LoopbackOllama.LargerRoute) || key != null ||
                 !revocation.CanBeCanceled || observe != null) throw new InvalidOperationException();
         }
         else if (key == null) throw new InvalidOperationException();
@@ -111,7 +111,8 @@ internal sealed class ProviderClient(ModelOption target, string? key, SemaphoreS
         await slots.WaitAsync(cancellationToken);
         try
         {
-            if (loopbackDigest != null && await LoopbackOllama.Inventory(cancellationToken) != loopbackDigest)
+            if (loopbackDigest != null && (await LoopbackOllama.Inventory(cancellationToken))?.Contains(
+                new(target.Id, target.Model, loopbackDigest)) != true)
                 throw new InvalidDataException();
             using var client = new HttpMessageInvoker(transport());
             var turn = observe == null || meteredText ? null : new ToolTurn(checklist, inspecting, stage);

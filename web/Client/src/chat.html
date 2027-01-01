@@ -40,7 +40,7 @@
     </nav>
     @if (signOutWarning) { <p role="alert">{{signOutWarning}}</p> }
     @if (sessionModel(); as cloud) {
-      <af-ollama-settings [loopback]="loopback()" [configured]="cloud.configured" [revision]="cloud.revision!"
+      <af-ollama-settings [loopback]="loopback()" [model]="cloud.model" [configured]="cloud.configured" [revision]="cloud.revision!"
         (changed)="providerChanged()" (expired)="accessEnded()" />
     }
     <footer><i>O</i>Owner

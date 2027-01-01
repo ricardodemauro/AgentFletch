@@ -2,23 +2,42 @@ import { Component, ElementRef, viewChild, inject, input, output, signal } from 
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 
+interface Installed { route: string; model: string; digest: string }
+
 @Component({
   selector: 'af-ollama-settings',
   template: `
     <button (click)="settings.showModal()">{{loopback() ? 'Ollama loopback' : 'Ollama Cloud'}} · {{configured() && loopback() ? 'On' : configured() ? 'Key set' : 'Set up'}}</button>
-    <dialog #settings aria-labelledby="cloud-title" (close)="clearKey(); consent.checked = false"
+    <dialog #settings aria-labelledby="cloud-title" (close)="clearKey(); reset(); consent.checked = false"
         (cancel)="saving() && $event.preventDefault()">
       @if (loopback()) {
-        <h2 id="cloud-title">Ollama loopback · llama3.2:1b</h2>
+        <h2 id="cloud-title">Ollama loopback</h2>
         <p>Locality unverified. Use only your trusted Ollama daemon with cloud disabled and outbound traffic blocked.
           AgentFletch cannot verify those settings. A daemon could forward data and incur charges.</p>
-        <p>Setup checks the installed tag at 127.0.0.1:11434 without a key, download or inference.
+        <p>Checking reads the tag list at 127.0.0.1:11434 without a key, download or inference.
           Each send rechecks the digest and shares messages, history and agent instructions with that endpoint.
           AgentFletch saves chats here and collects no analytics.</p>
-        <p>Copy drafts first. Removing, rechecking, signing out, expiry or restart retires these chats to read-only.
+        <p>Copy drafts first. Removing, replacing, signing out, expiry or restart retires these chats to read-only.
           Already sent requests cannot be recalled.</p>
         @if (configured()) {
+          <p>Current session · {{model()}}</p>
           <button [disabled]="saving()" (click)="change(false)">Remove loopback from session</button>
+        }
+        <p>Supports llama3.2:1b and llama3.2:3b for Assistant and Editor. Only 1b supports saved agents.</p>
+        <button [disabled]="saving()" (click)="consent.checked = false; inspect()">Check installed models</button>
+        @if (installed().length) {
+          <label>Installed model
+            <select [disabled]="saving()" (change)="consent.checked = false; choose($any($event.target).value)">
+              <option value="" selected disabled>Choose a tag</option>
+              @for (item of installed(); track item.route) {
+                <option [value]="item.route">{{item.model}}</option>
+              }
+            </select>
+          </label>
+        }
+        @if (choice(); as item) {
+          <p>Confirm {{item.model}} with this daemon digest</p>
+          <code>{{item.digest}}</code>
         }
       } @else {
       <h2 id="cloud-title">Ollama Cloud · GPT-OSS 120B</h2>
@@ -39,10 +58,10 @@ import { firstValueFrom } from 'rxjs';
         <input #secret type="password" maxlength="512" autocomplete="off" autocapitalize="off" spellcheck="false">
       </label>
       }
-      <label><input #consent type="checkbox"> {{loopback() ? 'I checked cloud is disabled and allow this session to use llama3.2:1b on loopback.' : 'I allow sends to Ollama Cloud with GPT-OSS 120B for this session.'}}</label>
+      <label><input #consent type="checkbox" [disabled]="saving() || (loopback() && !choice())"> {{loopback() ? 'I checked cloud is disabled and approve this exact tag and digest for this session.' : 'I allow sends to Ollama Cloud with GPT-OSS 120B for this session.'}}</label>
       <p role="alert">{{problem()}}</p>
-      <button class="primary" [disabled]="saving()" (click)="change(true, consent.checked)">
-        {{loopback() ? 'Check tag and use for this session' : configured() ? 'Replace session key' : 'Use for this session'}}
+      <button class="primary" [disabled]="saving() || (loopback() && !choice())" (click)="change(true, consent.checked)">
+        {{loopback() ? 'Use selected model' : configured() ? 'Replace session key' : 'Use for this session'}}
       </button>
       <button [disabled]="saving()" (click)="settings.close()">Close</button>
     </dialog>
@@ -52,6 +71,7 @@ export class OllamaSettings {
   loopback = input.required<boolean>();
   revision = input.required<string>();
   configured = input.required<boolean>();
+  model = input.required<string>();
   changed = output<void>();
   expired = output<void>();
   saving = signal(false);
@@ -64,7 +84,35 @@ export class OllamaSettings {
     if (field) field.value = '';
   }
 
+  installed = signal<Installed[]>([]);
+  choice = signal<Installed | undefined>(undefined);
+
+  reset() {
+    this.installed.set([]);
+    this.choice.set(undefined);
+    this.problem.set('');
+  }
+
+  choose(route: string) {
+    this.choice.set(this.installed().find(item => item.route === route));
+  }
+
+  async inspect() {
+    if (this.saving() || !this.loopback()) return;
+    this.reset();
+    this.saving.set(true);
+    try {
+      this.installed.set(await firstValueFrom(this.http.post<Installed[]>('/api/ollama',
+        {revision: this.revision(), action: 'inspect'}, {timeout: 10000})));
+    } catch (error) {
+      if (error instanceof HttpErrorResponse && error.status === 401) this.expired.emit();
+      else this.problem.set('Cannot verify supported models. Check the daemon and reload this page. No change saved.');
+    } finally { this.saving.set(false); }
+  }
+
   async change(enable: boolean, consent = false) {
+    const item = this.choice();
+    if (enable && this.loopback() && !item) return;
     const key = this.secret()?.nativeElement.value;
     if (this.saving()) return;
     if (enable && (!consent || (!this.loopback() && !key))) {
@@ -74,7 +122,7 @@ export class OllamaSettings {
     this.saving.set(true);
     this.problem.set('');
     const revision = this.revision();
-    const body = enable && this.loopback() ? {revision, action: 'enable', route: 'v1/loopback-ollama/llama3.2:1b', consent}
+    const body = enable && this.loopback() ? {revision, action: 'enable', route: item!.route, digest: item!.digest, consent}
       : enable ? {revision, action: 'enable', route: 'v1/session-ollama/gpt-oss:120b', consent, key}
       : {revision, action: 'remove'};
     this.clearKey();
@@ -84,7 +132,7 @@ export class OllamaSettings {
     } catch (error) {
       if (error instanceof HttpErrorResponse && error.status === 401) this.expired.emit();
       else if (this.loopback() && error instanceof HttpErrorResponse && [400,422].includes(error.status))
-        this.problem.set('Cannot verify the installed tag. Check the daemon and local llama3.2:1b metadata. No change saved.')
+        this.problem.set('Cannot verify the installed tag. Check installed models again. No change saved.')
       else this.problem.set(error instanceof HttpErrorResponse && error.status === 400
         ? 'Check the API key format. The previous setting is unchanged.'
         : 'Change unconfirmed. Reload and check the session before sending or changing anything else.');

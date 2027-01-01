@@ -133,7 +133,7 @@ internal static class WebEntry
         if (ollama == null) app.MapGet("/api/models", () => models.Options);
         else
         {
-            app.MapGet("/api/models", () => new[] { ollama.Catalog(models.Options.Single()) });
+            app.MapGet("/api/models", () => new[] { ollama.Catalog(models.Options) });
             app.MapPost("/api/ollama", (Delegate)((HttpContext context) => ollama.Change(context, owner)));
         }
         app.MapGet("/api/threads/{id:guid}/history", threads.History);

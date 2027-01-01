@@ -15,6 +15,11 @@ TAG = dict(name=MODEL, model=MODEL, size=1234, digest='a'*64, capabilities=['com
            details=dict(format='gguf', family='llama', context_length=8192, embedding_length=2048))
 
 
+LARGER = 'llama3.2:3b'
+SECOND = dict(TAG, name=LARGER, model=LARGER, digest='c'*64)
+OTHER = 'v1/loopback-ollama/' + LARGER
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -40,7 +45,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         self.record()
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        if body['model'] != MODEL or not body['stream'] or body['max_completion_tokens'] != 1536 or 'tools' in body:
+        if body['model'] != self.server.selected or not body['stream'] or body['max_completion_tokens'] != 1536 or 'tools' in body:
             self.server.bad = True
         if body['messages'][-1]['content'] == 'Hold':
             self.server.started.set()
@@ -52,7 +57,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Type', 'text/event-stream')
         self.end_headers()
         data = dict(id='test', model=self.server.reply, choices=[dict(index=0, finish_reason='stop',
-                    delta=dict(content='Loopback greeting' if self.server.reply == MODEL else 'private-sentinel'))])
+                    delta=dict(content='Loopback greeting' if self.server.reply == self.server.selected else 'private-sentinel'))])
         self.wfile.write(('data: ' + json.dumps(data) + '\n\ndata: [DONE]\n\n').encode())
 
 
@@ -62,26 +67,63 @@ def api(site, server):
         call('/api/session', 204, 'POST', {'code': site.code()})
         item, = json.loads(call('/api/models'))
         assert item['id'] == ROUTE and not item['configured']
-        body = dict(revision=item['revision'], route=ROUTE, consent=True, action='enable')
-        for patch in [dict(key='private-sentinel'), dict(route=ROUTE+'-cloud'), dict(consent=False)]:
+        inspect = dict(revision=item['revision'], action='inspect')
+        call('/api/ollama', 403, 'POST', inspect, origin=False)
+        call('/api/ollama', 403, 'POST', inspect, xsrf=False)
+        body = dict(revision=item['revision'], route=ROUTE, digest=TAG['digest'], consent=True, action='enable')
+        for patch in [dict(key='private-sentinel'), dict(route=ROUTE+'-cloud'), dict(consent=False),
+                      dict(digest='A'*64), dict(digest=None), dict(route=OTHER+'/../')]:
             call('/api/ollama', 400, 'POST', {**body, **patch})
         assert not server.paths
-        for tags in [None, [], [TAG, TAG], [dict(TAG, name=MODEL+'-cloud')], [dict(TAG, model=MODEL+':cloud')],
+        for tags in [None, [], [dict(TAG, name=MODEL.upper())], [TAG, dict(TAG, name='library/'+MODEL)],
+                     [dict(SECOND, remote_host='private-sentinel')], [dict(TAG, details=dict(TAG['details'], parent_model='cloud'))],
+                     [TAG, TAG], [dict(TAG, name=MODEL+'-cloud')], [dict(TAG, model=MODEL+':cloud')],
                      [dict(TAG, remote_model='private-sentinel')], [dict(TAG, remote_host='private-sentinel')],
                      [dict(TAG, upstream=True)], [dict(TAG, details={})], [dict(TAG, digest=None)]]:
             server.tags = tags
-            call('/api/ollama', 422, 'POST', body)
+            call('/api/ollama', 422, 'POST', inspect)
         assert json.loads(call('/api/models')) == [item]
-        server.tags = [TAG]
+        server.tags = [TAG, SECOND, dict(TAG, name='private-sentinel', model='private-sentinel')]
+        assert json.loads(call('/api/ollama', 200, 'POST', inspect)) == [
+            dict(route=ROUTE, model=MODEL, digest=TAG['digest']), dict(route=OTHER, model=LARGER, digest=SECOND['digest'])]
+        call('/api/ollama', 422, 'POST', dict(body, digest=SECOND['digest']))
         call('/api/ollama', 204, 'POST', body)
-        assert json.loads(call('/api/models'))[0]['configured']
-        assert server.paths == ['/api/tags'] * 11
+        active, = json.loads(call('/api/models'))
+        assert active['configured'] and active['id'] == ROUTE
+        call('/api/ollama', 422, 'POST', dict(body, revision=active['revision'], route=OTHER))
+        assert json.loads(call('/api/models')) == [active]
+        call('/api/ollama', 204, 'POST', dict(body, revision=active['revision'], route=OTHER, digest=SECOND['digest']))
+        new, = json.loads(call('/api/models'))
+        assert new['configured'] and new['id'] == OTHER and new['revision'] != active['revision']
+        assert json.loads(call('/api/definitions'))['provider'] is None
+        count = len(server.paths)
+        call('/api/ollama', 409, 'POST', body)
+        call('/api/threads', 409, 'POST', dict(agentId='Editor', modelId=ROUTE, providerRevision=new['revision']))
+        call('/api/session', 204, 'DELETE')
+        call('/api/ollama', 401, 'POST', inspect)
+        call('/api/session', 204, 'POST', {'code': site.code()})
+        call('/api/ollama', 409, 'POST', dict(body, revision=new['revision']))
+        assert len(server.paths) == count and set(server.paths) == {'/api/tags'}
         server.paths.clear()
 
 
 def browser_check(site, server):
     from playwright.sync_api import expect, sync_playwright
     from browser import button, editor, pair, state
+    def choose(tab, route, tag):
+        dialog = tab.get_by_role('dialog')
+        approve = button(tab, 'Use selected model')
+        expect(approve).to_be_disabled()
+        button(tab, 'Check installed models').click()
+        selection = tab.get_by_role('combobox', name='Installed model', exact=True)
+        expect(selection).to_have_value('')
+        selection.select_option(route)
+        expect(dialog).to_contain_text(tag['digest'])
+        assert dialog.evaluate('e => e.scrollWidth <= e.clientWidth')
+        tab.get_by_role('checkbox').check()
+        with tab.expect_navigation():
+            approve.click()
+
     outside = []
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=shutil.which('chromium'))
@@ -93,18 +135,16 @@ def browser_check(site, server):
             button(page, 'Ollama loopback · Set up').click()
             expect(page.get_by_role('dialog')).to_contain_text('Locality unverified')
             expect(page.get_by_label('Ollama API key')).not_to_be_visible()
-            page.get_by_role('checkbox').check()
-            with page.expect_navigation():
-                button(page, 'Check tag and use for this session').click()
+            choose(page, ROUTE, TAG)
             page.get_by_label('Agent', exact=True).select_option('Assistant')
             page.get_by_label('Model', exact=True).select_option(ROUTE)
             button(page, 'Insert test message').click()
-            assert server.paths == ['/api/tags']
+            assert server.paths == ['/api/tags']*2
             button(page, 'Send').click()
             expect(page.get_by_text('Loopback greeting', exact=True)).to_be_visible()
             state(page, 'Ready')
             link = page.url
-            assert server.paths == ['/api/tags']*2 + ['/v1/chat/completions']
+            assert server.paths == ['/api/tags']*3 + ['/v1/chat/completions']
             for tags, expected in [([dict(TAG, digest='b'*64)], 1), ([dict(TAG, remote_host='private-sentinel')], 1),
                                    ([TAG], 2)]:
                 server.tags, server.reply = tags, 'wrong:1b'
@@ -132,9 +172,7 @@ def browser_check(site, server):
             page.goto(site.origin)
             pair(page, site)
             button(page, 'Ollama loopback · Set up').click()
-            page.get_by_role('checkbox').check()
-            with page.expect_navigation():
-                button(page, 'Check tag and use for this session').click()
+            choose(page, ROUTE, TAG)
             before = len(server.paths)
             create(page, site, 'Local', 'Ollama loopback · llama3.2:1b')
             assert len(server.paths) == before
@@ -153,12 +191,39 @@ def browser_check(site, server):
             button(mobile, 'Ollama loopback · Set up').click()
             assert mobile.get_by_role('dialog').evaluate('e => e.scrollWidth <= e.clientWidth')
             assert len(server.paths) == count and not outside
+            server.tags, server.reply, server.selected = [TAG, SECOND], LARGER, LARGER
+            choose(mobile, OTHER, SECOND)
+            state(mobile, 'Read only')
+            button(mobile, 'Conversations').click()
+            button(mobile, '＋ New chat').click()
+            mobile.get_by_label('Agent', exact=True).select_option('Editor')
+            mobile.get_by_label('Model', exact=True).select_option(OTHER)
+            editor(mobile).fill('Edit a greeting')
+            button(mobile, 'Send').click()
+            expect(mobile.get_by_text('Loopback greeting', exact=True)).to_be_visible()
+            state(mobile, 'Ready')
+            assert server.paths[count:] == ['/api/tags']*3 + ['/v1/chat/completions']
+            button(mobile, 'Conversations').click()
+            button(mobile, 'Ollama loopback · On').click()
+            choose(mobile, ROUTE, TAG)
+            state(mobile, 'Read only')
+            expect(mobile.get_by_text('Loopback greeting', exact=True)).to_be_visible()
+            assert server.paths[count+4:] == ['/api/tags']*2
+            larger_chat = mobile.url
+        with site.running(ollama='loopback'):
+            mobile.goto(larger_chat)
+            pair(mobile, site)
+            state(mobile, 'Read only')
+            expect(mobile.get_by_text('Loopback greeting', exact=True)).to_be_visible()
+            expect(mobile.locator('header')).to_contain_text('3B')
+            assert len(server.paths) == count + 6
         browser.close()
 
 
 if __name__ == '__main__':
     with ThreadingHTTPServer(('127.0.0.1', 11434), Handler) as fake, TemporaryDirectory() as temp:
         fake.paths, fake.bad, fake.reply = [], False, MODEL
+        fake.selected = MODEL
         fake.started, fake.cancelled = Event(), Event()
         Thread(target=fake.serve_forever, daemon=True).start()
         owner = Site(sys.argv[1], Path(temp) / 'owner')
