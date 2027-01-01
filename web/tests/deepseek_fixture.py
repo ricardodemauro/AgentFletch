@@ -11,7 +11,7 @@ from functional_meter import DEEPSEEK
 LABEL = 'DeepSeek V4.1 Flash 1214'
 
 
-def prepare(commit, directory):
+def prepare(commit, directory, *, hybrid=False):
     root = Path(__file__).resolve().parents[2]
     require(__debug__ and subprocess.check_output(['git','rev-parse','HEAD'], cwd=root).decode().strip() == commit)
     data = subprocess.check_output(['git','archive','--format=tar',commit], cwd=root)
@@ -37,5 +37,15 @@ def prepare(commit, directory):
     bind('tests/ProviderFixture/Program.cs', ': "gpt-oss:120b";', f': "{DEEPSEEK}";')
 
 
+    if hybrid:
+        # Only the extracted, non-standalone build gets the settlement allowance.
+        bind('Host/ReviewEdge.cs',
+             'timeout: Handoff && workspaceFixtureTimeout.HasValue ? workspaceFixtureTimeout : TimeSpan.FromSeconds(90),',
+             'timeout: Hybrid && !Handoff ? TimeSpan.FromSeconds(360) : TimeSpan.FromSeconds(90),')
+        bind('tests/ProviderFixture/Program.cs', '"--private-pipe" => 2,',
+             '"--hybrid-pipe" => 13, "--private-pipe" => 2,')
+
+
 if __name__ == '__main__':
-    prepare(sys.argv[1], Path(sys.argv[2]))
+    require(len(sys.argv) == 3 or sys.argv[3:] == ["--hybrid"])
+    prepare(sys.argv[1], Path(sys.argv[2]), hybrid=len(sys.argv) == 4)

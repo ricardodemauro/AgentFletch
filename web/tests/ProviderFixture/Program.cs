@@ -89,8 +89,15 @@ if (args is [_, _, var mode, var output, var input])
         _ => throw new InvalidDataException()
     };
     var capture = mode.EndsWith("-offline", StringComparison.Ordinal) ? Path.Combine(args[0], "dispatches") : null;
-    var pipe = new PrivatePipe(output, input, maximum, capture);
-    await WebEntry.Run(args[..2], () => new PrivatePipe.Handler(pipe), maximum > 2 ? TimeSpan.FromSeconds(450) : null);
+    var hybrid = mode == "--hybrid-pipe";
+    if (hybrid)
+    {
+        PrivatePipe.CheckSize(16384, true);
+        try { PrivatePipe.CheckSize(16385, true); throw new InvalidOperationException(); }
+        catch (InvalidDataException) { }
+    }
+    var pipe = new PrivatePipe(output, input, maximum, capture, hybrid);
+    await WebEntry.Run(args[..2], () => new PrivatePipe.Handler(pipe), !hybrid && maximum > 2 ? TimeSpan.FromSeconds(450) : null);
     return;
 }
 
