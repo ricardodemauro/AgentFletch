@@ -6,6 +6,8 @@ A lightweight, C#-first framework for building AI agents. The [streaming runner 
 
 ## Try the local candidate
 
+Have a private Linux x86-64 web publish folder? Follow [Start here](web/Demo/START-HERE.md) and run `./start-demo` for an offline conversation. No public download is available.
+
 See the [V3 local scheduling walkthrough](docs/v3-handoff.md) for draft planning and isolated scripted runs.
 
 See the [V2 local handoff and acceptance limits](docs/v2-handoff.md). Try [private browser chat](web/README.md) with SQLite, local demos or opt-in Ollama and OpenRouter text chat.

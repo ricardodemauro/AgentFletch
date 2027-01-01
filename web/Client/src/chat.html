@@ -7,7 +7,7 @@
     <svg class="large"><use href="#bird"/></svg>
     <h1>AgentFletch</h1>
     @if (session() === 'locked') {
-      <p>Enter the code from pairing.txt in your private folder.</p>
+      <p>Enter the one-use code from pairing.txt in your private folder. Keep this code on your computer.</p>
       <input #code type="password" autocomplete="off" aria-label="Pairing code" placeholder="Pairing code" (keydown.enter)="pair(code.value)">
       <button class="primary" (click)="pair(code.value)">Open workspace</button>
     } @else { <p role="status">Opening workspace…</p> }
@@ -171,8 +171,13 @@
             <h1>Make a checklist</h1>
             <p>Start with Plan on its own line. Add one item per line, up to 20. A new plan replaces this chat’s list.</p>
           } @else {
-          <h1>{{agent() === 'Outline' ? 'Turn notes into a list' : 'Check a message'}}</h1>
-          <p>{{agent() === 'Outline' ? 'Write one idea per line. Outline numbers each one.' : 'Echo repeats your message back to you.'}}</p>
+            <h1>{{agent() === 'Outline' ? 'Turn notes into a list' : 'Check a message'}}</h1>
+            <p>Local demo · No model or API key needed. Your conversation is saved on this computer.</p>
+            <p>{{agent() === 'Outline' ? 'Write one idea per line. Outline numbers each one.' : 'Echo repeats your message back to you.'}}</p>
+            @if (agent() === 'Outline' && !active()) {
+              <button class="primary" [disabled]="!!draft()" (click)="draft.set('Choose a date\nBook the room\nInvite the team')">Insert example notes</button>
+              <p>Edit your notes, then choose Send.</p>
+            }
           }
         </div>
       }
