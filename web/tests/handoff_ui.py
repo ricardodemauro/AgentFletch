@@ -90,7 +90,10 @@ def run(origin, thread=None, denial=None):
         answer = view['steps'][-1]['result']
         if case:
             assert report.text_content() == answer
-            from linked_check import verified_report
+            if os.environ.get("TEST_HYBRID") == "1":
+                from hybrid_check import verified_report
+            else:
+                from linked_check import verified_report
             verified_report(answer)
         else:
             assert not view['queued']
