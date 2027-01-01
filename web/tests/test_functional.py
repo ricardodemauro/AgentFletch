@@ -34,12 +34,69 @@ class WorkspaceStages(unittest.TestCase):
             with self.assertRaises(ValueError):
                 w.proposal(raw, calls, editing)
 
+    def test_editor_stop_reasons_do_not_disclose_fields_or_values(self):
+        import workspace_stages as w
+        marker = 'private-synthetic-marker'
+        def encoded(text):
+            return json.dumps(dict(text=text))
+
+        valid = encoded(w.AFTER)
+        w.editor_text(valid.ljust(8192))
+        for raw, reason in [
+            (valid.ljust(8193), 'size'), ('{"text":', 'json'), ('{"text": NaN}', 'json'),
+            ('{"text":"x","te\\u0078t":"y"}', 'duplicate-field'), ('[]', 'expected-object'),
+            ('{}', 'empty-object'), (json.dumps({marker: marker}), 'text-missing'),
+            (json.dumps(dict(text=w.AFTER) | {marker: marker}), 'extra-field'),
+            ('{"text":null}', 'text-expected-string'), (encoded([marker]), 'text-expected-string'),
+            (encoded('  '), 'text-blank'), (encoded('a'*2049), 'text-size'),
+            (encoded(w.AFTER.replace('\n','\r\n')), 'text-encoding'),
+            (encoded(w.BEFORE), 'text-unchanged'), (encoded(w.AFTER.rstrip()), 'text-final-newline'),
+            (encoded(w.AFTER+marker), 'text-line-count'),
+            (encoded(w.AFTER.replace('Staging',marker)), 'text-surrounding'),
+            (encoded(w.AFTER.replace('opens',marker)), 'text-replacement')
+        ]:
+            frame = w.scripted(5).replace(json.dumps(valid).encode(), json.dumps(raw).encode())
+            with self.assertRaises(w.ResponseError) as caught, w.gate(3, 'release'):
+                w.proposal(frame, [], True)
+            self.assertEqual(caught.exception.args, ('exchange',4,'release','proposal-'+reason))
+
+    def test_file_scope_revision_and_disk_failures_are_distinct(self):
+        import workspace_stages as w
+        args = dict(root='notes',path='test.txt',limit=200)
+        value = dict(error=None,text=w.BEFORE,revision=digest(w.BEFORE.encode()))
+        for request, result, reason in [
+            (args | dict(path='unapproved'), value, 'file-scope'),
+            (args, value | dict(error='conflict'), 'file-conflict'),
+            (args, value | dict(text='changed'), 'read-snapshot'),
+            (args, value | dict(revision='other'), 'read-revision')
+        ]:
+            with self.assertRaisesRegex(w.ResponseError, '^'+reason+'$'):
+                w.verify_file_call('source', request, result)
+        edit = dict(root='notes',path='test.txt',oldText=w.BEFORE,newText=w.AFTER,
+                    expectedRevision=value['revision'])
+        saved = dict(path='test.txt',error=None,revision=digest(w.AFTER.encode()))
+        with self.assertRaisesRegex(w.ResponseError, '^edit-expected-revision$'):
+            w.verify_file_call('save', edit | dict(expectedRevision='other'), saved)
+        with self.assertRaisesRegex(w.ResponseError, '^edit-result-revision$'):
+            w.verify_file_call('save', edit, saved | dict(revision='other'))
+        with TemporaryDirectory() as folder:
+            note = Path(folder)/'test.txt'
+            note.write_bytes(w.BEFORE.encode())
+            with self.assertRaisesRegex(w.ResponseError, '^saved-file-bytes$'):
+                w.stored_file(note)
+            note.write_bytes(w.AFTER.encode())
+            stamp = w.stored_file(note)
+            note.write_bytes(w.BEFORE.encode())
+            with self.assertRaisesRegex(w.ResponseError, '^reopened-file-bytes$'):
+                w.stored_file(note, stamp)
+
     def test_stale_or_invalid_decision_cannot_reach_the_click(self):
         import workspace_stages as w
         approval = dict(status="pending",digest="reviewed")
-        for proposal, current in [(approval, b"changed"), (approval | dict(status="saved"),w.BEFORE.encode()),
-                                  (approval | dict(digest="other"),w.BEFORE.encode())]:
-            with self.assertRaises(ValueError):
+        for proposal, current, reason in [(approval, b"changed", "stale-note"),
+                (approval | dict(status="saved"),w.BEFORE.encode(), "approval-status"),
+                (approval | dict(digest="other"),w.BEFORE.encode(), "approval-digest")]:
+            with self.assertRaisesRegex(w.ResponseError, "^"+reason+"$"):
                 w.confirm(proposal, "reviewed", current)
 
     def test_stage_binding_and_reservation_before_dispatch(self):

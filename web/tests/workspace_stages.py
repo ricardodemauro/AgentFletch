@@ -96,9 +96,44 @@ def admit(body, i, editing, prior):
     return obj
 
 
+def editor_text(raw):
+    # Match the host's UTF-16 response bound before decoding the proposed file.
+    check(len(raw.encode('utf-16-le', 'surrogatepass')) <= 16384, 'proposal-size')
+    def fields(pairs):
+        obj = dict(pairs)
+        check(len(obj) == len(pairs), 'proposal-duplicate-field')
+        return obj
+
+    def nonstandard(_):
+        raise ResponseError('proposal-json')
+
+    try:
+        obj = json.loads(raw, object_pairs_hook=fields, parse_constant=nonstandard)
+    except ResponseError:
+        raise
+    except (ValueError, RecursionError):
+        raise ResponseError('proposal-json') from None
+    check(isinstance(obj, dict), 'proposal-expected-object')
+    check(obj, 'proposal-empty-object')
+    check('text' in obj, 'proposal-text-missing')
+    check(len(obj) == 1, 'proposal-extra-field')
+    text = obj['text']
+    check(isinstance(text, str), 'proposal-text-expected-string')
+    check(text.strip(), 'proposal-text-blank')
+    check(len(text) <= 2048 and text.count('\n') < 200, 'proposal-text-size')
+    check(all(c == '\n' or ' ' <= c <= '~' for c in text), 'proposal-text-encoding')
+    check(text != BEFORE, 'proposal-text-unchanged')
+    check(text != AFTER.rstrip('\n'), 'proposal-text-final-newline')
+    lines = text.splitlines(keepends=True)
+    expected = AFTER.splitlines(keepends=True)
+    check(len(lines) == len(expected), 'proposal-text-line-count')
+    check(lines[0] == expected[0] and lines[2:] == expected[2:], 'proposal-text-surrounding')
+    check(text == AFTER, 'proposal-text-replacement')
+
+
 def proposal(raw, calls, editing):
     if editing:
-        check(parse(response(raw, None)) == {'text': AFTER}, 'edit')
+        editor_text(response(raw, None))
         return None
     names = [c[1] for c in calls]
     if 'write_todo' in names:
@@ -135,6 +170,22 @@ def scripted(i):
     return ('data: '+json.dumps(frame)+'\n\ndata: [DONE]\n\n').encode()
 
 
+def verify_file_call(cid, args, value):
+    check(args.get('root') == 'notes' and args.get('path') == 'test.txt', 'file-scope')
+    check(value.get('error') != 'conflict', 'file-conflict')
+    check(value.get('error') is None and 'error' in value, 'file-tool-error')
+    if cid == 'source':
+        check(args == dict(root='notes',path='test.txt',limit=200), 'read-arguments')
+        check(value.get('text') == BEFORE, 'read-snapshot')
+        check(value.get('revision') == digest(BEFORE.encode()), 'read-revision')
+    else:
+        check(value.get('path') == 'test.txt', 'edit-result-scope')
+        check(args.get('expectedRevision') == digest(BEFORE.encode()), 'edit-expected-revision')
+        check(args == dict(root='notes',path='test.txt',oldText=BEFORE,newText=AFTER,
+                           expectedRevision=digest(BEFORE.encode())), 'edit-arguments')
+        check(value.get('revision') == digest(AFTER.encode()), 'edit-result-revision')
+
+
 def ledger(data, qa, calls, saved=False):
     with closing(sqlite3.connect((data/'agentfletch.db').as_uri()+'?mode=ro', uri=True)) as db:
         require(not db.execute('SELECT 1 FROM QueuedInputs').fetchone())
@@ -156,14 +207,8 @@ def ledger(data, qa, calls, saved=False):
             (result,) = [parse(text) for r,c,n,s,text in tools if (r,c,n,s) == (rid,cid,name,3)]
             require(result['Error'] is False and result['Id'] == cid and result['Name'] == name)
             value = parse(result['Text'])
-            require(value['error'] is None)
             args, = db.execute('SELECT Arguments FROM ToolInvocations WHERE RunId=? AND CallId=?',(rid,cid)).fetchone()
-            if cid == 'source':
-                require(parse(args) == dict(root='notes',path='test.txt',limit=200) and value['text'] == BEFORE)
-            else:
-                require(value['path'] == 'test.txt' and parse(args) == dict(root='notes',path='test.txt',
-                    oldText=BEFORE,newText=AFTER,expectedRevision=digest(BEFORE.encode())))
-            require(value['revision'] == digest((AFTER if cid == 'save' else BEFORE).encode()))
+            verify_file_call(cid, parse(args), value)
         return note.lower(), [r.lower() for r,_ in edit]
 
 
@@ -258,22 +303,29 @@ def exercise(data, build, root, meter):
     finally:
         os.close(rx)
         os.close(tx)
-    require(note.read_bytes() == AFTER.encode())
-    stamp = note.stat()
+    stamp = stored_file(note)
     prior = ledger(data,qa,calls,True)
     with process(host,env|settings,data) as server:
         start(server,port)
         with process(ui+['reopen'],env,data) as browser:
             require(browser.wait(timeout=25)==0)
         require(not (data/'dispatches').exists() and ledger(data,qa,calls,True) == prior)
-        require(note.read_bytes() == AFTER.encode() and note.stat().st_ino == stamp.st_ino and
-                note.stat().st_mtime_ns == stamp.st_mtime_ns)
+        stored_file(note, stamp)
     print('verified',len(calls)+2,'exchanges, checklist, owner decision, receipt, restart, seconds',
           round(time.monotonic()-baseline,3),flush=True)
 
 
+def stored_file(note, stamp=None):
+    check(note.read_bytes() == AFTER.encode(), 'saved-file-bytes' if stamp is None else 'reopened-file-bytes')
+    current = note.stat()
+    if stamp is not None:
+        check(current.st_ino == stamp.st_ino and current.st_mtime_ns == stamp.st_mtime_ns, 'reopened-file-stamp')
+    return current
+
+
 def confirm(proposal, expected, current):
-    check(proposal['status'] == 'pending' and proposal['digest'] == expected, 'approval')
+    check(proposal.get('status') == 'pending', 'approval-status')
+    check(proposal.get('digest') == expected, 'approval-digest')
     check(current == BEFORE.encode(), 'stale-note')
 
 
@@ -323,15 +375,17 @@ def browser(origin, reopen=None):
         with page.expect_response('**/file-review') as review:
             button(page,'Review change').click()
         proposal = review.value.json()
-        require(proposal['path']=='test.txt' and proposal['operation']=='Edit')
-        require(proposal['before']==BEFORE and proposal['after']==AFTER)
+        check(proposal.get('path')=='test.txt' and proposal.get('operation')=='Edit', 'review-scope')
+        check(proposal.get('before')==BEFORE, 'review-snapshot')
+        check(proposal.get('after')==AFTER, 'review-proposal')
         if not reopen:
             draft_run = proposal['run']
         expected = dict(Thread=note,Run=draft_run,Agent=EDITOR,
                         Request=dict(Operation='Edit',Path='test.txt',Brief=brief),Before=BEFORE,After=AFTER)
         # System.Text.Json uses uppercase hex for the middle dots in the fixed agent label.
         approval = digest(json.dumps(expected,separators=(',',':')).replace(r'\u00b7',r'\u00B7').encode())
-        require(proposal['digest']==approval and proposal['run']==draft_run)
+        check(proposal.get('digest')==approval, 'approval-digest')
+        check(proposal.get('run')==draft_run, 'review-run')
         expect(panel).to_contain_text(approval)
         require(panel.get_by_label('Original').text_content()==BEFORE and panel.get_by_label('Proposed').text_content()==AFTER)
         if not reopen:
@@ -362,8 +416,10 @@ if __name__ == '__main__':
         try:
             browser(*sys.argv[2:])
         except Exception as exc:
-            import traceback
-            Path('browser-stop').write_text(str([f.lineno for f in traceback.extract_tb(exc.__traceback__) if f.filename==__file__]))
+            codes = ('review-scope','review-snapshot','review-proposal','review-run',
+                     'approval-status','approval-digest','stale-note')
+            code = exc.args[0] if isinstance(exc, ResponseError) and exc.args[0] in codes else 'browser-check'
+            Path('browser-stop').write_text(code)
             sys.exit(1)
     else:
         try:
