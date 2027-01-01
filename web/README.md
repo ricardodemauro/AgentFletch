@@ -633,7 +633,7 @@ one action. Nothing is replayed automatically.
 
 The browser renders Pi queue_update events. On attachment or settlement it uses get_state and GET /api/threads/{id}/queue. The owner-only XSRF-protected POST /api/threads/{id}/drain requires the observed snapshot. A 202 confirms admission only. A 409 requires rechecking the queue. No queued payload is submitted again. The server verifies the stored agent and exact thread and queue under the dispatcher gate.
 
-Drafts stay in memory per open thread across socket reconnects. After a lost acknowledgement, inspect the history and pending messages before dismissing the warning. Only a per-thread warning marker goes into tab session storage when available. Reload, sign-out and closing the tab discard draft text.
+Drafts stay in memory per open thread across socket reconnects. Switching chats in the same tab keeps the draft and its unsent task settings together, including automatic wakes and whether Planner remains available. Reopening a draft never submits it. After a lost acknowledgement, inspect the history and pending messages before dismissing the warning. Only a per-thread warning marker goes into tab session storage when available. Reload, sign-out and closing the tab discard draft text.
 
 For browser verification, send a long multiline Outline prompt. In two tabs add a follow-up and then steering. Check priority and one copy of each after settlement. Repeat with Stop before the first turn completes, refresh and verify Paused in both tabs. Resume from one tab and watch both. On a separate turn stop with pending work, clear it and check after refresh. Delay a response and disconnect before its acknowledgement. Reconnect without submitting and check the retained text, warning and absence of retries.
 

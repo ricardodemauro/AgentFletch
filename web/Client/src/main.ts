@@ -49,7 +49,10 @@ class Chat {
   private acknowledgement?: number;
   private requestId?: string;
   catchingUp = signal(false);
-  private drafts = new Map<string, string>();
+  autoQuestion = signal(true);
+  autoResult = signal(true);
+  keepOpen = signal(false);
+  private drafts = new Map<string, {text: string; autoQuestion: boolean; autoResult: boolean; keepOpen: boolean}>();
   private unresolved = new Set<string>();
 
   // No draft text in browser storage. Only a warning survives a tab reload.
@@ -73,7 +76,8 @@ class Chat {
   private remember() {
     const id = this.active()?.id;
     if (!id) return;
-    if (this.draft()) this.drafts.set(id, this.draft());
+    const draft = {text: this.draft(), autoQuestion: this.autoQuestion(), autoResult: this.autoResult(), keepOpen: this.keepOpen()};
+    if (draft.text || !draft.autoQuestion || !draft.autoResult || draft.keepOpen) this.drafts.set(id, draft);
     else this.drafts.delete(id);
   }
 
@@ -196,6 +200,9 @@ class Chat {
     this.queueRead++;
     this.queue.set({steering: [], followUp: []});
     this.active.set(undefined);
+    this.autoQuestion.set(true);
+    this.autoResult.set(true);
+    this.keepOpen.set(false);
     this.drawer.set(false);
     this.schedulePath.set('');
     this.state.set('Connecting');
@@ -314,7 +321,13 @@ class Chat {
   select(thread?: Thread, navigate = true) {
     this.remember();
     this.clear();
-    this.draft.set(thread ? this.drafts.get(thread.id) ?? '' : '');
+    const saved = thread && this.drafts.get(thread.id);
+    this.draft.set(saved?.text ?? '');
+    if (saved) {
+      this.autoQuestion.set(saved.autoQuestion);
+      this.autoResult.set(saved.autoResult);
+      this.keepOpen.set(saved.keepOpen);
+    }
     this.choose(thread?.agentId ?? this.agents()[0]);
     if (navigate) history.pushState(null, '', thread ? '/t/' + thread.id : '/');
     if (thread) this.connect(thread);

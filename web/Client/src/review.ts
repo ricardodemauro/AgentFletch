@@ -31,9 +31,9 @@ interface Review {
 export class ReviewPanel {
   linked = input(false);
   detached = input(false);
-  autoQuestion = signal(true);
-  autoResult = signal(true);
-  keepOpen = signal(false);
+  autoQuestion = model.required<boolean>();
+  autoResult = model.required<boolean>();
+  keepOpen = model.required<boolean>();
   validCount() { return /^[1-9][0-9]{0,2}$/.test(this.draft().trim()); }
 
   id = input.required<string>();

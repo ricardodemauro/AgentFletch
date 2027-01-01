@@ -66,6 +66,7 @@
     @if (active() && active()?.kind !== 'chat') {
       @for (thread of [active()!]; track thread.id) {
         <af-review [linked]="thread.kind !== 'handoff'" [detached]="thread.kind === 'detached'" [id]="thread.id" [(draft)]="draft" [(uncertain)]="uncertain"
+          [(autoQuestion)]="autoQuestion" [(autoResult)]="autoResult" [(keepOpen)]="keepOpen"
           (mark)="mark($event)" (denied)="unavailable(thread.id)" (locked)="accessEnded()" />
       }
     } @else if (panel()) {
