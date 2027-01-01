@@ -65,3 +65,4 @@ jobs:
       - run: python3 web/tests/published.py "$RUNNER_TEMP/web"
       - run: python3 web/tests/demo.py "$RUNNER_TEMP/web"
       - run: python3 web/tests/ollama_setup.py "$RUNNER_TEMP/web"
+      - run: python3 web/tests/loopback.py "$RUNNER_TEMP/web"

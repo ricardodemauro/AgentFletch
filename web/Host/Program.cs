@@ -12,7 +12,7 @@ internal static class WebEntry
     internal static async Task Run(string[] args, Func<HttpMessageHandler> transport, TimeSpan? workspaceFixtureTimeout = null, ResearchSample? research = null, IScheduleSample? sample = null)
     {
         SessionOllama? ollama = null;
-        if (args is ["--ollama", _, ..])
+        if (args is ["--ollama" or "--loopback", _, ..])
         {
             if (!OperatingSystem.IsLinux() || !Path.IsPathFullyQualified(args[1]) ||
                 new[] { "OLLAMA_API_KEY", "OPENROUTER_API_KEY", "AGENTFLETCH_PERSONAL", "AGENTFLETCH_WORKSPACE",
@@ -20,7 +20,7 @@ internal static class WebEntry
                     "AGENTFLETCH_CHECKLIST", "AGENTFLETCH_SKILL_AUTHOR", "AGENTFLETCH_RESEARCH" }
                 .Any(name => Environment.GetEnvironmentVariable(name) != null))
                 throw new InvalidOperationException("Use a clean local Ollama session.");
-            ollama = new();
+            ollama = new(args[0] == "--loopback");
             args = args[1..];
         }
         var initialize = args is ["--init-host", _];

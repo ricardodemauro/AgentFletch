@@ -36,7 +36,7 @@
     </nav>
     @if (signOutWarning) { <p role="alert">{{signOutWarning}}</p> }
     @if (sessionModel(); as cloud) {
-      <af-ollama-settings [configured]="cloud.configured" [revision]="cloud.revision!"
+      <af-ollama-settings [loopback]="loopback()" [configured]="cloud.configured" [revision]="cloud.revision!"
         (changed)="providerChanged()" (expired)="accessEnded()" />
     }
     <footer><i>O</i>Owner
@@ -62,7 +62,7 @@
       }
     </header>
     @if (signOutWarning && !drawer()) { <p class="mobile column" role="alert">{{signOutWarning}}</p> }
-    @if (providerStale()) { <p class="notice" role="alert">Ollama settings changed. Copy unsent work and reload before using cloud chat.</p> }
+    @if (providerStale()) { <p class="notice" role="alert">Ollama settings changed. Copy unsent work and reload before using Ollama.</p> }
     @if (schedulePath()) {
       @for (path of [schedulePath()]; track path) {
         <af-schedules [path]="path" (open)="schedules($event)" (locked)="accessEnded()" />
@@ -125,18 +125,22 @@
             @if (!active()) {
               <label class="model">Model for this conversation
                 <select aria-label="Model" [disabled]="!configured() || state() !== 'Ready'" (change)="modelId.set($any($event.target).value)">
-                  <option value="" [selected]="!modelId()" disabled>{{configured() ? 'Choose a provider and model' : 'No cloud model configured'}}</option>
+                  <option value="" [selected]="!modelId()" disabled>{{configured() ? 'Choose a provider and model' : loopback() ? 'Set up Ollama loopback' : 'No cloud model configured'}}</option>
                   @for (item of choices(); track item.id) {
-                    <option [value]="item.id" [disabled]="!item.configured" [selected]="modelId() === item.id">{{item.provider}} · {{item.label}}{{item.configured ? '' : ' (key missing)'}}</option>
+                    <option [value]="item.id" [disabled]="!item.configured" [selected]="modelId() === item.id">{{item.provider}} · {{item.label}}{{item.configured ? '' : loopback() ? ' (off)' : ' (key missing)'}}</option>
                   }
                 </select>
               </label>
               @if (sessionModel()) {
                 @if (configured()) {
-                  <p>Select GPT-OSS 120B. To test access, insert a sample, then press Send. One request, up to 1,536 completion tokens and 90 seconds. Charges may apply.</p>
+                  <p>Select {{sessionModel()?.label}}. To test access, insert a sample, then press Send. One request, up to 1,536 completion tokens and 90 seconds. Charges may apply.</p>
                   <button class="primary" [disabled]="!!draft() || !target()" (click)="draft.set('Reply with a short greeting.')">Insert test message</button>
                 } @else {
+                  @if (loopback()) {
+                    <p>Open Ollama loopback in the conversations menu, or choose Outline for a local demo.</p>
+                  } @else {
                   <p>Open Ollama Cloud in the conversations menu to set a session key, or choose Outline for a local demo.</p>
+                  }
                 }
               } @else if (hasSkill('Test plan v1') && hasSkill('Project brief v1') && configured()) {
                 <p>Try “<code>[plan]</code> Brief me on the README, flag open questions and save acceptance checks with expected results.”</p>
@@ -246,7 +250,7 @@
       @let blocked = !!pending() || uncertain();
       @if (active()?.archived) {
         @if (sessionModel() && active()?.model) {
-          <p class="notice">Read-only cloud history. The key or session changed. Start a new chat to send.</p>
+          <p class="notice">Read-only Ollama history. The configuration or session changed. Start a new chat to send.</p>
         } @else if (planning()) {
           @if (active()?.plannerRecovery || active()?.status === 'Interrupted') {
             <p class="notice">Interrupted planner. A draft change may already be saved. Inspect Schedules and its history before making another request.</p>
@@ -279,7 +283,9 @@
       } @else if (agent() === 'Skill Author · Ollama GPT-OSS 120B') {
         <div class="routing">First message only · Ollama Cloud · Charges may apply. Approval stays local.</div>
       } @else if (remote() && target()) {
-        @if (workspace()) {
+        @if (loopback()) {
+          <div class="routing">Messages, instructions and history go to 127.0.0.1:11434. Locality unverified. The daemon could forward data.</div>
+        } @else if (workspace()) {
           <div class="routing">{{agent()}} · {{target()?.label}} · Find, search and read files only. Files, messages and checklist data may go to Ollama, appear in replies and be saved locally. Charges may apply. Use <code>[plan]</code> to allow a checklist replacement.</div>
         } @else {
         <div class="routing">Messages{{agent() === 'Directory' ? ', synthetic lookup results' : cloudList() ? ', checklist items and changes' : ''}} and recent history go to {{target()?.provider}}{{target()?.provider === 'OpenRouter' ? ' via CoreWeave' : ''}}. Charges may apply.</div>

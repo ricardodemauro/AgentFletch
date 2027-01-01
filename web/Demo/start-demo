@@ -3,8 +3,8 @@
 set -eu
 umask 077
 fail() { printf '%s\n' "$1" >&2; exit 1; }
-[[ ($# == 0 || ($# == 1 && $1 == --ollama)) && $OSTYPE == linux* && $(uname -m) == x86_64 ]] ||
-    fail 'Run ./start-demo with no arguments or --ollama on Linux x86-64.'
+[[ ($# == 0 || ($# == 1 && ($1 == --ollama || $1 == --loopback))) && $OSTYPE == linux* && $(uname -m) == x86_64 ]] ||
+    fail 'Run ./start-demo with no arguments, --ollama or --loopback on Linux x86-64.'
 [[ $EUID != 0 && ${HOME:-} == /* && -d $HOME && -O $HOME ]] ||
     fail 'Use your normal account and a private local home directory.'
 unset CDPATH
@@ -22,6 +22,7 @@ clean=(env -i HOME="$HOME" PATH="$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOL
 
 folder=.agentfletch-demo
 if [[ $# == 1 ]]; then folder=.agentfletch-ollama; fi
+if [[ ${1:-} == --loopback ]]; then folder=.agentfletch-loopback; fi
 data="$HOME/$folder"
 marker="$data/.demo-v1"
 if [[ ! -e $data && ! -L $data ]]; then
@@ -34,6 +35,10 @@ fi
 
 printf 'Open https://localhost:7246 and enter the one-use code from ~/%s/pairing.txt.\n' "$folder"
 echo 'Try Outline for a local demo. Stop with Ctrl+C.'
+if [[ ${1:-} == --loopback ]]; then
+    echo 'Optional Ollama loopback · Locality unverified. Check cloud is disabled before setup.'
+    exec "${clean[@]}" dotnet AgentFletch.Web.dll --loopback "$data"
+fi
 if [[ $# == 1 ]]; then
     echo 'Optional Ollama Cloud · Pair and open Ollama Cloud settings. No key loaded.'
     # Preserve operator proxy and CA settings without placing proxy credentials on argv.
