@@ -229,4 +229,116 @@ public sealed partial class ScheduleLedgerTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => key.SettleAsync(store, new Debit(1, 1, 1), Token));
         Assert.Single(model.Requests);
     }
+
+    // Both independent contexts must reach the claim transaction before either
+    // can acquire SQLite's writer lock. No ordering assumptions about the winner.
+    private sealed class ClaimRace : DbTransactionInterceptor
+    {
+        private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _arrived;
+
+        public override async ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(
+            DbConnection connection, TransactionStartingEventData eventData,
+            InterceptionResult<DbTransaction> result, CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Increment(ref _arrived) == 2) _ready.SetResult();
+            await _ready.Task.WaitAsync(TimeSpan.FromSeconds(20), cancellationToken);
+            return result;
+        }
+    }
+
+    [Fact]
+    public async Task TwoSchedulesShareOneUnresolvedAccountEvenWhenCommitAcknowledgmentIsLost()
+    {
+        var first = await Open();
+        var second = await Open();
+        var a = new SqliteScheduleLedger(first);
+        var b = new SqliteScheduleLedger(second);
+        await Plan(a, Daily);
+        var earlierA = await ManualAsync(a, Start);
+        var plan = await a.ReadAsync(_address, Token);
+        var scheduled = await Due(a, plan, 0);
+        var now = plan.Next!.Resolved;
+
+        var address = new ScheduleAddress(_address.Owner, Guid.NewGuid());
+        Task<ScheduleReceipt> Change(long version, ScheduleCommand command) =>
+            b.ApplyAsync(address, version, Guid.NewGuid(), command, Start, Token);
+        await Change(0, new Provision("News", "profile-v1", Daily));
+        var root = (await b.ReadAsync(address, Token)).Root;
+        await Change(1, new ConfirmRoot(root));
+        await Change(2, new BeginPlanning());
+        var earlierB = await Change(3, new ManualWake());
+        var request = await b.ApplyAsync(address, earlierB.Version, Guid.NewGuid(), new ManualWake(), now, Token);
+        var manual = new Wake(address, root, Assert.Single(request.Changes).Id, 1, request.Version, 0);
+        Assert.NotEqual(scheduled.Root.ThreadId, manual.Root.ThreadId);
+
+        var race = new ClaimRace();
+        using var model = new ScriptedChatClient(Reply("independent account"));
+        var registry = Registry(model);
+        var account = Guid.NewGuid();
+        ReservationTerms Scope(Wake wake) => TermsFor(wake) with
+        {
+            Account = account,
+            Budget = new OccurrenceBudget(1, 100, 50, 900, 900)
+        };
+        async Task<Admission?> Compete(SqliteAgentStore store, Wake wake)
+        {
+            var participant = new SqliteAgentStore(new SqliteAgentStore(store, race), new LostAdmission());
+            try { return await ReserveAsync(participant, wake, registry, Scope(wake), now); }
+            catch (InvalidOperationException e) when (e.Message == "Conflicting reservation or unresolved account.")
+            {
+                return null;
+            }
+        }
+
+        var results = await Task.WhenAll(Compete(first, scheduled), Compete(second, manual));
+        var winner = Assert.Single(results, r => r != null)!;
+        Assert.Null(winner.Execution);
+        var (won, lost) = results[0] == null ? (manual, scheduled) : (scheduled, manual);
+        var reopened = await Open();
+        using (var db = reopened.OpenContext())
+        {
+            var row = Assert.Single(await db.ScheduleReservations.ToListAsync(Token));
+            Assert.Equal((won.Occurrence, account, "Reserved", 900L), (row.Occurrence, row.Account, row.State, row.Reserved));
+            Assert.Equal(row.Run, winner.Receipt.RunId);
+            Assert.Equal(row.Run, Assert.Single(await db.Runs.ToListAsync(Token)).Id);
+            Assert.Equal(won.Occurrence, Assert.Single(await db.ScheduleChanges
+                .Where(c => c.AdmittedOccurrence != null).ToListAsync(Token)).AdmittedOccurrence);
+        }
+
+        async Task StillHeld(SqliteAgentStore store, Wake candidate)
+        {
+            var denial = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                ReserveAsync(store, candidate, registry, Scope(candidate), now));
+            Assert.Equal("Conflicting reservation or unresolved account.", denial.Message);
+            Assert.Empty((await store.ReadAsync(lost.Root.ThreadId, Token)).Runs);
+        }
+        await StillHeld(reopened, lost);
+        var older = lost == scheduled ? earlierA.Occurrence : Assert.Single(earlierB.Changes).Id;
+        await StillHeld(reopened, lost with { Occurrence = older });
+        // Restore a consistent snapshot containing the hold. A pre-claim
+        // backup cannot prove the absence of a later effect.
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var restored = await SqliteAgentStore.OpenAsync(folder.FullName, Token);
+            using (var source = reopened.OpenContext())
+            using (var destination = restored.OpenContext())
+            {
+                await source.Database.OpenConnectionAsync(Token);
+                ((Microsoft.Data.Sqlite.SqliteConnection)source.Database.GetDbConnection())
+                    .BackupDatabase((Microsoft.Data.Sqlite.SqliteConnection)destination.Database.GetDbConnection());
+            }
+            await StillHeld(await SqliteAgentStore.OpenExistingAsync(folder.FullName, Token), lost);
+        }
+        finally { folder.Delete(true); }
+        Assert.Empty(model.Requests);
+
+        var other = TermsFor(lost);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ReserveAsync(reopened, lost, registry,
+            other with { Address = new(Guid.NewGuid(), lost.Address.Schedule) }, now));
+        var isolated = await ReserveAsync(reopened, lost, registry, other, now);
+        Assert.Equal(RunStatus.Completed, isolated.Execution!.Run.Status);
+        Assert.Single(model.Requests);
+    }
 }
