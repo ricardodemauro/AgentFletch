@@ -61,7 +61,8 @@ native loading, ACLs, certificate trust or a Windows browser.
 4. **Pair and use.** Close other localhost services first because cookies span
    ports. Open https://localhost:7246 manually. Read `pairing.txt` privately,
    enter the code once in the page and verify deletion and replay denial.
-   Check same-origin WSS and refusal of foreign Origin and missing XSRF.
+   Check WSS requires the paired session and exact Origin. Verify HTTP
+   mutations also reject a missing XSRF cookie or header.
    Use Outline on two synthetic lines and Echo in another thread. Verify
    streamed text, Markdown, independent history and sign-out invalidation.
    Check traffic during use. Keep provider modes, workspace access and
