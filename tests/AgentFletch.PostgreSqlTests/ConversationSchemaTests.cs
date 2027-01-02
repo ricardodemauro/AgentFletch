@@ -16,7 +16,7 @@ public sealed class ConversationSchemaTests
         var sql = db.Database.GenerateCreateScript();
         static IEnumerable<string> Commands(string ddl) =>
             ddl.ReplaceLineEndings("\n").Trim().Split("\n\n\n").Order(StringComparer.Ordinal);
-        Assert.Equal(Commands(Conversations.Sql).Concat(Commands(History.Sql)).Concat(Commands(Ownership.Sql)).Order(StringComparer.Ordinal), Commands(sql));
+        Assert.Equal(Commands(Conversations.Sql).Concat(Commands(History.Sql)).Concat(Commands(Ownership.Sql)).Concat(Commands(Fence.Sql)).Order(StringComparer.Ordinal), Commands(sql));
         var script = Bootstrap.Script(db);
         Assert.Contains(Conversations.Id, script);
         Assert.Contains("af.\"Migrations\"", script);

@@ -7,6 +7,7 @@
     <EmbeddedResource Include="Migrations/Conversations.sql" LogicalName="Conversations.sql" />
     <EmbeddedResource Include="Migrations/History.sql" LogicalName="History.sql" />
     <EmbeddedResource Include="Migrations/Ownership.sql" LogicalName="Ownership.sql" />
+    <EmbeddedResource Include="Migrations/Fence.sql" LogicalName="Fence.sql" />
     <Compile Include="../AgentFletch.IntegrationTests/CheckpointRace.cs" Link="CheckpointRace.cs" />
     <Compile Include="../AgentFletch.IntegrationTests/OwnerPages.cs" Link="OwnerPages.cs" />
     <None Update="Npgsql-notices.txt" CopyToOutputDirectory="PreserveNewest" />

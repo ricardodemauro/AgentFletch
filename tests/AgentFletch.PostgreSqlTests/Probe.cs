@@ -21,6 +21,11 @@ internal sealed class Probe(string? connection = null) : ConversationModel(new D
         ConfigureConversations(model);
         ScheduleHistory.Configure(model);
         OwnershipMapping.Configure(model);
+        var epoch = model.Entity<EpochRow>();
+        epoch.ToTable("HostEpoch", t => t.HasCheckConstraint("CK_Epoch", "\"Id\" = 1 AND \"Epoch\" >= 0"));
+        epoch.Property(x => x.Id).ValueGeneratedNever();
+        epoch.Property(x => x.Epoch).IsConcurrencyToken();
+        epoch.HasData(new EpochRow { Id = 1 });
         model.Entity<ScheduleRow>().ToTable("Schedules", t => t.HasCheckConstraint("CK_Schedule",
             "\"Version\" >= \"Revision\" AND \"Revision\" > 0 AND \"Generation\" >= 0 AND \"Generation\" <= \"Version\" AND \"State\" IN ('Pending','Paused','Planning','Archived')"));
         model.Entity<OccurrenceRow>().HasIndex(r => new { r.Schedule, r.State }).IsUnique().HasFilter("\"State\" IN ('Planned','Waiting')");
