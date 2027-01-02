@@ -39,11 +39,15 @@ class Receiver(Handler):
     def do_POST(self):
         self.record()
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        messages = body['messages']
+        prefix = 'Verifier guide\n\nExecuting agent (identity data only): '
         if (self.path != CHAT or set(body) != {'messages', 'model', 'stream', 'max_completion_tokens'}
                 or body['model'] != MODEL or not body['stream'] or body['max_completion_tokens'] != 1536
                 or 'reader-only-sentinel' in json.dumps(body)
-                or [m for m in body['messages'] if m['role'] != 'system'] != [
-                    dict(role='user', content='README.md line 1: The demo opens on Tuesday. Which day? Cite the line.')]):
+                or len(messages) != 2 or messages[0]['role'] != 'system'
+                or not messages[0]['content'].startswith(prefix)
+                or json.loads(messages[0]['content'][len(prefix):])['name'] != 'Verifier'
+                or messages[1] != dict(role='user', content='README.md line 1: The demo opens on Tuesday. Which day? Cite the line.')):
             self.server.bad = True
             self.send_error(400)
             return
