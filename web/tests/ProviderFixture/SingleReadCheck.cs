@@ -175,6 +175,7 @@ internal static class SingleReadCheck
         Require(inventory == (noRead ? 3 : scenario is "success" or "late-drift" ? 7 : 6) &&
             bodies == (scenario is "success" or "repeat" or "logout" or "lost" or "late-drift" ? 2 : 1));
         owner.Reset();
+        if (success) await LocalHistoryCheck.Verify(home, root);
         if (success) await SharedReadCheck.Verify(home, root, row, declaration);
     }
 

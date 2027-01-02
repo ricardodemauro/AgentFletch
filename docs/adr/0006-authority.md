@@ -117,8 +117,10 @@ after a check. Revocation cannot recall bytes already sent.
 
 **Browser fixture.** Only the [test executable](../../web/tests/ProviderFixture/ReadBrowser.cs)
 registers the same-origin review endpoints. The paired owner first configures
-the scripted loopback session. Preparing a review pins the synthetic file but
-cannot dispatch. Approval requires the checkbox and a separate action on the
+the scripted loopback session. Opening the offer shows the agent revision,
+alias and filename without opening the file. Explicit local approval consumes
+that offer and pins the file for preview. It cannot dispatch. Sharing requires
+the checkbox and a separate action before the original expiry on the
 [review screen](../../web/Client/src/read-sample.ts). The server compares the
 entire reviewed value, including a nonce, to its single pending selection.
 Session or model retirement, expiry and cancellation stop the pending or

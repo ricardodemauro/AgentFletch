@@ -16,6 +16,13 @@ internal sealed class ReadBrowser(string home, string scenario)
         internal bool Running;
         public void Dispose() { ticket.Dispose(); stop.Dispose(); }
     }
+    private sealed record Offer(Guid Nonce, long Revision, string Workspace, string File, DateTimeOffset ExpiresUtc);
+    private sealed record Access(Offer Offer, Guid Generation, CancellationToken Session, CancellationToken Lease)
+    {
+        internal bool Active => !Session.IsCancellationRequested && !Lease.IsCancellationRequested &&
+            Offer.ExpiresUtc > DateTimeOffset.UtcNow;
+    }
+    private Access? _access;
     private Slot? _slot;
     private WebApplication _receiver = null!;
     private int _calls;
@@ -98,18 +105,45 @@ internal sealed class ReadBrowser(string home, string scenario)
         models.Bindings.Add(row.Binding, new(row.Binding, row.Binding, null, null,
             DefinitionId: row.Id, Display: $"Synthetic Verifier · r{row.Revision}", Scope: row.ReadScope, ReadSample: true));
 
-        app.MapPost(Api + "/review", (Selection input, HttpContext ctx) =>
+        app.MapPost(Api + "/access", (Selection input, HttpContext ctx) =>
         {
             lock (_gate)
             {
-                if (_slot != null || !owner.Authorized(ctx, out var session) ||
-                    !settings.CanBind(input.Generation, session) || stopping.IsCancellationRequested)
-                    return Results.Conflict();
+                if (_slot != null || _access is { Active: true } || !owner.Authorized(ctx, out var session) ||
+                    settings.LocalSelection(input.Generation, session) is not { Model: LoopbackOllama.Model } ||
+                    stopping.IsCancellationRequested) return Results.Conflict();
+                var offer = new Offer(Guid.NewGuid(), row.Revision, "manual", "README.md",
+                    DateTimeOffset.UtcNow.AddSeconds(scenario == "expire" ? 2 : 120));
+                _access = new(offer, input.Generation, session, settings.Grant(input.Generation, session));
+                return Results.Ok(offer);
+            }
+        });
+        app.MapPost(Api + "/review", async (HttpContext ctx) =>
+        {
+            if (!ctx.Request.HasJsonContentType()) return Results.BadRequest();
+            JsonDocument body;
+            try
+            {
+                body = await JsonDocument.ParseAsync(ctx.Request.Body, new() { AllowDuplicateProperties = false, MaxDepth = 2 }, ctx.RequestAborted);
+            }
+            catch (JsonException) { return Results.BadRequest(); }
+            using var decision = body;
+            var current = await store.CurrentAgentAsync(row.Id, ctx.RequestAborted);
+            lock (_gate)
+            {
+                if (_slot != null || _access is not { Active: true } access ||
+                    current?.Binding != row.Binding || !owner.Authorized(ctx, out var session) ||
+                    session != access.Session || !settings.CanBind(access.Generation, session) ||
+                    stopping.IsCancellationRequested || ctx.RequestAborted.IsCancellationRequested ||
+                    !JsonElement.DeepEquals(body.RootElement, JsonSerializer.SerializeToElement(
+                        new { nonce = access.Offer.Nonce, allowRead = true }))) return Results.Conflict();
+                _access = null;
                 try
                 {
-                    var ticket = new ReadTicket(owner, ctx, settings, store, row, Path.Join(home, "manual"), TimeProvider.System, scenario == "expire");
-                    if (ticket.Pending.Model.Generation != input.Generation || ticket.Lease.IsCancellationRequested ||
-                        ctx.RequestAborted.IsCancellationRequested || !settings.CanBind(input.Generation, session))
+                    var ticket = new ReadTicket(owner, ctx, settings, store, row, Path.Join(home, "manual"),
+                        TimeProvider.System, access.Offer.ExpiresUtc);
+                    if (!access.Active || ticket.Pending.Model.Generation != access.Generation || ticket.Lease.IsCancellationRequested ||
+                        ctx.RequestAborted.IsCancellationRequested || !settings.CanBind(access.Generation, session))
                     {
                         ticket.Dispose();
                         return Results.Conflict();
@@ -129,7 +163,13 @@ internal sealed class ReadBrowser(string home, string scenario)
         {
             lock (_gate)
             {
-                if (!owner.Authorized(ctx, out var session) || _slot is not { } slot ||
+                if (!owner.Authorized(ctx, out var session)) return Results.Conflict();
+                if (_access is { } offer && offer.Session == session && offer.Offer.Nonce == input.Nonce)
+                {
+                    _access = null;
+                    return Results.NoContent();
+                }
+                if (_slot is not { } slot ||
                     !settings.CanBind(slot.Ticket.Pending.Model.Generation, session) ||
                     slot.Ticket.Pending.Nonce != input.Nonce) return Results.Conflict();
                 slot.Stop.Cancel();

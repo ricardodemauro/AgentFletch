@@ -73,7 +73,7 @@ jobs:
       - run: python3 web/tests/demo.py "$RUNNER_TEMP/web"
       - name: Check reader grants and restart in installed Chrome
         timeout-minutes: 3
-        run: python3 web/tests/reader_ci.py "$RUNNER_TEMP/web"
+        run: python3 web/tests/reader_ci.py "$RUNNER_TEMP/web" "$RUNNER_TEMP/fixture"
       - run: python3 web/tests/ollama_setup.py "$RUNNER_TEMP/web"
       - run: python3 web/tests/gemini.py "$RUNNER_TEMP/web" "$RUNNER_TEMP/fixture"
       - run: python3 web/tests/loopback.py "$RUNNER_TEMP/web"

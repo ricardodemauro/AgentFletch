@@ -94,12 +94,57 @@ def exercise(site, env, driver):
         pair(path)
         element('//span[@role="status" and text()="Read only"]')
         element('//article[contains(., "Tuesday")]')
-    call('', method='DELETE')
     assert note.read_text() == 'The demo opens on Tuesday.\n'
     with sqlite3.connect(site.data / 'agentfletch.db') as db:
         assert db.execute('SELECT count(*) FROM Runs').fetchone() == (3,)
         assert db.execute('SELECT Name FROM ToolInvocations WHERE StartedUtc IS NOT NULL ORDER BY Name').fetchall() == [
             ('load_skill',), ('read_file',), ('read_file',)]
+
+    # The acceptance host owns a fake daemon and a separate synthetic root.
+    import read_sample
+    os.environ['HOME'] = env['HOME']
+    call('/cookie', method='DELETE')
+    call('/goog/cdp/execute', {'cmd': 'Emulation.clearDeviceMetricsOverride', 'params': {}})
+    site = read_sample.setup(Path(env['HOME']))
+    dialog = '//af-read-sample/dialog[@open]'
+    with read_sample.running(site) as log:
+        pair('/')
+        click('//af-ollama-settings/button[contains(., "Set up")]')
+        click('//button[normalize-space()="Check installed models"]')
+        click(f'//dialog//select/option[@value="{read_sample.ROUTE}"]')
+        click('//af-ollama-settings//input[@type="checkbox" and not(@disabled)]')
+        click('//button[normalize-space()="Use selected model" and not(@disabled)]')
+        click('//button[normalize-space()="Review sample README"]')
+        element(dialog + '//p[contains(., "Workspace manual")]')
+        assert read_sample.FACT not in call(element(dialog) + '/text')
+        click(dialog + '//button[normalize-space()="Cancel"]')
+        element('//af-read-sample/dialog[not(@open)]')
+        call('/goog/cdp/execute', {'cmd': 'Emulation.setDeviceMetricsOverride', 'params': {
+            'width': 320, 'height': 740, 'deviceScaleFactor': 1, 'mobile': True}})
+        click('//button[@aria-label="Conversations"]')
+        click('//aside[contains(@class,"show")]//button[normalize-space()="Review sample README"]')
+        click(dialog + '//button[normalize-space()="Allow local read and preview" and not(@disabled)]')
+        element(dialog + '//pre[contains(., "Tuesday")]')
+        send = dialog + '//button[normalize-space()="Approve and run once"]'
+        element(send + '[@disabled]')
+        assert call('/execute/sync', {'script': 'const m=document.querySelector("af-read-sample dialog");'
+                                     'return innerWidth === 320 && m.scrollWidth <= m.clientWidth;', 'args': []})
+        assert 'sample request' not in log()
+        click(dialog + '//input[@type="checkbox"]')
+        click(send + '[not(@disabled)]')
+        result = f'//article[contains(., "{read_sample.CITED}")]'
+        element(result)
+        path = call('/url').removeprefix(site.origin)
+        assert path.startswith('/t/') and log().count('sample request') == 2
+    with read_sample.running(site) as log:
+        pair(path)
+        element('//span[@role="status" and text()="Read only"]')
+        element(result)
+        assert 'sample request' not in log()
+    call('', method='DELETE')
+    with sqlite3.connect(site.data / 'agentfletch.db') as db:
+        assert db.execute('SELECT count(*) FROM Runs').fetchone() == (1,)
+        assert db.execute('SELECT Name, Status FROM ToolInvocations').fetchall() == [('read_file', 3)]
 
 
 if __name__ == '__main__':

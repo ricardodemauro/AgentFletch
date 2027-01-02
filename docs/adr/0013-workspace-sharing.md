@@ -20,4 +20,8 @@ Run the published ProviderFixture with `--single-read` on a disposable Linux fil
 
 A provider-specific permission list would duplicate authority. Checking only tool execution would miss disclosure through later history. A shared host check keeps provider serialization separate and makes unsupported combinations explicit.
 
+The [paired synthetic fixture](../../web/tests/ProviderFixture/ReadBrowser.cs) separates local read approval from disclosure. The first nonce is scoped to the session, generation and fixed synthetic export. The second binds the exact preview. Neither survives restart. The [Chrome check](../../web/tests/reader_ci.py) runs against a scripted loopback receiver on the ordinary CI filesystem.
+
+Legacy and mixed transcripts stay local. An ordinary assistant reply or a working summary can retain file facts after the tool result leaves context. The [restart check](../../web/tests/ProviderFixture/LocalHistoryCheck.cs) rejects both projections even with a separate approval for a fresh context. No marker or keyword inspection decides access.
+
 Before ordinary use, connect independent export and sharing leases to authenticated review and revocation in Settings. Display the agent revision, alias, exact bytes and digest, model, destination, account scope where known, retention and expiry. Verify pending and running cancellation, restart and no network during setup. Keep unsupported histories closed. User-configured compatible endpoints require a separate reviewed HTTPS origin, address and certificate policy with no redirects, credential forwarding or fallback. No arbitrary folder registration or endpoint is enabled here.
