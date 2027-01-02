@@ -16,7 +16,9 @@ interface AgentDetails {
   display?: string; agent: string; kind: string; modelIds: string[]; fixedModel: string | null;
   workspace: string | null; skills: {id: string; label: string; scope: string}[]; direct: string; deferred: string; guidance: string;
 }
-interface ModelOption {choices?: {id:string; label:string; model:string}[];readSample?: boolean;revision?: string; id: string; provider: string; model: string; label: string; configured: boolean}
+interface ModelOption {
+  workspace?: {allowLocal:boolean; preferred:string|null; google:{id:string; label:string; model:string}[]};
+  choices?: {id:string; label:string; model:string}[];readSample?: boolean;revision?: string; id: string; provider: string; model: string; label: string; configured: boolean}
 interface Thread { readSample?: boolean; destination?: string; reader?: boolean; display?: string; plannerRecovery?: string | null; archived?: boolean; model: ModelOption | null; kind: "chat" | "handoff" | "linked" | "detached"; id: string; agentId: string; title: string; updated: string; status: string | null }
 interface Message { role: 'user' | 'assistant'; stopReason?: string; content: {type: string; text: string}[] }
 type Mutation = 'prompt' | 'steer' | 'follow_up' | 'abort' | 'clear_queue' | 'drain' | 'recover';
@@ -185,7 +187,7 @@ class Chat {
   target() { return this.active()?.model ?? this.choices().find(m => m.id === this.modelId()); }
   choose(agent: string) {
     this.agent.set(agent);
-    this.modelId.set(this.personal() && this.configured() ? this.choices()[0].id : '');
+    this.modelId.set((this.personal() || !!this.sessionModel()?.workspace) && this.configured() ? this.choices()[0].id : '');
     this.error.set('');
   }
   threads = signal<Thread[]>([]);
@@ -203,6 +205,20 @@ class Chat {
 
   drawer = signal(false);
   hasSchedules = signal(false);
+  settingsOpen = signal(false);
+  skipSetup = signal(false);
+  settings(navigate = true) {
+    this.remember();
+    this.clear();
+    this.settingsOpen.set(true);
+    if (navigate) history.pushState(null, '', '/settings/providers');
+  }
+  prepareTest() {
+    if (this.providerStale() || !this.sessionModel()?.configured) return;
+    this.select();
+    this.choose('Assistant');
+    this.draft.set('Reply with a short greeting.');
+  }
   schedulePath = signal('');
   state = signal<'Connecting' | 'Ready' | 'Working' | 'Disconnected' | 'Paused' | 'Recovery' | 'Read only'>('Connecting');
   error = signal('');
@@ -261,6 +277,7 @@ class Chat {
     this.autoResult.set(true);
     this.keepOpen.set(false);
     this.drawer.set(false);
+    this.settingsOpen.set(false);
     this.schedulePath.set('');
     this.state.set('Connecting');
   }
@@ -376,6 +393,7 @@ class Chat {
   @HostListener('window:popstate')
   route() {
     if (this.session() !== 'open') return;
+    if (this.sessionModel()?.workspace && location.pathname === '/settings/providers') return this.settings(false);
     if (this.hasSchedules() && location.pathname.split('/')[1] === 'schedules')
       return this.schedules(location.pathname, false);
     const id = location.pathname.split('/')[2];

@@ -18,7 +18,8 @@ internal static class WebEntry
         System.Security.Cryptography.X509Certificates.X509Certificate2? containerCertificate = null)
     {
         SessionProvider? sessionProvider = null;
-        if (args is ["--ollama" or "--loopback" or "--gemini", _, ..])
+        var unified = args is ["--workspace", _, ..];
+        if (args is ["--workspace" or "--ollama" or "--loopback" or "--gemini", _, ..])
         {
             if (!OperatingSystem.IsLinux() || !Path.IsPathFullyQualified(args[1]) ||
                 new[] { "OLLAMA_API_KEY", "OPENROUTER_API_KEY", "AGENTFLETCH_PERSONAL", "AGENTFLETCH_WORKSPACE",
@@ -26,7 +27,10 @@ internal static class WebEntry
                     "AGENTFLETCH_CHECKLIST", "AGENTFLETCH_SKILL_AUTHOR", "AGENTFLETCH_RESEARCH" }
                 .Any(name => Environment.GetEnvironmentVariable(name) != null))
                 throw new InvalidOperationException("Use a clean local provider session.");
-            sessionProvider = new(args[0] == "--loopback", args[0] == "--gemini");
+            if (unified && (Environment.GetEnvironmentVariable("AGENTFLETCH_OWNER_EXPORT") != null ||
+                Environment.GetEnvironmentVariable("AGENTFLETCH_OWNER_LINK") != null))
+                throw new InvalidOperationException("Use a clean local provider session.");
+            if (!unified) sessionProvider = new(args[0] == "--loopback", args[0] == "--gemini");
             args = args[1..];
         }
         var initialize = args is ["--init-host", _];
@@ -65,6 +69,7 @@ internal static class WebEntry
             ? await SqliteAgentStore.OpenExistingAsync(directory)
             : await SqliteAgentStore.OpenAsync(directory);
         if (initialize) return;
+        if (unified) sessionProvider = new(false, preference: Path.Join(directory, "preferred-model"), container: containerCertificate != null);
         var owner = new Owner(directory, !hosted, sessionProvider);
         owner.Reset();
 
@@ -149,7 +154,7 @@ internal static class WebEntry
         else
         {
             app.MapGet("/api/models", () => new[] { sessionProvider.Catalog(models.Options, readSample != null) });
-            app.MapPost(sessionProvider.Google ? "/api/gemini" : "/api/ollama", (Delegate)((HttpContext context) => sessionProvider.Change(context, owner)));
+            app.MapPost(unified ? "/api/provider" : sessionProvider.Google ? "/api/gemini" : "/api/ollama", (Delegate)((HttpContext context) => sessionProvider.Change(context, owner)));
         }
         app.MapGet("/api/threads/{id:guid}/history", threads.History);
         app.MapGet("/api/threads", threads.List);
@@ -238,6 +243,7 @@ internal static class WebEntry
 
         IResult Index() => Results.File(Path.Combine(root, "index.html"), "text/html");
         app.MapGet("/", Index);
+        if (unified) app.MapGet("/settings/providers", Index);
         app.MapGet("/starship.svg", () => Results.File(Path.Combine(root, "starship.svg"), "image/svg+xml"));
         app.MapGet("/favicon.ico", () => Results.NoContent());
         app.MapGet("/t/{id:guid}", Index);

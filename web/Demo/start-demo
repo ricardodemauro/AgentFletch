@@ -90,10 +90,14 @@ if [[ ${1:-} == --reader ]]; then
     echo 'Local reader · Approve manual access in My agents. Keep the export unchanged until shutdown.'
     exec "${clean[@]}" dotnet AgentFletch.Web.dll "$data"
 fi
-if [[ ${1:-} == --ollama || ${1:-} == --gemini ]]; then
+if [[ $# == 0 ]]; then
+    echo 'Offline by default · Open Settings to connect a model.'
+    set -- --workspace
+fi
+if [[ ${1:-} == --ollama || ${1:-} == --gemini || ${1:-} == --workspace ]]; then
     if [[ $1 == --gemini ]]; then
         echo 'Optional Google Gemini · Pair and open Google Gemini settings. No key loaded.'
-    else
+    elif [[ $1 == --ollama ]]; then
         echo 'Optional Ollama Cloud · Pair and open Ollama Cloud settings. No key loaded.'
     fi
     # Preserve operator proxy and CA settings without placing proxy credentials on argv.

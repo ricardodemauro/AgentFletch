@@ -177,7 +177,7 @@ if (args is ["--check-google"])
     return;
 }
 
-if (args is ["--ollama", var home, _])
+if (args is ["--ollama" or "--workspace", var home, _])
 {
     await WebEntry.Run(args, () => new Offline(Path.Combine(home, "dispatches")));
     return;
@@ -189,6 +189,11 @@ internal sealed class Offline(string log) : HttpMessageHandler
 {
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
+        if (request.RequestUri?.Host == "generativelanguage.googleapis.com")
+        {
+            using var google = new HttpMessageInvoker(new GoogleFixture(log));
+            return await google.SendAsync(request, token);
+        }
         var router = request.RequestUri!.Host == "openrouter.ai";
         var endpoint = router ? "https://openrouter.ai/api/v1/chat/completions" : "https://ollama.com/v1/chat/completions";
         var key = router ? "fixture-router-secret" :

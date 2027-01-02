@@ -1,0 +1,22 @@
+# 0012 · One paired workspace with permanent Settings
+
+Accepted for [#255](https://github.com/ricardodemauro/AgentFletch/issues/255). This extends [0006](0006-authority.md). Scope is one trusted owner per host. The released preview predates these changes.
+
+## Decision
+
+Use the existing owner session, agent registry, revision checks and Pi chat. Replace provider-specific startup as the normal setup path. Retain those launches for compatibility with their own data. A second configuration database, browser-held credentials or merged tool grants would add independent authority.
+
+The first slice exposes Providers at `/settings/providers` from the paired desktop sidebar and phone drawer. Outline works immediately. First-run setup is skippable. There is one current provider choice across tabs. Only an allowlisted route ID persists as a preference. A saved choice cannot authorize a request. Native Linux permits explicit installed-tag checks against fixed loopback. Docker cannot reach host loopback this way. Cloud lists are fixed and never refreshed automatically.
+
+Switch, rotate or remove using the current revision and owner approval. Clear the old dispatch lease and retire its conversations. Already submitted requests could still complete or incur charges. No replay, history transfer, fallback or automatic reauthorization. Check provider usage for interrupted sends. To test, explicitly prepare a new Assistant chat and review the sample before Send. A response establishes only that this request worked. It cannot verify billing tier or retention.
+
+## Remaining acceptance
+
+- [#256](https://github.com/ricardodemauro/AgentFletch/issues/256) · Providers. Preserve drafts across settings reload without silently transferring text to another destination. Evaluate explicit cloud metadata refresh only against approved routes. Same-model reconnect would require reviewed history disclosure, new authorization and reconciliation first. Persistent keys need a separate vault decision.
+- [#257](https://github.com/ricardodemauro/AgentFletch/issues/257) · Keep Chat as home. Promote My agents to Agents with duplication, templates and advanced limits. Keep immutable revisions. Settings → Workspaces and Skills should show permitted scope and explicit grants from existing policies. A recipe cannot grant tools.
+- [#258](https://github.com/ricardodemauro/AgentFletch/issues/258) · Keep Schedules and history on their existing route. Verify one-time and recurring availability and restrictions. No unattended provider authorization.
+- [#260](https://github.com/ricardodemauro/AgentFletch/issues/260) · Settings → System should expose safe storage, stopped backup, security and troubleshooting guidance. Verify all seven destinations on fresh desktop and mobile, from pairing through a permitted task and restart. No placeholders, duplicate state or telemetry uploads.
+
+## Evidence
+
+Published host tests in `web/tests/{demo,container,gemini,loopback}.py` exercise paired configuration and refusal. The optional Chromium Gemini journey uses synthetic terminal transports, switches providers, saves an agent, checks streamed delivery and reopens read-only. This provides no live Google account or real daemon evidence.

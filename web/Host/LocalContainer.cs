@@ -24,7 +24,7 @@ internal static class LocalContainer
             .Any(k => k.StartsWith("AGENTFLETCH_", StringComparison.Ordinal) || k is "OLLAMA_API_KEY" or "OPENROUTER_API_KEY"))
             throw new InvalidOperationException("Use the no-key container or the explicit session option.");
         using var certificate = Load();
-        await WebEntry.Run([.. args, Data], ProviderClient.Transport, containerCertificate: certificate);
+        await WebEntry.Run(args.Length == 0 ? ["--workspace", Data] : [.. args, Data], ProviderClient.Transport, containerCertificate: certificate);
         return 0;
     }
 

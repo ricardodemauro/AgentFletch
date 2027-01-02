@@ -357,3 +357,9 @@ af-code [data-tone=number] { color:#9d4224 }
 af-code [data-tone=title] { color:#225e91 }
 af-code [data-tone=attr] { color:#865315 }
 af-code [data-tone=comment] { color:#54656a; font-style:italic }
+
+.providers { margin:0 auto; width:min(100%, 38rem); padding:clamp(14px,4vw,42px) 14px; overflow-wrap:anywhere; }
+.providers p { margin:8px 0 16px; color:#465860; line-height:1.55; }
+.providers h2 { font-size:1.05rem; font-weight:500; }
+.providers section { background:#eaf3ee; padding:18px; border-radius:16px; margin:20px 0; }
+.providers af-ollama-settings > button { display:flex; width:100%; gap:10px; align-items:center; border:1px solid #cedbd6; border-radius:12px; padding:14px; margin:10px 0; }

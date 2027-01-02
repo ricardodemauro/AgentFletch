@@ -103,17 +103,17 @@ internal sealed class Models
         Session = session;
         if (session != null)
         {
-            if (session.Google)
+            if (session.SupportsGoogle)
             {
                 Add("Google", Gemini.Lite, "Gemini 3.1 Flash-Lite", "gemini", null);
                 Add("Google", Gemini.Fast, "Gemini 3.5 Flash-Lite", "gemini", null);
             }
-            else if (session.Loopback)
+            if (session.SupportsLocal)
             {
                 Add("Ollama", LoopbackOllama.Model, "Loopback · Llama 3.2 1B", "loopback-ollama", null);
                 Add("Ollama", LoopbackOllama.Larger, "Loopback · Llama 3.2 3B", "loopback-ollama", null);
             }
-            else Add("Ollama", SessionProvider.Model, "GPT-OSS 120B", "session-ollama", null);
+            if (session.SupportsCloud) Add("Ollama", SessionProvider.Model, "GPT-OSS 120B", "session-ollama", null);
             // Saved definitions retain only their original approved session model.
             SessionTelemetry = saved => operations.Observe(saved.Provider, saved.Model);
             return;

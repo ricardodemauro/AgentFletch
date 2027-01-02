@@ -126,7 +126,7 @@ def browser_check(site, env):
             access.locator('summary').press('Enter')
             expect(tab.get_by_role('region', name='Selected agent access')).to_contain_text('No external requests')
             tab.get_by_label('Agent', exact=True).select_option('Assistant')
-            expect(access.locator('summary')).to_contain_text('Model unavailable')
+            expect(access.locator('summary')).to_contain_text('Session setup required')
             tab.get_by_label('Agent', exact=True).select_option('Outline')
             sample = button(tab, 'Insert example notes')
             sample.click()
@@ -295,6 +295,8 @@ def verify(output, home, chromium):
             site.request('/api/models', 401)
             site.request('/api/session', 204, 'POST', {'code': code})
             assert not any(m['configured'] for m in json.loads(site.request('/api/models')))
+            model, = json.loads(site.request('/api/models'))
+            assert model['workspace']['allowLocal'] and model['workspace']['preferred'] is None
             assert 'Personal assistant' not in json.loads(site.request('/api/agents'))
             assert not json.loads(site.request('/api/schedules/page/0'))['scripts']
             assert json.loads(site.request('/api/definitions'))['menu'] is None

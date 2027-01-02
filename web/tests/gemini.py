@@ -79,22 +79,116 @@ def verify(site, fixture, browser):
             assert KEY.encode() not in file.read_bytes() and b'private-reasoning' not in file.read_bytes()
 
 
-def api(site, fixture):
-    with site.running(fixture, ollama='gemini'):
+
+def workspace(site, fixture, browser):
+    from playwright.sync_api import expect
+    from browser import button, editor, pair, state
+    from owner_model import create
+    outside = []
+    context = browser.new_context(ignore_https_errors=True)
+    context.route('**/*', lambda r: r.continue_() if r.request.url.startswith(site.origin + '/')
+                  else (outside.append(r.request.resource_type), r.abort()))
+    tab = context.new_page()
+    log = site.data / 'dispatches'
+
+    def settings():
+        if tab.viewport_size['width'] == 320:
+            button(tab, 'Conversations').click()
+        button(tab, 'Settings').click()
+        expect(tab.get_by_role('heading', name='Model providers')).to_be_visible()
+        assert tab.locator('main').evaluate('el => el.scrollWidth <= el.clientWidth')
+
+    with site.observed(KEY, 'fixture-ollama-secret', fixture=fixture, ollama='workspace'):
+        tab.goto(site.origin)
+        pair(tab, site)
+        button(tab, 'Skip for now').click()
+        settings()
+        button(tab, 'Ollama Cloud · Set up').click()
+        tab.get_by_label('Ollama API key', exact=True).fill('invalid')
+        dialog = tab.get_by_role('dialog')
+        dialog.get_by_role('checkbox').check()
+        button(dialog, 'Use for this session').click()
+        expect(dialog).to_contain_text('Check the API key format')
+        tab.get_by_label('Ollama API key', exact=True).fill('fixture-ollama-secret')
+        with tab.expect_navigation():
+            button(dialog, 'Use for this session').click()
+        expect(button(tab, 'Ollama Cloud · Key set')).to_be_visible()
+        for model, status in [(FAST, 'Set up'), (LITE, 'Key set')]:
+            button(tab, 'Google Gemini · ' + status).click()
+            dialog.get_by_label('Google model').select_option(label=model)
+            dialog.get_by_label('Gemini API key').fill(KEY)
+            dialog.get_by_role('checkbox').check()
+            with tab.expect_navigation():
+                button(dialog, 'Use for this session' if status == 'Set up' else 'Replace session key').click()
+            expect(button(tab, 'Google Gemini · Key set')).to_be_visible()
+        expect(button(tab, 'Ollama Cloud · Set up')).to_be_visible()
+        button(tab, 'Test connection…').click()
+        expect(editor(tab)).to_have_value('Reply with a short greeting.')
+        assert not log.exists()
+        button(tab, 'Send').click()
+        expect(tab.locator('article:not(.user,.stream)')).to_contain_text('Gemini ready')
+        state(tab, 'Ready')
+        first = tab.url
+        tab.set_viewport_size({'width': 320, 'height': 760})
+        settings()
+        button(tab, 'Back to chat').click()
+        create(tab, site, 'Cedar', 'Google · ' + LITE)
+        editor(tab).fill('saved')
+        button(tab, 'Send').click()
+        expect(tab.locator('article:not(.user,.stream)')).to_contain_text('Gemini ready')
+        state(tab, 'Ready')
+        saved = tab.url
+        assert log.read_text().splitlines() == [LITE, LITE]
+    with site.running(fixture, ollama='workspace'):
+        tab.goto(saved)
+        pair(tab, site)
+        state(tab, 'Read only')
+        settings()
+        expect(tab.locator('main')).to_contain_text('Last choice only')
+        expect(tab.locator('main')).to_contain_text('Gemini 3.1')
+        button(tab, 'Google Gemini · Set up').click()
+        dialog.get_by_label('Google model').select_option(label=LITE)
+        dialog.get_by_label('Gemini API key').fill(KEY)
+        dialog.get_by_role('checkbox').check()
+        with tab.expect_navigation():
+            button(dialog, 'Use for this session').click()
+        button(tab, 'Google Gemini · Key set').click()
+        with tab.expect_navigation():
+            button(dialog, 'Remove key from session').click()
+        expect(tab.locator('main')).to_contain_text('No provider connected')
+        tab.goto(first)
+        state(tab, 'Read only')
+        assert not outside and log.read_text().splitlines() == [LITE, LITE]
+    context.close()
+
+
+def api(site, fixture, mode='gemini'):
+    endpoint = '/api/provider' if mode == 'workspace' else '/api/gemini'
+    with site.running(fixture, ollama=mode):
         call = site.request
-        call('/api/gemini', 401, 'POST', {})
+        call(endpoint, 401, 'POST', {})
         call('/api/session', 204, 'POST', {'code': site.code()})
         revision = json.loads(call('/api/models'))[0]['revision']
         body = dict(action='enable', key=KEY, route='v1/gemini/' + FAST, consent=True, revision=revision)
         for change in [dict(route='other'), dict(endpoint='fake'), dict(consent=False)]:
-            call('/api/gemini', 400, 'POST', {**body, **change})
-        call('/api/gemini', 403, 'POST', body, xsrf=False)
-        call('/api/gemini', 403, 'POST', body, origin=False)
-        call('/api/gemini', 204, 'POST', body)
-        call('/api/gemini', 409, 'POST', body)
-        assert json.loads(call('/api/models'))[0]['model'] == FAST
+            call(endpoint, 400, 'POST', {**body, **change})
+        call(endpoint, 403, 'POST', body, xsrf=False)
+        call(endpoint, 403, 'POST', body, origin=False)
+        call(endpoint, 204, 'POST', body)
+        call(endpoint, 409, 'POST', body)
+        active, = json.loads(call('/api/models'))
+        assert active['model'] == FAST
+        if mode == 'workspace':
+            assert (site.data / 'preferred-model').read_text() == body['route']
+            cloud = 'v1/session-ollama/gpt-oss:120b'
+            call('/api/threads', 409, 'POST', dict(agentId='Assistant', modelId=cloud, providerRevision=active['revision']))
+            call(endpoint, 204, 'POST', dict(body, key='fixture-ollama-secret', route=cloud, revision=active['revision']))
+            switched, = json.loads(call('/api/models'))
+            assert switched['id'] == cloud and switched['revision'] != active['revision']
+            call('/api/threads', 409, 'POST', dict(agentId='Assistant', modelId=body['route'], providerRevision=active['revision']))
+            assert (site.data / 'preferred-model').read_text() == cloud
         call('/api/session', 204, 'DELETE')
-        call('/api/gemini', 401, 'POST', body)
+        call(endpoint, 401, 'POST', body)
         assert not (site.data / 'dispatches').exists()
 
 
@@ -103,11 +197,13 @@ if __name__ == '__main__':
         site = Site(Path(sys.argv[1]).resolve(), Path(folder) / 'google')
         fixture = Path(sys.argv[2]).resolve()
         api(site, fixture)
+        api(Site(Path(sys.argv[1]).resolve(), Path(folder) / "settings-api"), fixture, "workspace")
         print('Gemini paired settings and negative checks passed.')
         if '--chromium' in sys.argv:
             from playwright.sync_api import sync_playwright
             with sync_playwright() as pw:
                 client = pw.chromium.launch(executable_path=shutil.which('chromium'))
                 verify(site, fixture, client)
+                workspace(Site(Path(sys.argv[1]).resolve(), Path(folder) / "settings"), fixture, client)
                 client.close()
             print('Google session, streaming, saved agent and retired history passed.')

@@ -57,7 +57,7 @@ class Site:
             executable = fixture / 'ProviderFixture.dll'
             if not lab and not ollama:
                 env.update(OLLAMA_API_KEY='fixture-ollama-secret', OPENROUTER_API_KEY='fixture-router-secret')
-        mode = ['--gemini'] if ollama == 'gemini' else ['--hosted'] if hosted else ['--loopback'] if ollama == 'loopback' else ['--ollama'] if ollama else []
+        mode = ['--workspace'] if ollama == 'workspace' else ['--gemini'] if ollama == 'gemini' else ['--hosted'] if hosted else ['--loopback'] if ollama == 'loopback' else ['--ollama'] if ollama else []
         if notes:
             assert fixture
             env['AGENTFLETCH_EDITOR'] = notes
