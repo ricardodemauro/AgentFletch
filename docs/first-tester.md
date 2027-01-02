@@ -55,6 +55,9 @@ cookies leaves saved chats. Certificate trust is separate.
 
 Build (from COMMIT) ___ · OS ___ · browser ___ · SDK ___ · setup minutes ___
 
+Mode and model (no-key Outline or Echo) ___ · Optional outcome (blocked,
+completed with friction, incorrect result or uncertain) ___
+
 | Step | Unaided / helped / blocked | Expected vs observed | Surprise or missing control |
 |---|---|---|---|
 | Setup and pairing | | | |
@@ -63,8 +66,13 @@ Build (from COMMIT) ___ · OS ___ · browser ___ · SDK ___ · setup minutes ___
 | Resume | | | |
 | Free exploration | | | |
 
-Describe one short synthetic reproduction and its impact. Classify as bug,
-usability, enhancement or decision. Prioritize privacy and data loss. Stop if
-sensitive information appears. Keep notes local. There is no automatic upload.
+Describe one short synthetic reproduction and its impact. Choose bug,
+UX friction, feature request or quality discrepancy. For quality, note the
+expected fact and observed difference without assuming a cause. If an
+action might have taken effect, do not repeat it. For suspected exposure
+or unauthorized access, stop and keep details private. No private reporting
+channel is verified. Wait for confirmed instructions from the owner.
+
+Keep notes local. There is no automatic upload.
 Public issues are public. Exclude prompts, chat text, logs, keys, pairing codes,
 paths, private screenshots, account usage, backups, trace IDs and receipt IDs.
