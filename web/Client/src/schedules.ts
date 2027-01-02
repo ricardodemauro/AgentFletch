@@ -150,6 +150,7 @@ export class Schedules {
   }
   grantMinutes = 60;
   script(action:string, run?:string) {
+    if (this.draftConflict() && action === 'run') return;
     const detail = this.detail()!;
     // Cancellation signals the current run without appending a schedule change.
     const expectedVersion = detail.version + (action === 'cancel' ? 0 : 1);

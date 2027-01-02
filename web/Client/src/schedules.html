@@ -114,7 +114,7 @@
               }
               @if (s?.state === 'Planning') {
                 <button [disabled]="busy()" (click)="script('pause')">Pause schedule</button>
-                <button [disabled]="busy() || !policy.valid" (click)="script('run')">Run now</button>
+                <button [disabled]="busy() || draftConflict() || !policy.valid" (click)="script('run')">Run now</button>
               }
             } @else if (!policy.blocked && s?.state === 'Paused') {
               <label>Grant minutes<input type="number" min="1" max="1440" [value]="grantMinutes" (input)="grantMinutes=+$any($event.target).value"></label>
