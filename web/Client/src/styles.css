@@ -385,3 +385,8 @@ af-agent-editor dialog {
 .settings-tabs button { flex:auto; min-height:44px }
 .settings-tabs [aria-current=page] { background:var(--color-mist); color:var(--color-pine); font-weight:500 }
 .providers h3 { font-size:1rem; font-weight:500; margin:0 }
+
+af-access-settings details { margin: 0 0 16px; }
+af-access-settings summary { cursor: pointer; color: var(--color-pine); padding: 10px 0; }
+af-access-settings ol { list-style: decimal; padding-inline-start: 1.4em; }
+af-access-settings li { margin-bottom: 10px; }

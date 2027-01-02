@@ -31,9 +31,29 @@
       } @else {
         <p>{{offer.alias}} · Read-only. No writes, external requests or directory browsing.</p>
       }
-      <p>Choose an agent, select session permissions and review the exact change. Access ends on sign-out or restart.</p>
+      @if (!skills || offer.skills.length) {
+        <p>Available only by approval. In Manage agents, create or edit a Local Outline agent. Under Session permissions,
+          {{skills ? 'choose one instruction-only recipe. Leave file access unchecked for a recipe alone.' : 'check Read files in ' + offer.alias + '. A recipe is optional.'}}</p>
+        <p>Review permissions before saving. Start a new chat with that agent and send
+          <code>{{skills ? 'skill' : 'read README.md'}}</code>{{skills ? '.' : ' for a known file.'}}
+          These are scripted commands. The reader does not call a model.</p>
+        <details>
+          <summary>How to remove access</summary>
+          <p>Clear the selection in My agents and save. Sign-out, expiry or restart ends access too. Old chats can still contain file previews and recipe text.</p>
+        </details>
+      }
     } @else {
       <p>No {{skills ? 'recipes' : 'folders'}} offered for saved agents in this launch. A separate operator-approved reader export is required.</p>
+      <details>
+        <summary>Try the Linux reader demo</summary>
+        <p>The native Linux package has a separate offline workspace with its own agents and history. It cannot be added to a provider session or started inside the Docker app.</p>
+        <ol>
+          <li>Save drafts and stop the app. From the unpacked Linux package run <code>./start-demo --prepare-reader</code>.</li>
+          <li>Review the sample README. Keep the whole export private and unchanged. The permission covers the folder. Never add secrets or other files.</li>
+          <li>Run the printed reader command and pair again. Return here to choose permissions for a new agent.</li>
+        </ol>
+        <p>To return, stop the reader and run <code>./start-demo</code> normally.</p>
+      </details>
     }
     <button class="primary" (click)="manage.emit()">Manage agents</button>
   </section>
