@@ -1,0 +1,51 @@
+name: Synthetic feedback
+description: Bug, usability, feature or answer quality using invented data only
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Treat every issue as public, including its title.** Keep private trial notes offline.
+        For suspected vulnerabilities or sensitive data, stop here and follow SECURITY.md.
+        Use a short synthetic title. No attachments, prompts, replies, logs, paths, private IDs,
+        screenshots, account details, keys or pairing codes. No telemetry or paid rerun needed.
+  - type: dropdown
+    id: category
+    attributes:
+      label: What did you encounter?
+      options:
+        - Bug
+        - UX friction
+        - Feature request
+        - Quality discrepancy
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Build and environment
+      description: Public commit or package version, OS, browser or SDK major version and mode (demo, loopback, cloud or unknown). Omit machine names and private model aliases.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Minimal synthetic steps or task
+      description: Describe the starting state, action and observable check. For a feature, describe the current workaround. For quality, state an invented fact to check.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected outcome, observation and impact
+      description: Summarize the difference and who is blocked. Say whether seen once or repeatedly without retrying a possible effect.
+    validations:
+      required: true
+  - type: dropdown
+    id: outcome
+    attributes:
+      label: Optional outcome
+      options:
+        - Blocked
+        - Completed with friction
+        - Incorrect result
+        - Uncertain
