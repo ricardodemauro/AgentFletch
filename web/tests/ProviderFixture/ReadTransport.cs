@@ -98,7 +98,9 @@ internal sealed class ReadTransport(ReadTicket.Review review,
     private ChatResponseUpdate Parse(JsonElement output, int turn)
     {
         var choices = output.GetProperty("choices");
-        if (!output.GetProperty("model").ValueEquals(review.Model.Tag) || choices.GetArrayLength() != 1 ||
+        if (output.EnumerateObject().Any(p => p.Name is not ("model" or "choices" or "id" or "created" or "object" or "usage" or "system_fingerprint")) ||
+            !output.GetProperty("model").ValueEquals(review.Model.Tag) || choices.GetArrayLength() != 1 ||
+            choices[0].EnumerateObject().Any(p => p.Name is not ("index" or "message" or "finish_reason" or "logprobs")) ||
             choices[0].GetProperty("index").GetInt32() != 0) throw new InvalidDataException();
         var finish = choices[0].GetProperty("finish_reason");
         var message = choices[0].GetProperty("message");

@@ -27,7 +27,7 @@ internal static class SingleReadCheck
         await app.StartAsync(); // Port already occupied? Do not make even an inventory request.
         Require(app.Urls.ToArray() is ["http://127.0.0.1:11434"]);
         foreach (var scenario in new[] { "success", "inventory", "redirect", "wrong-model", "wrong-path",
-            "duplicate", "revoke", "replace", "expire", "archive", "cancel", "logout", "repeat", "lost", "late-drift" })
+            "ambiguous", "duplicate", "revoke", "replace", "expire", "archive", "cancel", "logout", "repeat", "lost", "late-drift" })
         {
             var home = Directory.CreateTempSubdirectory();
             try { Console.WriteLine(scenario); await Run(scenario, home.FullName, receiver => handler = receiver); }
@@ -127,11 +127,13 @@ internal static class SingleReadCheck
             var read = n == 1 || scenario == "repeat";
             object message = read ? new { role = "assistant", content = "", tool_calls = new[] { call } }
                 : new { role = "assistant", content = Answer };
-            await ctx.Response.WriteAsJsonAsync(new
+            var response = new Dictionary<string, object>
             {
-                model = scenario == "wrong-model" ? "other" : Tag,
-                choices = new[] { new { index = 0, finish_reason = read ? "tool_calls" : "stop", message } }
-            });
+                ["model"] = scenario == "wrong-model" ? "other" : Tag,
+                ["choices"] = new[] { new { index = 0, finish_reason = read ? "tool_calls" : "stop", message } }
+            };
+            if (scenario == "ambiguous") response.Add("error", new { code = "failed" });
+            await ctx.Response.WriteAsJsonAsync(response);
         });
 
         var revision = JsonSerializer.SerializeToElement(settings.Catalog(
@@ -170,7 +172,7 @@ internal static class SingleReadCheck
         Require(state.Runs is [var durable] && durable.Id == run.Run.Id && state.Thread.ActiveRunId == null &&
             state.PendingInputs.IsEmpty && unexpected == 0 && valid);
         bool success = scenario == "success";
-        bool noRead = scenario is "wrong-path" or "wrong-model" or "redirect" or "duplicate";
+        bool noRead = scenario is "wrong-path" or "wrong-model" or "redirect" or "duplicate" or "ambiguous";
         Require((run.Run.Status == RunStatus.Completed) == success);
         if (scenario == "cancel") Require(run.Run.Status == RunStatus.Cancelled);
         if (scenario == "lost") Require(run.Run is { Status: RunStatus.Failed, Failure: RunFailure.Model });
