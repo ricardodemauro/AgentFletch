@@ -42,9 +42,10 @@ interface Installed { route: string; model: string; digest: string }
       } @else {
       <h2 id="cloud-title">Ollama Cloud · GPT-OSS 120B</h2>
       <p>Bring your own LLM. Keep your own data.</p>
-      <p>AgentFletch saves chats on this computer and collects no analytics. With Assistant or Editor,
-        sending shares your message, prior chat text and agent instructions with ollama.com, along with
-        the model ID and your API key for authentication. Charges may apply.</p>
+      <p>AgentFletch saves chats on this computer and collects no analytics. Assistant, Editor and
+        separately approved saved agents can use this cloud session. Sending shares your message,
+        recent chat history, agent name, ID and instructions with ollama.com, along with the model ID,
+        generation settings and your API key for authentication. Charges may apply.</p>
       <p>Ollama says it processes cloud content transiently without training and collects account and usage
         metadata. Review its current policy at <code>ollama.com/privacy</code>.</p>
       <p>The local host holds your key in memory until sign-out, expiry, removal or restart.
