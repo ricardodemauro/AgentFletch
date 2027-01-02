@@ -50,7 +50,13 @@ interface Installed { route: string; model: string; digest: string }
           for users in the EEA, UK and Switzerland. Charges and quotas may apply.</p>
         <p>Unpaid content may be reviewed by humans and used to improve Google products.
           Never send sensitive information. Google says paid content is not used for product improvement,
-          but may be logged for abuse monitoring. Review <code>ai.google.dev/gemini-api/terms</code>.</p>
+          but retains prompts, context and output for 55 days for abuse, security and legal checks.
+          This is not a limit on all unpaid processing.
+          <a href="https://aistudio.google.com/docs/usage-policies#how-we-handle-data" target="_blank" rel="noopener noreferrer">Data handling</a>
+          · <a href="https://aistudio.google.com/docs/terms#data-use-paid" target="_blank" rel="noopener noreferrer">Terms</a>.</p>
+        <p>Use an AI Studio authorization key. Saving does not verify access or tier.
+          <a href="https://aistudio.google.com/docs/api-key" target="_blank" rel="noopener noreferrer">Key setup</a>.
+          AgentFletch collects no analytics.</p>
         <p>Chats stay on this computer too. The host holds the key in memory for authentication until
           removal, sign-out, expiry or restart. Saving reloads this tab without contacting Google. Copy drafts first.</p>
         @if (configured()) {
