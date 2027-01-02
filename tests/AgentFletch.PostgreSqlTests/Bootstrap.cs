@@ -99,6 +99,10 @@ internal sealed class Bootstrap(string socket, string cluster, Transport transpo
             GRANT SELECT ON af."Migrations" TO af_app;
             GRANT SELECT, INSERT, UPDATE ON af."Threads", af."Runs" TO af_app;
             GRANT SELECT, INSERT ON af."Messages", af."ToolInvocations" TO af_app;
+            GRANT SELECT ("Id", "Owner") ON af."Schedules" TO af_app;
+            GRANT SELECT ("Schedule", "RunId", "Recorded", "AdmittedOccurrence", "Revision", "Version")
+                ON af."ScheduleChanges" TO af_app;
+            GRANT SELECT ("Id", "Schedule", "Revision", "State") ON af."Occurrences" TO af_app;
             """);
         var fingerprint = await InspectAsync(db);
         await tx.CommitAsync();
@@ -128,9 +132,9 @@ internal sealed class Bootstrap(string socket, string cluster, Transport transpo
     internal static async Task<string> InspectAsync(Probe db)
     {
         var history = await db.Database.SqlQueryRaw<string>("""
-            SELECT "MigrationId" AS "Value" FROM af."Migrations"
+            SELECT "MigrationId" AS "Value" FROM af."Migrations" ORDER BY "MigrationId"
             """).ToListAsync();
-        if (history is not [Conversations.Id]) throw new InvalidDataException("Unexpected migration history.");
+        if (history is not [Conversations.Id, History.Id]) throw new InvalidDataException("Unexpected migration history.");
         var rows = await db.Database.SqlQueryRaw<string>("""
             WITH objects AS (SELECT * FROM pg_class WHERE relnamespace = 'af'::regnamespace),
             evidence AS (

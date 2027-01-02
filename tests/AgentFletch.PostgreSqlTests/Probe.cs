@@ -7,6 +7,11 @@ namespace AgentFletch.PostgreSqlTests;
 
 internal sealed class Probe(string? connection = null) : ConversationModel(new DbContextOptionsBuilder<Probe>().UseNpgsql(connection, options => options.MigrationsHistoryTable("Migrations", "af")).Options)
 {
+    public DbSet<ScheduleRow> Schedules => Set<ScheduleRow>();
+    public DbSet<ScheduleRevisionRow> ScheduleRevisions => Set<ScheduleRevisionRow>();
+    public DbSet<ScheduleChangeRow> ScheduleChanges => Set<ScheduleChangeRow>();
+    public DbSet<OccurrenceRow> Occurrences => Set<OccurrenceRow>();
+
     protected override void ConfigureConventions(ModelConfigurationBuilder configuration)
         => configuration.Properties<DateTimeOffset>().HaveConversion<UtcTicks>();
 
@@ -14,6 +19,18 @@ internal sealed class Probe(string? connection = null) : ConversationModel(new D
     {
         model.HasDefaultSchema("af");
         ConfigureConversations(model);
+        ScheduleHistory.Configure(model);
+        model.Entity<ScheduleRow>().ToTable("Schedules", t => t.HasCheckConstraint("CK_Schedule",
+            "\"Version\" >= \"Revision\" AND \"Revision\" > 0 AND \"Generation\" >= 0 AND \"Generation\" <= \"Version\" AND \"State\" IN ('Pending','Paused','Planning','Archived')"));
+        model.Entity<OccurrenceRow>().HasIndex(r => new { r.Schedule, r.State }).IsUnique().HasFilter("\"State\" IN ('Planned','Waiting')");
+        model.Entity<OccurrenceRow>().ToTable("Occurrences", t => t.HasCheckConstraint("CK_Occurrence",
+            "\"State\" IN ('Planned','Waiting','Manual','Skipped','Superseded','Admitted')"));
+        model.Entity<ScheduleChangeRow>().ToTable("ScheduleChanges", t => t.HasCheckConstraint("CK_Admission",
+            "(\"AdmittedOccurrence\" IS NULL) = (\"RunId\" IS NULL)"));
+        model.Entity<OccurrenceRow>().Property(o => o.Intended).HasConversion(
+            time => time!.Value.Ticks, ticks => new DateTime(ticks, DateTimeKind.Unspecified));
+        model.Entity<ScheduleChangeRow>().Property(c => c.Receipt).HasConversion<Payload>();
+        model.Entity<ScheduleRevisionRow>().Property(r => r.Definition).HasConversion<Payload>();
         model.Entity<RunRow>().Property(r => r.Input).HasConversion<Payload>();
         model.Entity<MessageRow>().Property(r => r.Content).HasConversion<Payload>();
         model.Entity<InputRow>().Property(r => r.Text).HasConversion<Payload>();
