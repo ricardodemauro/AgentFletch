@@ -57,6 +57,7 @@ jobs:
       - run: cmp "$RUNNER_TEMP/web/AgentFletch.Web.dll" "$RUNNER_TEMP/fixture/AgentFletch.Web.dll"
       - run: dotnet "$RUNNER_TEMP/fixture/ProviderFixture.dll" --draft-fixture "$(mktemp -d)"
       - run: dotnet "$RUNNER_TEMP/fixture/ProviderFixture.dll" --pipe-bounds
+      - run: dotnet "$RUNNER_TEMP/fixture/ProviderFixture.dll" --single-read
       - run: AGENTFLETCH_OTEL=local dotnet "$RUNNER_TEMP/fixture/ProviderFixture.dll" --telemetry
       - run: dotnet format web/tests/ProviderFixture --verify-no-changes --no-restore
       - run: dotnet format web/Host --verify-no-changes --no-restore

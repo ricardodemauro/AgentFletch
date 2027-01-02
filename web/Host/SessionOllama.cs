@@ -49,6 +49,11 @@ internal sealed class SessionOllama(bool loopback)
         lock (gate) return CanBind(revision, owner) ? revision : null;
     }
 
+    internal LoopbackOllama.Installed? LocalSelection(Guid expected, CancellationToken owner)
+    {
+        lock (gate) return Loopback && CanBind(expected, owner) ? local : null;
+    }
+
     internal CancellationToken Grant(Guid expected, CancellationToken owner)
     {
         lock (gate) return CanBind(expected, owner) ? lease!.Token : new CancellationToken(true);

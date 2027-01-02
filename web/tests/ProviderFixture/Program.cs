@@ -18,6 +18,12 @@ if (args is [_, _, "--schedule-lab" or "--schedule-fold"])
     return;
 }
 
+if (args is ["--single-read"])
+{
+    await SingleReadCheck.Verify();
+    return;
+}
+
 if (args is ["--telemetry"])
 {
     await TelemetryCheck.Verify();

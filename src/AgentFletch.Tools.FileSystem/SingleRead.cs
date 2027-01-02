@@ -88,8 +88,14 @@ internal sealed class SingleRead : IDisposable
         }
     }
 
+    // The fixture also checks this after the socket connects, before writing any body.
+    internal async ValueTask<bool> CurrentAsync(IAgentRevisionStore revisions, CancellationToken token) =>
+        (await revisions.CurrentAgentAsync(Pending.Agent.Id, token))?.Binding == Pending.Agent.Binding &&
+        Valid() && !_session.IsCancellationRequested && !token.IsCancellationRequested &&
+        _clock.GetElapsedTime(_started) < Window;
+
     // Approval belongs to this live pin, never to a serializable digest alone.
-    // Only scripted clients in this increment. A transport must additionally
+    // Only scripted clients or the isolated test receiver. A transport must additionally
     // check the same grant immediately before handing off any request.
     internal async Task<RunResult> RunAsync(IAgentStore store, CancellationToken session,
         Review approved, Func<(Model Model, IChatClient Client)?> current, CancellationToken token,
@@ -111,7 +117,7 @@ internal sealed class SingleRead : IDisposable
         bool Live() => current() is { } active && active.Model == route.Model &&
             ReferenceEquals(active.Client, route.Client) && !stop.IsCancellationRequested && _clock.GetElapsedTime(_started) < Window;
         async ValueTask<bool> Current(CancellationToken ct) =>
-            (await revisions.CurrentAgentAsync(row.Id, ct))?.Binding == row.Binding && Valid() && Live();
+            await CurrentAsync(revisions, ct) && Live();
 
         if (!await Current(stop))
             throw new InvalidOperationException("Review unavailable.");
