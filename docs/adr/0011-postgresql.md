@@ -121,3 +121,13 @@ in-memory counter increment, then a simulated lost result leaves a persistent
 uncertain invocation and hold. This does not provide exactly-once external
 delivery. Process lease loss, transport failure during commit and PostgreSQL
 runner integration remain separate gates.
+
+The [commit loss probe](../../tests/AgentFletch.PostgreSqlTests/CommitLoss.cs)
+uses the SQLite store's shared checkpoint transition, stamp generation, proof
+and acknowledgement policy. An isolated one-connection Unix socket relay cuts
+the next request before forwarding COMMIT or discards the first response
+after forwarding it. A new direct session proves rollback or commit behind
+the writer barrier. A proven Executing marker without the original
+acknowledgement must still refuse dispatch. No payloads are recorded by the
+relay. This exercises a disposable local database, not a production driver
+selection or remote failover.

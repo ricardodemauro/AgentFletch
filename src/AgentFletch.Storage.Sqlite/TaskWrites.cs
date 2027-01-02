@@ -261,8 +261,8 @@ public sealed partial class SqliteAgentStore : IPersistentTaskStore
 
     private void RequireOwner(TaskRunRow owner)
     {
-        if (!_taskOwners.TryGetValue(owner.Run, out var nonce) || nonce != owner.OwnerNonce || !_owners.ContainsKey(owner.Run))
-            throw new InvalidOperationException("Unowned task run.");
+        var registered = _taskOwners.TryGetValue(owner.Run, out var nonce);
+        RelationalCheckpoint.RequireOwner(owner, nonce, registered && _owners.ContainsKey(owner.Run));
     }
 
     async ValueTask<bool> IPersistentTaskStore.ApplyAsync(TaskChange change, CancellationToken token)

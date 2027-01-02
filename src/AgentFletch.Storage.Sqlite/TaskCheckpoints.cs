@@ -2,10 +2,6 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AgentFletch.Storage.Sqlite;
 
-/// <summary>Immutable proof key. Contains no prompt, tool arguments or queue text.</summary>
-public sealed record SqliteTaskWrite(Guid Operation, Guid Root, long ChangeSequence, long Version,
-    string Kind, Guid? Run, long? Revision, string Digest);
-
 /// <summary>Settlement requires inspection. A committed Executing marker never permits redispatch.</summary>
 public sealed class SqliteTaskWriteException : IOException, ITaskWriteFailure
 {
@@ -37,29 +33,11 @@ public sealed partial class SqliteAgentStore
         return await MarkAsync(db, thread, kind, new { before, change }, token, before.ActiveRunId, before.Revision);
     }
 
-    private static async Task<StampRow> MarkAsync<T>(ConversationDb db, Guid root, string kind, T change, CancellationToken token,
-        Guid? run = null, long? revision = null)
-    {
-        var header = await db.TaskRoots.SingleAsync(x => x.Root == root, token);
-        var operation = Guid.NewGuid();
-        header.ChangeSequence = checked(header.ChangeSequence + 1);
-        var stamp = new StampRow
-        {
-            Operation = operation,
-            Root = root,
-            Kind = kind,
-            Run = run,
-            Revision = revision,
-            Version = header.Version,
-            ChangeSequence = header.ChangeSequence,
-            Digest = TaskEvidence.Digest(new { operation, root, kind, run, revision, header.Version, header.ChangeSequence, change })
-        };
-        db.TaskCommits.Add(stamp);
-        return stamp;
-    }
+    private static Task<StampRow> MarkAsync<T>(ConversationDb db, Guid root, string kind, T change, CancellationToken token,
+        Guid? run = null, long? revision = null) =>
+        RelationalCheckpoint.MarkAsync(db, root, kind, change, token, TaskEvidence.Digest, run, revision);
 
-    private static SqliteTaskWrite Key(StampRow stamp) => new(stamp.Operation, stamp.Root,
-        stamp.ChangeSequence, stamp.Version, stamp.Kind, stamp.Run, stamp.Revision, stamp.Digest);
+    private static SqliteTaskWrite Key(StampRow stamp) => RelationalCheckpoint.Key(stamp);
 
     /// <summary>Resolve an ambiguous task write using a fresh SQLite writer barrier.</summary>
     public async ValueTask<bool> ProveTaskWriteAsync(SqliteTaskWrite write, CancellationToken token = default)
@@ -67,34 +45,11 @@ public sealed partial class SqliteAgentStore
         ArgumentNullException.ThrowIfNull(write);
         using var db = new ConversationDb(_options);
         using var barrier = await db.Database.BeginTransactionAsync(token);
-        var actual = await db.TaskCommits.FindAsync([write.Operation], token);
-        if (actual == null)
-            return false;
-        Require(Key(actual) == write);
-        return true;
+        return await RelationalCheckpoint.ProveAsync(db, write, token);
     }
 
-    private async ValueTask CommitCheckpointAsync(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction tx,
-        StampRow? stamp)
-    {
-        try { tx.Commit(); }
-        catch when (stamp != null)
-        {
-            var write = Key(stamp);
-            bool? committed = null;
-            try
-            {
-                tx.Dispose();
-                committed = await ProveTaskWriteAsync(write);
-            }
-            catch
-            {
-                // No authoritative answer. Preserve the exact key for later inspection.
-            }
-            // Return the originally computed queue/paired result only on exact proof.
-            // Dispatch requires the original acknowledgement even with a matching stamp.
-            if (committed != true || write.Kind == "Executing")
-                throw new SqliteTaskWriteException(write, committed, this);
-        }
-    }
+    private ValueTask CommitCheckpointAsync(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction tx,
+        StampRow? stamp) => RelationalCheckpoint.CommitAsync(tx, stamp,
+            write => ProveTaskWriteAsync(write),
+            (write, committed) => new SqliteTaskWriteException(write, committed, this));
 }

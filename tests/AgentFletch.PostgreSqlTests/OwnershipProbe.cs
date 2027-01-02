@@ -8,7 +8,7 @@ namespace AgentFletch.PostgreSqlTests;
 
 internal static class OwnershipProbe
 {
-    private static async Task<IDbContextTransaction> EnterAsync(ConversationModel db)
+    internal static async Task<IDbContextTransaction> EnterAsync(ConversationModel db)
     {
         var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
         try
@@ -31,13 +31,7 @@ internal static class OwnershipProbe
         {
             await using var db = await Open();
             await using var barrier = await EnterAsync(db);
-            var actual = await db.Set<StampRow>().FindAsync(expected.Operation);
-            if (actual == null) return false;
-            if (actual.Root != expected.Root || actual.Run != expected.Run || actual.Version != expected.Version ||
-                actual.ChangeSequence != expected.ChangeSequence || actual.Revision != expected.Revision ||
-                actual.Digest != expected.Digest || actual.Kind != expected.Kind)
-                throw new InvalidDataException();
-            return true;
+            return await RelationalCheckpoint.ProveAsync(db, RelationalCheckpoint.Key(expected), TestContext.Current.CancellationToken);
         }
 
         return new CheckpointRace(Open, EnterAsync, Prove, ObserveWaitAsync).ExerciseAsync();

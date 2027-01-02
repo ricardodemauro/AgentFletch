@@ -41,6 +41,9 @@ exercise() {
     AGENTFLETCH_TEST_CLUSTER="$root" AGENTFLETCH_TEST_SYSTEM="$system" AGENTFLETCH_TEST_MODE="$1" AGENTFLETCH_TEST_STAMP="${2:-}" \
         dotnet test --project tests/AgentFletch.PostgreSqlTests --no-build
 }
+AF_REQUEST_SOCKET=$(mktemp -d /tmp/agentfletch-pg.XXXXXXXXXX)
+AF_REPLY_SOCKET=$(mktemp -d /tmp/agentfletch-pg.XXXXXXXXXX)
+export AF_REQUEST_SOCKET AF_REPLY_SOCKET
 exercise provision
 [[ -s $root/stamp ]]
 # Separate, one-day test identities. No trust store changes or production certificates.

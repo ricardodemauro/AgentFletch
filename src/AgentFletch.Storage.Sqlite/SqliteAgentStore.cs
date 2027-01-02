@@ -394,13 +394,8 @@ public sealed partial class SqliteAgentStore : IHandoffStore
         string callId, CancellationToken cancellationToken) =>
         UpdateAsync(threadId, runId, expectedRevision, false, (db, row, calls, ordinal) =>
         {
-            var next = calls.FirstOrDefault(c => c.Result is null);
-            if (next == null || next.Status != InvocationStatus.Pending || next.CallId != callId)
-                throw new InvalidOperationException("Expected the next pending call.");
-            if (db.TaskRuns.Local.Any(r => r.Run == runId && r.StopRequested))
-                throw new DispatchStoppedException();
-            next.StartedUtc = DateTimeOffset.UtcNow;
-            next.Status = InvocationStatus.Executing;
+            RelationalCheckpoint.Begin(calls, callId, db.TaskRuns.Local.Any(r => r.Run == runId && r.StopRequested),
+                static () => new DispatchStoppedException());
         }, cancellationToken);
 
     public ValueTask<AgentThread> CommitAsync(Run run, long expectedRevision,
@@ -576,13 +571,7 @@ public sealed partial class SqliteAgentStore : IHandoffStore
                 if (index == calls.Count || calls[index].CallId != result.CallId || calls[index].Name != result.Name)
                     throw new ArgumentException("Unexpected result.", nameof(messages));
                 var item = calls[index++];
-                item.Status = (item.Status, result.IsError) switch
-                {
-                    (InvocationStatus.Pending, true) => InvocationStatus.Rejected,
-                    (InvocationStatus.Executing, false) => InvocationStatus.Succeeded,
-                    (InvocationStatus.Executing, true) => InvocationStatus.Uncertain,
-                    _ => throw new ArgumentException("Tool did not execute.", nameof(messages))
-                };
+                item.Status = RelationalCheckpoint.Result(item.Status, result.IsError);
                 item.Result = Transcript.EncodeResult(result);
                 item.EndedUtc = message.CreatedUtc;
             }

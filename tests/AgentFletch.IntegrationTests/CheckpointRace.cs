@@ -42,7 +42,7 @@ internal sealed class CheckpointRace(
         }
         old.StopRequested = true;
         await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => stale.SaveChangesAsync());
-        Assert.False(await DispatchAsync(prior));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => DispatchAsync(prior));
 
         // Hold a writer before commit. A proof read must wait even though an earlier
         // non-locking snapshot would not find the uncommitted operation.
@@ -96,9 +96,9 @@ internal sealed class CheckpointRace(
         await using var tx = await enter(db);
         var owner = await db.Set<TaskRunRow>().SingleAsync(t => t.Run == Run);
         var tool = await db.ToolInvocations.SingleAsync(t => t.RunId == Run);
-        if (owner.OwnerNonce != nonce || owner.StopRequested || owner.EffectHold || tool.Status != InvocationStatus.Pending)
-            return false;
-        tool.Status = InvocationStatus.Executing;
+        RelationalCheckpoint.RequireOwner(owner, nonce, leased: true);
+        if (owner.EffectHold || tool.Status != InvocationStatus.Pending) return false;
+        RelationalCheckpoint.Begin([tool], tool.CallId, owner.StopRequested, static () => new InvalidOperationException());
         await db.SaveChangesAsync();
         await tx.CommitAsync();
         Interlocked.Increment(ref _effects);
@@ -108,7 +108,7 @@ internal sealed class CheckpointRace(
         await using var barrier = await enter(recovery);
         var interrupted = await recovery.ToolInvocations.SingleAsync(t => t.RunId == Run);
         Assert.Equal(InvocationStatus.Executing, interrupted.Status);
-        interrupted.Status = InvocationStatus.Uncertain;
+        interrupted.Status = RelationalCheckpoint.Result(interrupted.Status, error: true);
         (await recovery.Set<TaskRunRow>().SingleAsync(t => t.Run == Run)).EffectHold = true;
         await recovery.SaveChangesAsync();
         await barrier.CommitAsync();
@@ -119,6 +119,6 @@ internal sealed class CheckpointRace(
     {
         Assert.True((await db.Set<TaskRunRow>().SingleAsync(t => t.Run == Run)).EffectHold);
         Assert.Equal(InvocationStatus.Uncertain, (await db.ToolInvocations.SingleAsync(t => t.RunId == Run)).Status);
-        Assert.Equal(1, await db.Set<StampRow>().CountAsync(t => t.Root == ThreadId));
+        Assert.Equal(1, await db.Set<StampRow>().CountAsync(t => t.Root == ThreadId && t.Kind == "Checkpoint"));
     }
 }

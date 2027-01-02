@@ -14,6 +14,7 @@
     <Compile Include="../../src/AgentFletch.Storage.Sqlite/ConversationModel.cs" Link="ConversationModel.cs" />
     <Compile Include="../../src/AgentFletch.Storage.Sqlite/ScheduleHistory.cs" Link="ScheduleHistory.cs" />
     <Compile Include="../../src/AgentFletch.Storage.Sqlite/TaskOwnershipRows.cs" Link="TaskOwnershipRows.cs" />
+    <Compile Include="../../src/AgentFletch.Storage.Sqlite/RelationalCheckpoint.cs" Link="RelationalCheckpoint.cs" />
     <Compile Include="../AgentFletch.IntegrationTests/ConversationValues.cs" Link="ConversationValues.cs" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
     <PackageReference Include="Npgsql" />

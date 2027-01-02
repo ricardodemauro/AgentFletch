@@ -71,6 +71,7 @@ public sealed class ConversationSchemaTests
             await Assert.ThrowsAsync<InvalidDataException>(() => store.OpenAsync("wrong"));
             await Assert.ThrowsAsync<InvalidDataException>(() => wrong.OpenAsync(stamp));
             await ExerciseServer(store, stamp, instant);
+            await CommitLoss.ExerciseAsync(root, cluster, store, stamp);
         }
     }
 
