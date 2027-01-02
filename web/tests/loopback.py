@@ -53,11 +53,14 @@ class Handler(BaseHTTPRequestHandler):
             if not self.connection.recv(1):
                 self.server.cancelled.set()
             return
+        self.reply('Loopback greeting')
+
+    def reply(self, answer):
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream')
         self.end_headers()
         data = dict(id='test', model=self.server.reply, choices=[dict(index=0, finish_reason='stop',
-                    delta=dict(content='Loopback greeting' if self.server.reply == self.server.selected else 'private-sentinel'))])
+                    delta=dict(content=answer if self.server.reply == self.server.selected else 'private-sentinel'))])
         self.wfile.write(('data: ' + json.dumps(data) + '\n\ndata: [DONE]\n\n').encode())
 
 
@@ -107,22 +110,26 @@ def api(site, server):
         server.paths.clear()
 
 
+def choose(tab, route, tag):
+    from browser import button
+    from playwright.sync_api import expect
+    dialog = tab.get_by_role('dialog')
+    approve = button(tab, 'Use selected model')
+    expect(approve).to_be_disabled()
+    button(tab, 'Check installed models').click()
+    selection = tab.get_by_role('combobox', name='Installed model', exact=True)
+    expect(selection).to_have_value('')
+    selection.select_option(route)
+    expect(dialog).to_contain_text(tag['digest'])
+    assert dialog.evaluate('e => e.scrollWidth <= e.clientWidth')
+    tab.get_by_role('checkbox').check()
+    with tab.expect_navigation():
+        approve.click()
+
+
 def browser_check(site, server):
     from playwright.sync_api import expect, sync_playwright
     from browser import button, editor, pair, state
-    def choose(tab, route, tag):
-        dialog = tab.get_by_role('dialog')
-        approve = button(tab, 'Use selected model')
-        expect(approve).to_be_disabled()
-        button(tab, 'Check installed models').click()
-        selection = tab.get_by_role('combobox', name='Installed model', exact=True)
-        expect(selection).to_have_value('')
-        selection.select_option(route)
-        expect(dialog).to_contain_text(tag['digest'])
-        assert dialog.evaluate('e => e.scrollWidth <= e.clientWidth')
-        tab.get_by_role('checkbox').check()
-        with tab.expect_navigation():
-            approve.click()
 
     outside = []
     with sync_playwright() as pw:
