@@ -151,7 +151,7 @@ def workspace(site, fixture, browser):
         button(tab, 'System').click()
         tab.reload()
         expect(tab.locator('main')).to_contain_text('Local SQLite')
-        expect(tab.locator('main')).to_contain_text('Operational console logs off')
+        expect(tab.locator('main')).to_contain_text('Operational console logs enabled · Local metrics and traces enabled')
         assert str(site.data) not in tab.locator('main').inner_text()
         button(tab, 'Providers').click()
         assert not log.exists()
