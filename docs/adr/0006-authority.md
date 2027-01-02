@@ -80,7 +80,7 @@ The fixed scripts send up to 400 characters of notes in a numbering brief, using
 
 The [single-read boundary](../../src/AgentFletch.Tools.FileSystem/SingleRead.cs)
 is internal, with a scripted client and inventory in [SQLite integration tests](../../tests/AgentFletch.IntegrationTests/SingleReadTests.cs).
-No API, web profile or network transport selects it. The existing reader grants
+No ordinary API or web profile selects it. The existing reader grants
 a directory and the session provider rejects tool options. Joining those grants
 would expose more than the owner reviewed.
 
@@ -102,13 +102,25 @@ session are trusted host inputs. Tests simulate current inventory and approval,
 not daemon verification or human consent. History can retain the plaintext
 result. Never restore the pin, approval or pending work from history.
 
-**Before web activation** bind an expiring, single-use owner ticket to that
-live pin, the exact session, revision, model generation, tag and digest,
-question and instructions. Show the exact synthetic line and both digests.
-Explain that the question and instructions go to the fixed loopback endpoint
-and a read may send the full file there. The daemon could forward data.
-Require explicit consent, a cloud-disabled daemon and blocked external egress.
-A separate tool-capable adapter must allow only this schema, reject redirects,
-check authority again at the actual send after any asynchronous wait and
-preserve paired receipts. Test cancellation, revocation and read-only reopen
-through the published browser before exposing this option. No cloud fallback.
+**Fixture-only transport.** The [published check](../../web/tests/ProviderFixture/SingleReadCheck.cs)
+runs with `dotnet ProviderFixture.dll --single-read` and requires exclusive
+use of 127.0.0.1:11434 by its synthetic Kestrel receiver before any requests.
+It exercises pairing, XSRF, the selected session model and a simulated
+[one-use confirmation](../../web/tests/ProviderFixture/ReadTicket.cs) of the
+exact agent revision, system text, question, line, tag, digests, generation,
+expiry and limits. The [adapter](../../web/tests/ProviderFixture/ReadTransport.cs)
+checks the fixed inventory before dispatch, again after connection before
+writing the body, and before accepting the result. Only the matched successful
+read permits sending the line and receipt metadata. Lost replies do not
+authorize retries. Inventory checks cannot rule out a daemon switching models
+after a check. Revocation cannot recall bytes already sent.
+
+**Before web activation** provide an authenticated same-origin review screen
+and server-side ticket lifetime tied to the pin. Show the exact review and
+require explicit consent. The local daemon receives the displayed system text
+(including agent identity), question, model tag and read schema, then the call
+and read result. It could forward data. Require a cloud-disabled daemon and
+blocked external egress. Keep the old profile restrictions and no cloud fallback.
+Test revocation, cancellation, ticket disposal, origin checks and read-only
+reopen through the published browser. The fixture proves neither human consent
+nor compatibility with an installed daemon.

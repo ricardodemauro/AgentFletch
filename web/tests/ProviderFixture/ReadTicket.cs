@@ -1,0 +1,73 @@
+using AgentFletch;
+using AgentFletch.Storage.Sqlite;
+using AgentFletch.Tools.FileSystem;
+
+// Test-only. The authenticated session and pinned file stay server-side.
+// Only a paired, explicitly consenting owner can exchange this exact review.
+internal sealed class ReadTicket : IDisposable
+{
+    internal const string FileText = "The demo opens on Tuesday.\n";
+    internal const string Instructions = "Read README.md once. Cite the source.";
+    internal const string Question = "When does the demo open?";
+    internal sealed record Review(Guid Nonce, string Binding, string SystemText, string Prompt,
+        SingleRead.Model Model, string File, string Text, string Digest, DateTimeOffset ExpiresUtc,
+        string Disclosure);
+
+    private readonly Owner _owner;
+    private readonly SessionOllama _settings;
+    private readonly SqliteAgentStore _store;
+    private readonly CancellationToken _session;
+    private readonly CancellationToken _lease;
+    private readonly SingleRead _pin;
+    private int _used;
+    internal Review Pending { get; }
+
+    internal ReadTicket(Owner owner, HttpContext request, SessionOllama settings, SqliteAgentStore store,
+        AgentRevision row, string root, TimeProvider clock)
+    {
+        if (!owner.MutationAllowed(request.Request) || !owner.Authorized(request, out _session) ||
+            settings.Eligible(_session) is not { } generation ||
+            settings.LocalSelection(generation, _session) is not { Model: LoopbackOllama.Model } installed ||
+            row.Instructions != Instructions || row.Name != "Verifier")
+            throw new UnauthorizedAccessException();
+        _owner = owner;
+        _settings = settings;
+        _store = store;
+        _lease = settings.Grant(generation, _session);
+        var model = new SingleRead.Model(installed.Model, installed.Digest, generation);
+        var digest = Document.Hash(System.Text.Encoding.UTF8.GetBytes(FileText));
+        Pending = new(Guid.NewGuid(), row.Binding, new AgentIdentity(row.Id.ToString("N"), row.Name).Compose(Instructions),
+            Question, model, "README.md", FileText, digest, clock.GetUtcNow().AddMinutes(2),
+            "One run within two minutes, up to 90 seconds and two requests of 512 completion tokens each. " +
+            "Send the displayed system text, question, model tag and read_file schema to 127.0.0.1:11434. " +
+            "After one read, send the call, file line, size and digest there too. The daemon could forward data. " +
+            "Only approve with cloud disabled and external egress blocked. History retains the result.");
+        _pin = new(root, new(row, model, Question, digest), _session, clock);
+    }
+
+    internal async Task<RunResult> Approve(HttpContext request, Review exact, bool consent)
+    {
+        if (!consent || exact != Pending || !_owner.MutationAllowed(request.Request) ||
+            !_owner.Authorized(request, out var session) || session != _session ||
+            !Active() || Interlocked.Exchange(ref _used, 1) != 0)
+            throw new UnauthorizedAccessException();
+
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(_lease, request.RequestAborted);
+        using var client = new ReadTransport(Pending, Current);
+        return await _pin.RunAsync(_store, session, _pin.Pending,
+            () => Active() ? (Pending.Model, client) : null, stop.Token, Verify);
+
+        bool Active() => !_lease.IsCancellationRequested && !_session.IsCancellationRequested &&
+            _settings.LocalSelection(Pending.Model.Generation, _session) is { } local &&
+            local.Model == Pending.Model.Tag && local.Digest == Pending.Model.Digest;
+
+        async ValueTask<bool> Current(CancellationToken ct) =>
+            Active() && !stop.IsCancellationRequested && await _pin.CurrentAsync(_store, ct) &&
+            !stop.IsCancellationRequested && Active();
+
+        async ValueTask<SingleRead.Model?> Verify(ModelContext _, CancellationToken ct) =>
+            await Current(ct) && await client.Installed(ct) ? Pending.Model : null;
+    }
+
+    public void Dispose() => _pin.Dispose();
+}

@@ -221,4 +221,36 @@ public sealed class SingleReadTests : IDisposable
         Assert.Equal(batch ? 0 : 1, snapshot.Invocations.Length);
         Assert.Equal(batch ? 1 : 2, client.Requests.Length);
     }
+
+    private sealed class Retire(InvocationStatus status, Action revoke)
+        : Microsoft.EntityFrameworkCore.Diagnostics.DbTransactionInterceptor
+    {
+        public override void TransactionCommitted(System.Data.Common.DbTransaction transaction,
+            Microsoft.EntityFrameworkCore.Diagnostics.TransactionEndEventData eventData)
+        {
+            if (eventData.Context is ConversationDb db && db.ToolInvocations.Local.Any(i => i.Status == status))
+                revoke();
+        }
+    }
+
+    [Theory]
+    [InlineData(InvocationStatus.Pending, InvocationStatus.Rejected)]
+    [InlineData(InvocationStatus.Executing, InvocationStatus.Uncertain)]
+    public async Task RetirementAtReservationDoesNotReleaseFileOrReplay(InvocationStatus checkpoint, InvocationStatus expected)
+    {
+        if (!OperatingSystem.IsLinux() || RuntimeInformation.ProcessArchitecture != Architecture.X64) return;
+        var (store, pin) = await Prepare();
+        using var grant = pin;
+        using var client = new ScriptedChatClient(Read(), Answer());
+        var monitored = new SqliteAgentStore(store, new Retire(checkpoint, () => _model = _model with { Generation = Guid.Empty }));
+        var result = await grant.RunAsync(monitored, _session.Token, grant.Pending, () => (_model, client), Token, Inventory);
+        Assert.NotEqual(RunStatus.Completed, result.Run.Status);
+        var reopened = await SqliteAgentStore.OpenExistingAsync(_home.FullName, Token);
+        var state = await reopened.ReadAsync(result.Run.ThreadId, Token);
+        var receipt = Assert.Single(state.Invocations);
+        Assert.Equal(expected, receipt.Status);
+        Assert.DoesNotContain("Tuesday", receipt.Result?.Text ?? "");
+        Assert.Single(state.Runs);
+        Assert.Single(client.Requests);
+    }
 }
