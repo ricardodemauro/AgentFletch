@@ -26,6 +26,7 @@ internal sealed partial class ConversationDb
 
     private static void ConfigureSchedules(ModelBuilder model)
     {
+        ConfigureReservations(model);
         var timeout = model.Entity<ScheduleTimeoutRow>();
         timeout.HasKey(t => t.RunId);
         timeout.HasOne<RunRow>().WithOne().HasForeignKey<ScheduleTimeoutRow>(t => t.RunId).OnDelete(DeleteBehavior.Restrict);
