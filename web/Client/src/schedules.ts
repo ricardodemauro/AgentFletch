@@ -1,4 +1,4 @@
-import { Component, DestroyRef, inject, input, output, signal } from '@angular/core';
+import { afterNextRender, Component, DestroyRef, ElementRef, inject, Injector, input, output, signal, viewChild } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom, Observable } from 'rxjs';
@@ -42,6 +42,8 @@ export class Schedules {
   locked = output<void>();
   private http = inject(HttpClient);
   private life = inject(DestroyRef);
+  private injector = inject(Injector);
+  private conflictNotice = viewChild<ElementRef>('conflictNotice');
   private api = '/api/schedules';
   private operation = crypto.randomUUID();
   private original = '';
@@ -77,7 +79,7 @@ export class Schedules {
     this.load();
   }
 
-  private async request<T>(work: Observable<T>, accept: (data: T) => void, mutation = false) {
+  private async request<T>(work: Observable<T>, accept: (data: T) => void, mutation?: 'create' | 'edit' | 'action') {
     if (this.busy()) return;
     this.busy.set(true);
     this.error.set('');
@@ -88,6 +90,12 @@ export class Schedules {
       if (this.life.destroyed) return;
       const code = e instanceof HttpErrorResponse ? e.status : 0;
       if (code === 401) return this.locked.emit();
+      if (code === 409 && mutation === 'edit') {
+        this.preview.set(null);
+        this.draftConflict.set(true);
+        afterNextRender(() => this.conflictNotice()?.nativeElement.focus(), {injector: this.injector});
+        return;
+      }
       this.error.set(code === 409 ? 'This draft changed in another tab. Refresh before editing again.'
         : code === 400 ? 'Check the title, instructions, time, days and time zone.'
         : code === 404 ? 'Schedule or run unavailable.'
@@ -146,7 +154,7 @@ export class Schedules {
       this.operation = crypto.randomUUID();
       if (!this.id) this.open.emit('/schedules/' + result.id);
       else queueMicrotask(() => this.history());
-    }, true);
+    }, this.id ? 'edit' : 'create');
   }
   grantMinutes = 60;
   script(action:string, run?:string) {
@@ -157,11 +165,11 @@ export class Schedules {
     void this.request(this.http.post(this.api + '/' + this.id + '/script/' + action, {
       operation:crypto.randomUUID(), version:detail.version, permit:detail.script!.permit, run,
       minutes:action==='approve' ? this.grantMinutes : undefined
-    }), () => queueMicrotask(() => this.history(0, expectedVersion)), true);
+    }), () => queueMicrotask(() => this.history(0, expectedVersion)), 'action');
   }
   change(action: string, run?: string) {
     void this.request(this.http.post(this.api + '/' + this.id + '/' + action,
-      {operation:crypto.randomUUID(), version:this.detail()!.version, run}), () => queueMicrotask(() => this.history()), true);
+      {operation:crypto.randomUUID(), version:this.detail()!.version, run}), () => queueMicrotask(() => this.history()), 'action');
   }
   executions = signal<RunPage | null>(null);
   outcome = signal('');

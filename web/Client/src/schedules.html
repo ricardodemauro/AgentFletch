@@ -139,7 +139,8 @@
         @else { <p>Planning only · No automatic runs, catch-up or Run now.</p> }
       }
       @if (draftConflict()) {
-        <p role="alert">The schedule changed again. Copy your unsaved draft before reloading the current schedule.</p>
+        <p #conflictNotice role="alert" tabindex="-1">The schedule may have changed in another tab. This copy is read-only. Copy any unsaved changes before leaving.</p>
+        <a [href]="'/schedules/' + id" target="_blank" rel="noopener noreferrer">Open current schedule in a new tab</a>
         <label>Unsaved title<input readonly [value]="draft.title"></label>
         <label>Unsaved instructions<textarea readonly rows="4" [value]="draft.instruction"></textarea></label>
         @if (elapsed) {
