@@ -95,6 +95,12 @@ Local Outline numbers lines and ignores instructions. To use a template with a m
 
 Close the screen and choose your saved revision in **New chat**. Editing creates another revision. Archived and superseded chats stay readable. Back protects a pending edit, but a full page reload discards unsaved drafts.
 
+## Check access and local status
+
+In **Settings**, open **Workspaces** or **Skills**. The first section shows what the operator offers. Current assignments show which agents have access. **Manage agents** opens the same revision and permission review as **My agents**. Skills do not confer access to files. On the normal launch, an empty offer is expected. See the optional local reader below for the separate synthetic export.
+
+**System** shows the approximate session end, local log and trace status, and backup guidance. It never displays the logs or performs a live backup.
+
 ## Stop, restore or start fresh
 
 * **Sign out** ends browser access and rotates the code. Stop the process with Ctrl+C in its terminal. To resume, run `./start-demo` again, pair with the **new** code and open the saved chat. After any interruption check history and pending messages before resending.

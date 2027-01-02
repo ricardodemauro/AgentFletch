@@ -243,7 +243,19 @@ internal static class WebEntry
 
         IResult Index() => Results.File(Path.Combine(root, "index.html"), "text/html");
         app.MapGet("/", Index);
-        if (definitions != null) app.MapGet("/agents", Index);
+        if (definitions != null)
+        {
+            app.MapGet("/agents", Index);
+            app.MapGet("/settings/workspaces", Index);
+            app.MapGet("/settings/skills", Index);
+            app.MapGet("/settings/system", Index);
+            app.MapGet("/api/system", () => new
+            {
+                container = containerCertificate != null,
+                logs = operations.Enabled,
+                telemetry = telemetry.Enabled
+            });
+        }
         if (unified) app.MapGet("/settings/providers", Index);
         app.MapGet("/starship.svg", () => Results.File(Path.Combine(root, "starship.svg"), "image/svg+xml"));
         app.MapGet("/favicon.ico", () => Results.NoContent());

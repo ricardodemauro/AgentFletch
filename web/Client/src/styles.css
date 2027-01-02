@@ -381,3 +381,7 @@ af-agent-editor dialog {
 .agent-grid .entry { margin:0; text-align:left; padding:16px; border-radius:14px; align-content:start; box-shadow:var(--shadow-sheet); min-width:0 }
 .agent-sheet details { margin:16px 0; padding:12px 0; border-block:1px solid var(--color-rule) }
 .agent-sheet summary { cursor:pointer; color:var(--color-jade) }
+.settings-tabs { display:flex; flex-wrap:wrap; gap:4px; margin-bottom:22px; border-bottom:1px solid var(--color-rule); padding-bottom:10px }
+.settings-tabs button { flex:auto; min-height:44px }
+.settings-tabs [aria-current=page] { background:var(--color-mist); color:var(--color-pine); font-weight:500 }
+.providers h3 { font-size:1rem; font-weight:500; margin:0 }

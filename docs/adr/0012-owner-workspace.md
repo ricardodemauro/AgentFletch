@@ -16,12 +16,18 @@ The paired local `/agents` route uses the existing native dialog as a full-scree
 
 The editor reads the owner definition API. A template supplies text only. Duplicate starts an independent create with the displayed name and instructions, Local Outline and no grants, history, revision identity or approval ticket. Only explicitly selected eligible bindings can enter the existing review and save flow. Advanced shows enforced bounds. There is no owner-supplied limit override.
 
+## Settings sections
+
+After local pairing, Workspaces and Skills distinguish an available operator export from current assignments projected by the host. The views consume the definition menu and the same agent details as chat. Only the agent editor can submit changes for review. An absent export is an empty state, never a path picker or a grant. Legacy launches keep their existing provider controls.
+
+System reports the session expiry estimate, SQLite storage guidance and local diagnostics status. The authenticated local `/api/system` returns three booleans for container mode, operational logging and telemetry. No logs, connection strings, file paths or keys are exposed. Backup remains a stopped host operation.
+
 ## Remaining acceptance
 
 - [#256](https://github.com/ricardodemauro/AgentFletch/issues/256) · Providers. Preserve drafts across settings reload without silently transferring text to another destination. Evaluate explicit cloud metadata refresh only against approved routes. Same-model reconnect would require reviewed history disclosure, new authorization and reconciliation first. Persistent keys need a separate vault decision.
-- [#257](https://github.com/ricardodemauro/AgentFletch/issues/257) · Keep Chat as home. Changing limits would need runtime support and a separate decision. Settings → Workspaces and Skills should show permitted scope and explicit grants from existing policies. A recipe cannot grant tools.
+- [#257](https://github.com/ricardodemauro/AgentFletch/issues/257) · Keep Chat as home. Changing limits would need runtime support and a separate decision. Arbitrary folders and new skill installation are outside this scope. A recipe cannot grant tools.
 - [#258](https://github.com/ricardodemauro/AgentFletch/issues/258) · Keep Schedules and history on their existing route. Verify one-time and recurring availability and restrictions. No unattended provider authorization.
-- [#260](https://github.com/ricardodemauro/AgentFletch/issues/260) · Settings → System should expose safe storage, stopped backup, security and troubleshooting guidance. Verify all seven destinations on fresh desktop and mobile, from pairing through a permitted task and restart. No placeholders, duplicate state or telemetry uploads.
+- [#260](https://github.com/ricardodemauro/AgentFletch/issues/260) · Verify all seven destinations on fresh desktop and mobile, from pairing through a permitted task and restart. No placeholders, duplicate state or telemetry uploads.
 
 ## Evidence
 

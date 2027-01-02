@@ -1,3 +1,4 @@
+import { AccessSettings } from './access-settings';
 import { ReadSample } from './read-sample';
 import { AgentEditor } from './agent-editor';
 import { OllamaSettings } from './ollama-settings';
@@ -43,7 +44,7 @@ type Event =
 
 @Component({
   selector: 'af-chat',
-  imports: [ReadSample, AgentEditor, OllamaSettings, ScheduleApproval, Schedules, DatePipe, ReviewPanel, Markdown, DraftReview],
+  imports: [AccessSettings, ReadSample, AgentEditor, OllamaSettings, ScheduleApproval, Schedules, DatePipe, ReviewPanel, Markdown, DraftReview],
   templateUrl: './chat.html'
 })
 class Chat {
@@ -220,19 +221,27 @@ class Chat {
 
   drawer = signal(false);
   hasSchedules = signal(false);
-  settingsOpen = signal(false);
+  settingsPage = signal('');
+  settingsOpen() { return !!this.settingsPage(); }
+  settingsTabs() {
+    const tabs = ['Workspaces', 'Skills', 'System'];
+    return this.sessionModel()?.workspace ? ['Providers', ...tabs] : tabs;
+  }
+  expires = signal('');
   skipSetup = signal(false);
   private settingsDraft?: {agent:string; model:string; revision?:string; text:string;
     autoQuestion:boolean; autoResult:boolean; keepOpen:boolean};
-  settings(navigate = true) {
+  settings(navigate = true, page = this.settingsTabs()[0].toLowerCase()) {
+    if (page === this.settingsPage()) return;
     if (!this.settingsOpen() && !this.active() && !this.schedulePath() && this.draft()) {
       this.settingsDraft = {agent:this.agent(), model:this.modelId(), revision:this.sessionModel()?.revision,
         text:this.draft(), autoQuestion:this.autoQuestion(), autoResult:this.autoResult(), keepOpen:this.keepOpen()};
     }
     this.remember();
     this.clear();
-    this.settingsOpen.set(true);
-    if (navigate) history.pushState(null, '', '/settings/providers');
+    this.settingsPage.set(page);
+    if (page === 'skills' || page === 'workspaces') void this.refreshAgents();
+    if (navigate) history.pushState(null, '', '/settings/' + page);
   }
   prepareTest() {
     if (this.providerStale() || !this.sessionModel()?.configured) return;
@@ -300,7 +309,7 @@ class Chat {
     this.autoResult.set(true);
     this.keepOpen.set(false);
     this.drawer.set(false);
-    this.settingsOpen.set(false);
+    this.settingsPage.set('');
     this.schedulePath.set('');
     this.state.set('Connecting');
   }
@@ -332,6 +341,7 @@ class Chat {
       if (!info.authenticated) return this.lock();
       this.hasSchedules.set(info.schedules);
       window.clearTimeout(this.sessionTimer);
+      this.expires.set(new Date(Date.now() + info.remainingMs).toLocaleString());
       this.sessionTimer = window.setTimeout(() => this.lock(), info.remainingMs + 1);
       const agents = await firstValueFrom(this.http.get<AgentDetails[]>('/api/agents/details'));
       if (gen !== this.generation) return;
@@ -437,7 +447,8 @@ class Chat {
       this.managing.set(false);
       if (location.pathname === this.returnPath) return;
     }
-    if (this.sessionModel()?.workspace && location.pathname === '/settings/providers') return this.settings(false);
+    const tab = this.settingsTabs().find(t => location.pathname === '/settings/' + t.toLowerCase());
+    if (this.hasSchedules() && tab) return this.settings(false, tab.toLowerCase());
     if (this.hasSchedules() && location.pathname.split('/')[1] === 'schedules')
       return this.schedules(location.pathname, false);
     const id = location.pathname.split('/')[2];
