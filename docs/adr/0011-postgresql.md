@@ -150,3 +150,25 @@ committed archive defeats a waiting admission. After a server restart a fresh
 test process checks the two admitted historical threads, removed selection
 and terminal archive. This tests concurrent connections and stopped restart,
 not loss of a running owner.
+
+### Interactive admission boundary
+
+[InteractiveLedger](../../src/AgentFletch.Storage.Sqlite/InteractiveLedger.cs)
+shares the store's EF checks, run, first message and queue transitions. The
+SQLite caller still owns its transaction, continuation validation, task
+checkpoint, file lease and commit policy. PostgreSQL currently calls these
+operations **only in tests**, inside the provisioned writer barrier. It
+does not own a production lease or dispatch a model.
+
+[Two test processes](../../tests/AgentFletch.PostgreSqlTests/InteractiveRace.cs)
+observe the same idle thread. The lock holder waits for database evidence of
+a blocked writer, then commits a run, user message and queued input together.
+The loser must reject the stale start, append and clear. After an exact clear
+and new append, server restart must preserve one run, one message and the
+next monotonic input position. Rolling back a steering claim leaves the input
+pending. A retired revision and a schedule root must refuse ordinary admission.
+
+This leaves real dispatch fencing, committed steering with its checkpoint,
+task-root queue stamps, arbitrary command identifier encoding (including NUL),
+process loss and commit acknowledgement loss open. An active run in this
+fixture is a row to inspect on restart, never a signal to retry work.

@@ -7,12 +7,6 @@ namespace AgentFletch.Storage.Sqlite;
 public sealed partial class SqliteAgentStore
 {
     internal ConversationDb OpenContext() => new(_options);
-
-    private static async Task RequireInteractiveAsync(ConversationDb db, Guid thread, CancellationToken token)
-    {
-        if (await db.Schedules.AnyAsync(s => s.ThreadId == thread, token))
-            throw new InvalidOperationException("Dedicated schedule root.");
-    }
 }
 
 internal sealed partial class ConversationDb
