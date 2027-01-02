@@ -34,7 +34,10 @@ internal static class QueueOutcome
         Assert.Equal(1, active.Revision);
         Assert.Equal(active.Revision, saved.Revision);
         Assert.Equal(RunStatus.Running, saved.Status);
-        Assert.Equal(RunId, (await db.Messages.SingleAsync(m => m.ThreadId == active.Id)).RunId);
+        var message = Transcript.Read(await db.Messages.SingleAsync(m => m.ThreadId == active.Id));
+        Assert.Equal(RunId, message.RunId);
+        Assert.Equal(MessageRole.User, message.Role);
+        Assert.Equal("Commit fixture", Assert.IsType<TextBlock>(Assert.Single(message.Content)).Text);
         Assert.False(await db.ToolInvocations.AnyAsync(i => i.RunId == RunId));
 
         var queue = await db.QueuedInputs.Where(i => i.ThreadId == active.Id).ToListAsync();
