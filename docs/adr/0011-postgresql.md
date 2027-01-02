@@ -1,6 +1,6 @@
 # 0011 · Optional PostgreSQL storage
 
-Recorded 2027-01-02 · Accepted, offline mapping check only · Supersedes none · Superseded by none
+Recorded 2027-01-02 · Accepted, conversation mapping tests only · Supersedes none · Superseded by none
 
 **Context** — The owner selected PostgreSQL as a second EF Core provider.
 [Canonical evidence](0002-storage.md) must survive process loss and competing
@@ -36,10 +36,11 @@ new partial-commit states. Defer MySQL and multi-host operation.
 
 1. Isolate the approved Npgsql 10.0.4 driver and EF provider. Lock and audit the
    graph. Compare the existing SQLite snapshot, migration fixtures, lease and
-   admission tests, package consumers and Pi replay. The offline
+   admission tests, package consumers and Pi replay. The
    [probe](../../tests/AgentFletch.PostgreSqlTests/ConversationSchemaTests.cs)
    generates PostgreSQL DDL for conversations only. It exercises quoted predicates
-   and UTC ticks. It opens no connection and does not establish server parity.
+   and UTC ticks. The default probe opens no connection. CI also exercises an isolated server.
+   Neither enables a PostgreSQL store.
 2. Before activation, test explicit offline provisioning with a separate DDL
    role, verified TLS, private credentials, least privilege and exact schema
    validation. Reject unsupported versions, wrong identities, conflicting
@@ -65,3 +66,14 @@ and `dotnet test --project tests/AgentFletch.PostgreSqlTests --no-restore`.
 The optional project stays outside the default solution and web publish.
 The [notices](../../tests/AgentFletch.PostgreSqlTests/Npgsql-notices.txt)
 identify the upstream source for each approved package.
+
+
+For server validation run `bash tests/AgentFletch.PostgreSqlTests/server.sh`
+after the build, only on a disposable Linux runner with PostgreSQL 18 or 16
+already installed under /usr/lib/postgresql. The harness provisions its own
+temporary cluster with peer authentication, no TCP listener and no system
+service changes. It tests the generated schema, tick round trip, stale save,
+duplicate running-thread refusal and persistence across a server restart.
+It stops the cluster and leaves the private files to the disposable runner.
+This does not exercise application migrations, TLS, role separation, leases,
+task or schedule recovery, or any provider selector.
