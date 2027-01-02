@@ -205,3 +205,21 @@ inspection instance and cross the due slot with readable history, zero claims
 and zero model or tool calls. Require exclusive operator reconciliation of
 effects since the backup and a separate explicit activation. Neither a copied
 installation ID nor an advisory lock coordinates independent databases.
+
+### Process loss inside COMMIT
+
+The Linux [queue test](../../tests/AgentFletch.PostgreSqlTests/QueueOutcome.cs)
+uses the same EF append as SQLite. A disposable deferred foreign key outside
+the application schema lets the [coordinator](../../tests/AgentFletch.PostgreSqlTests/commit-window.py)
+block an actual COMMIT. It confirms the writer backend, blocker and active
+statement, stops only its own client process, then checks the blockage again.
+Changing the referenced key forces rejection. Rolling back a different key
+change permits commit of a distinct command. A fresh process acquires the
+writer barrier and checks the exact run, queue and initial message before
+the stopped client exits. Reopen checks the one surviving pending input.
+Neither command is retried.
+
+This establishes outcomes when a process cannot consume the reply. It says
+nothing about whether bytes reached a socket. It does not implement general
+queue idempotency, operation-stamp recovery for task checkpoints, or an
+operational provider. No external action runs in either case.
