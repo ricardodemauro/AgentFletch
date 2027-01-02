@@ -55,3 +55,4 @@
 !web/Client/src/*.html
 !web/Client/src/*.css
 !web/Notices/*.txt
+!web/Client/src/starship.svg

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-labelledby="name">
+  <title id="name">AgentFletch launching starship</title>
+  <g transform="rotate(36 24 24)">
+    <path fill="#eb5637" d="M18 33Q17 39 24 50Q31 39 30 33Z"/>
+    <path fill="#ffd269" d="M21 34Q20 38 24 44Q28 38 27 34Z"/>
+    <path fill="#233e4b" stroke="#fbfaf6" stroke-width="1.4" stroke-linejoin="round" d="M17 16Q6 22 6 37L18 32H30L42 37Q42 22 31 16Z"/>
+    <path fill="#078374" stroke="#fbfaf6" stroke-width="1.4" d="M24-2C14 7 12 20 17 32H31C36 20 34 7 24-2Z"/>
+    <path fill="#34b99a" d="M24-1C15 8 13 20 17.5 31H24Z"/>
+    <circle cx="24" cy="15" r="5" fill="#183745" stroke="#fffdf7" stroke-width="2.3"/>
+  </g>
+</svg>
