@@ -207,7 +207,13 @@ class Chat {
   hasSchedules = signal(false);
   settingsOpen = signal(false);
   skipSetup = signal(false);
+  private settingsDraft?: {agent:string; model:string; revision?:string; text:string;
+    autoQuestion:boolean; autoResult:boolean; keepOpen:boolean};
   settings(navigate = true) {
+    if (!this.settingsOpen() && !this.active() && !this.schedulePath() && this.draft()) {
+      this.settingsDraft = {agent:this.agent(), model:this.modelId(), revision:this.sessionModel()?.revision,
+        text:this.draft(), autoQuestion:this.autoQuestion(), autoResult:this.autoResult(), keepOpen:this.keepOpen()};
+    }
     this.remember();
     this.clear();
     this.settingsOpen.set(true);
@@ -215,6 +221,8 @@ class Chat {
   }
   prepareTest() {
     if (this.providerStale() || !this.sessionModel()?.configured) return;
+    if (this.settingsDraft && !confirm('Discard the unsent new chat draft and prepare a separate test message?')) return;
+    this.settingsDraft = undefined;
     this.select();
     this.choose('Assistant');
     this.draft.set('Reply with a short greeting.');
@@ -287,6 +295,7 @@ class Chat {
     window.clearTimeout(this.sessionTimer);
     this.clear();
     this.drafts.clear();
+    this.settingsDraft = undefined;
     this.threads.set([]);
     this.catalogRead++;
     this.managing.set(false);
@@ -412,14 +421,20 @@ class Chat {
   select(thread?: Thread, navigate = true) {
     this.remember();
     this.clear();
-    const saved = thread && this.drafts.get(thread.id);
+    const unsent = thread ? undefined : this.settingsDraft;
+    const saved = thread ? this.drafts.get(thread.id) : unsent;
     this.draft.set(saved?.text ?? '');
     if (saved) {
       this.autoQuestion.set(saved.autoQuestion);
       this.autoResult.set(saved.autoResult);
       this.keepOpen.set(saved.keepOpen);
     }
-    this.choose(thread?.agentId ?? this.agents()[0].agent);
+    this.choose(thread?.agentId ?? (unsent ? unsent.agent : this.agents()[0].agent));
+    if (unsent) {
+      this.settingsDraft = undefined;
+      // Never substitute the current default for an unsent draft's original destination.
+      this.modelId.set(!this.providerStale() && unsent.revision === this.sessionModel()?.revision ? unsent.model : '');
+    }
     if (navigate) history.pushState(null, '', thread ? '/t/' + thread.id : '/');
     if (thread) this.connect(thread);
     else this.state.set('Ready');
