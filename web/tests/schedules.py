@@ -508,6 +508,7 @@ def verify(site, fixture, browser):
         expect(tab.get_by_label("Assigned agent")).to_be_disabled()
         assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
         peer = context.new_page()
+        peer.set_viewport_size({"width": 320, "height": 720})
         peer.goto(draft_link)
         expect(peer.locator(".times div")).to_have_count(5)
         expect(peer.get_by_label("Offline catch-up")).to_have_value("0")
@@ -519,6 +520,18 @@ def verify(site, fixture, browser):
         button(peer, "Preview times").click()
         button(peer, "Save draft").click()
         expect(peer.get_by_role("alert")).to_contain_text("another tab")
+
+        expect(peer.get_by_role("alert")).to_be_focused()
+        expect(button(peer, "Save draft")).to_have_count(0)
+        expect(peer.get_by_label("Unsaved title")).to_have_value("Stale")
+        assert peer.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        with peer.expect_popup() as opened:
+            peer.get_by_role("link", name="Open current schedule in a new tab").press("Enter")
+        current = opened.value
+        expect(current.get_by_label("Title", exact=True)).to_have_value("Monday recap")
+        expect(current.get_by_text("Paused · Revision 2")).to_be_visible()
+        current.close()
+        expect(peer.get_by_label("Unsaved title")).to_have_value("Stale")
 
         # A transport failure must stay visible outside the chat composer.
         held = []
