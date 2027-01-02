@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
@@ -91,4 +92,73 @@ internal static class RelationalCheckpoint
         (InvocationStatus.Executing, true) => InvocationStatus.Uncertain,
         _ => throw new ArgumentException("Tool did not execute.", "messages")
     };
+
+    // The caller holds the writer barrier and supplies the live or recovery ownership fence.
+    internal static async Task TerminateAsync(ConversationModel db, ThreadRow thread, Guid root, Run terminal,
+        long ordinal, ImmutableArray<AgentMessage> messages, Action<TaskRunRow> authorize, CancellationToken token)
+    {
+        if (thread.ActiveRunId != terminal.Id || terminal.ThreadId != thread.Id)
+            throw new InvalidDataException("Inconsistent delegation data.");
+        var owner = await db.Set<TaskRunRow>().SingleAsync(x => x.Run == terminal.Id && x.Root == root, token);
+        authorize(owner);
+        var run = await db.Runs.SingleAsync(x => x.Id == terminal.Id && x.Status == RunStatus.Running && x.Revision == thread.Revision, token);
+        var calls = await db.ToolInvocations.Where(x => x.RunId == terminal.Id).OrderBy(x => x.Position).ToListAsync(token);
+        Apply(db, run, calls, ordinal, terminal with { DeliveryId = null }, messages);
+        thread.Revision = run.Revision = checked(thread.Revision + 1);
+        run.EndedUtc = thread.UpdatedUtc;
+        thread.ActiveRunId = null;
+    }
+
+    internal static void Apply(ConversationModel db, RunRow row, List<InvocationRow> calls, long ordinal,
+        Run run, ImmutableArray<AgentMessage> messages)
+    {
+        if (run.DeliveryId != null || run.ContinuationOf != row.ContinuationOf || run.Input != row.Input || run.ModelCalls < row.ModelCalls || run.ToolCalls < row.ToolCalls ||
+            !Enum.IsDefined(run.Status) || run.Status == RunStatus.Created ||
+            (run.Failure is { } failure && (!Enum.IsDefined(failure) || run.Status != RunStatus.Failed)))
+            throw new ArgumentException("Invalid run update.", nameof(run));
+
+        var index = calls.TakeWhile(c => c.Result != null).Count();
+        var ids = calls.Select(c => c.CallId).ToHashSet(StringComparer.Ordinal);
+        foreach (var message in messages)
+        {
+            if (message == null || message.ThreadId != row.ThreadId || message.RunId != row.Id ||
+                message.Ordinal != ordinal++ || message.Role == MessageRole.User)
+                throw new ArgumentException("Expected consecutive output for this run.", nameof(messages));
+            if (message.Role == MessageRole.Assistant && index != calls.Count)
+                throw new ArgumentException("Missing tool result.", nameof(messages));
+            foreach (var call in message.Content.OfType<ToolCallBlock>())
+            {
+                if (!ids.Add(call.CallId))
+                    throw new ArgumentException("Repeated call.", nameof(messages));
+                var item = new InvocationRow
+                {
+                    RunId = run.Id,
+                    CallId = call.CallId,
+                    Name = call.Name,
+                    Position = calls.Count,
+                    Arguments = call.Arguments.GetRawText(),
+                    RequestedUtc = message.CreatedUtc,
+                    Status = InvocationStatus.Pending
+                };
+                calls.Add(item);
+                db.ToolInvocations.Add(item);
+            }
+            foreach (var result in message.Content.OfType<ToolResultBlock>())
+            {
+                if (index == calls.Count || calls[index].CallId != result.CallId || calls[index].Name != result.Name)
+                    throw new ArgumentException("Unexpected result.", nameof(messages));
+                var item = calls[index++];
+                item.Status = RelationalCheckpoint.Result(item.Status, result.IsError);
+                item.Result = Transcript.EncodeResult(result);
+                item.EndedUtc = message.CreatedUtc;
+            }
+            db.Messages.Add(Transcript.Write(message));
+        }
+        if (calls.Count != run.ToolCalls || (run.Status != RunStatus.Running && index != calls.Count))
+            throw new ArgumentException("Invalid checkpoint.", nameof(run));
+        row.ModelCalls = run.ModelCalls;
+        row.ToolCalls = run.ToolCalls;
+        row.Status = run.Status;
+        row.Failure = run.Failure;
+    }
 }

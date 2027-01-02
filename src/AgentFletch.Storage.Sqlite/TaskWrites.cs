@@ -367,19 +367,15 @@ public sealed partial class SqliteAgentStore : IPersistentTaskStore
             }
             if (change.Terminal is { } terminal)
             {
-                Require(thread.ActiveRunId == terminal.Id && terminal.ThreadId == thread.Id);
-                var owner = await db.TaskRuns.SingleAsync(x => x.Run == terminal.Id && x.Root == root, token);
-                if (change.Recovery == null)
-                    RequireOwner(owner);
-                else
-                    Require(change.Recovery.OwnerNonce == owner.OwnerNonce && change.Recovery.Revision == thread.Revision);
-                var run = await db.Runs.SingleAsync(x => x.Id == terminal.Id && x.Status == RunStatus.Running && x.Revision == thread.Revision, token);
-                var calls = await db.ToolInvocations.Where(x => x.RunId == terminal.Id).OrderBy(x => x.Position).ToListAsync(token);
-                Apply(db, run, calls, expected.Messages.Length, terminal with { DeliveryId = null },
-                    change.Final != null ? [change.Final] : change.InterruptedPairs);
-                thread.Revision = run.Revision = checked(thread.Revision + 1);
-                run.EndedUtc = thread.UpdatedUtc;
-                thread.ActiveRunId = null;
+                await RelationalCheckpoint.TerminateAsync(db, thread, root, terminal,
+                    expected.Messages.Length, change.Final != null ? [change.Final] : change.InterruptedPairs,
+                    owner =>
+                    {
+                        if (change.Recovery == null)
+                            RequireOwner(owner);
+                        else
+                            Require(change.Recovery.OwnerNonce == owner.OwnerNonce && change.Recovery.Revision == thread.Revision);
+                    }, token);
             }
         }
         await WriteLedgerAsync(db, change, delta, token);

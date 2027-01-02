@@ -375,7 +375,7 @@ public sealed partial class SqliteAgentStore : IHandoffStore
             if (batch.IsEmpty)
                 return;
             InputQueue.CheckBoundary(run, final, calls.Any(c => c.Result == null));
-            Apply(db, row, calls, ordinal, CheckpointRun(db, run), final == null ? [] : [final]);
+            RelationalCheckpoint.Apply(db, row, calls, ordinal, CheckpointRun(db, run), final == null ? [] : [final]);
             inputs = InputQueue.Messages(batch, run, ordinal + (final == null ? 0 : 1));
             db.Messages.AddRange(inputs.Select(Transcript.Write));
         }, token, () => inputs.IsEmpty);
@@ -403,7 +403,7 @@ public sealed partial class SqliteAgentStore : IHandoffStore
         return UpdateAsync(run.ThreadId, run.Id, expectedRevision, false,
             (db, row, calls, ordinal) =>
             {
-                Apply(db, row, calls, ordinal, CheckpointRun(db, run), messages);
+                RelationalCheckpoint.Apply(db, row, calls, ordinal, CheckpointRun(db, run), messages);
             }, cancellationToken);
     }
 
@@ -426,7 +426,7 @@ public sealed partial class SqliteAgentStore : IHandoffStore
                 c.CallId, c.Name, c.Status == InvocationStatus.Executing
                     ? "Interrupted. External outcome unknown. Do not retry."
                     : "Interrupted before execution.", true)).ToArray();
-            Apply(db, row, calls, ordinal, row.Snapshot() with { Status = RunStatus.Interrupted },
+            RelationalCheckpoint.Apply(db, row, calls, ordinal, row.Snapshot() with { Status = RunStatus.Interrupted },
                 unresolved.Length == 0 ? [] : [new(threadId, runId, ordinal, DateTimeOffset.UtcNow,
                     MessageRole.Tool, unresolved)]);
         }, cancellationToken);
@@ -435,7 +435,7 @@ public sealed partial class SqliteAgentStore : IHandoffStore
         HandoffChange change, CancellationToken token)
     {
         var result = await UpdateAsync(completed.ThreadId, completed.Id, expectedRevision, false,
-            (db, row, calls, ordinal) => Apply(db, row, calls, ordinal, completed, []), token,
+            (db, row, calls, ordinal) => RelationalCheckpoint.Apply(db, row, calls, ordinal, completed, []), token,
             handoff: (completed, change));
         return result.Revision == expectedRevision ? null : result;
     }
@@ -525,58 +525,5 @@ public sealed partial class SqliteAgentStore : IHandoffStore
                 Release(exclusive);
         }
         return thread.Snapshot();
-    }
-
-    private static void Apply(ConversationDb db, RunRow row, List<InvocationRow> calls, long ordinal,
-        Run run, ImmutableArray<AgentMessage> messages)
-    {
-        if (run.DeliveryId != null || run.ContinuationOf != row.ContinuationOf || run.Input != row.Input || run.ModelCalls < row.ModelCalls || run.ToolCalls < row.ToolCalls ||
-            !Enum.IsDefined(run.Status) || run.Status == RunStatus.Created ||
-            (run.Failure is { } failure && (!Enum.IsDefined(failure) || run.Status != RunStatus.Failed)))
-            throw new ArgumentException("Invalid run update.", nameof(run));
-
-        var index = calls.TakeWhile(c => c.Result != null).Count();
-        var ids = calls.Select(c => c.CallId).ToHashSet(StringComparer.Ordinal);
-        foreach (var message in messages)
-        {
-            if (message == null || message.ThreadId != row.ThreadId || message.RunId != row.Id ||
-                message.Ordinal != ordinal++ || message.Role == MessageRole.User)
-                throw new ArgumentException("Expected consecutive output for this run.", nameof(messages));
-            if (message.Role == MessageRole.Assistant && index != calls.Count)
-                throw new ArgumentException("Missing tool result.", nameof(messages));
-            foreach (var call in message.Content.OfType<ToolCallBlock>())
-            {
-                if (!ids.Add(call.CallId))
-                    throw new ArgumentException("Repeated call.", nameof(messages));
-                var item = new InvocationRow
-                {
-                    RunId = run.Id,
-                    CallId = call.CallId,
-                    Name = call.Name,
-                    Position = calls.Count,
-                    Arguments = call.Arguments.GetRawText(),
-                    RequestedUtc = message.CreatedUtc,
-                    Status = InvocationStatus.Pending
-                };
-                calls.Add(item);
-                db.ToolInvocations.Add(item);
-            }
-            foreach (var result in message.Content.OfType<ToolResultBlock>())
-            {
-                if (index == calls.Count || calls[index].CallId != result.CallId || calls[index].Name != result.Name)
-                    throw new ArgumentException("Unexpected result.", nameof(messages));
-                var item = calls[index++];
-                item.Status = RelationalCheckpoint.Result(item.Status, result.IsError);
-                item.Result = Transcript.EncodeResult(result);
-                item.EndedUtc = message.CreatedUtc;
-            }
-            db.Messages.Add(Transcript.Write(message));
-        }
-        if (calls.Count != run.ToolCalls || (run.Status != RunStatus.Running && index != calls.Count))
-            throw new ArgumentException("Invalid checkpoint.", nameof(run));
-        row.ModelCalls = run.ModelCalls;
-        row.ToolCalls = run.ToolCalls;
-        row.Status = run.Status;
-        row.Failure = run.Failure;
     }
 }

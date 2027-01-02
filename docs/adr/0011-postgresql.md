@@ -119,7 +119,7 @@ commit or rollback. A separate statement reads the exact operation after the
 barrier. A stale owner cannot update the run. Competing claims permit one
 in-memory counter increment, then a simulated lost result leaves a persistent
 uncertain invocation and hold. This does not provide exactly-once external
-delivery. Process lease loss, remote failover and PostgreSQL
+delivery. Remote failover and PostgreSQL
 runner integration remain separate gates.
 
 The [commit loss probe](../../tests/AgentFletch.PostgreSqlTests/CommitLoss.cs)
@@ -131,3 +131,15 @@ the writer barrier. A proven Executing marker without the original
 acknowledgement must still refuse dispatch. No payloads are recorded by the
 relay. This exercises a disposable local database, not a production driver
 selection or remote failover.
+
+The [process fixture](../../tests/AgentFletch.PostgreSqlTests/ProcessLease.cs)
+restarts the disposable cluster during a live owner process. Another process
+can obtain the advisory lock but cannot take the shared local run file. The
+old session fails ownership checks even with its original nonce. After the
+owner exits, recovery uses the production EF terminal transition and transcript
+codec behind the writer barrier. Reopen checks one paired error result, an
+interrupted run, closed thread claim and uncertain receipt with a durable
+hold. A repeated completion and another start of the same invocation fail.
+This covers the storage transition on one trusted host. The fixture supplies
+the interrupted pair and hold, not the full task ledger, recovery stamp or
+production lease monitor. No operational PostgreSQL selection is added.

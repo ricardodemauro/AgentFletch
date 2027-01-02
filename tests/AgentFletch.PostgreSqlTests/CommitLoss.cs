@@ -29,6 +29,8 @@ internal static class CommitLoss
             setup.Add(new TaskRootRow { Root = Root, Policy = "{}" });
             setup.Add(new MemberRow { Root = Root, Thread = Root });
             setup.Add(new TaskRunRow { Run = Run, Root = Root, Thread = Root, Episode = Guid.NewGuid(), OwnerNonce = nonce });
+            setup.Messages.Add(Transcript.Write(new(Root, Run, 0, now, MessageRole.Assistant,
+                [new ToolCallBlock("loss", "fixture", JsonElement.Parse("{}"))])));
             setup.ToolInvocations.Add(new InvocationRow { RunId = Run, CallId = "loss", Name = "fixture", Arguments = "{}", RequestedUtc = now });
             await setup.SaveChangesAsync();
         }
