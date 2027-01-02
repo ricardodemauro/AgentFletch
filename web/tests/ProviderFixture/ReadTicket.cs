@@ -14,7 +14,7 @@ internal sealed class ReadTicket : IDisposable
         string Disclosure);
 
     private readonly Owner _owner;
-    private readonly SessionOllama _settings;
+    private readonly SessionProvider _settings;
     private readonly SqliteAgentStore _store;
     private readonly CancellationToken _session;
     private readonly CancellationToken _lease;
@@ -23,11 +23,11 @@ internal sealed class ReadTicket : IDisposable
     internal CancellationToken Lease => _lease;
     internal Review Pending { get; }
 
-    internal ReadTicket(Owner owner, HttpContext request, SessionOllama settings, SqliteAgentStore store,
+    internal ReadTicket(Owner owner, HttpContext request, SessionProvider settings, SqliteAgentStore store,
         AgentRevision row, string root, TimeProvider clock, bool shortExpiry = false)
     {
         if (!owner.MutationAllowed(request.Request) || !owner.Authorized(request, out _session) ||
-            settings.Eligible(_session) is not { } generation ||
+            settings.Eligible(_session, out _) is not { } generation ||
             settings.LocalSelection(generation, _session) is not { Model: LoopbackOllama.Model } installed ||
             row.Instructions != Instructions || row.Name != "Verifier")
             throw new UnauthorizedAccessException();

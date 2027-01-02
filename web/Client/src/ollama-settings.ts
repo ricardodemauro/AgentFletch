@@ -9,7 +9,7 @@ interface Installed { route: string; model: string; digest: string }
   template: `
     <button (click)="settings.showModal()">
       <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>
-      {{loopback() ? 'Ollama loopback' : 'Ollama Cloud'}} · {{configured() && loopback() ? 'On' : configured() ? 'Key set' : 'Set up'}}</button>
+      {{google() ? 'Google Gemini' : loopback() ? 'Ollama loopback' : 'Ollama Cloud'}} · {{configured() && loopback() ? 'On' : configured() ? 'Key set' : 'Set up'}}</button>
     <dialog #settings aria-labelledby="cloud-title" (close)="clearKey(); reset(); consent.checked = false"
         (cancel)="saving() && $event.preventDefault()">
       @if (loopback()) {
@@ -42,6 +42,35 @@ interface Installed { route: string; model: string; digest: string }
           <code>{{item.digest}}</code>
         }
       } @else {
+      @if (google(); as models) {
+        <h2 id="cloud-title">Google Gemini Developer API</h2>
+        <p>Assistant, Editor and separately approved saved agents send messages, recent history,
+          agent name, ID and instructions to generativelanguage.googleapis.com. Text only. No tools.</p>
+        <p>For eligible adults in supported regions using Gemini professionally. Paid service required
+          for users in the EEA, UK and Switzerland. Charges and quotas may apply.</p>
+        <p>Unpaid content may be reviewed by humans and used to improve Google products.
+          Never send sensitive information. Google says paid content is not used for product improvement,
+          but retains prompts, context and output for 55 days for abuse, security and legal checks.
+          This is not a limit on all unpaid processing.
+          <a href="https://aistudio.google.com/docs/usage-policies#how-we-handle-data" target="_blank" rel="noopener noreferrer">Data handling</a>
+          · <a href="https://aistudio.google.com/docs/terms#data-use-paid" target="_blank" rel="noopener noreferrer">Terms</a>.</p>
+        <p>Use an AI Studio authorization key. Saving does not verify access or tier.
+          <a href="https://aistudio.google.com/docs/api-key" target="_blank" rel="noopener noreferrer">Key setup</a>.
+          AgentFletch collects no analytics.</p>
+        <p>Chats stay on this computer too. The host holds the key in memory for authentication until
+          removal, sign-out, expiry or restart. Saving reloads this tab without contacting Google. Copy drafts first.</p>
+        @if (configured()) {
+          <p>{{model()}} · Access unverified. Replacing or removing retires chats to read-only.
+            Sent requests may still be billed. Revoke the key at Google to invalidate it.</p>
+          <button [disabled]="saving()" (click)="change(false)">Remove key from session</button>
+        }
+        <label>Google model
+          <select [value]="selected()" (change)="selected.set($any($event.target).value); consent.checked = false" [disabled]="saving()">
+            <option value="" disabled selected>Choose a model</option>
+            @for (item of models; track item.id) { <option [value]="item.id">{{item.model}}</option> }
+          </select>
+        </label>
+      } @else {
       <h2 id="cloud-title">Ollama Cloud · GPT-OSS 120B</h2>
       <p>Bring your own LLM. Keep your own data.</p>
       <p>AgentFletch saves chats on this computer and collects no analytics. Assistant, Editor and
@@ -57,13 +86,14 @@ interface Installed { route: string; model: string; digest: string }
           Requests already sent may still be billed. To invalidate a key at Ollama, revoke it there.</p>
         <button [disabled]="saving()" (click)="change(false)">Remove key from session</button>
       }
-      <label>Ollama API key
+      }
+      <label>{{google() ? 'Gemini' : 'Ollama'}} API key
         <input #secret type="password" maxlength="512" autocomplete="off" autocapitalize="off" spellcheck="false">
       </label>
       }
-      <label><input #consent type="checkbox" [disabled]="saving() || (loopback() && !choice())"> {{loopback() ? 'I checked cloud is disabled and approve this exact tag and digest for this session.' : 'I allow sends to Ollama Cloud with GPT-OSS 120B for this session.'}}</label>
+      <label><input #consent type="checkbox" [disabled]="saving() || (!!google() && !selected()) || (loopback() && !choice())"> {{google() ? 'I agree to Google’s terms and allow sends to my selected Gemini model for this session.' : loopback() ? 'I checked cloud is disabled and approve this exact tag and digest for this session.' : 'I allow sends to Ollama Cloud with GPT-OSS 120B for this session.'}}</label>
       <p role="alert">{{problem()}}</p>
-      <button class="primary" [disabled]="saving() || (loopback() && !choice())" (click)="change(true, consent.checked)">
+      <button class="primary" [disabled]="saving() || (!!google() && !selected()) || (loopback() && !choice())" (click)="change(true, consent.checked)">
         {{loopback() ? 'Use selected model' : configured() ? 'Replace session key' : 'Use for this session'}}
       </button>
       <button [disabled]="saving()" (click)="settings.close()">Close</button>
@@ -71,6 +101,8 @@ interface Installed { route: string; model: string; digest: string }
   `
 })
 export class OllamaSettings {
+  google = input<{id:string; label:string; model:string}[]>();
+  selected = signal('');
   loopback = input.required<boolean>();
   revision = input.required<string>();
   configured = input.required<boolean>();
@@ -91,6 +123,7 @@ export class OllamaSettings {
   choice = signal<Installed | undefined>(undefined);
 
   reset() {
+    this.selected.set('');
     this.installed.set([]);
     this.choice.set(undefined);
     this.problem.set('');
@@ -126,11 +159,11 @@ export class OllamaSettings {
     this.problem.set('');
     const revision = this.revision();
     const body = enable && this.loopback() ? {revision, action: 'enable', route: item!.route, digest: item!.digest, consent}
-      : enable ? {revision, action: 'enable', route: 'v1/session-ollama/gpt-oss:120b', consent, key}
+      : enable ? {revision, action: 'enable', route: this.google() ? this.selected() : 'v1/session-ollama/gpt-oss:120b', consent, key}
       : {revision, action: 'remove'};
     this.clearKey();
     try {
-      await firstValueFrom(this.http.post('/api/ollama', body, {timeout: 10000}));
+      await firstValueFrom(this.http.post(this.google() ? '/api/gemini' : '/api/ollama', body, {timeout: 10000}));
       this.changed.emit();
     } catch (error) {
       if (error instanceof HttpErrorResponse && error.status === 401) this.expired.emit();

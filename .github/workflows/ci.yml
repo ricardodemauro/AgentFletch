@@ -62,6 +62,7 @@ jobs:
       - run: cmp "$RUNNER_TEMP/web/AgentFletch.Web.dll" "$RUNNER_TEMP/fixture/AgentFletch.Web.dll"
       - run: dotnet "$RUNNER_TEMP/fixture/ProviderFixture.dll" --draft-fixture "$(mktemp -d)"
       - run: dotnet "$RUNNER_TEMP/fixture/ProviderFixture.dll" --pipe-bounds
+      - run: dotnet "$RUNNER_TEMP/fixture/ProviderFixture.dll" --check-google
       - run: dotnet "$RUNNER_TEMP/fixture/ProviderFixture.dll" --single-read
       - run: AGENTFLETCH_OTEL=local dotnet "$RUNNER_TEMP/fixture/ProviderFixture.dll" --telemetry
       - run: dotnet format web/tests/ProviderFixture --verify-no-changes --no-restore
@@ -71,6 +72,7 @@ jobs:
       - run: python3 web/tests/published.py "$RUNNER_TEMP/web"
       - run: python3 web/tests/demo.py "$RUNNER_TEMP/web"
       - run: python3 web/tests/ollama_setup.py "$RUNNER_TEMP/web"
+      - run: python3 web/tests/gemini.py "$RUNNER_TEMP/web" "$RUNNER_TEMP/fixture"
       - run: python3 web/tests/loopback.py "$RUNNER_TEMP/web"
       - run: python3 web/tests/read_sample.py "$RUNNER_TEMP/web" "$RUNNER_TEMP/fixture"
       - name: Verify private Docker build, pairing and restart

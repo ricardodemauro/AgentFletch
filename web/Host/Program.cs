@@ -14,19 +14,19 @@ await WebEntry.Run(args, ProviderClient.Transport);
 internal static class WebEntry
 {
     internal static async Task Run(string[] args, Func<HttpMessageHandler> transport, TimeSpan? workspaceFixtureTimeout = null, ResearchSample? research = null, IScheduleSample? sample = null, TimeProvider? scheduleClock = null,
-        Func<WebApplication, Owner, SessionOllama, SqliteAgentStore, Models, Conversations, Task>? readSample = null,
+        Func<WebApplication, Owner, SessionProvider, SqliteAgentStore, Models, Conversations, Task>? readSample = null,
         System.Security.Cryptography.X509Certificates.X509Certificate2? containerCertificate = null)
     {
-        SessionOllama? ollama = null;
-        if (args is ["--ollama" or "--loopback", _, ..])
+        SessionProvider? sessionProvider = null;
+        if (args is ["--ollama" or "--loopback" or "--gemini", _, ..])
         {
             if (!OperatingSystem.IsLinux() || !Path.IsPathFullyQualified(args[1]) ||
                 new[] { "OLLAMA_API_KEY", "OPENROUTER_API_KEY", "AGENTFLETCH_PERSONAL", "AGENTFLETCH_WORKSPACE",
                     "AGENTFLETCH_LOCAL_SCHEDULES", "AGENTFLETCH_PLANNER", "AGENTFLETCH_EDITOR", "AGENTFLETCH_DIRECTORY",
                     "AGENTFLETCH_CHECKLIST", "AGENTFLETCH_SKILL_AUTHOR", "AGENTFLETCH_RESEARCH" }
                 .Any(name => Environment.GetEnvironmentVariable(name) != null))
-                throw new InvalidOperationException("Use a clean local Ollama session.");
-            ollama = new(args[0] == "--loopback");
+                throw new InvalidOperationException("Use a clean local provider session.");
+            sessionProvider = new(args[0] == "--loopback", args[0] == "--gemini");
             args = args[1..];
         }
         var initialize = args is ["--init-host", _];
@@ -65,7 +65,7 @@ internal static class WebEntry
             ? await SqliteAgentStore.OpenExistingAsync(directory)
             : await SqliteAgentStore.OpenAsync(directory);
         if (initialize) return;
-        var owner = new Owner(directory, !hosted, ollama);
+        var owner = new Owner(directory, !hosted, sessionProvider);
         owner.Reset();
 
 
@@ -92,14 +92,14 @@ internal static class WebEntry
         if (Environment.GetEnvironmentVariable("AGENTFLETCH_PLANNER") is string planner &&
             (planner is not ("weekly-v1" or "weekly-ollama-v1") || hosted || session != null))
             throw new InvalidOperationException("The weekly planner requires local planning-only mode.");
-        var models = new Models(store, directory, transport, workspaceFixtureTimeout, research, operations, ollama);
+        var models = new Models(store, directory, transport, workspaceFixtureTimeout, research, operations, sessionProvider);
         var threads = new Conversations(store, models, directory, stopping);
         var definitions = hosted ? null : new OwnerDefinitions(store, models, owner, directory, stopping);
         if (definitions != null) await definitions.Map(app);
         if (readSample != null)
         {
-            if (hosted || ollama is not { Loopback: true }) throw new InvalidOperationException();
-            await readSample(app, owner, ollama, store, models, threads);
+            if (hosted || sessionProvider is not { Loopback: true }) throw new InvalidOperationException();
+            await readSample(app, owner, sessionProvider, store, models, threads);
         }
         await threads.InspectStartupAsync(definitions);
         app.UseWebSockets();
@@ -145,11 +145,11 @@ internal static class WebEntry
         app.MapGet("/api/agents", () => models.Choices());
         app.MapGet("/api/agents/details", () => AgentDetails.List(models));
         app.MapGet("/api/editor/files", () => models.Notes?.Grant.Files ?? []);
-        if (ollama == null) app.MapGet("/api/models", () => models.Options);
+        if (sessionProvider == null) app.MapGet("/api/models", () => models.Options);
         else
         {
-            app.MapGet("/api/models", () => new[] { ollama.Catalog(models.Options, readSample != null) });
-            app.MapPost("/api/ollama", (Delegate)((HttpContext context) => ollama.Change(context, owner)));
+            app.MapGet("/api/models", () => new[] { sessionProvider.Catalog(models.Options, readSample != null) });
+            app.MapPost(sessionProvider.Google ? "/api/gemini" : "/api/ollama", (Delegate)((HttpContext context) => sessionProvider.Change(context, owner)));
         }
         app.MapGet("/api/threads/{id:guid}/history", threads.History);
         app.MapGet("/api/threads", threads.List);
@@ -222,8 +222,8 @@ internal static class WebEntry
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(stopping, context.RequestAborted, expiry);
             if (await threads.Find(id, stop.Token) is not { Kind: "chat", Archived: false } thread || thread.Model is { Configured: false })
                 return Results.NotFound();
-            using var revoked = SessionOllama.Managed(thread.Binding)
-                ? ollama!.Lifetime(id).Register(stop.Cancel) : default;
+            using var revoked = SessionProvider.Managed(thread.Binding)
+                ? sessionProvider!.Lifetime(id).Register(stop.Cancel) : default;
             var selected = models.Bindings[thread.Binding];
             using var retired = selected.Lifetime?.Token.Register(stop.Cancel);
             if (!threads.StillAuthorized(thread)) return Results.NotFound();
