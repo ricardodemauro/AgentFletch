@@ -142,10 +142,10 @@ internal sealed class SingleRead : IDisposable
             if (context.CallNumber == 1 && run == null && state.Invocations.IsEmpty) run = id;
             else if (context.CallNumber != 2 || run != id ||
                 state.Invocations is not [
-                    {
-                        Status: InvocationStatus.Succeeded, RunId: var owner,
-                        Call: { Name: "read_file", CallId: var call }, Result: { IsError: false, CallId: var result }
-                    }] ||
+                {
+                    Status: InvocationStatus.Succeeded, RunId: var owner,
+                    Call: { Name: "read_file", CallId: var call }, Result: { IsError: false, CallId: var result }
+                }] ||
                 owner != id || result != call || reader.Used != new ToolContext(thread.Id, id, call)) return;
             if (Live() && await verifyInventory(context, ct) == route.Model && Live()) next();
         }
