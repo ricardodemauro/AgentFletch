@@ -6,11 +6,14 @@
   <ItemGroup>
     <EmbeddedResource Include="Migrations/Conversations.sql" LogicalName="Conversations.sql" />
     <EmbeddedResource Include="Migrations/History.sql" LogicalName="History.sql" />
+    <EmbeddedResource Include="Migrations/Ownership.sql" LogicalName="Ownership.sql" />
+    <Compile Include="../AgentFletch.IntegrationTests/CheckpointRace.cs" Link="CheckpointRace.cs" />
     <Compile Include="../AgentFletch.IntegrationTests/OwnerPages.cs" Link="OwnerPages.cs" />
     <None Update="Npgsql-notices.txt" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../src/AgentFletch/AgentFletch.csproj" />
     <Compile Include="../../src/AgentFletch.Storage.Sqlite/ConversationModel.cs" Link="ConversationModel.cs" />
     <Compile Include="../../src/AgentFletch.Storage.Sqlite/ScheduleHistory.cs" Link="ScheduleHistory.cs" />
+    <Compile Include="../../src/AgentFletch.Storage.Sqlite/TaskOwnershipRows.cs" Link="TaskOwnershipRows.cs" />
     <Compile Include="../AgentFletch.IntegrationTests/ConversationValues.cs" Link="ConversationValues.cs" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
     <PackageReference Include="Npgsql" />

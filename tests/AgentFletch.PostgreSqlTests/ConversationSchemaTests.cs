@@ -16,7 +16,7 @@ public sealed class ConversationSchemaTests
         var sql = db.Database.GenerateCreateScript();
         static IEnumerable<string> Commands(string ddl) =>
             ddl.ReplaceLineEndings("\n").Trim().Split("\n\n\n").Order(StringComparer.Ordinal);
-        Assert.Equal(Commands(Conversations.Sql).Concat(Commands(History.Sql)).Order(StringComparer.Ordinal), Commands(sql));
+        Assert.Equal(Commands(Conversations.Sql).Concat(Commands(History.Sql)).Concat(Commands(Ownership.Sql)).Order(StringComparer.Ordinal), Commands(sql));
         var script = Bootstrap.Script(db);
         Assert.Contains(Conversations.Id, script);
         Assert.Contains("af.\"Migrations\"", script);
@@ -49,12 +49,13 @@ public sealed class ConversationSchemaTests
             {
                 var expected = Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_STAMP") ?? "";
                 await using var reopened = await store.OpenAsync(expected);
-                var run = await reopened.Runs.SingleAsync(r => r.Status == RunStatus.Running, TestContext.Current.CancellationToken);
+                var run = await reopened.Runs.SingleAsync(r => r.Status == RunStatus.Running && r.Input == "Synthetic", TestContext.Current.CancellationToken);
                 var saved = await reopened.Threads.SingleAsync(t => t.Id == run.ThreadId, TestContext.Current.CancellationToken);
                 Assert.Equal(run.Id, saved.ActiveRunId);
                 Assert.Equal(instant, run.StartedUtc);
                 await ConversationValues.VerifyAsync(reopened);
                 await OwnerPages.CheckAsync((owner, cursor) => PageAsync(store, expected, owner, cursor));
+                await CheckpointRace.ReopenAsync(reopened);
                 await CheckDrift(store, expected);
                 return;
             }
@@ -186,5 +187,6 @@ public sealed class ConversationSchemaTests
         await OwnerPages.SeedAsync(setup);
         await using var staleWriter = await store.ConnectAsync(true);
         await OwnerPages.RetireAsync(setup, staleWriter);
+        await OwnershipProbe.ExerciseAsync(store, stamp);
     }
 }

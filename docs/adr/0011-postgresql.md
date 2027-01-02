@@ -110,3 +110,14 @@ foreign and unknown cursors, archival and refusal of a stale update. The
 PostgreSQL fixture grants column reads for this query only. Ownership is a
 query invariant, not a database row security policy. Other filters, actual
 admission, upgrades of populated stores and crash recovery remain unproved.
+
+The [checkpoint race](../../tests/AgentFletch.IntegrationTests/CheckpointRace.cs)
+is a storage experiment with separate connections. SQLite uses the store's
+actual proof API. The PostgreSQL fixture requires a singleton writer row under
+READ COMMITTED and verifies the observer is waiting on the writer before
+commit or rollback. A separate statement reads the exact operation after the
+barrier. A stale owner cannot update the run. Competing claims permit one
+in-memory counter increment, then a simulated lost result leaves a persistent
+uncertain invocation and hold. This does not provide exactly-once external
+delivery. Process lease loss, transport failure during commit and PostgreSQL
+runner integration remain separate gates.
