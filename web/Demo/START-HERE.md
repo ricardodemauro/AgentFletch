@@ -20,6 +20,29 @@ DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet dev-certs https --trust
 
 Some Linux browsers need a separate trust step. Check that you trust only your own localhost certificate. Never bypass a browser certificate warning or share a private key.
 
+**Chromium still rejects localhost after a successful SDK check?** Close Chromium
+without proceeding and stop the launcher with Ctrl+C. On Debian 13, Chromium
+156 created its user certificate database in a location the SDK missed.
+Use the following only if you have NSS `certutil`, have verified this is your
+own active Chromium database on a private local disk, and accept user-wide
+trust of your own development certificate. Keep the OpenSSL setting above
+if needed. Skip this if you already have a custom NSS configuration.
+
+```bash
+(
+  set -e
+  db="$HOME/.local/share/pki/nssdb"
+  test -O "$db" && test -O "$db/cert9.db" || exit 1
+  export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_DEV_CERTS_NSSDB_PATHS="$db"
+  dotnet dev-certs https --trust
+  dotnet dev-certs https --check --trust
+)
+```
+
+If either check fails or the location is uncertain, stop. Never create a
+database at a guessed path. Restart the launcher and Chromium and confirm
+there is no warning **before pairing**. Removing the app does not undo trust.
+
 ## Start and try it
 
 In a terminal in the publish folder run
