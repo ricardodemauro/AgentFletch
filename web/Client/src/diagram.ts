@@ -14,7 +14,7 @@ function number(value: string | null, min = -4096, max = 4096): number {
 }
 
 function values(value: string | null) {
-  requireValid(value && value.length <= 1024);
+  requireValid(value && value.length <= 1024 && !/[^0-9., \t\r\n-]/.test(value));
   return value.trim().split(/\s*,\s*|\s+/).map(v => number(v));
 }
 
@@ -31,7 +31,7 @@ function color(value: string) {
 // Explicit absolute commands only. Never let a permissive path parser draw a
 // valid prefix and silently drop a malformed suffix.
 function path(value: string | null) {
-  requireValid(value && value.length <= 1024 && value.startsWith('M'));
+  requireValid(value && value.length <= 1024 && value.startsWith('M') && !/[^MLCQZ0-9., \t\r\n-]/.test(value));
   const parts = value.trim().split(/(?=[MLCQZ])/);
   requireValid(parts.length <= 64);
   for (const part of parts) {
@@ -48,7 +48,8 @@ export function diagram(source: string): Diagram {
     return {reason: 'Shorten the SVG to 8 KiB or less.'};
   // Reject declarations, DTDs, processing instructions and entity references
   // before parsing. Bound the tree even before checking its structure.
-  if (/<[!?]|&|[\u202a-\u202e\u2066-\u2069]/u.test(source) || source.split('<').length > 258)
+  if (/<(?!\/?(?:svg|title|defs|linearGradient|stop|g|rect|circle|ellipse|line|polygon|polyline|path|text)(?=[\s/>]))/u.test(source)
+      || /&|[\u202a-\u202e\u2066-\u2069]/u.test(source) || source.split('<').length > 258)
     return unsupported;
 
   try {

@@ -348,6 +348,12 @@ af-code .code-bar span { margin-right:auto; font-weight:500; padding-inline:.25r
 af-code .code-bar button { font-size:inherit; padding:.3rem .4rem; min-height:34px; background:transparent; border:none; color:#075e51 }
 af-code .code-bar button:hover { background:#daebe5 }
 af-code canvas { display:block; max-width:100%; height:auto; max-height:420px; object-fit:contain; margin:auto }
-af-code .code-note,af-code [role=status]:not(:empty) { padding:.45rem .85rem; font-size:.85rem; color:#465855 }
+af-code .code-note,af-code [aria-live]:not(:empty) { padding:.45rem .85rem; font-size:.85rem; color:#465855 }
 af-markdown af-code pre { margin:0; border:none; border-radius:0; white-space:pre; outline-offset:-3px }
 af-markdown af-code :is(pre,code) { background:#f7f9f8; color:#223e42 }
+af-code [data-tone=keyword] { color:#784384 }
+af-code [data-tone=string] { color:#086449 }
+af-code [data-tone=number] { color:#9d4224 }
+af-code [data-tone=title] { color:#225e91 }
+af-code [data-tone=attr] { color:#865315 }
+af-code [data-tone=comment] { color:#54656a; font-style:italic }

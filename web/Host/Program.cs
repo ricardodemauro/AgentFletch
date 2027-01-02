@@ -241,7 +241,7 @@ internal static class WebEntry
         app.MapGet("/starship.svg", () => Results.File(Path.Combine(root, "starship.svg"), "image/svg+xml"));
         app.MapGet("/favicon.ico", () => Results.NoContent());
         app.MapGet("/t/{id:guid}", Index);
-        foreach (var pattern in new[] { "main-*.js", "styles-*.css" })
+        foreach (var pattern in new[] { "main-*.js", "worker-*.js", "styles-*.css" })
             foreach (var file in Directory.GetFiles(root, pattern))
                 app.MapGet("/" + Path.GetFileName(file), () => Results.File(file,
                     file.EndsWith(".js") ? "text/javascript" : "text/css"));

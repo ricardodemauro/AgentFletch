@@ -1,6 +1,8 @@
-import { Component, computed, Directive, ElementRef, inject, input, Input, signal } from '@angular/core';
+import { Component, computed, effect, Directive, ElementRef, inject, input, Input, signal } from '@angular/core';
 import type { Tokens } from 'marked';
 import { diagram, type Diagram } from './diagram';
+
+import { highlight, type Span } from './syntax';
 
 const labels = new Map<string,string>();
 for (const aliases of ['C# cs csharp', 'Python py', 'JavaScript js jsx', 'TypeScript ts tsx',
@@ -39,14 +41,14 @@ class Pixels {
       }
       <button type="button" (click)="copy()" [disabled]="streaming()">Copy source</button>
     </div>
-    <div role="status">{{status()?.source === block().text ? status()?.message : ''}}</div>
+    <div aria-live="polite">{{status()?.source === block().text ? status()?.message : ''}}</div>
     @if (preview(); as svg) {
       @if (svg.pixels) {
         <canvas role="img" [attr.aria-label]="svg.label" [afPixels]="svg.pixels"></canvas>
       } @else { <div class="code-note">{{svg.reason}}</div> }
     }
     @if (!preview()?.pixels || expanded()) {
-      <pre tabindex="0" role="region" aria-label="Code block"><code>{{block().text}}</code></pre>
+      <pre tabindex="0" role="region" aria-label="Code block"><code>@if (tokens(); as spans) {@for (s of spans; track $index) {<span [attr.data-tone]="s.tone">{{s.text}}</span>}} @else {<ng-container>{{block().text}}</ng-container>}</code></pre>
     }
   `
 })
@@ -63,6 +65,17 @@ export class CodeBlock {
     if (block.limited) return {reason:'Only the first two SVG blocks per reply can be previewed.'};
     return diagram(block.text);
   });
+  tokens = signal<Span[] | null>(null);
+  constructor() {
+    effect(cleanup => {
+      this.tokens.set(null);
+      const label = this.label();
+      const {text:source, raw} = this.block();
+      if (this.streaming() || label === 'Text' || label === 'SVG' || source.length > 8192 || !closed(raw)) return;
+      const cancel = highlight({label, source, done: spans => this.tokens.set(spans)});
+      if (cancel) cleanup(cancel);
+    });
+  }
   async copy() {
     const source = this.block().text;
     try {

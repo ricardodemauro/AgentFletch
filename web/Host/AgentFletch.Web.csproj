@@ -27,7 +27,7 @@
     <Compile Include="../../samples/AgentFletch.Stdio/EchoClient.cs" Link="EchoClient.cs" />
     <Compile Include="../../samples/AgentFletch.WebSockets/SocketTransport.cs" Link="SocketTransport.cs" />
     <None Condition="'$(LocalContainer)' != 'true'" Include="../Demo/start-demo;../Demo/START-HERE.md" Link="%(Filename)%(Extension)" CopyToPublishDirectory="Always" />
-    <None Include="$(Browser)/index.html;$(Browser)/starship.svg;$(Browser)/main-*.js;$(Browser)/styles-*.css"
+    <None Include="$(Browser)/index.html;$(Browser)/starship.svg;$(Browser)/main-*.js;$(Browser)/worker-*.js;$(Browser)/styles-*.css"
              Link="wwwroot/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
     <None Update="Skills/delegation-v1/SKILL.md;Skills/scheduling-v1/SKILL.md;Skills/test-plan-v1/SKILL.md;SharedSkills/project-brief-v1/SKILL.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- Offline distribution files only. Do not add these to the HTTP asset routes. -->

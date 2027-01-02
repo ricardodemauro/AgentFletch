@@ -738,6 +738,34 @@ python3 web/tests/browser.py "$output"
 
 The Markdown scenario uses Outline and Echo with the actual Pi stream, including a split table delimiter and partial link. It checks inert HTML and image syntax, HTTPS link policy, local scrolling at 320, 390 and 1280 pixels, and the same reply after reconnect and reload. The client renders assistant text only. It uses Marked's GFM lexer and Angular templates, never parser-generated HTML. Links become active only on final messages. Text outside the renderer budget (16,384 UTF-16 units, 512 lines, 65 pipes per line, 16 nesting levels and 2,048 tokens including table cell costs) remains readable as literal text. Stored history stays unchanged.
 
+#### Fenced diagrams and code
+
+Ask for a complete fenced SVG block in a Markdown-enabled assistant response.
+
+```svg
+<svg viewBox="0 0 300 80">
+  <title>Queue is ready</title>
+  <rect x="10" y="10" width="280" height="60" rx="8" fill="#126b59"/>
+  <text x="150" y="46" text-anchor="middle" fill="white">Ready</text>
+</svg>
+```
+
+After streaming, **Show source** reveals the text behind a static canvas preview.
+Use a numeric viewBox or numeric width and height, basic shapes, simple labels, unstyled groups,
+absolute M/L/C/Q/Z paths and solid colors. Horizontal linear gradients in defs can fill
+rectangles and ellipses by local ID. Use a title for readers who cannot see the diagram.
+The preview approximates text layout. No HTML, images, styles, links, scripts, animations,
+entities or external references. Unsupported input remains code. Limits include two previews
+per Markdown block, 8 KiB each, 128 elements, eight drawing levels, 1,024 characters per path
+and a 2,048-unit viewport limit per side.
+
+Use csharp, python, javascript, typescript, json, sql, bash, html, css, yaml or xml fences.
+**Copy source** writes plain code text, without fence lines or coloring. Never run untrusted code.
+Highlight.js 11.13.0 runs in a local worker only for closed, known fences up to 8,192 characters.
+Long, busy or unsupported cases fall back to plain text. The worker returns bounded text runs,
+never HTML. Check source equality, the worker build, browser tests and bundled BSD notice when upgrading.
+
+
 The remaining scenarios run on disposable loopback ports in isolated browser contexts with fresh SQLite directories. The first verifies Pi ordering, abort, queue pause across restart, explicit resume, clear and sign-out. The second closes the last reader during a live reply, drops a prompt acknowledgement, then kills its own disposable host during another reply. It checks two competing recovery submissions, queue preservation, explicit resume, exact history and marker revocation. On Linux it also holds the OS lease to prove recovery fails closed. The third kills an isolated owner at reservation and effect barriers, then checks unclaimed work and quarantine across two restarts. The fourth checks handoff, return, stale submissions, queue conflict, restart, exact SQLite receipts, interrupted recipient and revocation across desktop and mobile. The fifth exercises linked clarification and result correlation, parent availability, abort with a paused note, lost cancellation acknowledgement, denied child attachment and competing recovery across restarts with two active owners. The sixth checks automatic and manual wakes, an unrelated question, parent abort, exact-task cancellation, denied child access, receipt uniqueness and restart before and after a result claim. While the web host is stopped the existing TaskFixture executable creates a disposable workshop with an unresolved local effect. It is never shipped with the web app. Reopening must show the hold without changing the effect or replaying delivery. The real acknowledgement deadline is part of this test. No paid model or configured user store is used. The CI publish job independently runs the standard-library admission checks in published.py. The browser script uses existing development tools and is separate from CI and the application dependency graph.
 
 ## Offline provider acceptance
