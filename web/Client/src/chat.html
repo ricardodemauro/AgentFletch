@@ -261,7 +261,7 @@
         @for (message of messages(); track $index) {
           <article [class.user]="message.role === 'user'" [class.reply]="message.role === 'assistant'"
                    [attr.tabindex]="message.role === 'assistant' ? -1 : null">
-            @if (message.role === 'assistant') { <b><img class="starship" src="starship.svg" alt="">{{agentLabel()}}</b> }
+            @if (message.role === 'assistant') { <b><span class="starship" aria-hidden="true"></span>{{agentLabel()}}</b> }
             @for (block of message.content; track $index) {
               @if (block.type === 'text') {
                 @if (message.role === 'assistant' && !active()?.reader && !editing() && !planning()) { <af-markdown [source]="block.text" /> }
@@ -298,7 +298,7 @@
             </div>
           }
         }
-        @if (partial()) { <article class="stream reply" tabindex="-1"><b><img class="starship" src="starship.svg" alt="">{{agentLabel()}}</b>@if (active()?.reader || editing() || planning()) { <div>{{partial()}}</div> } @else { <af-markdown [source]="partial()" [streaming]="true" /> }</article> }
+        @if (partial()) { <article class="stream reply" tabindex="-1"><b><span class="starship" aria-hidden="true"></span>{{agentLabel()}}</b>@if (active()?.reader || editing() || planning()) { <div>{{partial()}}</div> } @else { <af-markdown [source]="partial()" [streaming]="true" /> }</article> }
         @else if (catchingUp() && state() === 'Working') { <p>Reconnected during a reply. Waiting for the saved conversation…</p> }
         @else if (state() === 'Working') { <p>Preparing reply…</p> }
       </div>

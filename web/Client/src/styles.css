@@ -65,7 +65,7 @@ main[tabindex]:focus-visible { outline-offset:-3px }
 article { margin:32px 0; font-size:16px; overflow-wrap:anywhere }
 article > div, af-markdown .literal { white-space:pre-wrap; line-height:1.75 }
 article b { font-size:14px; margin:0 0 6px -4px; gap:5px }
-article .starship { width:26px; height:26px }
+article .starship { width:26px; height:26px; background:url("/starship.svg") center / contain no-repeat }
 .user { width:fit-content; max-width:86%; margin-left:auto; padding:12px 18px; border-radius:19px 19px 4px 19px; background:var(--color-mist) }
 .stream af-markdown:after { content:'●'; color:#197762; font-size:12px }
 .composer { border:1px solid #cad6d1; box-shadow:0 2px 5px #18383208; border-radius:18px; padding:16px; display:flex; gap:12px; align-items:flex-end }
