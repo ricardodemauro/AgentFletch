@@ -1,6 +1,6 @@
 # 0011 · Optional PostgreSQL storage
 
-Recorded 2027-01-02 · Accepted, conversation mapping tests only · Supersedes none · Superseded by none
+Recorded 2027-01-02 · Accepted, test-only conversation bootstrap · Supersedes none · Superseded by none
 
 **Context** — The owner selected PostgreSQL as a second EF Core provider.
 [Canonical evidence](0002-storage.md) must survive process loss and competing
@@ -75,5 +75,15 @@ temporary cluster with peer authentication, no TCP listener and no system
 service changes. It tests the generated schema, tick round trip, stale save,
 duplicate running-thread refusal and persistence across a server restart.
 It stops the cluster and leaves the private files to the disposable runner.
-This does not exercise application migrations, TLS, role separation, leases,
-task or schedule recovery, or any provider selector.
+The fixture has a [frozen EF migration](../../tests/AgentFletch.PostgreSqlTests/Migrations/Conversations.cs)
+and a dedicated history table. Only an explicit provision operation may create
+the schema in the fresh fixture database. The restricted application role
+checks cluster identity, privileges and the catalog against an external stamp
+before use. The stamp includes object IDs and is valid only on the same cluster
+across a stopped restart. Logical restore or an engine upgrade requires a
+separate verified rebaseline. The operating system account controls both test
+roles. Role isolation here tests database privileges, not hostile local users.
+
+Only a private local Unix socket is admitted. TCP and connection strings are
+refused outright. Remote TLS identity, other ledger tables, production
+provisioning, leases and actual provider selection remain unverified.

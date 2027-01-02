@@ -4,6 +4,7 @@
     <RestoreLockedMode>true</RestoreLockedMode>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Migrations/Conversations.sql" LogicalName="Conversations.sql" />
     <None Update="Npgsql-notices.txt" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../src/AgentFletch/AgentFletch.csproj" />
     <Compile Include="../../src/AgentFletch.Storage.Sqlite/ConversationModel.cs" Link="ConversationModel.cs" />

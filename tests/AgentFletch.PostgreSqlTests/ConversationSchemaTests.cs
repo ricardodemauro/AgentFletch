@@ -1,4 +1,5 @@
 using AgentFletch.Storage.Sqlite;
+using AgentFletch.PostgreSqlTests.Migrations;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -7,33 +8,16 @@ namespace AgentFletch.PostgreSqlTests;
 // No runtime registration. Only the disposable server harness supplies a socket.
 public sealed class ConversationSchemaTests
 {
-    private sealed class Probe(string? connection = null) : ConversationModel(new DbContextOptionsBuilder<Probe>().UseNpgsql(connection).Options)
-    {
-        protected override void ConfigureConventions(ModelConfigurationBuilder configuration)
-            => configuration.Properties<DateTimeOffset>().HaveConversion<UtcTicks>();
-
-        protected override void OnModelCreating(ModelBuilder model)
-        {
-            ConfigureConversations(model);
-            model.Entity<RunRow>().HasIndex(r => r.ThreadId).IsUnique().HasFilter($"\"Status\" = {(int)RunStatus.Running}");
-            model.Entity<InputRow>().ToTable(t =>
-            {
-                t.HasCheckConstraint("CK_Input_Position", "\"Position\" >= 0");
-                t.HasCheckConstraint("CK_Input_Kind", "\"Kind\" IN (0,1)");
-                t.HasCheckConstraint("CK_Input_State", "\"State\" IN ('Pending','Claimed','Cleared')");
-            });
-        }
-    }
-
-    private sealed class UtcTicks() : Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<DateTimeOffset, long>(
-        instant => instant.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero));
-
     [Fact]
     public async Task ClaimAndQueueModelPreservesRevisionOrderAndTickPrecision()
     {
         using var db = new Probe();
         var sql = db.Database.GenerateCreateScript();
-        Assert.Contains($"CREATE UNIQUE INDEX \"IX_Runs_ThreadId\" ON \"Runs\" (\"ThreadId\") WHERE \"Status\" = {(int)RunStatus.Running}", sql);
+        Assert.Equal(Conversations.Sql.Trim(), sql.Trim(), ignoreLineEndingDifferences: true);
+        var script = Bootstrap.Script(db);
+        Assert.Contains(Conversations.Id, script);
+        Assert.Contains("af.\"Migrations\"", script);
+        Assert.Contains($"CREATE UNIQUE INDEX \"IX_Runs_ThreadId\" ON af.\"Runs\" (\"ThreadId\") WHERE \"Status\" = {(int)RunStatus.Running}", sql);
         Assert.Contains("CHECK (\"State\" IN ('Pending','Claimed','Cleared'))", sql);
         Assert.Contains("\"StartedUtc\" bigint NOT NULL", sql);
         var thread = db.Model.FindEntityType(typeof(ThreadRow))!;
@@ -45,34 +29,68 @@ public sealed class ConversationSchemaTests
         Assert.Equal(instant.UtcTicks, update.ConvertToProvider(instant));
 
         if (Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_CLUSTER") is { } root)
-            await ExerciseServer(root, sql, instant);
+        {
+            var cluster = Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_SYSTEM") ?? "";
+            var store = new Bootstrap(root, cluster);
+            var mode = Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_MODE");
+            if (mode == "reopen")
+            {
+                var expected = Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_STAMP") ?? "";
+                await using var reopened = await store.OpenAsync(expected);
+                var run = await reopened.Runs.SingleAsync(TestContext.Current.CancellationToken);
+                var saved = await reopened.Threads.SingleAsync(TestContext.Current.CancellationToken);
+                Assert.Equal(run.Id, saved.ActiveRunId);
+                Assert.Equal(instant, run.StartedUtc);
+                await CheckDrift(store, expected);
+                return;
+            }
+
+            Assert.Equal("provision", mode);
+            var wrong = new Bootstrap(root, "1");
+            await Assert.ThrowsAsync<InvalidDataException>(() => wrong.ProvisionAsync());
+            var stamp = await store.ProvisionAsync();
+            await using (var file = new FileStream(Path.Join(root, "stamp"), FileMode.CreateNew))
+                await file.WriteAsync(System.Text.Encoding.ASCII.GetBytes(stamp), TestContext.Current.CancellationToken);
+            var duplicate = await Assert.ThrowsAsync<PostgresException>(() => store.ProvisionAsync());
+            Assert.Equal(PostgresErrorCodes.DuplicateSchema, duplicate.SqlState);
+            await Assert.ThrowsAsync<InvalidDataException>(() => store.OpenAsync("wrong"));
+            await Assert.ThrowsAsync<InvalidDataException>(() => wrong.OpenAsync(stamp));
+            await ExerciseServer(store, stamp, instant);
+        }
     }
 
-    private static async Task ExerciseServer(string root, string sql, DateTimeOffset instant)
-    {
-        Assert.Matches(@"\A/tmp/agentfletch-pg\.[A-Za-z0-9]{10}\z", root);
-        var connection = new NpgsqlConnectionStringBuilder
-        {
-            Host = root,
-            Port = 55432,
-            Database = "postgres",
-            Username = Environment.UserName,
-            Passfile = "/dev/null",
-            Pooling = false,
-            Timeout = 5,
-            CommandTimeout = 10
-        }.ConnectionString;
-        await using var first = new Probe(connection);
-        await first.Database.OpenConnectionAsync();
-        var actual = await first.Database.SqlQueryRaw<string>(
-            "SELECT current_setting('data_directory') AS \"Value\" WHERE inet_server_addr() IS NULL").ToListAsync();
-        Assert.Equal(root + "/data", Assert.Single(actual));
-        await first.Database.ExecuteSqlRawAsync(sql);
+    [Theory]
+    [InlineData("localhost")]
+    [InlineData("Host=server;SSL Mode=Disable")]
+    [InlineData("/tmp/agentfletch-pg.1234567890/../other")]
+    [InlineData("/tmp/agentfletch-pg.1234567890,other")]
+    public void NoNetworkOrFallback(string host) =>
+        Assert.Throws<InvalidDataException>(() => new Bootstrap(host, "1").Connection(false));
 
+    private static async Task CheckDrift(Bootstrap store, string stamp)
+    {
+        await using var app = await store.OpenAsync(stamp);
+        var denial = await Assert.ThrowsAsync<PostgresException>(() =>
+            app.Database.ExecuteSqlRawAsync("DELETE FROM af.\"Migrations\""));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, denial.SqlState);
+        await using var owner = await store.ConnectAsync(true);
+        await using (var transaction = await owner.Database.BeginTransactionAsync())
+        {
+            await owner.Database.ExecuteSqlRawAsync("DELETE FROM af.\"Migrations\"");
+            await Assert.ThrowsAsync<InvalidDataException>(() => Bootstrap.InspectAsync(owner));
+            await transaction.RollbackAsync();
+        }
+        await owner.Database.ExecuteSqlRawAsync("DROP INDEX af.\"IX_Runs_ThreadId\"");
+        await Assert.ThrowsAsync<InvalidDataException>(() => store.OpenAsync(stamp));
+    }
+
+    private static async Task ExerciseServer(Bootstrap store, string stamp, DateTimeOffset instant)
+    {
+        await using var first = await store.OpenAsync(stamp);
         var thread = new ThreadRow { Id = Guid.NewGuid(), AgentId = "Synthetic", CreatedUtc = instant, UpdatedUtc = instant };
         first.Threads.Add(thread);
         await first.SaveChangesAsync();
-        await using var second = new Probe(connection);
+        await using var second = await store.OpenAsync(stamp);
         var stale = await second.Threads.SingleAsync();
         Assert.Equal(instant, stale.CreatedUtc);
         RunRow Run(long position) => new()
