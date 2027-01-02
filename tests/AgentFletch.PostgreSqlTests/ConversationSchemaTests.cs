@@ -42,7 +42,15 @@ public sealed class ConversationSchemaTests
             var mode = Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_MODE");
             if (mode is "hold" or "contend" or "orphan" or "inspect" or "check-hold")
             {
-                await OwnerScenario.RunAsync(store, root, mode, Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_STAMP") ?? "");
+                var expected = Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_STAMP") ?? "";
+                if (mode == "hold")
+                {
+                    await Assert.ThrowsAsync<InvalidDataException>(() =>
+                        OwnerScenario.RunAsync(new Bootstrap(root, "1"), root, mode, expected));
+                    await Assert.ThrowsAsync<InvalidDataException>(() => OwnerScenario.RunAsync(store, root, mode, "wrong"));
+                    Assert.False(File.Exists(Path.Join(root, "installation")));
+                }
+                await OwnerScenario.RunAsync(store, root, mode, expected);
                 return;
             }
             if (mode == "compete")

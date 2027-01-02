@@ -1,6 +1,7 @@
 using AgentFletch.Storage.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using System.Net.Sockets;
 using System.Text.Json;
 
 namespace AgentFletch.PostgreSqlTests;
@@ -11,6 +12,7 @@ internal static class OwnerScenario
 
     internal static async Task RunAsync(Bootstrap store, string root, string mode, string stamp)
     {
+        await using var observer = await store.OpenAsync(stamp);
         if (mode == "hold")
         {
             await using (var file = new FileStream(Path.Join(root, "installation"), FileMode.CreateNew))
@@ -19,7 +21,6 @@ internal static class OwnerScenario
             return;
         }
 
-        await using var observer = await store.OpenAsync(stamp);
         var journal = await observer.Set<OwnerEntry>().OrderBy(x => x.Sequence).ToArrayAsync();
         var first = journal[0];
         Assert.Equal(1, first.Sequence);
@@ -62,6 +63,20 @@ internal static class OwnerScenario
         Assert.Equal(2, await observer.Set<OwnerEntry>().CountAsync());
     }
 
+    private sealed class ObservedDisconnect : Exception;
+
+    private static bool ConnectionLost(Exception error)
+    {
+        if (error is InvalidOperationException { InnerException: NpgsqlException cause }) error = cause;
+        return error switch
+        {
+            PostgresException sql => sql.SqlState == PostgresErrorCodes.AdminShutdown,
+            NpgsqlException transport => transport.GetBaseException() is EndOfStreamException
+                or SocketException { SocketErrorCode: SocketError.ConnectionReset or SocketError.Shutdown or SocketError.ConnectionAborted },
+            _ => false
+        };
+    }
+
     private static async Task HoldAsync(Bootstrap store, string root, string stamp)
     {
         await using var owner = await OwnerSession.AcquireAsync(store, stamp, root);
@@ -90,7 +105,7 @@ internal static class OwnerScenario
         });
         await DispatchAsync(owner, root);
 
-        await Assert.ThrowsAnyAsync<NpgsqlException>(() => owner.WriteAsync(async db =>
+        await Assert.ThrowsAsync<ObservedDisconnect>(() => owner.WriteAsync(async db =>
         {
             var thread = await db.Threads.SingleAsync(t => t.ActiveRunId == owner.RunId);
             await InteractiveLedger.PrepareEnqueueAsync(db, thread.Id, Agent, QueuedInputKind.FollowUp,
@@ -99,7 +114,11 @@ internal static class OwnerScenario
             await File.WriteAllTextAsync(Path.Join(root, "staged"), "ready");
             using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             while (!File.Exists(Path.Join(root, "disconnected"))) await Task.Delay(50, stop.Token);
-            await db.Threads.CountAsync(stop.Token);
+            try { await db.Threads.CountAsync(stop.Token); }
+            catch (Exception error) when (!stop.IsCancellationRequested && ConnectionLost(error))
+            {
+                throw new ObservedDisconnect();
+            }
         }));
         Assert.True(owner.Stopped.IsCancellationRequested);
         await Assert.ThrowsAsync<InvalidOperationException>(() => owner.WriteAsync(_ => throw new InvalidDataException()));
