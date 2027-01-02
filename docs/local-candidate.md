@@ -62,6 +62,32 @@ restores a stopped backup. This does not establish a cold desktop install. The
 [developer publish path](../web/README.md#run-the-published-app) and NuGet
 quickstarts below remain separate. No upload, distribution or invitation here.
 
+### One local fact across two approvals
+
+For a **mock-only** check, run `python3 web/tests/local_fact.py PUBLISH_DIRECTORY`
+from the checkout with the same Linux browser prerequisites. Both 7246 and
+11434 must be free on a dedicated test machine. Leave any real daemon out of
+this exercise. The test owns the loopback receiver before starting the app.
+
+1. Prepare the disposable reader export. The only file is a synthetic README.
+   Approve a saved Source agent for the manual reader without a recipe. Read
+   once, verify the Tuesday fact on line 1, sign out and stop the launcher.
+2. Start the separate loopback launcher. Check the mock inventory, select
+   `llama3.2:1b`, confirm its digest and approve a tool-free Verifier agent.
+   The test acts as the owner, carrying only the checked line and its source
+   into a new question. The receiver rejects tool declarations, unexpected
+   conversation turns and the second line. A scripted answer cites line 1.
+3. During a second inventory check, remove model access in another tab.
+   No second chat request may arrive. Restart each mode separately and check
+   both histories are read-only, with one successful read across both stores.
+
+This tests the owner-mediated workflow and the dispatch boundary. The
+reader's grant covers its isolated export, while the model has no filesystem
+grant. A single agent with model and file access would need a separately
+reviewed file-specific grant. The mock proves neither real answer quality
+nor local inference. Keep the [loopback safeguards](../web/Demo/START-HERE.md#optional-ollama-loopback-session)
+for any separate real test.
+
 ## Run the quickstarts
 
 Use Linux, Python 3 and .NET SDK 10.0.405 with the .NET 10 and ASP.NET Core shared frameworks.

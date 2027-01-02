@@ -96,16 +96,20 @@ def reader_check(site, env):
         site.request('/api/definitions/review', 409, 'POST', fields)
 
 
-def browser_check(site, env):
-    from playwright.sync_api import expect, sync_playwright
-    from browser import button, editor, pair, state
-
+def trust_demo(home, env):
     # Trust only this temporary certificate, only inside the disposable Chromium profile.
-    home = site.data.parent
     nss = home / '.pki/nssdb'
     nss.mkdir(parents=True, exist_ok=True)
     for args in (['-N', '--empty-password'], ['-A', '-n', 'demo', '-t', 'P,,', '-i', str(home / 'demo.pem')]):
         subprocess.run(['certutil', '-d', 'sql:' + str(nss), *args], check=True, env=env)
+
+
+def browser_check(site, env):
+    from playwright.sync_api import expect, sync_playwright
+    from browser import button, editor, pair, state
+
+    home = site.data.parent
+    trust_demo(home, env)
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=shutil.which('chromium'), env=env)
         context = browser.new_context(viewport={'width': 1200, 'height': 800})

@@ -12,7 +12,7 @@ from ollama_setup import SECRET
 from published import Site
 
 
-def create(page, site, name, label):
+def select_saved_model(page, name, label):
     if page.viewport_size['width'] == 320:
         button(page, 'Conversations').click()
     button(page, 'My agents').click()
@@ -34,6 +34,10 @@ def create(page, site, name, label):
     agent = page.get_by_label('Agent', exact=True)
     agent.select_option(label=agent.locator('option').filter(has_text=name).inner_text())
     expect(page.locator('.routing')).to_contain_text(label)
+
+
+def create(page, site, name, label):
+    select_saved_model(page, name, label)
     listing = page.request.get(site.origin + '/api/definitions').json()
     return next(a['id'].replace('-', '') for a in listing['agents'] if a['name'] == name)
 
