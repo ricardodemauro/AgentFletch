@@ -31,7 +31,7 @@ start_local_chat() (
 mkdir -m 700 "$data" && start_local_chat
 ```
 
-Open https://localhost:7246 on that machine. Trust the local development certificate in the browser if your platform requires a separate trust step. Use a dedicated owner-only local data directory outside the application. On Windows configure the directory ACL yourself. Read the one-use code from pairing.txt in that directory and enter it in the app. Keep it private. No credentials go in URLs. An optional second argument sets the loopback port.
+Open https://localhost:7246 on that machine. Trust the local development certificate in the browser if your platform requires a separate trust step. Use a dedicated owner-only local data directory outside the application. Native Windows remains unverified. See the [Windows and WSL evaluation](../docs/windows-evaluation.md) for the missing launch and ACL safeguards. Read the one-use code from pairing.txt in that directory and enter it in the app. Keep it private. No credentials go in URLs. An optional second argument sets the loopback port.
 
 Use a trusted workstation and browser profile without untrusted local HTTPS services. Cookies are scoped to localhost, **not isolated by port**. Do not expose via a tunnel, reverse proxy, public binding or shared environment. The host checks the exact Host and mutation Origin, requires a secure strict XSRF cookie plus Angular header, and independently checks session and Origin on WebSocket upgrade. Sign out closes sockets and rotates the pairing code. Restart invalidates sessions. Eight hours after pairing the socket expires and the next session check generates a new code. If browser cookies are lost, restart the process.
 

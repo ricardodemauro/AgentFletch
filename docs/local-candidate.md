@@ -5,6 +5,8 @@ No public release, tag, package publication or deployment is part of this proces
 
 ## Private browser demo
 
+For Windows and WSL, see the [evaluation and outstanding gates](windows-evaluation.md).
+
 Build the framework-dependent Linux x86-64 demo from **committed HEAD**.
 Use a trusted clean checkout, a normal user, a trusted private home with
 at least 1 GiB of temporary space and room for two archives, Bash, Git, Python 3, GNU tar,
