@@ -29,7 +29,7 @@ class Site:
         self.cookies = SimpleCookie()
 
     @contextmanager
-    def running(self, fixture=None, *, directory=False, checklist=False, hosted=False, personal=False, workspace=None, test_plan=None, research=False, author=None, notes=None, files=None, lab=False, planner=False, schedules=None, prior_reviews=False, diagnostics=None, ollama=False, export=None, link=False):
+    def running(self, fixture=None, *, directory=False, checklist=False, hosted=False, personal=False, workspace=None, test_plan=None, research=False, author=None, notes=None, files=None, lab=False, planner=False, schedules=None, prior_reviews=False, diagnostics=None, ollama=False, export=None, link=False, read_sample=None):
         self.cookies.clear()
         env = {k: v for k, v in os.environ.items() if k not in ('AGENTFLETCH_PLANNER', 'AGENTFLETCH_LOCAL_SCHEDULES', 'OLLAMA_API_KEY', 'OPENROUTER_API_KEY', 'AGENTFLETCH_EDITOR', 'AGENTFLETCH_EDITOR_FILES', 'AGENTFLETCH_SKILL_AUTHOR', 'AGENTFLETCH_RESEARCH', 'AGENTFLETCH_DIRECTORY', 'AGENTFLETCH_CHECKLIST', 'AGENTFLETCH_PERSONAL', 'AGENTFLETCH_WORKSPACE', 'AGENTFLETCH_TEST_PLAN', 'AGENTFLETCH_REVIEW_BUDGET')}
         env.pop('AGENTFLETCH_OWNER_EXPORT', None)
@@ -70,6 +70,9 @@ class Site:
         if research:
             env['AGENTFLETCH_RESEARCH'] = 'offline-ddgs-v1'
         extra = ['--research', research] if isinstance(research, str) else []
+        if read_sample:
+            assert fixture and ollama == 'loopback' and not extra
+            extra = ["--read-browser", read_sample]
         if prior_reviews:
             assert fixture and personal and workspace and not extra and not hosted
             extra = ["--prior-reviews"]
@@ -91,7 +94,7 @@ class Site:
             env["AGENTFLETCH_LOG"] = "json"
             env["AGENTFLETCH_OTEL"] = "local"
         process = subprocess.Popen(['dotnet', executable, *mode, str(self.data) + ("/" if author else ""), str(self.port), *extra],
-                                   cwd=self.output, stdout=subprocess.DEVNULL, stderr=diagnostics, env=env)
+                                   cwd=self.output, stdout=diagnostics if read_sample else subprocess.DEVNULL, stderr=diagnostics, env=env)
         try:
             for _ in range(150):
                 if process.poll() is not None:

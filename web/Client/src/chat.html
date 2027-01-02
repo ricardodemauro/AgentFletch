@@ -40,6 +40,9 @@
     </nav>
     @if (signOutWarning) { <p role="alert">{{signOutWarning}}</p> }
     @if (sessionModel(); as cloud) {
+      @if (cloud.readSample && cloud.configured && !providerStale()) {
+        <af-read-sample [generation]="cloud.revision!" (expired)="accessEnded()" (completed)="openSample($event)" />
+      }
       <af-ollama-settings [loopback]="loopback()" [model]="cloud.model" [configured]="cloud.configured" [revision]="cloud.revision!"
         (changed)="providerChanged()" (expired)="accessEnded()" />
     }
@@ -299,7 +302,11 @@
       @let count = queue().steering.length + queue().followUp.length;
       @let blocked = !!pending() || uncertain();
       @if (active()?.archived) {
-        @if (sessionModel() && active()?.model) {
+        @if (active()?.readSample) {
+          <p class="notice">Read-only synthetic run · {{active()?.status}}.
+            @if (active()?.status !== 'Completed') { No confirmed answer. }
+            No automatic retry.</p>
+        } @else if (sessionModel() && active()?.model) {
           <p class="notice">Read-only Ollama history. The configuration or session changed. Start a new chat to send.</p>
         } @else if (planning()) {
           @if (active()?.plannerRecovery || active()?.status === 'Interrupted') {

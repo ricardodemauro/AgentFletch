@@ -80,7 +80,7 @@ The fixed scripts send up to 400 characters of notes in a numbering brief, using
 
 The [single-read boundary](../../src/AgentFletch.Tools.FileSystem/SingleRead.cs)
 is internal, with a scripted client and inventory in [SQLite integration tests](../../tests/AgentFletch.IntegrationTests/SingleReadTests.cs).
-No ordinary API or web profile selects it. The existing reader grants
+The ordinary web host cannot select it. The existing reader grants
 a directory and the session provider rejects tool options. Joining those grants
 would expose more than the owner reviewed.
 
@@ -115,12 +115,25 @@ read permits sending the line and receipt metadata. Lost replies do not
 authorize retries. Inventory checks cannot rule out a daemon switching models
 after a check. Revocation cannot recall bytes already sent.
 
-**Before web activation** provide an authenticated same-origin review screen
-and server-side ticket lifetime tied to the pin. Show the exact review and
-require explicit consent. The local daemon receives the displayed system text
-(including agent identity), question, model tag and read schema, then the call
-and read result. It could forward data. Require a cloud-disabled daemon and
-blocked external egress. Keep the old profile restrictions and no cloud fallback.
-Test revocation, cancellation, ticket disposal, origin checks and read-only
-reopen through the published browser. The fixture proves neither human consent
-nor compatibility with an installed daemon.
+**Browser fixture.** Only the [test executable](../../web/tests/ProviderFixture/ReadBrowser.cs)
+registers the same-origin review endpoints. The paired owner first configures
+the scripted loopback session. Preparing a review pins the synthetic file but
+cannot dispatch. Approval requires the checkbox and a separate action on the
+[review screen](../../web/Client/src/read-sample.ts). The server compares the
+entire reviewed value, including a nonce, to its single pending selection.
+Session or model retirement, expiry and cancellation stop the pending or
+active work. The pin stays held through settlement. A read-only conversation
+marker precedes the first dispatch so a crash cannot silently requeue the
+input. No dispatcher or reusable grant is attached on restart.
+
+Run `python3 web/tests/read_sample.py WEB_PUBLISH FIXTURE_PUBLISH` on Linux x64
+with the existing web test prerequisites. Add `--chromium` for the desktop
+and phone journeys using existing Chromium, Playwright and certutil with
+temporary browser trust. The [test](../../web/tests/read_sample.py) prepares
+disposable data. It never needs a model, account or key. Port 11434 must be free.
+
+**Still gated.** An actual daemon would receive the displayed system text
+(including agent identity), question, model tag and read schema, then the
+call and read result. It could forward data. Real use requires independent
+evidence of cloud-disabled operation and blocked external egress. No ordinary
+combined profile, installed daemon compatibility or human acceptance is claimed.

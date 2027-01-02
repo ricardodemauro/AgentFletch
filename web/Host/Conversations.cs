@@ -17,6 +17,8 @@ internal record Summary(Guid Id, string AgentId, string Title, DateTimeOffset Up
     public string? Display { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Reader { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ReadSample { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Destination { get; init; }
     internal string Binding => Model == null ? AgentId : $"{AgentId}/{Model.Id}";
@@ -199,7 +201,10 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         var binding = models.Bindings[state.Thread.AgentId];
         var first = state.Messages.FirstOrDefault(m => m.Role == MessageRole.User)?
             .Content.OfType<TextBlock>().FirstOrDefault()?.Text;
-        var title = binding.Scope?.Alias != null ? OwnerExport.FileTitle(state)
+        var status = binding.ReadSample && _atStartup.ContainsKey(id)
+            ? "Interrupted" : state.Runs.LastOrDefault()?.Status.ToString();
+        var title = binding.ReadSample ? "README check · " + status
+            : binding.Scope?.Alias != null ? OwnerExport.FileTitle(state)
             : binding.Agent == ChecklistClient.Agent
             ? first?.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Skip(1).FirstOrDefault() ?? "Checklist"
             : first?.Split('\n')[0] ?? "New chat";
@@ -208,8 +213,8 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         var recovery = binding.Id is DraftPlanner.Label or CloudPlanner.Label && state.Thread.ActiveRunId != null &&
             _atStartup.TryGetValue(id, out var startup) && startup == Snapshot(state) ? startup : null;
         return new(id, binding.Agent, title, state.Messages.LastOrDefault()?.CreatedUtc ?? File.GetLastWriteTimeUtc(Marker(id)),
-            state.Runs.LastOrDefault()?.Status.ToString(), Model: binding.Model, Archived: Archived(id, binding.Id), PlannerRecovery: recovery)
-        { Display = binding.Display, Reader = binding.Scope != null, Destination = binding.Destination };
+            status, Model: binding.Model, Archived: Archived(id, binding.Id), PlannerRecovery: recovery)
+        { ReadSample = binding.ReadSample, Display = binding.Display, Reader = binding.Scope != null, Destination = binding.Destination };
     }
 
     public async Task<IResult> List(CancellationToken token)
@@ -284,7 +289,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         return await Publish(thread.Id, binding, token);
     }
 
-    private async Task<IResult> Publish(Guid id, string binding, CancellationToken token)
+    internal async Task<IResult> Publish(Guid id, string binding, CancellationToken token)
     {
         var path = Marker(id);
         await File.WriteAllTextAsync(path + ".tmp", binding, token);

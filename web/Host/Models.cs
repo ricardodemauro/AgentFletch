@@ -7,7 +7,7 @@ using AgentFletch.Storage.Sqlite;
 // Bump the version instead of repurposing a saved route or instruction set.
 internal record ModelOption(string Id, string Provider, string Model, string Label, bool Configured);
 internal record Binding(string Id, string Agent, ModelOption? Model, PiDispatcher? Dispatcher, string[]? DirectTools = null,
-    Guid? DefinitionId = null, string? Display = null, CancellationTokenSource? Lifetime = null, AgentReadScope? Scope = null, Guid? ProviderRevision = null, string? Destination = null, bool LocalLink = false, Plans? Panel = null)
+    Guid? DefinitionId = null, string? Display = null, CancellationTokenSource? Lifetime = null, AgentReadScope? Scope = null, Guid? ProviderRevision = null, string? Destination = null, bool LocalLink = false, Plans? Panel = null, bool ReadSample = false)
 {
     internal bool Available => LocalLink ? Panel != null && Lifetime is { IsCancellationRequested: false }
         : Dispatcher != null && Lifetime?.IsCancellationRequested != true;
