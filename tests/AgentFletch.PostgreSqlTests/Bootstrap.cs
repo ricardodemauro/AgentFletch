@@ -9,15 +9,17 @@ using Npgsql;
 
 namespace AgentFletch.PostgreSqlTests;
 
-// Test-only. No connection strings, TCP hosts or fallback provider are accepted.
-internal sealed class Bootstrap(string socket, string cluster)
+// Test-only. No caller-supplied connection strings, network hosts or fallback provider are accepted.
+internal enum Transport { Socket, MutualTls, WrongCa, WrongClient }
+
+internal sealed class Bootstrap(string socket, string cluster, Transport transport = Transport.Socket)
 {
     internal string Connection(bool provision)
     {
         if (!Regex.IsMatch(socket, @"\A/tmp/agentfletch-pg\.[A-Za-z0-9]{10}\z") ||
             !Regex.IsMatch(cluster, @"\A[1-9][0-9]{0,19}\z"))
             throw new InvalidDataException("Invalid disposable cluster.");
-        return new NpgsqlConnectionStringBuilder
+        var options = new NpgsqlConnectionStringBuilder
         {
             Host = socket,
             Port = 55432,
@@ -28,7 +30,19 @@ internal sealed class Bootstrap(string socket, string cluster)
             Pooling = false,
             Timeout = 5,
             CommandTimeout = 10
-        }.ConnectionString;
+        };
+        if (transport != Transport.Socket)
+        {
+            if (provision || !Enum.IsDefined(transport)) throw new InvalidDataException("Socket provisioning only.");
+            var client = transport == Transport.WrongClient ? "stranger" : "af_app";
+            options.Host = "127.0.0.1";
+            options.SslMode = SslMode.VerifyFull;
+            options.GssEncryptionMode = GssEncryptionMode.Disable;
+            options.RootCertificate = Path.Join(socket, transport == Transport.WrongCa ? "unrelated.crt" : "fixture.crt");
+            options.SslCertificate = Path.Join(socket, client + ".crt");
+            options.SslKey = Path.Join(socket, client + ".key");
+        }
+        return options.ConnectionString;
     }
 
     internal static string Script(Probe db) => db.GetService<IMigrator>()
@@ -46,7 +60,7 @@ internal sealed class Bootstrap(string socket, string cluster)
             var identity = await db.Database.SqlQueryRaw<string>("""
                 SELECT c.system_identifier::text AS "Value"
                   FROM pg_control_system() c, pg_roles r
-                 WHERE inet_server_addr() IS NULL AND current_database() = 'fletch'
+                 WHERE current_database() = 'fletch'
                    AND current_setting('server_version_num')::int / 10000 IN (16,18)
                    AND current_setting('server_encoding') = 'UTF8' AND NOT pg_is_in_recovery()
                    AND current_setting('transaction_read_only') = 'off'
@@ -59,6 +73,11 @@ internal sealed class Bootstrap(string socket, string cluster)
                 """).ToListAsync();
             if (identity is not [var id] || id != cluster)
                 throw new InvalidDataException("Unexpected database identity.");
+            var socketOnly = await db.Database.SqlQueryRaw<bool>("""
+                SELECT inet_server_addr() IS NULL AS "Value"
+                """).SingleAsync();
+            if (socketOnly != (transport == Transport.Socket))
+                throw new InvalidDataException("Unexpected transport.");
             return db;
         }
         catch
