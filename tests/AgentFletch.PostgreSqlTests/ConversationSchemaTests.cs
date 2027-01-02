@@ -32,7 +32,7 @@ public sealed class ConversationSchemaTests
     {
         using var db = new Probe();
         var sql = db.Database.GenerateCreateScript();
-        Assert.Contains($"ON \"Runs\" (\"ThreadId\") WHERE \"Status\" = {(int)RunStatus.Running}", sql);
+        Assert.Contains($"CREATE UNIQUE INDEX \"IX_Runs_ThreadId\" ON \"Runs\" (\"ThreadId\") WHERE \"Status\" = {(int)RunStatus.Running}", sql);
         Assert.Contains("CHECK (\"State\" IN ('Pending','Claimed','Cleared'))", sql);
         Assert.Contains("\"StartedUtc\" bigint NOT NULL", sql);
         var thread = db.Model.FindEntityType(typeof(ThreadRow))!;
