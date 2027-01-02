@@ -28,6 +28,8 @@ internal sealed class ProviderClient(ModelOption target, string? key, SemaphoreS
         var dials = 0;
         return new SocketsHttpHandler
         {
+            // Never forward ambient trace IDs, trace state or baggage to the model or inventory endpoint.
+            ActivityHeadersPropagator = null,
             AllowAutoRedirect = false,
             UseProxy = !loopback,
             UseCookies = false,
