@@ -30,7 +30,11 @@ internal sealed class Probe(string? connection = null) : ConversationModel(new D
 }
 
 internal sealed class UtcTicks() : ValueConverter<DateTimeOffset, long>(
-    instant => instant.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero));
+    instant => RequireUtc(instant), ticks => new DateTimeOffset(ticks, TimeSpan.Zero))
+{
+    private static long RequireUtc(DateTimeOffset instant) => instant.Offset == TimeSpan.Zero
+        ? instant.UtcTicks : throw new InvalidDataException("Expected UTC.");
+}
 
 // Preserve opaque JSON formatting and text, including embedded NULs.
 internal sealed class Payload() : ValueConverter<string, byte[]>(

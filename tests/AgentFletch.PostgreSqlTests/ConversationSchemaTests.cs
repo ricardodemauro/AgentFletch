@@ -1,3 +1,4 @@
+using AgentFletch.IntegrationTests;
 using AgentFletch.Storage.Sqlite;
 using AgentFletch.PostgreSqlTests.Migrations;
 using Microsoft.EntityFrameworkCore;
@@ -27,6 +28,10 @@ public sealed class ConversationSchemaTests
         var instant = DateTimeOffset.UnixEpoch.AddTicks(1);
         Assert.Equal(instant, update.ConvertFromProvider(update.ConvertToProvider(instant)));
         Assert.Equal(instant.UtcTicks, update.ConvertToProvider(instant));
+        Assert.Throws<InvalidDataException>(() => update.ConvertToProvider(instant.ToOffset(TimeSpan.FromHours(1))));
+        var payload = new Payload();
+        Assert.Throws<System.Text.EncoderFallbackException>(() => payload.ConvertToProvider("\ud800"));
+        Assert.Throws<System.Text.DecoderFallbackException>(() => payload.ConvertFromProvider(new byte[] { 0xff }));
 
         if (Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_CLUSTER") is { } root)
         {
@@ -37,10 +42,11 @@ public sealed class ConversationSchemaTests
             {
                 var expected = Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_STAMP") ?? "";
                 await using var reopened = await store.OpenAsync(expected);
-                var run = await reopened.Runs.SingleAsync(TestContext.Current.CancellationToken);
-                var saved = await reopened.Threads.SingleAsync(TestContext.Current.CancellationToken);
+                var run = await reopened.Runs.SingleAsync(r => r.Status == RunStatus.Running, TestContext.Current.CancellationToken);
+                var saved = await reopened.Threads.SingleAsync(t => t.Id == run.ThreadId, TestContext.Current.CancellationToken);
                 Assert.Equal(run.Id, saved.ActiveRunId);
                 Assert.Equal(instant, run.StartedUtc);
+                await ConversationValues.VerifyAsync(reopened);
                 await CheckDrift(store, expected);
                 return;
             }
@@ -117,5 +123,6 @@ public sealed class ConversationSchemaTests
         Assert.Equal(PostgresErrorCodes.UniqueViolation, error.SqlState);
         Assert.Equal("IX_Runs_ThreadId", error.ConstraintName);
         Assert.Equal(active.Id, (await second.Runs.AsNoTracking().SingleAsync()).Id);
+        await ConversationValues.SeedAsync(first);
     }
 }

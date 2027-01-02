@@ -87,3 +87,12 @@ roles. Role isolation here tests database privileges, not hostile local users.
 Only a private local Unix socket is admitted. TCP and connection strings are
 refused outright. Remote TLS identity, other ledger tables, production
 provisioning, leases and actual provider selection remain unverified.
+
+The [shared storage vectors](../../tests/AgentFletch.IntegrationTests/ConversationValues.cs)
+exercise migrated SQLite and the disposable PostgreSQL cluster on reopen.
+They cover two thread IDs ordered across the UUID sign bit, a thread-scoped
+ordinal cursor with timestamp ties, the last UTC tick before midnight, nullable
+receipt times, embedded NULs, combining and supplementary characters and
+opaque JSON including duplicate keys. These are storage round trips only.
+The PostgreSQL mapping rejects non-UTC offsets and malformed UTF-8 or UTF-16
+payloads. Owner-facing pagination and provider activation remain separate gates.
