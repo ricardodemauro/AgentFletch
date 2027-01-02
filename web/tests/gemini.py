@@ -4,9 +4,6 @@ import json
 import shutil
 import sys
 from tempfile import TemporaryDirectory
-from playwright.sync_api import expect, sync_playwright
-from browser import button, editor, pair, state
-from owner_model import create
 from published import Site
 
 KEY = 'synthetic-google-secret'
@@ -15,6 +12,9 @@ LITE = 'gemini-3.1-flash-lite'
 
 
 def verify(site, fixture, browser):
+    from playwright.sync_api import expect
+    from browser import button, editor, pair, state
+    from owner_model import create
     outside = []
     context = browser.new_context(ignore_https_errors=True)
     context.route('**/*', lambda r: r.continue_() if r.request.url.startswith(site.origin + '/')
@@ -36,17 +36,6 @@ def verify(site, fixture, browser):
             confirm.click()
         expect(button(tab, 'Google Gemini · Key set')).to_be_visible()
 
-    with site.running(fixture, ollama='gemini'):
-        call = site.request
-        call('/api/gemini', 401, 'POST', {})
-        call('/api/session', 204, 'POST', {'code': site.code()})
-        revision = json.loads(call('/api/models'))[0]['revision']
-        body = dict(action='enable', key=KEY, route='v1/gemini/' + FAST, consent=True, revision=revision)
-        for change in [dict(route='other'), dict(endpoint='fake'), dict(consent=False)]:
-            call('/api/gemini', 400, 'POST', {**body, **change})
-        call('/api/gemini', 403, 'POST', body, xsrf=False)
-        call('/api/gemini', 403, 'POST', body, origin=False)
-        call('/api/session', 204, 'DELETE')
     with site.observed(KEY, 'private-reasoning', fixture=fixture, ollama='gemini'):
         tab.goto(site.origin)
         pair(tab, site)
@@ -90,9 +79,35 @@ def verify(site, fixture, browser):
             assert KEY.encode() not in file.read_bytes() and b'private-reasoning' not in file.read_bytes()
 
 
+def api(site, fixture):
+    with site.running(fixture, ollama='gemini'):
+        call = site.request
+        call('/api/gemini', 401, 'POST', {})
+        call('/api/session', 204, 'POST', {'code': site.code()})
+        revision = json.loads(call('/api/models'))[0]['revision']
+        body = dict(action='enable', key=KEY, route='v1/gemini/' + FAST, consent=True, revision=revision)
+        for change in [dict(route='other'), dict(endpoint='fake'), dict(consent=False)]:
+            call('/api/gemini', 400, 'POST', {**body, **change})
+        call('/api/gemini', 403, 'POST', body, xsrf=False)
+        call('/api/gemini', 403, 'POST', body, origin=False)
+        call('/api/gemini', 204, 'POST', body)
+        call('/api/gemini', 409, 'POST', body)
+        assert json.loads(call('/api/models'))[0]['model'] == FAST
+        call('/api/session', 204, 'DELETE')
+        call('/api/gemini', 401, 'POST', body)
+        assert not (site.data / 'dispatches').exists()
+
+
 if __name__ == '__main__':
-    with TemporaryDirectory() as folder, sync_playwright() as pw:
-        client = pw.chromium.launch(executable_path=shutil.which('chromium'))
-        verify(Site(Path(sys.argv[1]).resolve(), Path(folder) / 'google'), Path(sys.argv[2]).resolve(), client)
-        client.close()
-    print('Google session, streaming, saved agent and retired history passed.')
+    with TemporaryDirectory() as folder:
+        site = Site(Path(sys.argv[1]).resolve(), Path(folder) / 'google')
+        fixture = Path(sys.argv[2]).resolve()
+        api(site, fixture)
+        print('Gemini paired settings and negative checks passed.')
+        if '--chromium' in sys.argv:
+            from playwright.sync_api import sync_playwright
+            with sync_playwright() as pw:
+                client = pw.chromium.launch(executable_path=shutil.which('chromium'))
+                verify(site, fixture, client)
+                client.close()
+            print('Google session, streaming, saved agent and retired history passed.')
