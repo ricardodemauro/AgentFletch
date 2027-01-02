@@ -8,8 +8,10 @@ using Microsoft.Extensions.AI;
 // One adapter per turn. A session never opts into tools. The fixture can exercise
 // one declared function and its correlated result without persisting a signature.
 internal sealed class Gemini(ModelOption target, string key, SemaphoreSlim slots,
-    Func<HttpMessageHandler> transport, CancellationToken revocation, bool allowFunction = false) : IChatClient
+    Func<HttpMessageHandler> transport, CancellationToken revocation, bool allowFunction = false, bool reviewedRead = false) : IChatClient
 {
+    internal static string GenerationEndpoint(string model) =>
+        $"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse";
     internal const string Lite = "gemini-3.1-flash-lite", Fast = "gemini-3.5-flash-lite";
     internal const string LiteRoute = "v1/gemini/" + Lite, FastRoute = "v1/gemini/" + Fast;
     // A draft-key metadata lookup. Never return upstream content or credentials to the caller.
@@ -92,12 +94,12 @@ internal sealed class Gemini(ModelOption target, string key, SemaphoreSlim slots
             payload["tools"] = new[] { new { functionDeclarations = tools.Select(t => new
                 { name = t.Name, description = t.Description, parametersJsonSchema = t.JsonSchema }) } };
         payload["contents"] = contents;
-        payload["generationConfig"] = new { maxOutputTokens = CompletionBudget.Standard.Tokens, candidateCount = 1 };
+        payload["generationConfig"] = new { maxOutputTokens = reviewedRead ? ReviewedReader.MaxTokens : CompletionBudget.Standard.Tokens, candidateCount = 1 };
         var body = JsonSerializer.SerializeToUtf8Bytes(payload);
-        if (body.Length > 65536 || Encoding.UTF8.GetString(body).Contains(key, StringComparison.Ordinal))
+        if (body.Length > (reviewedRead ? ReviewedReader.MaxBytes : 65536) || Encoding.UTF8.GetString(body).Contains(key, StringComparison.Ordinal))
             throw new InvalidDataException();
         var request = new HttpRequestMessage(HttpMethod.Post,
-            $"https://generativelanguage.googleapis.com/v1beta/models/{target.Model}:streamGenerateContent?alt=sse")
+            GenerationEndpoint(target.Model))
         {
             Version = HttpVersion.Version11,
             VersionPolicy = HttpVersionPolicy.RequestVersionExact,

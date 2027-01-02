@@ -2,66 +2,29 @@ using System.Net;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
-using Files = AgentFletch.Tools.FileSystem;
 
 // Only used while the fixture exclusively owns the numeric Ollama port.
 // This client projects the runner's two turns. It never dispatches tools.
 internal sealed class ReadTransport(ReadTicket.Review review,
-    Func<CancellationToken, ValueTask<bool>> current) : IChatClient
+    Func<HttpMessageHandler> transport) : IChatClient
 {
     private int _turn;
     private string? _call;
     private const string Arguments = """{"path":"README.md"}""";
     private static readonly JsonDocumentOptions Strict = new() { AllowDuplicateProperties = false, MaxDepth = 10 };
 
-    internal async ValueTask<bool> Installed(CancellationToken token) =>
-        (await LoopbackOllama.Inventory(token))?.Contains(
-            new(LoopbackOllama.Route, review.Model.Tag, review.Model.Digest)) == true;
-
-    private sealed class Body(ReadTransport client, byte[] data) : HttpContent
+    private byte[] Project(ChatMessage[] messages, ChatOptions options, int turn)
     {
-        private int _sent;
-        protected override bool TryComputeLength(out long length) { length = data.Length; return true; }
-        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
-            throw new NotSupportedException();
-        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context,
-            CancellationToken token)
-        {
-            // After connection establishment. Headers carry no owner data.
-            if (Interlocked.Exchange(ref _sent, 1) != 0 || !await client.VerifyCurrent(token))
-                throw new InvalidDataException();
-            await stream.WriteAsync(data, token);
-        }
-    }
-
-    private async ValueTask<bool> VerifyCurrent(CancellationToken ct) =>
-        await current(ct) && await Installed(ct) && await current(ct);
-
-    private byte[] Project(ChatMessage[] messages, ChatOptions? options, int turn)
-    {
-        if (turn is not (1 or 2) || messages.Length != 2 * turn ||
-            options?.Tools is not [AIFunctionDeclaration { Name: "read_file" } tool] ||
-            messages[0].Role != ChatRole.System || messages[0].Contents is not [TextContent system] ||
-            system.Text != review.SystemText || messages[1].Role != ChatRole.User ||
-            messages[1].Contents is not [TextContent question] || question.Text != review.Prompt)
-            throw new InvalidDataException();
-
-        List<object> input = [new { role = "system", content = system.Text }, new { role = "user", content = question.Text }];
+        var tool = (AIFunctionDeclaration)options.Tools!.Single();
+        List<object> input = [new { role = "system", content = messages[0].Text }, new { role = "user", content = messages[1].Text }];
         if (turn == 2)
         {
-            if (_call == null || messages[2].Role != ChatRole.Assistant ||
-                messages[2].Contents is not [FunctionCallContent { Name: "read_file" } call] ||
-                call.CallId != _call || JsonSerializer.Serialize(call.Arguments) != Arguments ||
-                messages[3].Role != ChatRole.Tool ||
-                messages[3].Contents is not [FunctionResultContent { Result: string receipt, Exception: null } result] ||
-                result.CallId != _call || receipt != JsonSerializer.Serialize(new Files.Page(null,
-                    [new Files.Line(1, review.Text[..^1])], 1, 1, review.Text.Length, review.Digest), JsonSerializerOptions.Web))
-                throw new InvalidDataException();
+            var receipt = (string)((FunctionResultContent)messages[3].Contents.Single()).Result!;
             input.Add(new
             {
                 role = "assistant",
                 tool_calls = new[] { new { id = _call, type = "function",
-                function = new { name = call.Name, arguments = Arguments } } }
+                function = new { name = tool.Name, arguments = Arguments } } }
             });
             input.Add(new { role = "tool", tool_call_id = _call, content = receipt });
         }
@@ -70,28 +33,26 @@ internal sealed class ReadTransport(ReadTicket.Review review,
         {
             model = review.Model.Tag,
             stream = false,
-            max_completion_tokens = 512,
+            max_completion_tokens = ReviewedReader.MaxTokens,
             messages = input,
             tools
         });
-        return body.Length <= 16384 ? body : throw new InvalidDataException();
+        return body.Length <= ReviewedReader.MaxBytes ? body : throw new InvalidDataException();
     }
 
     public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages,
         ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var turn = Interlocked.Increment(ref _turn);
-        var data = Project(messages.ToArray(), options, turn);
-        using var client = new HttpClient(ProviderClient.Transport(true)) { MaxResponseContentBufferSize = 16384 };
-        using var body = new Body(this, data);
+        var data = Project(messages.ToArray(), options!, turn);
+        using var client = new HttpClient(transport()) { MaxResponseContentBufferSize = 16384 };
+        using var body = new ByteArrayContent(data);
         body.Headers.ContentType = new("application/json");
-        if (!await current(cancellationToken)) throw new InvalidDataException();
         using var response = await client.PostAsync(LoopbackOllama.Chat, body, cancellationToken);
         if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentType?.MediaType != "application/json")
             throw new InvalidDataException();
         using var json = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(cancellationToken), Strict);
         var update = Parse(json.RootElement, turn);
-        if (!await VerifyCurrent(cancellationToken)) throw new InvalidDataException();
         yield return update;
     }
 

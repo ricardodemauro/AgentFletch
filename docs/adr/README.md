@@ -16,6 +16,7 @@ This [decision catalog](https://github.com/ricardodemauro/AgentFletch/issues/198
 | 0010 | [Reserve each model awakening before dispatch](0010-provider-recurrence.md) | Offline ledger implemented, activation proposed |
 | 0011 | [Optional PostgreSQL storage](0011-postgresql.md) | Accepted, offline conversation mappings only |
 | 0012 | [One paired workspace with permanent Settings](0012-owner-workspace.md) | Accepted, Providers and Agents |
+| 0013 | [Agent capabilities and workspace disclosure](0013-workspace-sharing.md) | Accepted, synthetic two-adapter boundary only |
 
 ## Review practice
 

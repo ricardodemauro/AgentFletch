@@ -9,7 +9,11 @@ internal sealed class SingleRead : IDisposable
 {
     internal const string Profile = "single-read-v1";
     private const string FileName = "README.md";
-    internal sealed record Model(string Tag, string Digest, Guid Generation);
+    internal sealed record Model(string Tag, string? Digest, Guid Generation)
+    {
+        // Hosted adapters have a fixed route identity rather than a local inventory digest.
+        internal string? HostedRoute { get; init; }
+    }
     internal sealed record Review(AgentRevision Agent, Model Destination, string Question, string FileDigest);
     private readonly SafeFileHandle _file;
     private readonly string _root;
@@ -29,7 +33,9 @@ internal sealed class SingleRead : IDisposable
         if (!OperatingSystem.IsLinux() || !session.CanBeCanceled || session.IsCancellationRequested ||
             review.Agent is not { Archived: false, ProfileId: Profile, ReadScope: { Alias: "manual", Readers: ["read_file"], Skills: [] } } ||
             review.Destination.Generation == Guid.Empty || string.IsNullOrWhiteSpace(review.Destination.Tag) ||
-            !Digest(review.Destination.Digest) || !Digest(review.FileDigest) ||
+            (review.Destination.HostedRoute == null
+                ? review.Destination.Digest == null || !Digest(review.Destination.Digest)
+                : review.Destination.Digest != null || string.IsNullOrWhiteSpace(review.Destination.HostedRoute)) || !Digest(review.FileDigest) ||
             string.IsNullOrWhiteSpace(review.Question) || review.Question.Length > 512 ||
             root != AgentWorkspace.Normalize(root) || root == "/" || root.Split('/')[1] is "proc" or "sys" or "dev")
             throw new InvalidOperationException("Review unavailable.");
@@ -99,7 +105,7 @@ internal sealed class SingleRead : IDisposable
     // check the same grant immediately before handing off any request.
     internal async Task<RunResult> RunAsync(IAgentStore store, CancellationToken session,
         Review approved, Func<(Model Model, IChatClient Client)?> current, CancellationToken token,
-        Func<ModelContext, CancellationToken, ValueTask<Model?>> verifyInventory)
+        Func<ModelContext, CancellationToken, ValueTask<Model?>> verifyInventory, Action<AgentDefinition>? bind = null)
     {
         if (Interlocked.Exchange(ref _used, 1) != 0 || session != _session || !ReferenceEquals(approved, Pending) ||
             store is not IAgentRevisionStore revisions || !store.OwnsRevisions(revisions))
@@ -158,6 +164,7 @@ internal sealed class SingleRead : IDisposable
         };
         var registration = new AgentRegistration(agent) { PinnedReadScope = true };
         var definition = new AgentRegistry([registration]).Get(row.Binding).Definition;
+        bind?.Invoke(definition);
         return await runner.RunAsync(definition, thread.Id, Pending.Question, stop);
     }
 }

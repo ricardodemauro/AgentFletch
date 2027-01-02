@@ -67,6 +67,7 @@ internal static class SingleReadCheck
         File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite);
 
         int inventory = 0, bodies = 0, unexpected = 0;
+        JsonElement declaration = default;
         bool valid = true;
         register(async ctx =>
         {
@@ -108,6 +109,7 @@ internal static class SingleReadCheck
             var payload = json.RootElement;
             var messages = payload.GetProperty("messages");
             var tools = payload.GetProperty("tools");
+            if (n == 1) declaration = tools[0].GetProperty("function").Clone();
             valid &= n <= 2 && payload.EnumerateObject().Count() == 5 && payload.GetProperty("model").ValueEquals(Tag) &&
                 !payload.GetProperty("stream").GetBoolean() && payload.GetProperty("max_completion_tokens").GetInt32() == 512 &&
                 tools.GetArrayLength() == 1 && tools[0].GetProperty("function").GetProperty("name").ValueEquals("read_file") &&
@@ -173,6 +175,7 @@ internal static class SingleReadCheck
         Require(inventory == (noRead ? 3 : scenario is "success" or "late-drift" ? 7 : 6) &&
             bodies == (scenario is "success" or "repeat" or "logout" or "lost" or "late-drift" ? 2 : 1));
         owner.Reset();
+        if (success) await SharedReadCheck.Verify(home, root, row, declaration);
     }
 
     internal static async Task Respond(HttpContext ctx, string scenario, int n)

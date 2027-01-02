@@ -30,6 +30,8 @@ System reports the session expiry estimate, SQLite storage guidance and local di
 
 The native Linux reader demo uses a separate launch, pairing and history. Settings explains how to prepare the fixed sample and how to approve or remove its session access. A configured export alone grants nothing. To support another folder later, require a separate operator-approved root and generation, independent read and recipe review, and revalidation at dispatch. A browser path or recipe must never confer filesystem authority. Arbitrary folder registration and recipe installation remain unavailable.
 
+See [0013](0013-workspace-sharing.md) for the separate owner decisions to read and disclose workspace data. The agent definition retains its tools across adapters. The combined path remains limited to synthetic tests.
+
 ## Remaining acceptance
 
 - [#256](https://github.com/ricardodemauro/AgentFletch/issues/256) · Providers. Preserve drafts across settings reload without silently transferring text to another destination. Keep discovery limited to approved routes. Same-model reconnect would require reviewed history disclosure, new authorization and reconciliation first. Persistent keys need a separate vault decision.
