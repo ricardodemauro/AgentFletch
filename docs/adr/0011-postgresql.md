@@ -71,7 +71,7 @@ identify the upstream source for each approved package.
 For server validation run `bash tests/AgentFletch.PostgreSqlTests/server.sh`
 after the build, only on a disposable Linux runner with PostgreSQL 18 or 16
 already installed under /usr/lib/postgresql. The harness provisions its own
-temporary cluster with peer authentication, no TCP listener and no system
+temporary cluster with peer authentication, an isolated loopback TLS test and no system
 service changes. It tests the generated schema, tick round trip, stale save,
 duplicate running-thread refusal and persistence across a server restart.
 It stops the cluster and leaves the private files to the disposable runner.
@@ -84,9 +84,13 @@ across a stopped restart. Logical restore or an engine upgrade requires a
 separate verified rebaseline. The operating system account controls both test
 roles. Role isolation here tests database privileges, not hostile local users.
 
-Only a private local Unix socket is admitted. TCP and connection strings are
-refused outright. Remote TLS identity, other ledger tables, production
-provisioning, leases and actual provider selection remain unverified.
+Provisioning remains private peer-socket only. For application-role tests the
+harness also binds only 127.0.0.1, requires client certificate authentication
+and uses Npgsql VerifyFull with an ephemeral test CA. It checks a wrong
+server identity, wrong CA, wrong client identity and wrong cluster ID. No
+trust store changes or caller-selected hosts. The server must present the
+right IP address in its certificate. This does not validate a remote deployment,
+production credentials, other ledger tables, leases or provider selection.
 
 The [shared storage vectors](../../tests/AgentFletch.IntegrationTests/ConversationValues.cs)
 exercise migrated SQLite and the disposable PostgreSQL cluster on reopen.

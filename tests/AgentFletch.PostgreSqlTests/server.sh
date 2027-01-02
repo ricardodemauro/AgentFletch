@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run only in a disposable Linux environment. No system service or TCP listener.
+# Run only in a disposable Linux environment. Private peer socket and mutual TLS on IPv4 loopback only.
 set -euo pipefail
 umask 077
 [[ $EUID != 0 ]]
@@ -43,7 +43,37 @@ exercise() {
 }
 exercise provision
 [[ -s $root/stamp ]]
-control restart -m fast
+# Separate, one-day test identities. No trust store changes or production certificates.
+ca() {
+    openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$1" \
+        -addext 'basicConstraints=critical,CA:TRUE' -keyout "$root/$1.key" -out "$root/$1.crt" 2>/dev/null
+}
+leaf() {
+    openssl req -newkey rsa:2048 -nodes -subj "/CN=$1" -keyout "$root/$1.key" -out "$root/$1.csr" 2>/dev/null
+    openssl x509 -req -days 1 -in "$root/$1.csr" -out "$root/$1.crt" \
+        -CA "$root/fixture.crt" -CAkey "$root/fixture.key" -CAcreateserial -extfile <(printf '%s\n' "$2")
+}
+ca fixture
+ca unrelated
+leaf af_app extendedKeyUsage=clientAuth
+leaf stranger extendedKeyUsage=clientAuth
+leaf mismatch $'extendedKeyUsage=serverAuth\nsubjectAltName=DNS:wrong.invalid'
+leaf server $'extendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1'
+echo 'hostssl fletch af_app 127.0.0.1/32 cert' >> "$root/data/pg_hba.conf"
+cat >> "$root/data/postgresql.conf" <<CONF
+listen_addresses = '127.0.0.1'
+ssl = on
+ssl_min_protocol_version = 'TLSv1.2'
+ssl_ca_file = '$root/fixture.crt'
+CONF
+for identity in mismatch server; do
+    cat >> "$root/data/postgresql.conf" <<CONF
+ssl_cert_file = '$root/$identity.crt'
+ssl_key_file = '$root/$identity.key'
+CONF
+    control restart -m fast
+    exercise "$identity" "$(< "$root/stamp")"
+done
 exercise reopen "$(< "$root/stamp")"
 result=$(admin -d fletch -c 'SELECT count(*) FROM af."Runs" r JOIN af."Threads" t ON r."Id" = t."ActiveRunId" AND r."ThreadId" = t."Id" WHERE t."Revision" = 1')
 [[ $result == 1 ]]

@@ -38,6 +38,11 @@ public sealed class ConversationSchemaTests
             var cluster = Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_SYSTEM") ?? "";
             var store = new Bootstrap(root, cluster);
             var mode = Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_MODE");
+            if (mode is "mismatch" or "server")
+            {
+                await VerifyTls(root, cluster, mode, Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_STAMP") ?? "");
+                return;
+            }
             if (mode == "reopen")
             {
                 var expected = Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_STAMP") ?? "";
@@ -72,6 +77,37 @@ public sealed class ConversationSchemaTests
     [InlineData("/tmp/agentfletch-pg.1234567890,other")]
     public void NoNetworkOrFallback(string host) =>
         Assert.Throws<InvalidDataException>(() => new Bootstrap(host, "1").Connection(false));
+
+    private static async Task VerifyTls(string root, string cluster, string mode, string stamp)
+    {
+        var client = new Bootstrap(root, cluster, Transport.MutualTls);
+        Assert.Throws<InvalidDataException>(() => client.Connection(true));
+        async Task RejectCertificate(Bootstrap route)
+        {
+            var error = await Assert.ThrowsAsync<NpgsqlException>(() => route.OpenAsync(stamp));
+            Assert.IsType<System.Security.Authentication.AuthenticationException>(error.GetBaseException());
+        }
+
+        if (mode == "mismatch")
+        {
+            await RejectCertificate(client);
+            return;
+        }
+        await using var db = await client.OpenAsync(stamp);
+        var secure = await db.Database.SqlQueryRaw<bool>("""
+            SELECT ssl AND version IN ('TLSv1.2', 'TLSv1.3') AND client_dn IS NOT NULL
+                AND inet_server_addr() = '127.0.0.1'::inet AS "Value"
+            FROM pg_stat_ssl WHERE pid = pg_backend_pid()
+            """).SingleAsync();
+        Assert.True(secure);
+        await ConversationValues.VerifyAsync(db);
+        await RejectCertificate(new Bootstrap(root, cluster, Transport.WrongCa));
+        var denied = await Assert.ThrowsAsync<PostgresException>(() =>
+            new Bootstrap(root, cluster, Transport.WrongClient).OpenAsync(stamp));
+        Assert.Equal(PostgresErrorCodes.InvalidAuthorizationSpecification, denied.SqlState);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            new Bootstrap(root, "1", Transport.MutualTls).OpenAsync(stamp));
+    }
 
     private static async Task CheckDrift(Bootstrap store, string stamp)
     {

@@ -30,7 +30,7 @@ jobs:
       - run: dotnet test --no-build
       - run: dotnet format AgentFletch.slnx --verify-no-changes --no-restore
       - run: dotnet ef migrations has-pending-model-changes --project src/AgentFletch.Storage.Sqlite --no-build
-      - name: Check PostgreSQL mappings on a disposable Unix socket
+      - name: Check disposable PostgreSQL over a private socket and loopback TLS
         run: |
           dotnet restore tests/AgentFletch.PostgreSqlTests --locked-mode -p:NuGetAuditMode=all -warnaserror
           dotnet build tests/AgentFletch.PostgreSqlTests --no-restore -warnaserror
