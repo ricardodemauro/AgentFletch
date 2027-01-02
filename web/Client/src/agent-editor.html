@@ -1,26 +1,52 @@
 <dialog #modal aria-labelledby="agent-title" (cancel)="cancel($event)">
+  <div class="agent-sheet" [class.narrow]="editing()">
+  <div class="agent-brand"><img class="starship" src="starship.svg" alt=""> AgentFletch <span>/</span> Agents</div>
   <div class="row">
     <h2 id="agent-title" tabindex="-1">{{review() ? 'Review permissions' : confirming() ? 'Archive agent?' : editing() ? (saved() ? 'Agent details' : 'Create agent') : 'My agents'}}</h2>
     @if (!editing()) { <button (click)="close()" [disabled]="busy()">Close</button> }
   </div>
   <p role="status">{{busy() ? 'Working…' : notice()}}</p>
   @if (error()) { <p role="alert" tabindex="-1">{{error()}}</p> }
+  @if (stale() && editing()) { <p role="alert">Provider changed. Copy your draft and reload before requesting access.</p> }
   @if (!editing()) {
-    <p>Manage your custom agents here. Built-in agents are available in chat and cannot be edited.</p>
+    <p>Choose a saved agent to edit or duplicate. Built-in agents are available in chat and cannot be edited.</p>
+    @if (stale()) {
+      <p class="hint">Provider changed. Reload the page before choosing a model.</p>
+    } @else if (provider(); as route) {
+      <p class="hint">{{route.destination}} · Requires approval for each agent. Access and billing tier unverified.</p>
+    } @else if (settingsAvailable()) {
+      <p class="hint">No eligible session model. Use Local Outline now or connect a supported model in Settings.</p>
+    }
     <div class="row">
       <button class="save" [disabled]="busy() || !available()" (click)="edit()">Create agent</button>
       <button [disabled]="busy()" (click)="list()">Reload list</button>
     </div>
     @if (!available() && !busy() && !error()) { <p>Outline is disabled. You can inspect or archive existing agents.</p> }
+    <h3>Saved agents</h3>
+    <div class="agent-grid">
     @for (agent of agents(); track agent.id) {
       <button class="entry" [disabled]="busy()" (click)="edit(agent.id)">
         <span>{{agent.name}}{{agent.retired ? ' · Access ended' : ''}}</span><span>r{{agent.revision}} · {{agent.id.slice(0,8)}}</span>
         @if (!agent.retired && (agent.alias || agent.skill)) {
           <small>Local reader · {{describe(agent)}}</small>
+        } @else if (!agent.retired) {
+          <small>{{agent.destination || (agent.linked ? 'Linked Outline' : 'Local Outline')}}</small>
         }
       </button>
     } @empty {
       @if (!busy() && !error()) { <p>No saved agents yet.</p> }
+    }
+    </div>
+    @if (available()) {
+      <h3>Start from a template</h3>
+      <p>Templates fill in instructions only. Local Outline numbers lines and ignores instructions.</p>
+      <div class="agent-grid">
+        @for (starter of starters; track starter.name) {
+          <button class="entry" [disabled]="busy()" (click)="startFrom(starter)">
+            <span>{{starter.name}}</span><small>{{starter.instructions}}</small>
+          </button>
+        }
+      </div>
     }
   } @else if (review(); as proposal) {
     <p>{{draft().name}} · {{saved() ? 'replacing revision ' + saved()!.agent.revision : 'new agent'}}</p>
@@ -42,7 +68,7 @@
     }
     <div class="row">
       <button id="back-to-agent" [disabled]="busy()" (click)="back()">Back to edit</button>
-      <button class="save" [disabled]="busy()" (click)="save()">Approve and save</button>
+      <button class="save" [disabled]="busy() || (stale() && !!proposal.provider)" (click)="save()">Approve and save</button>
     </div>
   } @else if (confirming()) {
     <p>Archive {{saved()!.agent.name}} · revision {{saved()!.agent.revision}} · {{saved()!.agent.id.slice(0,8)}}?</p>
@@ -128,6 +154,16 @@
         <p>This host offers no workspace or recipe for new agents.</p>
       }
       @if (saved() && !saved()?.agent?.archived) { <p>Saving a revision makes earlier chats read-only.</p> }
+      <details>
+        <summary>Advanced · enforced limits and access</summary>
+        @if (selected()) {
+          <p>One text request per run · 90 seconds · 4,000 input characters · no tools. These limits are fixed.</p>
+        } @else if (assignment()) {
+          <p>One linked task per chat. No shared history or nested delegation.</p>
+        } @else {
+          <p>{{describe(access())}} · No external model calls, writes or scheduled runs.</p>
+        }
+      </details>
       <div class="row">
         <button type="button" [disabled]="busy()" (click)="list()">{{dirty() || previous() ? 'Discard draft' : 'Back to agents'}}</button>
         @if (!frozen && canRemoveReader()) {
@@ -136,7 +172,11 @@
       </div>
     </form>
     @if (saved() && !saved()?.agent?.archived && !dirty() && !conflict() && !uncertain()) {
+      @if (available()) {
+        <button [disabled]="busy()" (click)="startFrom(draft(), true)">Duplicate agent</button>
+      }
       <button id="archive-agent" class="archive" [disabled]="busy()" (click)="confirm(true)">Archive agent</button>
     }
   }
+  </div>
 </dialog>

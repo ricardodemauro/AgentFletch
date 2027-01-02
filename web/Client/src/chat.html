@@ -17,14 +17,14 @@
 } @else {
   @let signOutWarning = signOutState() === 'unconfirmed' ? 'Sign-out unconfirmed. You may still be signed in. Check your connection and try Sign out again.' : '';
   @if (managing()) {
-    <af-agent-editor (closed)="managing.set(false)" (changed)="refreshAgents(true)" (expired)="accessEnded()" />
+    <af-agent-editor [stale]="providerStale()" [settingsAvailable]="!!sessionModel()?.workspace" (closed)="closeAgents()" (changed)="refreshAgents(true)" (expired)="accessEnded()" />
   }
   @if (drawer()) { <button class="shade" aria-label="Close conversations" (click)="toggleDrawer(menu)" (keydown.escape)="toggleDrawer(menu)"></button> }
   <aside [class.show]="drawer()" (keydown.escape)="drawer() && toggleDrawer(menu)">
     <div class="brand text-ink"><img class="starship" src="starship.svg" alt="">AgentFletch</div>
     <button #newChat class="primary" (click)="select()"><span>＋</span> New chat</button>
     @if (hasSchedules()) {
-      <button (click)="managing.set(true)">
+      <button (click)="openAgents()">
         <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a7 6 0 0 1 14 0v1m-1-16a4 4 0 0 1 0 8m3 2q4 1 4 6"/></svg>
         My agents
       </button>

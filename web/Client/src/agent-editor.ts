@@ -1,4 +1,4 @@
-import { afterNextRender, Component, DestroyRef, ElementRef, inject, Injector, output, signal, viewChild } from '@angular/core';
+import { afterNextRender, Component, DestroyRef, ElementRef, inject, Injector, input, output, signal, viewChild } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 
@@ -18,6 +18,12 @@ const profileId = 'outline-v1';
   templateUrl: './agent-editor.html'
 })
 export class AgentEditor {
+  settingsAvailable = input(false);
+  stale = input(false);
+  readonly starters = [
+    {name: 'Meeting notes', instructions: 'Turn the supplied notes into decisions, actions and open questions. Preserve stated owners and deadlines. Mark missing details as unknown.'},
+    {name: 'Clear writing', instructions: 'Rewrite the supplied text in plain language. Keep names, dates, numbers and uncertainty intact. Briefly flag any ambiguity.'}
+  ];
   closed = output<void>();
   changed = output<void>();
   expired = output<void>();
@@ -72,17 +78,21 @@ export class AgentEditor {
       this.draft().instructions !== (this.saved()?.instructions ?? '');
   }
 
-  cancel(event: Event) {
-    event.preventDefault();
-    if (this.busy()) return;
-    if (this.review()) return this.back();
-    if (this.confirming()) return this.confirm(false);
+  preventLeave() {
+    if (this.busy()) return true;
+    if (this.review()) { this.back(); return true; }
+    if (this.confirming()) { this.confirm(false); return true; }
     if (this.editing() && (this.dirty() || this.previous())) {
       this.error.set('Choose Discard draft to leave without saving.');
       this.focus('[role=alert]');
-      return;
+      return true;
     }
-    this.close();
+    return false;
+  }
+
+  cancel(event: Event) {
+    event.preventDefault();
+    if (!this.preventLeave()) this.close();
   }
 
   close() {
@@ -153,6 +163,17 @@ export class AgentEditor {
     this.begin(detail);
   }
 
+  startFrom(source: Draft, copy = false) {
+    if (this.busy() || !this.available()) return;
+    this.begin(null);
+    this.review.set(null);
+    this.previous.set(null);
+    this.draft.set({name: copy ? ('Copy of ' + source.name).slice(0,64).trimEnd() : source.name,
+      instructions: source.instructions});
+    this.notice.set(copy ? 'New draft. Only the name and instructions were copied. Review before saving.' :
+      (this.provider() ? 'Template added. Choose a session model to use these instructions.' : 'Template added. Save locally and connect an eligible model later to use the instructions.'));
+  }
+
   private initial(detail: Detail | null) {
     if (!detail?.agent.destination && !detail?.agent.linked) return profileId;
     return detail.agent.retired ? '' : detail.agent.profileId;
@@ -212,6 +233,11 @@ export class AgentEditor {
     const provider = this.selected();
     const link = this.assignment();
     if (!archive && !this.profile()) return;
+    if (!archive && provider && this.stale()) {
+      this.error.set('Provider changed. Copy your draft and reload before requesting access.');
+      this.focus('[role=alert]');
+      return;
+    }
     const fields = {...body, ...this.draft(), profileId:this.profile(),
       ...(link ? {generation:link.generation, target:link.target} : {}),
       ...(provider ? {generation:provider.generation} : {}),

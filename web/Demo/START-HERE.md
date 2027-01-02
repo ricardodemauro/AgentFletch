@@ -87,6 +87,14 @@ Skip setup for the offline demo. To connect later, open **Settings** in the side
 
 The separate launch commands below still work for their original folders. They do not migrate history or grant tools to this workspace.
 
+## Make your own agent
+
+Open **My agents** from the sidebar or the phone menu. Choose **Create agent**, a meeting notes or writing template, or open a saved agent and choose **Duplicate agent**. The copy starts with its own name and the original instructions. No permissions or history are copied. Leave secrets out of instructions.
+
+Local Outline numbers lines and ignores instructions. To use a template with a model, first connect an eligible provider in **Settings**. Select the model in the editor, check **Advanced** for fixed limits and review the destination and instructions before approval. Saving does not send a message. Workspace and delegation controls require separately configured grants.
+
+Close the screen and choose your saved revision in **New chat**. Editing creates another revision. Archived and superseded chats stay readable. Back protects a pending edit, but a full page reload discards unsaved drafts.
+
 ## Stop, restore or start fresh
 
 * **Sign out** ends browser access and rotates the code. Stop the process with Ctrl+C in its terminal. To resume, run `./start-demo` again, pair with the **new** code and open the saved chat. After any interruption check history and pending messages before resending.

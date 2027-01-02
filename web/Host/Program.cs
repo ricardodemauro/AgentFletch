@@ -243,6 +243,7 @@ internal static class WebEntry
 
         IResult Index() => Results.File(Path.Combine(root, "index.html"), "text/html");
         app.MapGet("/", Index);
+        if (definitions != null) app.MapGet("/agents", Index);
         if (unified) app.MapGet("/settings/providers", Index);
         app.MapGet("/starship.svg", () => Results.File(Path.Combine(root, "starship.svg"), "image/svg+xml"));
         app.MapGet("/favicon.ico", () => Results.NoContent());

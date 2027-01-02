@@ -15,7 +15,7 @@ This [decision catalog](https://github.com/ricardodemauro/AgentFletch/issues/198
 | 0009 | [Separate deterministic acceptance from live evidence](0009-evidence.md) | Shipped locally |
 | 0010 | [Reserve each model awakening before dispatch](0010-provider-recurrence.md) | Offline ledger implemented, activation proposed |
 | 0011 | [Optional PostgreSQL storage](0011-postgresql.md) | Accepted, offline conversation mappings only |
-| 0012 | [One paired workspace with permanent Settings](0012-owner-workspace.md) | Accepted, Providers first |
+| 0012 | [One paired workspace with permanent Settings](0012-owner-workspace.md) | Accepted, Providers and Agents |
 
 ## Review practice
 

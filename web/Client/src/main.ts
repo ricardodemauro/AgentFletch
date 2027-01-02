@@ -136,6 +136,21 @@ class Chat {
   session = signal<'loading' | 'locked' | 'open'>('loading');
   files = signal<string[]>([]);
   managing = signal(false);
+  private agentScreen = viewChild(AgentEditor);
+  private returnPath?: string;
+
+  openAgents() {
+    this.returnPath = location.pathname;
+    history.pushState(null, '', '/agents');
+    this.managing.set(true);
+  }
+
+  closeAgents() {
+    if (location.pathname !== '/agents' || !this.returnPath) {
+      this.managing.set(false);
+      if (location.pathname === '/agents') history.replaceState(null, '', '/');
+    } else history.back();
+  }
   private catalogRead = 0;
   async refreshAgents(announce = false) {
     if (this.session() !== 'open') return;
@@ -294,6 +309,7 @@ class Chat {
     this.signOutState.set('idle');
     window.clearTimeout(this.sessionTimer);
     this.clear();
+    this.returnPath = undefined;
     this.drafts.clear();
     this.settingsDraft = undefined;
     this.threads.set([]);
@@ -402,6 +418,23 @@ class Chat {
   @HostListener('window:popstate')
   route() {
     if (this.session() !== 'open') return;
+    if (this.hasSchedules() && location.pathname === '/agents') {
+      if (!this.agent() && !this.settingsOpen() && !this.schedulePath()) {
+        this.select(undefined, false);
+        this.returnPath = undefined;
+      }
+      this.managing.set(true);
+      return;
+    }
+    if (this.managing()) {
+      const screen = this.agentScreen();
+      if (screen?.preventLeave()) {
+        history.pushState(null, '', '/agents');
+        return;
+      }
+      this.managing.set(false);
+      if (location.pathname === this.returnPath) return;
+    }
     if (this.sessionModel()?.workspace && location.pathname === '/settings/providers') return this.settings(false);
     if (this.hasSchedules() && location.pathname.split('/')[1] === 'schedules')
       return this.schedules(location.pathname, false);
