@@ -47,7 +47,11 @@ internal static class ProcessLease
             {
                 alive = await HeldAsync(lease, timeout.Token);
             }
-            catch (NpgsqlException) { }
+            // EF may wrap the broken socket in its transient failure exception.
+            // Neither form permits retrying or replacing the lost session.
+            catch (NpgsqlException error) when (error.IsTransient) { }
+            catch (InvalidOperationException error) when (error.InnerException is NpgsqlException { IsTransient: true }) { }
+            timeout.Token.ThrowIfCancellationRequested();
             Assert.False(alive);
             await using var fresh = await store.OpenAsync(stamp);
             var persisted = await fresh.Set<TaskRunRow>().SingleAsync(t => t.Run == run);
