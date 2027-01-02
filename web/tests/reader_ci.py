@@ -117,9 +117,13 @@ def exercise(site, env, driver):
         click('//button[normalize-space()="Review sample README"]')
         element(dialog + '//p[contains(., "Workspace manual")]')
         assert read_sample.FACT not in call(element(dialog) + '/text')
+        click(dialog + '//button[normalize-space()="Cancel"]')
+        element('//af-read-sample/dialog[not(@open)]')
         call('/goog/cdp/execute', {'cmd': 'Emulation.setDeviceMetricsOverride', 'params': {
             'width': 320, 'height': 740, 'deviceScaleFactor': 1, 'mobile': True}})
-        click(dialog + '//button[normalize-space()="Allow local read and preview"]')
+        click('//button[@aria-label="Conversations"]')
+        click('//aside[contains(@class,"show")]//button[normalize-space()="Review sample README"]')
+        click(dialog + '//button[normalize-space()="Allow local read and preview" and not(@disabled)]')
         element(dialog + '//pre[contains(., "Tuesday")]')
         send = dialog + '//button[normalize-space()="Approve and run once"]'
         element(send + '[@disabled]')
