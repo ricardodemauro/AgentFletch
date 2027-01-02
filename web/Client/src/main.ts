@@ -1,3 +1,4 @@
+import { ReadSample } from './read-sample';
 import { AgentEditor } from './agent-editor';
 import { OllamaSettings } from './ollama-settings';
 import { ScheduleApproval } from './schedule-approval';
@@ -15,8 +16,8 @@ interface AgentDetails {
   display?: string; agent: string; kind: string; modelIds: string[]; fixedModel: string | null;
   workspace: string | null; skills: {id: string; label: string; scope: string}[]; direct: string; deferred: string; guidance: string;
 }
-interface ModelOption {revision?: string; id: string; provider: string; model: string; label: string; configured: boolean}
-interface Thread { destination?: string; reader?: boolean; display?: string; plannerRecovery?: string | null; archived?: boolean; model: ModelOption | null; kind: "chat" | "handoff" | "linked" | "detached"; id: string; agentId: string; title: string; updated: string; status: string | null }
+interface ModelOption {readSample?: boolean;revision?: string; id: string; provider: string; model: string; label: string; configured: boolean}
+interface Thread { readSample?: boolean; destination?: string; reader?: boolean; display?: string; plannerRecovery?: string | null; archived?: boolean; model: ModelOption | null; kind: "chat" | "handoff" | "linked" | "detached"; id: string; agentId: string; title: string; updated: string; status: string | null }
 interface Message { role: 'user' | 'assistant'; stopReason?: string; content: {type: string; text: string}[] }
 type Mutation = 'prompt' | 'steer' | 'follow_up' | 'abort' | 'clear_queue' | 'drain' | 'recover';
 interface Checklist { version: number; items: {id: string; title: string; status: 'pending' | 'in_progress' | 'completed'}[] }
@@ -40,7 +41,7 @@ type Event =
 
 @Component({
   selector: 'af-chat',
-  imports: [AgentEditor, OllamaSettings, ScheduleApproval, Schedules, DatePipe, ReviewPanel, Markdown, DraftReview],
+  imports: [ReadSample, AgentEditor, OllamaSettings, ScheduleApproval, Schedules, DatePipe, ReviewPanel, Markdown, DraftReview],
   templateUrl: './chat.html'
 })
 class Chat {
@@ -337,6 +338,17 @@ class Chat {
       if (error instanceof HttpErrorResponse && error.status === 401) this.accessEnded();
       else this.signOutState.set('unconfirmed');
     }
+  }
+
+  async openSample(id: string) {
+    const gen = this.generation;
+    try {
+      await this.refresh(gen);
+      if (gen !== this.generation) return;
+      const thread = this.threads().find(t => t.id === id && t.readSample && t.archived);
+      if (thread) { this.select(thread); return; }
+    } catch { if (gen !== this.generation) return; }
+    this.error.set('Refresh to check saved history. Do not resubmit the request.');
   }
 
   private async refresh(gen: number) {

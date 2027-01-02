@@ -9,7 +9,8 @@ await WebEntry.Run(args, ProviderClient.Transport);
 
 internal static class WebEntry
 {
-    internal static async Task Run(string[] args, Func<HttpMessageHandler> transport, TimeSpan? workspaceFixtureTimeout = null, ResearchSample? research = null, IScheduleSample? sample = null, TimeProvider? scheduleClock = null)
+    internal static async Task Run(string[] args, Func<HttpMessageHandler> transport, TimeSpan? workspaceFixtureTimeout = null, ResearchSample? research = null, IScheduleSample? sample = null, TimeProvider? scheduleClock = null,
+        Func<WebApplication, Owner, SessionOllama, SqliteAgentStore, Models, Conversations, Task>? readSample = null)
     {
         SessionOllama? ollama = null;
         if (args is ["--ollama" or "--loopback", _, ..])
@@ -86,6 +87,11 @@ internal static class WebEntry
         var threads = new Conversations(store, models, directory, stopping);
         var definitions = hosted ? null : new OwnerDefinitions(store, models, owner, directory, stopping);
         if (definitions != null) await definitions.Map(app);
+        if (readSample != null)
+        {
+            if (hosted || ollama is not { Loopback: true }) throw new InvalidOperationException();
+            await readSample(app, owner, ollama, store, models, threads);
+        }
         await threads.InspectStartupAsync(definitions);
         app.UseWebSockets();
         app.Use(async (context, next) =>
@@ -133,7 +139,7 @@ internal static class WebEntry
         if (ollama == null) app.MapGet("/api/models", () => models.Options);
         else
         {
-            app.MapGet("/api/models", () => new[] { ollama.Catalog(models.Options) });
+            app.MapGet("/api/models", () => new[] { ollama.Catalog(models.Options, readSample != null) });
             app.MapPost("/api/ollama", (Delegate)((HttpContext context) => ollama.Change(context, owner)));
         }
         app.MapGet("/api/threads/{id:guid}/history", threads.History);

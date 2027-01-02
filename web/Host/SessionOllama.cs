@@ -22,11 +22,12 @@ internal sealed class SessionOllama(bool loopback)
             Models.Assistant + "/" + LoopbackOllama.Route or Models.Editor + "/" + LoopbackOllama.Route or
             Models.Assistant + "/" + LoopbackOllama.LargerRoute or Models.Editor + "/" + LoopbackOllama.LargerRoute;
 
-    internal object Catalog(List<ModelOption> options)
+    internal object Catalog(List<ModelOption> options, bool sample = false)
     {
         lock (gate)
         {
             var option = options.Single(m => m.Id == SelectedRoute);
+            if (sample && local?.Route == LoopbackOllama.Route) return new { option.Id, option.Provider, option.Model, option.Label, configured = Active, revision, readSample = true };
             return new { option.Id, option.Provider, option.Model, option.Label, configured = Active, revision };
         }
     }

@@ -239,3 +239,9 @@ af-agent-editor fieldset { margin:12px 0; min-width:0; border:1px solid #bdd3ca;
 af-agent-editor input[type=checkbox] { display:inline-block; width:20px; height:20px; vertical-align:middle }
 af-agent-editor select { width:100%; min-height:44px; font-size:16px }
 .report.outline { white-space:pre-wrap }
+af-read-sample dialog { width:min(92vw,34rem); max-height:90dvh; padding:1rem; border:1px solid #b7ccc5; border-radius:14px; color:inherit; overflow-wrap:anywhere }
+af-read-sample dialog::backdrop { background:#14262066 }
+af-read-sample h2, af-read-sample h3 { margin:0; color:inherit; font-size:1rem; text-transform:none; letter-spacing:normal }
+af-read-sample pre { white-space:pre-wrap; background:#edf5f3; padding:.6rem }
+af-read-sample button { width:100%; min-height:44px }
+af-read-sample label { display:block; margin-bottom:.75rem }

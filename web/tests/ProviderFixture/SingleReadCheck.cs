@@ -16,16 +16,22 @@ internal static class SingleReadCheck
         if (!ok) throw new InvalidOperationException($"Single-read check failed at line {line}.");
     }
 
-    internal static async Task Verify()
+    internal static async Task<WebApplication> Listen(RequestDelegate receiver)
     {
         // No launch settings, inherited listeners or redirect destinations.
         var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
         builder.WebHost.UseKestrelCore().ConfigureKestrel(k => k.Listen(IPAddress.Loopback, 11434));
-        await using var app = builder.Build();
-        RequestDelegate? handler = null;
-        app.Run(ctx => handler!(ctx));
+        var app = builder.Build();
+        app.Run(receiver);
         await app.StartAsync(); // Port already occupied? Do not make even an inventory request.
         Require(app.Urls.ToArray() is ["http://127.0.0.1:11434"]);
+        return app;
+    }
+
+    internal static async Task Verify()
+    {
+        RequestDelegate? handler = null;
+        await using var app = await Listen(ctx => handler!(ctx));
         foreach (var scenario in new[] { "success", "inventory", "redirect", "wrong-model", "wrong-path",
             "ambiguous", "duplicate", "revoke", "replace", "expire", "archive", "cancel", "logout", "repeat", "lost", "late-drift" })
         {
@@ -117,23 +123,7 @@ internal static class SingleReadCheck
                 if (scenario == "logout") owner.Logout(request);
             }
             if (scenario == "redirect") { ctx.Response.Redirect("/other", false, true); return; }
-            var arguments = scenario switch
-            {
-                "wrong-path" => """{"path":"../README.md"}""",
-                "duplicate" => """{"path":"README.md","path":"README.md"}""",
-                _ => """{"path":"README.md"}"""
-            };
-            var call = new { id = "r1", type = "function", function = new { name = "read_file", arguments } };
-            var read = n == 1 || scenario == "repeat";
-            object message = read ? new { role = "assistant", content = "", tool_calls = new[] { call } }
-                : new { role = "assistant", content = Answer };
-            var response = new Dictionary<string, object>
-            {
-                ["model"] = scenario == "wrong-model" ? "other" : Tag,
-                ["choices"] = new[] { new { index = 0, finish_reason = read ? "tool_calls" : "stop", message } }
-            };
-            if (scenario == "ambiguous") response.Add("error", new { code = "failed" });
-            await ctx.Response.WriteAsJsonAsync(response);
+            await Respond(ctx, scenario, n);
         });
 
         var revision = JsonSerializer.SerializeToElement(settings.Catalog(
@@ -183,5 +173,26 @@ internal static class SingleReadCheck
         Require(inventory == (noRead ? 3 : scenario is "success" or "late-drift" ? 7 : 6) &&
             bodies == (scenario is "success" or "repeat" or "logout" or "lost" or "late-drift" ? 2 : 1));
         owner.Reset();
+    }
+
+    internal static async Task Respond(HttpContext ctx, string scenario, int n)
+    {
+        var arguments = scenario switch
+        {
+            "wrong-path" => """{"path":"../README.md"}""",
+            "duplicate" => """{"path":"README.md","path":"README.md"}""",
+            _ => """{"path":"README.md"}"""
+        };
+        var call = new { id = "r1", type = "function", function = new { name = "read_file", arguments } };
+        var read = n == 1 || scenario == "repeat";
+        object message = read ? new { role = "assistant", content = "", tool_calls = new[] { call } }
+            : new { role = "assistant", content = Answer };
+        var response = new Dictionary<string, object>
+        {
+            ["model"] = scenario == "wrong-model" ? "other" : Tag,
+            ["choices"] = new[] { new { index = 0, finish_reason = read ? "tool_calls" : "stop", message } }
+        };
+        if (scenario == "ambiguous") response.Add("error", new { code = "failed" });
+        await ctx.Response.WriteAsJsonAsync(response);
     }
 }

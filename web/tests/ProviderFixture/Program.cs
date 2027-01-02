@@ -18,6 +18,12 @@ if (args is [_, _, "--schedule-lab" or "--schedule-fold"])
     return;
 }
 
+if (args is ["--loopback", var demoHome, var demoPort, "--read-browser", var demoCase])
+{
+    await ReadBrowser.Run(demoHome, demoPort, demoCase);
+    return;
+}
+
 if (args is ["--single-read"])
 {
     await SingleReadCheck.Verify();
