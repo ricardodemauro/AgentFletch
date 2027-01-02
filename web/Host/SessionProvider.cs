@@ -152,7 +152,35 @@ internal sealed class SessionProvider(bool loopback, bool google = false, string
         }
     }
 
-    internal async Task<IResult> Change(HttpContext context, Owner owner)
+    private bool checking;
+    private async Task<IResult> CheckModel(HttpContext context, Owner owner, Guid expected, string model,
+        string secret, Func<HttpMessageHandler> transport)
+    {
+        if (!owner.Authorized(context, out var lifetime)) return Results.Unauthorized();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(lifetime, context.RequestAborted);
+        stop.CancelAfter(TimeSpan.FromSeconds(6));
+        Task<bool> pending;
+        lock (gate)
+        {
+            if (stop.IsCancellationRequested) return Results.Unauthorized();
+            if (revision != expected || checking) return Results.Conflict();
+            checking = true;
+            pending = Gemini.Visible(model, secret, transport, stop.Token);
+        }
+        try
+        {
+            var visible = await pending;
+            lock (gate)
+            {
+                if (lifetime.IsCancellationRequested) return Results.Unauthorized();
+                if (revision != expected) return Results.Conflict();
+                return visible && !stop.IsCancellationRequested ? Results.Ok(new { visible = true }) : Results.UnprocessableEntity();
+            }
+        }
+        finally { lock (gate) checking = false; }
+    }
+
+    internal async Task<IResult> Change(HttpContext context, Owner owner, Func<HttpMessageHandler> transport)
     {
         if (!context.Request.HasJsonContentType()) return Results.BadRequest();
         try
@@ -169,8 +197,9 @@ internal sealed class SessionProvider(bool loopback, bool google = false, string
             LoopbackOllama.Installed? selection = null;
             var inspect = action.ValueEquals("inspect");
             var enable = action.ValueEquals("enable");
-            var requested = enable ? root.GetProperty("route").GetString() : null;
-            if (SupportsLocal && (inspect || requested is LoopbackOllama.Route or LoopbackOllama.LargerRoute))
+            var probe = action.ValueEquals("inspectGoogle");
+            var requested = enable || probe ? root.GetProperty("route").GetString() : null;
+            if (!probe && SupportsLocal && (inspect || requested is LoopbackOllama.Route or LoopbackOllama.LargerRoute))
             {
                 if (root.EnumerateObject().Count() != (inspect ? 2 : 5)) return Results.BadRequest();
                 if (!inspect)
@@ -195,12 +224,12 @@ internal sealed class SessionProvider(bool loopback, bool google = false, string
                     if (!installed.Contains(selection!)) return Results.UnprocessableEntity();
                 }
             }
-            else if (enable)
+            else if (enable || probe)
             {
                 var allowed = requested switch
                 {
                     Gemini.LiteRoute or Gemini.FastRoute => SupportsGoogle,
-                    Route => SupportsCloud,
+                    Route => !probe && SupportsCloud,
                     _ => false
                 };
                 if (!allowed || root.EnumerateObject().Count() != 5 || !root.TryGetProperty("consent", out var consent) ||
@@ -208,6 +237,9 @@ internal sealed class SessionProvider(bool loopback, bool google = false, string
                     value.ValueKind != JsonValueKind.String || value.GetString() is not { Length: >= 16 and <= 512 } secret ||
                     !secret.All(c => char.IsAsciiLetterOrDigit(c) || "-._~+/=".Contains(c)))
                     return Results.BadRequest();
+                if (probe)
+                    return await CheckModel(context, owner, expected,
+                        requested == Gemini.LiteRoute ? Gemini.Lite : Gemini.Fast, secret, transport);
                 replacement = secret;
             }
             else if (!action.ValueEquals("remove") || root.EnumerateObject().Count() != 2)

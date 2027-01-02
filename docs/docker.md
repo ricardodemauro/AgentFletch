@@ -38,7 +38,7 @@ Enter it in the pairing screen. Choose **Outline**, insert the example notes and
 
 ## Optional provider
 
-On current main, no Compose override is required. Open **Settings** after pairing and choose Ollama Cloud or Google Gemini. Read the disclosure and approve one provider and model. Your key stays in the host process until replacement, removal, sign-out, expiry or restart. Only the model preference survives. **Test connection…** prepares a real chat. **Send** shares chat content with the selected provider and may incur charges. No live provider is required for the smoke test.
+On current main, no Compose override is required. Open **Settings** after pairing and choose Ollama Cloud or Google Gemini. Read the disclosure and approve one provider and model. Your key stays in the host process until replacement, removal, sign-out, expiry or restart. Only the model preference survives. **Prepare test chat…** prepares a real chat. **Send** shares chat content with the selected provider and may incur charges. No live provider is required for the smoke test.
 
 Older provider-specific commands remain available. The preview.1 tag predates unified Settings. Do not put keys in Compose files or environment variables.
 

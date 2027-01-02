@@ -98,7 +98,7 @@ def workspace(site, fixture, browser):
         expect(tab.get_by_role('heading', name='Model providers')).to_be_visible()
         assert tab.locator('main').evaluate('el => el.scrollWidth <= el.clientWidth')
 
-    with site.observed(KEY, 'fixture-ollama-secret', fixture=fixture, ollama='workspace'):
+    with site.observed(KEY, 'synthetic-google-second', 'private-sentinel', 'fixture-ollama-secret', fixture=fixture, ollama='workspace'):
         tab.goto(site.origin)
         pair(tab, site)
         button(tab, 'Skip for now').click()
@@ -162,6 +162,7 @@ def workspace(site, fixture, browser):
         button(dialog, 'Use for this session').click()
         expect(dialog).to_contain_text('Check the API key format')
         tab.get_by_label('Ollama API key', exact=True).fill('fixture-ollama-secret')
+        dialog.get_by_role('checkbox').check()
         with tab.expect_navigation():
             button(dialog, 'Use for this session').click()
         expect(button(tab, 'Ollama Cloud · Key set')).to_be_visible()
@@ -174,7 +175,7 @@ def workspace(site, fixture, browser):
                 button(dialog, 'Use for this session' if status == 'Set up' else 'Replace session key').click()
             expect(button(tab, 'Google Gemini · Key set')).to_be_visible()
         expect(button(tab, 'Ollama Cloud · Set up')).to_be_visible()
-        button(tab, 'Test connection…').click()
+        button(tab, 'Prepare test chat…').click()
         expect(editor(tab)).to_have_value('Reply with a short greeting.')
         assert not log.exists()
         button(tab, 'Send').click()
@@ -183,7 +184,44 @@ def workspace(site, fixture, browser):
         first = tab.url
         tab.set_viewport_size({'width': 320, 'height': 760})
         settings()
-        button(tab, 'Back to chat').click()
+        metadata = site.data / 'dispatches.metadata'
+        assert not metadata.exists()
+        before = tab.request.get(site.origin + '/api/models').json()
+        button(tab, 'Google Gemini · Key set').click()
+        dialog.get_by_label('Google model').select_option(label=LITE)
+        field = dialog.get_by_label('Gemini API key')
+        field.fill(KEY)
+        test = button(dialog, 'Test model visibility')
+        delayed = []
+
+        def hold(route):
+            response = route.fetch()
+            assert response.json() == {'visible': True}
+            delayed.append((route, response))
+
+        # Hold a real host result for draft A until the owner has changed the field to B.
+        tab.route('**/api/provider', hold, times=1)
+        test.click()
+        expect(test).to_be_disabled()
+        field.fill('synthetic-google-second')
+        route, response = delayed.pop()
+        route.fulfill(response=response)
+        expect(test).to_be_enabled()
+        expect(dialog.get_by_role('status')).to_have_text('')
+        expect(dialog.get_by_role('checkbox')).not_to_be_checked()
+        assert metadata.read_text().splitlines() == [LITE]
+        test.click()
+        expect(dialog.get_by_role('status')).to_contain_text('Model metadata visible')
+        expect(dialog).not_to_contain_text('private-sentinel')
+        dialog.get_by_label('Google model').select_option(label=FAST)
+        expect(dialog.get_by_role('status')).to_have_text('')
+        button(dialog, 'Close').click()
+        assert metadata.read_text().splitlines() == [LITE, LITE]
+        assert tab.request.get(site.origin + '/api/models').json() == before
+        tab.goto(first)
+        state(tab, 'Ready')
+        expect(tab.locator('article:not(.user,.stream)')).to_contain_text('Gemini ready')
+        assert log.read_text().splitlines() == [LITE]
         create(tab, site, 'Cedar', 'Google · ' + LITE)
         editor(tab).fill('saved')
         button(tab, 'Send').click()
@@ -228,7 +266,22 @@ def api(site, fixture, mode='gemini'):
             call(endpoint, 400, 'POST', {**body, **change})
         call(endpoint, 403, 'POST', body, xsrf=False)
         call(endpoint, 403, 'POST', body, origin=False)
+        probe = dict(body, action='inspectGoogle')
+        evidence = site.data / 'dispatches.metadata'
+        for change in [dict(route='v1/session-ollama/gpt-oss:120b'), dict(consent=False),
+                       dict(route='v1/loopback-ollama/llama3.2:1b'), dict(endpoint='other'), dict(prompt='hidden')]:
+            call(endpoint, 400, 'POST', dict(probe, **change))
+        call(endpoint, 403, 'POST', probe, xsrf=False)
+        call(endpoint, 403, 'POST', probe, origin=False)
+        assert not evidence.exists()
+        for error in ['denied', 'offline', 'redirect', 'wrong', 'oversized', 'unknown']:
+            call(endpoint, 422, 'POST', dict(probe, key='synthetic-google-' + error))
+        assert json.loads(call(endpoint, 200, 'POST', probe)) == {'visible': True}
+        unchanged, = json.loads(call('/api/models'))
+        assert unchanged['revision'] == revision and not unchanged['configured']
         call(endpoint, 204, 'POST', body)
+        call(endpoint, 409, 'POST', probe)
+        assert evidence.read_text().splitlines() == [FAST] * 7
         call(endpoint, 409, 'POST', body)
         active, = json.loads(call('/api/models'))
         assert active['model'] == FAST

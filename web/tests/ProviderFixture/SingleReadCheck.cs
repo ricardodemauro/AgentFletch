@@ -137,7 +137,7 @@ internal static class SingleReadCheck
             digest = Digest,
             consent = true
         }));
-        await settings.Change(request, owner);
+        await settings.Change(request, owner, () => throw new InvalidOperationException());
         using var ticket = new ReadTicket(owner, request, settings, store, row, root, clock);
         var review = ticket.Pending;
         async Task Denied(HttpContext caller, ReadTicket.Review submitted, bool approve)

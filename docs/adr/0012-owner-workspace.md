@@ -22,9 +22,15 @@ After local pairing, Workspaces and Skills distinguish an available operator exp
 
 System reports the session expiry estimate, SQLite storage guidance and local diagnostics status. The authenticated local `/api/system` returns three booleans for container mode, operational logging and telemetry. No logs, connection strings, file paths or keys are exposed. Backup remains a stopped host operation.
 
+## Separate checking from saving
+
+**Test model visibility** sends an authenticated [Google models.get](https://aistudio.google.com/api-reference/models/get-model) for exactly one approved model and the current draft key. The host accepts only the exact model resource advertising generateContent. The UI discards the result on any key or model edit, dialog close or save. There is no stored verification state. Session and revision checks still govern saving and inference.
+
+**Check installed models** refreshes the supported subset of [Ollama tags](https://docs.ollama.com/api/tags) on native numeric loopback. A public tag listing cannot establish access to a cloud account. Ollama Cloud remains unverified. No automatic checks, discovery, inference or retries. **Prepare test chat…** still requires a deliberate Send.
+
 ## Remaining acceptance
 
-- [#256](https://github.com/ricardodemauro/AgentFletch/issues/256) · Providers. Preserve drafts across settings reload without silently transferring text to another destination. Evaluate explicit cloud metadata refresh only against approved routes. Same-model reconnect would require reviewed history disclosure, new authorization and reconciliation first. Persistent keys need a separate vault decision.
+- [#256](https://github.com/ricardodemauro/AgentFletch/issues/256) · Providers. Preserve drafts across settings reload without silently transferring text to another destination. Keep discovery limited to approved routes. Same-model reconnect would require reviewed history disclosure, new authorization and reconciliation first. Persistent keys need a separate vault decision.
 - [#257](https://github.com/ricardodemauro/AgentFletch/issues/257) · Keep Chat as home. Changing limits would need runtime support and a separate decision. Arbitrary folders and new skill installation are outside this scope. A recipe cannot grant tools.
 - [#258](https://github.com/ricardodemauro/AgentFletch/issues/258) · Keep Schedules and history on their existing route. Verify one-time and recurring availability and restrictions. No unattended provider authorization.
 - [#260](https://github.com/ricardodemauro/AgentFletch/issues/260) · Verify all seven destinations on fresh desktop and mobile, from pairing through a permitted task and restart. No placeholders, duplicate state or telemetry uploads.
