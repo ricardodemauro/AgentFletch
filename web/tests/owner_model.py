@@ -53,6 +53,7 @@ def run(site, fixture, browser):
 
     def settings(enabled):
         button(desktop, 'Ollama Cloud · ' + ('Key set' if enabled else 'Set up')).click()
+        expect(desktop.get_by_role('dialog')).to_contain_text('separately approved saved agents')
         desktop.get_by_label('Ollama API key').fill(SECRET)
         desktop.get_by_role('checkbox').check()
         with desktop.expect_navigation():
