@@ -1,11 +1,12 @@
+import { ReadSample } from './read-sample';
 import { afterNextRender, Component, DestroyRef, ElementRef, inject, Injector, input, output, signal, viewChild } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 
-interface Menu { alias: string; skills: string[]; generation: string }
+interface Menu { oneFile?: boolean; exportId?: string; alias: string; skills: string[]; generation: string }
 interface Access { alias: string; skill: string }
 interface Link { profileId: string; generation: string; target: string }
-interface Provider { profileId: string; destination: string; generation: string; loopback: boolean }
+interface Provider { profileId: string; destination: string; generation: string; loopback: boolean; reviewedRead: boolean }
 interface Review extends Access { link: Link | null; provider: Provider | null; ticket: string }
 interface Summary { linked: boolean; destination: string | null; alias: string | null; skill: string | null; retired: boolean; id: string; name: string; revision: number; binding: string; profileId: string; archived: boolean }
 interface Detail { agent: Summary; instructions: string }
@@ -15,9 +16,12 @@ const profileId = 'outline-v1';
 
 @Component({
   selector: 'af-agent-editor',
+  imports: [ReadSample],
   templateUrl: './agent-editor.html'
 })
 export class AgentEditor {
+  readonly once = 'owner-read-once-v1';
+  result = output<string>();
   settingsAvailable = input(false);
   stale = input(false);
   readonly starters = [
@@ -66,6 +70,9 @@ export class AgentEditor {
   }
 
   describe(value?: (Access & {destination?: string}) | Summary) {
+    if (value && 'profileId' in value && value.profileId === this.once) {
+      return value.retired ? 'Reviewed README · access ended' : 'One reviewed read · manual/README.md';
+    }
     if (value && 'linked' in value && value.linked) return 'Linked Outline';
     return value?.destination || [value?.alias && 'Read files in ' + value.alias,
       value?.skill && 'Load ' + value.skill].filter(Boolean).join(' · ') || 'None';
@@ -175,6 +182,7 @@ export class AgentEditor {
   }
 
   private initial(detail: Detail | null) {
+    if (detail?.agent.profileId === this.once) return this.once;
     if (!detail?.agent.destination && !detail?.agent.linked) return profileId;
     return detail.agent.retired ? '' : detail.agent.profileId;
   }
@@ -238,7 +246,9 @@ export class AgentEditor {
       this.focus('[role=alert]');
       return;
     }
-    const fields = {...body, ...this.draft(), profileId:this.profile(),
+    const once = this.menu()?.oneFile && this.access().alias;
+    if (base?.profileId === this.once && !archive && !once) return;
+    const fields = {...body, ...this.draft(), profileId:once ? this.once : this.profile(),
       ...(link ? {generation:link.generation, target:link.target} : {}),
       ...(provider ? {generation:provider.generation} : {}),
       ...(scoped ? {...this.access(), generation:this.menu()?.generation} : {})};
@@ -256,6 +266,6 @@ export class AgentEditor {
     this.review.set(null);
     this.changed.emit();
     await this.list(archive ? 'Archived. Previous chats are read-only.' :
-      'Saved. Choose this agent in a new chat.');
+      once ? 'Saved. Review README access here to run once.' : 'Saved. Choose this agent in a new chat.');
   }
 }

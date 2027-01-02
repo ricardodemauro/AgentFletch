@@ -25,7 +25,7 @@ internal sealed class ReviewedReader : IChatClient
     // Credential generation changes on every replacement, even for the same tag.
     // Export identifies the live pin, not a user-provided filename or content hash.
     internal sealed record Scope(CancellationToken Owner, string Binding, Guid Export,
-        Destination Target, Guid Credential, string System, string Question, string Receipt);
+        Destination Target, Guid Credential, string System, string Question, string Receipt, Guid? Workspace = null);
 
     // Construct only after the authenticated owner has confirmed this exact scope.
     internal sealed class Consent(Scope reviewed)

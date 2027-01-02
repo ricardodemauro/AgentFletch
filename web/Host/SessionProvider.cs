@@ -280,6 +280,17 @@ internal sealed class SessionProvider(bool loopback, bool google = false, string
         catch (InvalidOperationException) { return Results.BadRequest(); }
     }
 
+    internal Gemini ReviewedGemini(ReviewedReader.Scope scope, ModelOption option,
+        SemaphoreSlim slots, Func<HttpMessageHandler> guarded)
+    {
+        lock (gate)
+        {
+            if (!Google || key == null || !CanBind(scope.Credential, scope.Owner, scope.Target.Route) ||
+                option.Id != SelectedRoute || option.Model != scope.Target.Model) throw new UnauthorizedAccessException();
+            return new(option, key, slots, guarded, lease!.Token, allowFunction: true, reviewedRead: true);
+        }
+    }
+
     internal Microsoft.Extensions.AI.IChatClient? Client(Guid thread, ModelOption option, SemaphoreSlim slots,
         Func<HttpMessageHandler> transport, Action<CompletionStop> stopped, CancellationToken definition = default)
     {

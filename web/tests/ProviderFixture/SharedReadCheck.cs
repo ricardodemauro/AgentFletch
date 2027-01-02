@@ -39,15 +39,15 @@ internal static class SharedReadCheck
         var target = ReviewedReader.Destination.For(Gemini.FastRoute);
         var credential = Guid.NewGuid();
         var model = new SingleRead.Model(target.Model, null, credential) { HostedRoute = target.Route };
-        var digest = Document.Hash(Encoding.UTF8.GetBytes(ReadTicket.FileText));
+        var digest = Document.Hash(Encoding.UTF8.GetBytes(SingleReadCheck.FileText));
         var system = new AgentIdentity(row.Id.ToString("N"), row.Name).Compose(row.Instructions);
-        var receipt = ReadTicket.Receipt(ReadTicket.FileText, digest);
+        var receipt = ReadTicket.Receipt(SingleReadCheck.FileText, digest);
         var approved = new ReviewedReader.Scope(owner.Token, row.Binding, Guid.NewGuid(), target, credential,
-            system, ReadTicket.Question, receipt);
+            system, SingleReadCheck.Question, receipt);
         if (scenario == "receipt") approved = approved with { Receipt = "other" };
         if (scenario == "history") approved = approved with { Question = "other" };
         var current = approved;
-        using var pin = new SingleRead(root, new(row, model, ReadTicket.Question, digest), owner.Token, TimeProvider.System);
+        using var pin = new SingleRead(root, new(row, model, SingleReadCheck.Question, digest), owner.Token, TimeProvider.System);
         int headers = 0, bodies = 0;
         bool read = scenario != "no-read", share = true;
         async ValueTask<ReviewedReader.Scope?> Check(CancellationToken ct) =>
@@ -67,7 +67,7 @@ internal static class SharedReadCheck
             var turns = payload.GetProperty("contents");
             Require(body.Length <= 16384 && payload.GetProperty("generationConfig").GetProperty("maxOutputTokens").GetInt32() == 512 &&
                 payload.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").ValueEquals(system) &&
-                turns[0].GetProperty("parts")[0].GetProperty("text").ValueEquals(ReadTicket.Question));
+                turns[0].GetProperty("parts")[0].GetProperty("text").ValueEquals(SingleReadCheck.Question));
             if (headers == 1)
             {
                 var tools = payload.GetProperty("tools")[0].GetProperty("functionDeclarations");

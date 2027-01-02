@@ -1,4 +1,4 @@
-import { Component, inject, input, output, signal } from '@angular/core';
+import { Component, inject, input, output, signal, OnDestroy } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 
@@ -8,27 +8,38 @@ interface Offer {
 
 interface Review {
   nonce: string; revision: number; prompt: string; systemText: string; text: string; file: string;
-  model: { tag: string; digest: string }; digest: string; expiresUtc: string; disclosure: string;
+  endpoint: string; model: { tag: string; digest: string | null }; digest: string; expiresUtc: string; disclosure: string;
 }
 
 @Component({
   selector: 'af-read-sample',
   template: `
-    <button [disabled]="busy()" (click)="prepare(panel)">Review sample README</button>
-    <dialog #panel aria-labelledby="sample-title" (keydown.escape)="$event.stopPropagation()"
+    @if (agent(); as selected) {
+      <label>Question for {{selected.name}}
+        <input aria-label="README question" maxlength="512" autocomplete="off" [disabled]="busy()"
+          [value]="question()" (input)="question.set($any($event.target).value)">
+      </label>
+    }
+    <button [disabled]="busy() || (agent() && !question().trim())" (click)="prepare(panel)">{{agent() ? 'Review README access' : 'Review sample README'}}</button>
+    <dialog #panel [attr.aria-label]="agent() ? 'README permissions' : 'One synthetic read'" (keydown.escape)="$event.stopPropagation()"
         (cancel)="$event.preventDefault(); cancel(panel)">
-      <h2 id="sample-title">One synthetic read</h2>
-      <p>Verifier · Scripted receiver · No real model</p>
+      @if (agent(); as selected) {
+        <h2>{{selected.name}} · one README</h2>
+        <p>Selected provider · {{selected.destination}}</p>
+      } @else {
+        <h2>One synthetic read</h2>
+        <p>Verifier · Scripted receiver · No real model</p>
+      }
       @if (offer(); as scope) {
         <h3>1. Allow local access</h3>
-        <p>Verifier revision {{scope.revision}} · Workspace {{scope.workspace}} · {{scope.file}}</p>
+        <p>{{agent()?.name || 'Verifier'}} revision {{scope.revision}} · Workspace {{scope.workspace}} · {{scope.file}}</p>
         <p>Allow a local preview and one read in this run. No other files or writes.
           Sharing requires a second decision. Expires {{scope.expiresUtc}}.</p>
         <button [disabled]="busy()" (click)="allowRead(scope)">Allow local read and preview</button>
       }
       @if (review(); as item) {
         <h3>2. Review sharing</h3>
-        <p>Revision {{item.revision}} · {{item.model.tag}} · http://127.0.0.1:11434/v1/chat/completions</p>
+        <p>Revision {{item.revision}} · {{item.model.tag}} · {{item.endpoint}}</p>
         <p>{{item.disclosure}}</p>
         <h3>System text</h3>
         <pre>{{item.systemText}}</pre>
@@ -37,7 +48,7 @@ interface Review {
         <h3>{{item.file}} · one line ending in LF</h3>
         <pre>{{item.text}}</pre>
         <p>File SHA-256<br><code>{{item.digest}}</code></p>
-        <p>Model digest<br><code>{{item.model.digest}}</code></p>
+        @if (item.model.digest) { <p>Model digest<br><code>{{item.model.digest}}</code></p> }
         <p>Expires {{item.expiresUtc}}</p>
         <label><input #consent type="checkbox" (change)="confirmed.set(consent.checked)" [disabled]="busy()"> I approve only this run and these data.</label>
         <button class="primary" [disabled]="!confirmed() || busy()" (click)="approve(panel, item)">Approve and run once</button>
@@ -47,7 +58,16 @@ interface Review {
     </dialog>
   `
 })
-export class ReadSample {
+export class ReadSample implements OnDestroy {
+  agent = input<{id:string; binding:string; workspace:string; name:string; destination:string} | null>(null);
+  question = signal('');
+  private get api() { return this.agent() ? '/api/read-once/' : '/api/read-sample/'; }
+  private destroyed = false;
+  ngOnDestroy() {
+    this.destroyed = true;
+    const pending = this.review() ?? this.offer();
+    if (pending) this.http.post(this.api + 'cancel', {nonce:pending.nonce}).subscribe({error:() => {}});
+  }
   generation = input.required<string>();
   completed = output<string>();
   expired = output<void>();
@@ -57,12 +77,13 @@ export class ReadSample {
   busy = signal(false);
   message = signal('');
   private http = inject(HttpClient);
-  private readonly api = '/api/read-sample/';
+
 
   private failed(error: unknown) {
     this.offer.set(null);
     this.review.set(null);
     if (error instanceof HttpErrorResponse && error.status === 401) this.expired.emit();
+    else if (!this.review() && error instanceof HttpErrorResponse && error.url?.endsWith('/review')) this.message.set('Preview unavailable. Check the session and export. Use one private printable ASCII line ending in LF, up to 1024 bytes.');
     else this.message.set('No confirmed result. Check conversation history before starting another review. A pending review expires within two minutes.');
   }
 
@@ -73,7 +94,12 @@ export class ReadSample {
     panel.showModal();
     panel.scrollTop = 0;
     try {
-      this.offer.set(await firstValueFrom(this.http.post<Offer>(this.api + 'access', { generation: this.generation() })));
+      const selected = this.agent();
+      const body = selected ? {id:selected.id, binding:selected.binding, workspace:selected.workspace,
+        question:this.question(), generation:this.generation()} : {generation:this.generation()};
+      const offer = await firstValueFrom(this.http.post<Offer>(this.api + 'access', body));
+      if (this.destroyed) { await firstValueFrom(this.http.post(this.api + 'cancel', {nonce:offer.nonce})); return; }
+      this.offer.set(offer);
       this.message.set('');
     } catch (e) { this.failed(e); }
     finally { this.busy.set(false); }
@@ -84,7 +110,9 @@ export class ReadSample {
     this.busy.set(true);
     this.message.set('Reading locally…');
     try {
-      this.review.set(await firstValueFrom(this.http.post<Review>(this.api + 'review', { nonce: scope.nonce, allowRead: true })));
+      const review = await firstValueFrom(this.http.post<Review>(this.api + 'review', { nonce: scope.nonce, allowRead: true }));
+      if (this.destroyed) { await firstValueFrom(this.http.post(this.api + 'cancel', {nonce:review.nonce})); return; }
+      this.review.set(review);
       this.offer.set(null);
       this.message.set('');
     } catch (e) { this.failed(e); }
@@ -96,8 +124,8 @@ export class ReadSample {
     this.busy.set(true);
     this.message.set('Waiting for the result…');
     try {
-      const result = await firstValueFrom(this.http.post<{id: string}>(this.api + 'approve', { review, consent: true }));
-      if (this.review() !== review) return;
+      const result = await firstValueFrom(this.http.post<{id: string}>(this.api + 'approve', { nonce: review.nonce, consent: true }));
+      if (this.destroyed || this.review() !== review) return;
       this.review.set(null);
       panel.close();
       this.completed.emit(result.id);

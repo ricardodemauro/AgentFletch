@@ -4,6 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../AgentFletch/AgentFletch.csproj" />
+    <InternalsVisibleTo Include="AgentFletch.Web" />
     <InternalsVisibleTo Include="ProviderFixture" />
     <InternalsVisibleTo Include="AgentFletch.UnitTests" />
     <InternalsVisibleTo Include="AgentFletch.IntegrationTests" />

@@ -11,7 +11,7 @@ case "${1:-}" in
         [[ $# == 1 ]] || fail 'Unexpected argument.'
         folder=.agentfletch-${1#--}
         if [[ $1 == --prepare-reader ]]; then folder=AgentFletch-Reader; fi ;;
-    --reader)
+    --reader|--review-reader)
         [[ $# == 2 && $2 =~ ^[0-9a-f]{32}$ && $2 != 00000000000000000000000000000000 ]] ||
             fail 'Use the exact export ID printed by ./start-demo --prepare-reader.'
         folder=AgentFletch-Reader ;;
@@ -37,7 +37,7 @@ clean=(env -i HOME="$HOME" PATH="$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOL
 
 data="$HOME/$folder"
 marker="$data/.demo-v1"
-if [[ ${1:-} != --reader && ! -e $data && ! -L $data ]]; then
+if [[ ${1:-} != --reader && ${1:-} != --review-reader && ! -e $data && ! -L $data ]]; then
     mkdir -m 700 -- "$data"
     printf 'AgentFletch demo v1\n' > "$marker"
 fi
@@ -77,7 +77,11 @@ if [[ $folder == AgentFletch-Reader ]]; then
     [[ ${#entries[@]} == 1 && ${entries[0]} == "$file" && ! -L $file && -f $file && -O $file &&
        $(stat -c '%a:%h' -- "$file") == 600:1 && -s $file && $(stat -c %s -- "$file") -le 65536 ]] ||
         fail 'Reader requires only a private, nonempty README.md up to 64 KiB. No links or other entries.'
-    clean+=("AGENTFLETCH_OWNER_EXPORT=manual:$2:project-brief-v1,test-plan-v1")
+    if [[ $1 == --review-reader ]]; then
+        [[ $(stat -c %s -- "$file") -le 1024 ]] || fail 'Use one printable ASCII line ending in LF, up to 1024 bytes.'
+        echo 'Use Agents to approve one README. Stop editing the export until shutdown. No secret or sensitive files.'
+    fi
+    if [[ $1 == --reader ]]; then clean+=("AGENTFLETCH_OWNER_EXPORT=manual:$2:project-brief-v1,test-plan-v1"); fi
 fi
 
 printf 'Open https://localhost:7246 and enter the one-use code from ~/%s/pairing.txt.\n' "$folder"
@@ -94,7 +98,7 @@ if [[ $# == 0 ]]; then
     echo 'Offline by default · Open Settings to connect a model.'
     set -- --workspace
 fi
-if [[ ${1:-} == --ollama || ${1:-} == --gemini || ${1:-} == --workspace ]]; then
+if [[ ${1:-} == --ollama || ${1:-} == --gemini || ${1:-} == --workspace || $1 == --review-reader ]]; then
     if [[ $1 == --gemini ]]; then
         echo 'Optional Google Gemini · Pair and open Google Gemini settings. No key loaded.'
     elif [[ $1 == --ollama ]]; then
@@ -108,7 +112,7 @@ if [[ ${1:-} == --ollama || ${1:-} == --gemini || ${1:-} == --workspace ]]; then
         esac
     done < <(compgen -e)
     export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=true
-    exec dotnet AgentFletch.Web.dll "$1" "$data"
+    exec dotnet AgentFletch.Web.dll "$@" "$data"
 fi
 echo 'Private demo · No cloud model or scheduled execution enabled.'
 exec "${clean[@]}" dotnet AgentFletch.Web.dll "$data"

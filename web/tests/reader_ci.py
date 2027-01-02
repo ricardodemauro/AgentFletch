@@ -141,10 +141,94 @@ def exercise(site, env, driver):
         element('//span[@role="status" and text()="Read only"]')
         element(result)
         assert 'sample request' not in log()
-    call('', method='DELETE')
     with sqlite3.connect(site.data / 'agentfletch.db') as db:
         assert db.execute('SELECT count(*) FROM Runs').fetchone() == (1,)
         assert db.execute('SELECT Name, Status FROM ToolInvocations').fetchall() == [('read_file', 3)]
+
+    # Same saved revision, new consent on each destination. The test executable
+    # supplies only a terminal Google handler and exclusively owns port 11434.
+    call('/cookie', method='DELETE')
+    call('/goog/cdp/execute', {'cmd': 'Emulation.clearDeviceMetricsOverride', 'params': {}})
+    with TemporaryDirectory() as isolated:
+        site, source = read_sample.owner_site(Path(isolated))
+        with read_sample.running(site, 'owner') as log:
+            pair('/settings/providers')
+            click('//af-ollama-settings/button[contains(., "Google Gemini")]')
+            google = '//dialog[@open and @aria-label="Google Gemini"]'
+            click(google + f'//option[@value="{read_sample.GOOGLE}"]')
+            enter(google + '//input[@type="password"]', read_sample.KEY)
+            click(google + '//input[@type="checkbox" and not(@disabled)]')
+            click(google + '//button[normalize-space()="Use for this session"]')
+            element('//af-ollama-settings/button[contains(., "Key set")]')
+            call('/url', {'url': site.origin + '/settings/workspaces'})
+            click('//button[normalize-space()="Manage agents"]')
+            click('//button[normalize-space()="Create agent" and not(@disabled)]')
+            enter('//*[@id="agent-name"]', 'Manual reader')
+            enter('//*[@id="agent-instructions"]', read_sample.INSTRUCTIONS)
+            click('//fieldset//input[@type="checkbox"]')
+            element('//details//p[contains(., "two model calls")]')
+            click('//button[normalize-space()="Review permissions" and not(@disabled)]')
+            element('//section[contains(., "manual/README.md")]')
+            click('//button[normalize-space()="Approve and save" and not(@disabled)]')
+            element('//input[@aria-label="README question"]')
+            call('/url', {'url': site.origin + '/'})
+            click('//select[@aria-label="Agent" and not(@disabled)]/option[@value="Outline"]')
+            composer = '//textarea[@aria-label="Message" and not(@readonly)]'
+            enter(composer, 'Original conversation\ue007')
+            element('//article[contains(., "Original conversation")]')
+            element('//span[@role="status" and text()="Ready"]')
+            original = call('/url')
+            assert original.startswith(site.origin + '/t/')
+            enter(composer, 'Local unsent draft')
+            click('//aside/button[contains(., "My agents")]')
+            for mobile in (False, True):
+                if mobile:
+                    call('/url', {'url': site.origin + '/settings/providers'})
+                    click('//af-ollama-settings/button[contains(., "Ollama loopback")]')
+                    loop = '//dialog[@open and @aria-label="Ollama loopback"]'
+                    click(loop + '//button[normalize-space()="Check installed models"]')
+                    click(loop + f'//option[@value="{read_sample.ROUTE}"]')
+                    click(loop + '//input[@type="checkbox" and not(@disabled)]')
+                    click(loop + '//button[normalize-space()="Use selected model"]')
+                    element('//af-ollama-settings/button[contains(., "· On")]')
+                    call('/goog/cdp/execute', {'cmd': 'Emulation.setDeviceMetricsOverride', 'params': {
+                        'width': 320, 'height': 740, 'deviceScaleFactor': 1, 'mobile': True}})
+                    call('/url', {'url': site.origin + '/agents'})
+                enter('//input[@aria-label="README question"]', read_sample.QUESTION)
+                click('//button[normalize-space()="Review README access" and not(@disabled)]')
+                element(dialog + '//p[contains(., "Manual reader revision 1")]')
+                click(dialog + '//button[normalize-space()="Allow local read and preview" and not(@disabled)]')
+                element(dialog + '//pre[contains(., "Tuesday")]')
+                element(dialog + ('//p[contains(., "127.0.0.1")]' if mobile else '//p[contains(., "55 days")]'))
+                assert log().count('google request') == (2 if mobile else 0) and 'sample request' not in log()
+                assert call('/execute/sync', {'script': 'const m=document.querySelector("af-read-sample dialog[open]");'
+                                             'return m.scrollWidth <= m.clientWidth;', 'args': []})
+                click(dialog + '//input[@type="checkbox"]')
+                click(send + '[not(@disabled)]')
+                try:
+                    element(result)
+                except Exception:
+                    print('Reviewed read reached mock transports:', log().count('google request'), log().count('sample request'))
+                    raise
+                element('//span[@role="status" and text()="Read only"]')
+                path = call('/url').removeprefix(site.origin)
+                assert path.startswith('/t/')
+                if not mobile:
+                    call('/back', {})
+                    element('//article[contains(., "Original conversation")]')
+                    assert call('/url') == original
+                    assert call(element(composer) + '/property/value') == 'Local unsent draft'
+            assert log().count('google request') == log().count('sample request') == 2
+        with read_sample.running(site, 'owner') as log:
+            pair(path)
+            element(result)
+            element('//span[@role="status" and text()="Read only"]')
+            assert 'sample request' not in log() and 'google request' not in log()
+        with sqlite3.connect(site.data / 'agentfletch.db') as db:
+            assert db.execute('SELECT count(*) FROM Runs').fetchone() == (3,)
+            assert db.execute('SELECT Name, Status FROM ToolInvocations').fetchall() == [('read_file', 3)] * 2
+        assert source.read_text() == read_sample.FACT + '\n'
+    call('', method='DELETE')
 
 
 if __name__ == '__main__':

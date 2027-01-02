@@ -17,7 +17,7 @@
 } @else {
   @let signOutWarning = signOutState() === 'unconfirmed' ? 'Sign-out unconfirmed. You may still be signed in. Check your connection and try Sign out again.' : '';
   @if (managing()) {
-    <af-agent-editor [stale]="providerStale()" [settingsAvailable]="!!sessionModel()?.workspace" (closed)="closeAgents()" (changed)="refreshAgents(true)" (expired)="accessEnded()" />
+    <af-agent-editor (result)="openSample($event)" [stale]="providerStale()" [settingsAvailable]="!!sessionModel()?.workspace" (closed)="closeAgents()" (changed)="refreshAgents(true)" (expired)="accessEnded()" />
   }
   @if (drawer()) { <button class="shade" aria-label="Close conversations" (click)="toggleDrawer(menu)" (keydown.escape)="toggleDrawer(menu)"></button> }
   <aside [class.show]="drawer()" (keydown.escape)="drawer() && toggleDrawer(menu)">
@@ -376,7 +376,7 @@
       @let blocked = !!pending() || uncertain();
       @if (active()?.archived) {
         @if (active()?.readSample) {
-          <p class="notice">Read-only synthetic run · {{active()?.status}}.
+          <p class="notice">Read-only README run · {{active()?.status}}.
             @if (active()?.status !== 'Completed') { No confirmed answer. }
             No automatic retry.</p>
         } @else if (sessionModel() && active()?.model) {
