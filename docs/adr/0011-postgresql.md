@@ -134,7 +134,7 @@ selection or remote failover.
 
 The [process fixture](../../tests/AgentFletch.PostgreSqlTests/ProcessLease.cs)
 restarts the disposable cluster during a live owner process. Another process
-can obtain the advisory lock but cannot take the shared local run file. The
+observes the dirty epoch. It can neither start normally nor take the shared local run file. The
 old session fails ownership checks even with its original nonce. After the
 owner exits, a [recovery-only store](../../tests/AgentFletch.PostgreSqlTests/RecoveryStore.cs)
 attaches the existing single root to AgentRunner. The runner generates the
@@ -144,10 +144,14 @@ digest. A cancelled or stale observation cannot recover. Repeating the same
 operation returns its outcome without a second write. Reopen verifies the
 single stamp, paired result, closed claim and persistent hold.
 
-The disposable session monitor cancels parked work on loss. A session check
-alone cannot fence a writer across a subsequent connection failure. Keep
-selection disabled until a persisted host epoch and dirty-start fence cover
-all admissions, dispatch and writes. A root-only recovery adapter rejects
+The disposable [host fence](../../tests/AgentFletch.PostgreSqlTests/HostFence.cs)
+serializes the loss monitor and recovery write on the same dedicated,
+unpooled advisory-lock session. Startup under the writer barrier requires
+the exact observed epoch on a dirty store. Recovery starts only after taking
+the local run file. A failed lease check cancels parked work and refuses
+further writes. Reopen checks the replacement epoch. This is a fixture for
+one interrupted root, without a clean shutdown path. Keep selection disabled
+until all admissions, dispatch and writes share this boundary. A root-only recovery adapter rejects
 normal chat, queue and child operations. Extending the isolated adapter into
 another runtime would duplicate policy. Instead move the remaining shared
 ledger projections and transitions behind the existing EF context, provision

@@ -8,7 +8,7 @@ namespace AgentFletch.PostgreSqlTests;
 
 // Recovery-only adapter for the single root in the disposable database. No
 // child ledger or dispatch surface. Only the process owning both locks can write.
-internal sealed class RecoveryStore(Bootstrap store, string stamp, Func<CancellationToken, Task<bool>> held) : IPersistentTaskStore
+internal sealed class RecoveryStore(Bootstrap store, string stamp, HostFence? host = null) : IPersistentTaskStore
 {
     private TaskChange? _written;
 
@@ -107,29 +107,29 @@ internal sealed class RecoveryStore(Bootstrap store, string stamp, Func<Cancella
         if (change.RootId != CommitLoss.Root || change.Recovery is not { } recovery ||
             change.Terminal is not { Status: RunStatus.Interrupted } terminal || terminal.Id != CommitLoss.Run ||
             change.Expected == null || change.Next.Nodes.Count != 0) throw new NotSupportedException();
-        await using var db = await store.OpenAsync(stamp);
-        await using var tx = await OwnershipProbe.EnterAsync(db);
-        var header = await db.Set<TaskRootRow>().SingleAsync(x => x.Root == change.RootId, token);
-        if (header.Version != change.ExpectedVersion || header.ChangeSequence != recovery.ChangeSequence ||
-            await db.Set<StampRow>().AnyAsync(x => x.Operation == change.Operation, token)) return false;
-        var thread = await db.Threads.SingleAsync(x => x.Id == change.RootId, token);
-        thread.UpdatedUtc = DateTimeOffset.UtcNow;
-        var leased = await held(token);
-        await RelationalCheckpoint.TerminateAsync(db, thread, change.RootId, terminal, change.Expected.Messages.Length,
-            change.InterruptedPairs, owner =>
-            {
-                RelationalCheckpoint.RequireOwner(owner, recovery.OwnerNonce, leased);
-                if (thread.Revision != recovery.Revision || owner.RecoveryOperation != null)
-                    throw new InvalidOperationException();
-                TaskTransition.UpdateOwner(owner, change);
-            }, token);
-        TaskTransition.Advance(header, change.Next);
-        db.Add(TaskTransition.Evidence(change));
-        await db.SaveChangesAsync(token);
-        if (!await held(token)) throw new InvalidOperationException();
-        await tx.CommitAsync(token);
-        _written = change;
-        return true;
+        if (host == null) throw new InvalidOperationException();
+        var committed = await host.WriteAsync(async (db, token) =>
+        {
+            var header = await db.Set<TaskRootRow>().SingleAsync(x => x.Root == change.RootId, token);
+            if (header.Version != change.ExpectedVersion || header.ChangeSequence != recovery.ChangeSequence ||
+                await db.Set<StampRow>().AnyAsync(x => x.Operation == change.Operation, token)) return false;
+            var thread = await db.Threads.SingleAsync(x => x.Id == change.RootId, token);
+            thread.UpdatedUtc = DateTimeOffset.UtcNow;
+            await RelationalCheckpoint.TerminateAsync(db, thread, change.RootId, terminal, change.Expected.Messages.Length,
+                change.InterruptedPairs, owner =>
+                {
+                    RelationalCheckpoint.RequireOwner(owner, recovery.OwnerNonce, !host.Lost.IsCancellationRequested);
+                    if (thread.Revision != recovery.Revision || owner.RecoveryOperation != null)
+                        throw new InvalidOperationException();
+                    TaskTransition.UpdateOwner(owner, change);
+                }, token);
+            TaskTransition.Advance(header, change.Next);
+            db.Add(TaskTransition.Evidence(change));
+            await db.SaveChangesAsync(token);
+            return true;
+        }, token);
+        if (committed) _written = change;
+        return committed;
     }
 
     public async ValueTask<bool> ProveAsync(TaskChange change)

@@ -1,6 +1,5 @@
 using AgentFletch.Storage.Sqlite;
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 
 namespace AgentFletch.PostgreSqlTests;
 
@@ -8,23 +7,19 @@ namespace AgentFletch.PostgreSqlTests;
 // alone is never sufficient to take over work after the server restarts.
 internal static class ProcessLease
 {
-    private static Task<bool> ClaimAsync(Probe lease) => lease.Database.SqlQueryRaw<bool>(
-        """SELECT pg_try_advisory_lock(702315) AS "Value" """).SingleAsync();
-
-    private static Task<bool> HeldAsync(Probe lease, CancellationToken token) =>
-        lease.Database.SqlQueryRaw<bool>("""
-            SELECT EXISTS (SELECT FROM pg_locks WHERE pid = pg_backend_pid()
-                AND locktype = 'advisory' AND classid = 0 AND objid = 702315 AND objsubid = 1 AND granted) AS "Value"
-            """).SingleAsync(token);
-
     internal static async Task ExerciseAsync(string root, Bootstrap store, string stamp, string mode)
     {
         await using var lease = await store.OpenAsync(stamp);
-        Assert.True(await ClaimAsync(lease));
+        var token = TestContext.Current.CancellationToken;
+        using var host = new HostFence(lease);
         var run = CommitLoss.Run;
         var released = Path.Join(root, "inspected");
         if (mode == "inspect")
         {
+            // A free PostgreSQL session after restart does not prove the old
+            // process or an external effect has stopped. Refuse ordinary startup.
+            await HostFence.RequireEpochAsync(lease, 1, token);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(null, token));
             var busy = Assert.Throws<InvalidOperationException>(() => RunLeaseFile.Acquire(root, run));
             Assert.IsType<IOException>(busy.InnerException);
             await using var signal = new FileStream(released, FileMode.CreateNew);
@@ -32,19 +27,30 @@ internal static class ProcessLease
         }
 
         using var file = RunLeaseFile.Acquire(root, run);
-        Assert.True(await HeldAsync(lease, TestContext.Current.CancellationToken));
+        await host.StartAsync(mode == "hold" ? null : 1, token);
+        await using (var competing = await store.OpenAsync(stamp))
+        {
+            using var other = new HostFence(competing);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => other.StartAsync(mode == "hold" ? 1 : 2, token));
+        }
         var task = await lease.Set<TaskRunRow>().AsNoTracking().SingleAsync(t => t.Run == run);
         if (mode == "hold")
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-            using var lost = new CancellationTokenSource();
-            var monitor = MonitorAsync(lease, lost, timeout.Token);
-            var pending = Task.Delay(Timeout.Infinite, lost.Token);
+            var monitor = host.MonitorAsync(timeout.Token);
+            var pending = Task.Delay(Timeout.Infinite, host.Lost);
             using (new FileStream(Path.Join(root, "holding"), FileMode.CreateNew)) { }
             await monitor;
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
             while (!File.Exists(released)) await Task.Delay(50, timeout.Token);
-            var alive = !lost.IsCancellationRequested;
+            var alive = !host.Lost.IsCancellationRequested;
+            var attempted = false;
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => host.WriteAsync((_, _) =>
+            {
+                attempted = true;
+                return Task.FromResult(true);
+            }, token).AsTask());
+            Assert.False(attempted);
             Assert.False(alive);
             await using var fresh = await store.OpenAsync(stamp);
             var persisted = await fresh.Set<TaskRunRow>().SingleAsync(t => t.Run == run);
@@ -63,25 +69,12 @@ internal static class ProcessLease
         }
 
         Assert.Equal("recover", mode);
-        var adapter = new RecoveryStore(store, stamp, token => HeldAsync(lease, token));
+        var adapter = new RecoveryStore(store, stamp, host);
         await adapter.RecoverAsync(false, TestContext.Current.CancellationToken);
         await using var check = await store.OpenAsync(stamp);
+        await HostFence.RequireEpochAsync(check, 2, token);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => HostFence.RequireEpochAsync(check, 1, token));
         await CheckHoldAsync(check);
-    }
-
-    // Dedicated unpooled connection. Loss wakes parked work and fences this
-    // session permanently. Never reconnect a lease, even for transient errors.
-    private static async Task MonitorAsync(Probe lease, CancellationTokenSource lost, CancellationToken token)
-    {
-        try
-        {
-            while (await HeldAsync(lease, token))
-                await Task.Delay(100, token);
-        }
-        catch (NpgsqlException error) when (error.IsTransient) { }
-        catch (InvalidOperationException error) when (error.InnerException is NpgsqlException { IsTransient: true }) { }
-        finally { await lost.CancelAsync(); }
-        token.ThrowIfCancellationRequested();
     }
 
     private static void CheckStale(TaskRunRow task, Guid nonce, bool leased) =>

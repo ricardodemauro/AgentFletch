@@ -18,11 +18,12 @@ internal sealed class HostFence(Probe session) : IDisposable
     private readonly SemaphoreSlim _gate = new(1);
     private readonly CancellationTokenSource _lost = new();
     private long _epoch;
+    private int _started;
     internal CancellationToken Lost => _lost.Token;
 
     internal async Task StartAsync(long? recoverEpoch, CancellationToken token)
     {
-        if (_epoch != 0 || Lost.IsCancellationRequested) throw new InvalidOperationException();
+        if (Interlocked.Exchange(ref _started, 1) != 0 || Lost.IsCancellationRequested) throw new InvalidOperationException();
         await using var tx = await OwnershipProbe.EnterAsync(session);
         var record = await session.Set<EpochRow>().SingleAsync(token);
         if (record.Dirty != recoverEpoch.HasValue || (recoverEpoch.HasValue && record.Epoch != recoverEpoch))
@@ -57,19 +58,25 @@ internal sealed class HostFence(Probe session) : IDisposable
 
     internal async Task MonitorAsync(CancellationToken token)
     {
+        Task cancellation = Task.CompletedTask;
         try
         {
             while (!Lost.IsCancellationRequested)
             {
                 await _gate.WaitAsync(token);
                 try { await CheckAsync(token); }
+                catch
+                {
+                    cancellation = _lost.CancelAsync();
+                    throw;
+                }
                 finally { _gate.Release(); }
                 await Task.Delay(100, token);
             }
         }
         catch (NpgsqlException error) when (error.IsTransient) { }
         catch (InvalidOperationException error) when (error.InnerException is NpgsqlException { IsTransient: true }) { }
-        finally { await _lost.CancelAsync(); }
+        finally { await _lost.CancelAsync(); await cancellation; }
         token.ThrowIfCancellationRequested();
     }
 
@@ -88,14 +95,15 @@ internal sealed class HostFence(Probe session) : IDisposable
                 await CheckAsync(token);
                 await tx.CommitAsync(token);
             }
+            session.ChangeTracker.Clear();
             failed = false;
             return accepted;
         }
         finally
         {
-            session.ChangeTracker.Clear();
+            var cancellation = failed ? _lost.CancelAsync() : Task.CompletedTask;
             _gate.Release();
-            if (failed) await _lost.CancelAsync();
+            await cancellation;
         }
     }
 
