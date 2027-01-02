@@ -14,6 +14,8 @@
     <Compile Include="../../src/AgentFletch.Storage.Sqlite/ConversationModel.cs" Link="ConversationModel.cs" />
     <Compile Include="../../src/AgentFletch.Storage.Sqlite/ScheduleHistory.cs" Link="ScheduleHistory.cs" />
     <Compile Include="../../src/AgentFletch.Storage.Sqlite/TaskOwnershipRows.cs" Link="TaskOwnershipRows.cs" />
+    <Compile Include="../AgentFletch.UnitTests/TestSupport/ScriptedChatClient.cs" Link="ScriptedChatClient.cs" />
+    <Compile Include="../../src/AgentFletch.Storage.Sqlite/TaskTransition.cs" Link="TaskTransition.cs" />
     <Compile Include="../../src/AgentFletch.Storage.Sqlite/Transcript.cs" Link="Transcript.cs" />
     <Compile Include="../../src/AgentFletch.Storage.Sqlite/RunLeaseFile.cs" Link="RunLeaseFile.cs" />
     <Compile Include="../../src/AgentFletch.Storage.Sqlite/RelationalCheckpoint.cs" Link="RelationalCheckpoint.cs" />

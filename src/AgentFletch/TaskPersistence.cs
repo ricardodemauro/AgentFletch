@@ -5,6 +5,7 @@ using System.Text.Json;
 
 [assembly: InternalsVisibleTo("AgentFletch.Storage.Sqlite")]
 [assembly: InternalsVisibleTo("AgentFletch.TaskFixture")]
+[assembly: InternalsVisibleTo("AgentFletch.PostgreSqlTests")]
 
 namespace AgentFletch;
 

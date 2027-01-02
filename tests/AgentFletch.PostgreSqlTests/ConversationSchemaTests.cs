@@ -62,6 +62,8 @@ public sealed class ConversationSchemaTests
                 await OwnerPages.CheckAsync((owner, cursor) => PageAsync(store, expected, owner, cursor));
                 await CheckpointRace.ReopenAsync(reopened);
                 await ProcessLease.CheckHoldAsync(reopened);
+                var readOnly = new RecoveryStore(store, expected, _ => throw new InvalidOperationException());
+                await readOnly.RecoverAsync(true, TestContext.Current.CancellationToken);
                 await CheckDrift(store, expected);
                 return;
             }

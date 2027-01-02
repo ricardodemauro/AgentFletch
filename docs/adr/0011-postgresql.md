@@ -136,10 +136,20 @@ The [process fixture](../../tests/AgentFletch.PostgreSqlTests/ProcessLease.cs)
 restarts the disposable cluster during a live owner process. Another process
 can obtain the advisory lock but cannot take the shared local run file. The
 old session fails ownership checks even with its original nonce. After the
-owner exits, recovery uses the production EF terminal transition and transcript
-codec behind the writer barrier. Reopen checks one paired error result, an
-interrupted run, closed thread claim and uncertain receipt with a durable
-hold. A repeated completion and another start of the same invocation fail.
-This covers the storage transition on one trusted host. The fixture supplies
-the interrupted pair and hold, not the full task ledger, recovery stamp or
-production lease monitor. No operational PostgreSQL selection is added.
+owner exits, a [recovery-only store](../../tests/AgentFletch.PostgreSqlTests/RecoveryStore.cs)
+attaches the existing single root to AgentRunner. The runner generates the
+interrupted pair, pause and uncertain hold. Both providers use the same EF
+terminal transition, transcript codec, owner and root updates and operation
+digest. A cancelled or stale observation cannot recover. Repeating the same
+operation returns its outcome without a second write. Reopen verifies the
+single stamp, paired result, closed claim and persistent hold.
+
+The disposable session monitor cancels parked work on loss. A session check
+alone cannot fence a writer across a subsequent connection failure. Keep
+selection disabled until a persisted host epoch and dirty-start fence cover
+all admissions, dispatch and writes. A root-only recovery adapter rejects
+normal chat, queue and child operations. Extending the isolated adapter into
+another runtime would duplicate policy. Instead move the remaining shared
+ledger projections and transitions behind the existing EF context, provision
+the child, question, answer and delivery tables separately, then test their
+wake and cancellation races through the runner before scheduling parity.

@@ -26,7 +26,7 @@ internal static class CommitLoss
             var now = DateTimeOffset.UnixEpoch;
             setup.Threads.Add(new ThreadRow { Id = Root, AgentId = "Loss", CreatedUtc = now, UpdatedUtc = now, ActiveRunId = Run });
             setup.Runs.Add(new RunRow { Id = Run, ThreadId = Root, Input = "Loss", Status = RunStatus.Running, StartedUtc = now, ToolCalls = 1 });
-            setup.Add(new TaskRootRow { Root = Root, Policy = "{}" });
+            setup.Add(new TaskRootRow { Root = Root, Policy = RecoveryStore.Policy });
             setup.Add(new MemberRow { Root = Root, Thread = Root });
             setup.Add(new TaskRunRow { Run = Run, Root = Root, Thread = Root, Episode = Guid.NewGuid(), OwnerNonce = nonce });
             setup.Messages.Add(Transcript.Write(new(Root, Run, 0, now, MessageRole.Assistant,

@@ -36,22 +36,15 @@ internal static class ProcessLease
         var task = await lease.Set<TaskRunRow>().AsNoTracking().SingleAsync(t => t.Run == run);
         if (mode == "hold")
         {
-            using (new FileStream(Path.Join(root, "holding"), FileMode.CreateNew)) { }
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            using var lost = new CancellationTokenSource();
+            var monitor = MonitorAsync(lease, lost, timeout.Token);
+            var pending = Task.Delay(Timeout.Infinite, lost.Token);
+            using (new FileStream(Path.Join(root, "holding"), FileMode.CreateNew)) { }
+            await monitor;
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
             while (!File.Exists(released)) await Task.Delay(50, timeout.Token);
-
-            // The server restarted. Do not reconnect this lease or infer ownership
-            // from the run file or still-matching nonce.
-            var alive = false;
-            try
-            {
-                alive = await HeldAsync(lease, timeout.Token);
-            }
-            // EF may wrap the broken socket in its transient failure exception.
-            // Neither form permits retrying or replacing the lost session.
-            catch (NpgsqlException error) when (error.IsTransient) { }
-            catch (InvalidOperationException error) when (error.InnerException is NpgsqlException { IsTransient: true }) { }
-            timeout.Token.ThrowIfCancellationRequested();
+            var alive = !lost.IsCancellationRequested;
             Assert.False(alive);
             await using var fresh = await store.OpenAsync(stamp);
             var persisted = await fresh.Set<TaskRunRow>().SingleAsync(t => t.Run == run);
@@ -70,32 +63,25 @@ internal static class ProcessLease
         }
 
         Assert.Equal("recover", mode);
-        await using var writer = await store.OpenAsync(stamp);
-        await using var tx = await OwnershipProbe.EnterAsync(writer);
-        var header = await writer.Threads.SingleAsync(t => t.Id == task.Thread);
-        var interrupted = (await writer.Runs.SingleAsync(r => r.Id == run)).Snapshot() with { Status = RunStatus.Interrupted };
-        var call = await writer.ToolInvocations.SingleAsync(t => t.RunId == run);
-        Assert.Equal(InvocationStatus.Executing, call.Status);
-        Assert.Null(call.Result);
-        header.UpdatedUtc = DateTimeOffset.UtcNow;
-        var result = new ToolResultBlock(call.CallId, call.Name, "Interrupted. External outcome unknown. Do not retry.", true);
-        var held = await HeldAsync(lease, TestContext.Current.CancellationToken);
-        await RelationalCheckpoint.TerminateAsync(writer, header, task.Root, interrupted, 1,
-            [new(task.Thread, run, 1, header.UpdatedUtc, MessageRole.Tool, [result])],
-            owner =>
-            {
-                RelationalCheckpoint.RequireOwner(owner, task.OwnerNonce, held);
-                Assert.Equal(0, header.Revision);
-                owner.EffectHold = true;
-            }, TestContext.Current.CancellationToken);
-        Assert.Equal(InvocationStatus.Uncertain, call.Status);
-        await writer.SaveChangesAsync();
-        await tx.CommitAsync();
+        var adapter = new RecoveryStore(store, stamp, token => HeldAsync(lease, token));
+        await adapter.RecoverAsync(false, TestContext.Current.CancellationToken);
         await using var check = await store.OpenAsync(stamp);
         await CheckHoldAsync(check);
-        var closed = await check.Threads.SingleAsync(t => t.Id == task.Thread);
-        await Assert.ThrowsAsync<InvalidDataException>(() => RelationalCheckpoint.TerminateAsync(
-            check, closed, task.Root, interrupted, 1, [], _ => throw new InvalidOperationException(), TestContext.Current.CancellationToken));
+    }
+
+    // Dedicated unpooled connection. Loss wakes parked work and fences this
+    // session permanently. Never reconnect a lease, even for transient errors.
+    private static async Task MonitorAsync(Probe lease, CancellationTokenSource lost, CancellationToken token)
+    {
+        try
+        {
+            while (await HeldAsync(lease, token))
+                await Task.Delay(100, token);
+        }
+        catch (NpgsqlException error) when (error.IsTransient) { }
+        catch (InvalidOperationException error) when (error.InnerException is NpgsqlException { IsTransient: true }) { }
+        finally { await lost.CancelAsync(); }
+        token.ThrowIfCancellationRequested();
     }
 
     private static void CheckStale(TaskRunRow task, Guid nonce, bool leased) =>
@@ -121,8 +107,17 @@ internal static class ProcessLease
         Assert.Equal(request.CallId, result.CallId);
         Assert.Equal(request.Name, result.Name);
         Assert.Equal(Transcript.EncodeResult(result), call.Result);
-        Assert.True((await db.Set<TaskRunRow>().SingleAsync(t => t.Run == run)).EffectHold);
-        Assert.Equal("Executing", (await db.Set<StampRow>().SingleAsync(t => t.Run == run)).Kind);
+        var owner = await db.Set<TaskRunRow>().SingleAsync(t => t.Run == run);
+        Assert.True(owner.EffectHold);
+        var root = await db.Set<TaskRootRow>().SingleAsync(t => t.Root == owner.Root);
+        Assert.True(root.Paused);
+        Assert.Equal(1, root.Version);
+        Assert.Equal(2, root.ChangeSequence);
+        var stamps = await db.Set<StampRow>().Where(t => t.Run == run).OrderBy(t => t.ChangeSequence).ToArrayAsync();
+        Assert.Equal(["Executing", "Recover"], stamps.Select(x => x.Kind));
+        Assert.Equal(owner.RecoveryOperation, stamps[1].Operation);
+        Assert.NotNull(stamps[1].ObservationDigest);
+        Assert.Equal(terminal.Revision, stamps[1].Revision);
         Assert.Throws<InvalidOperationException>(() => RelationalCheckpoint.Begin([call], call.CallId, false,
             static () => new InvalidOperationException()));
     }
