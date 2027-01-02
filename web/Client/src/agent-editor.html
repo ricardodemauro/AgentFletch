@@ -39,7 +39,7 @@
         @if (provider(); as target) {
           @if (!stale() && (target.loopback || target.destination.startsWith('Google'))) {
             <af-read-sample [agent]="{id:agent.id,binding:agent.binding,name:agent.name,workspace:menu()!.generation,destination:target.destination}"
-              [generation]="target.generation" (completed)="result($event)" (expired)="expired.emit()" />
+              [generation]="target.generation" (completed)="result.emit($event)" (expired)="expired.emit()" />
           } @else { <p>Reload after switching providers. Ollama Cloud chat cannot use this tool.</p> }
         } @else { <p>In Settings choose Gemini or Ollama loopback llama3.2:1b. No model is selected automatically.</p> }
       }
@@ -109,7 +109,10 @@
     } @else if (profile()) {
     <p class="hint">Local Outline · {{available() ? 'No key' : 'Disabled'}}<br>Numbers lines deterministically. It ignores saved instructions. No files, tools, skills or network.</p>
     }
-    @if (saved()?.agent?.retired) { <p>Access ended. Review a new selection to start new chats.</p> }
+    @let needsAssignment = saved()?.agent?.profileId === once && !access().alias;
+    @if (needsAssignment) {
+      <p>Access ended. {{menu()?.oneFile ? 'Select the reviewed README permission again before saving.' : 'Start the reviewed reader launch with a prepared export to renew access.'}}</p>
+    } @else if (saved()?.agent?.retired) { <p>Access ended. Review a new selection to start new chats.</p> }
     @if (conflict()) {
       <section>
         <p role="alert">This agent changed. Your draft is still below. Nothing was overwritten.</p>
@@ -178,7 +181,10 @@
       @if (saved() && !saved()?.agent?.archived) { <p>Saving a revision makes earlier chats read-only.</p> }
       <details>
         <summary>Advanced · enforced limits and access</summary>
-        @if (selected()) {
+        @if (saved()?.agent?.profileId === once || menu()?.oneFile && access().alias) {
+          <p>One read of manual/README.md. Up to two model calls of 512 output tokens each in 90 seconds.
+            An external model can receive this line only after separate sharing approval. No other files or writes.</p>
+        } @else if (selected()) {
           <p>One text request per run · 90 seconds · 4,000 input characters · no tools. These limits are fixed.</p>
         } @else if (assignment()) {
           <p>One linked task per chat. No shared history or nested delegation.</p>
@@ -190,7 +196,7 @@
         <button type="button" [disabled]="busy()" (click)="list()">{{dirty() || previous() ? 'Discard draft' : 'Back to agents'}}</button>
         @if (!frozen && canRemoveReader()) {
           <button class="save" type="button" (click)="save('removeReader')">Remove reader access and save as Local Outline</button>
-        } @else if (!frozen) { <button class="save" type="submit" [disabled]="!dirty() || !profile()">{{assignment() || selected() || access().alias || access().skill ? 'Review permissions' : saved()?.agent?.linked ? 'Remove delegation and save' : saved() ? 'Save changes' : 'Save agent'}}</button> }
+        } @else if (!frozen) { <button class="save" type="submit" [disabled]="!dirty() || !profile() || needsAssignment">{{assignment() || selected() || access().alias || access().skill ? 'Review permissions' : saved()?.agent?.linked ? 'Remove delegation and save' : saved() ? 'Save changes' : 'Save agent'}}</button> }
       </div>
     </form>
     @if (saved() && !saved()?.agent?.archived && !dirty() && !conflict() && !uncertain()) {

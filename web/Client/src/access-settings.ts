@@ -30,20 +30,24 @@ export class AccessSettings {
     return this.agents().filter(a => this.page() === 'skills' ? a.skills.length : a.workspace);
   }
 
-  async ngOnInit() {
+  private load = 0;
+  async ngOnChanges() {
+    const load = ++this.load;
+    this.status.set('loading');
     try {
       const options = {timeout:10000};
       if (this.page() === 'system') {
         this.host.set(await firstValueFrom(this.http.get<HostStatus>('/api/system', options)));
       } else {
         const definitions = await firstValueFrom(this.http.get<{menu:Offer|null;agents:{name:string;revision:number;retired:boolean;profileId:string}[]}>('/api/definitions', options));
+        if (load !== this.load) return;
         this.menu.set(definitions.menu);
         this.reviewed.set(definitions.agents.filter(a => !a.retired && a.profileId === 'owner-read-once-v1')
           .map(a => a.name + ' · revision ' + a.revision));
       }
       this.status.set('ready');
     } catch (e) {
-      if (this.destroy.destroyed) return;
+      if (this.destroy.destroyed || load !== this.load) return;
       if (e instanceof HttpErrorResponse && e.status === 401) this.expired.emit();
       else this.status.set('failed');
     }

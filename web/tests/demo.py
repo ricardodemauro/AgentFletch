@@ -87,6 +87,12 @@ def reader_check(site, env):
         assert not any(m['configured'] for m in json.loads(site.request('/api/models')))
         menu = json.loads(site.request('/api/definitions'))['menu']
         assert menu['alias'] == 'manual' and menu['skills'] == ['project-brief-v1', 'test-plan-v1']
+    with launch(site, env, '--review-reader', revision) as code:
+        site.request('/api/session', 204, 'POST', {'code': code})
+        info = json.loads(site.request('/api/definitions'))
+        assert info['menu']['oneFile'] and info['menu']['exportId'] == revision and info['provider'] is None
+        assert not any(m['configured'] for m in json.loads(site.request('/api/models')))
+        site.request('/api/read-once/access', 409, 'POST', dict(generation=info['menu']['generation']))
     other, _ = prepare_reader(site, env)
     assert other != revision
     with launch(site, env, '--reader', other) as code:

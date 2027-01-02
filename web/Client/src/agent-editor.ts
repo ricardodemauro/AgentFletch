@@ -21,7 +21,7 @@ const profileId = 'outline-v1';
 })
 export class AgentEditor {
   readonly once = 'owner-read-once-v1';
-  result(id: string) { location.assign('/t/' + encodeURIComponent(id)); }
+  result = output<string>();
   settingsAvailable = input(false);
   stale = input(false);
   readonly starters = [
@@ -70,6 +70,9 @@ export class AgentEditor {
   }
 
   describe(value?: (Access & {destination?: string}) | Summary) {
+    if (value && 'profileId' in value && value.profileId === this.once) {
+      return value.retired ? 'Reviewed README · access ended' : 'One reviewed read · manual/README.md';
+    }
     if (value && 'linked' in value && value.linked) return 'Linked Outline';
     return value?.destination || [value?.alias && 'Read files in ' + value.alias,
       value?.skill && 'Load ' + value.skill].filter(Boolean).join(' · ') || 'None';

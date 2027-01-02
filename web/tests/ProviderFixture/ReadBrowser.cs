@@ -47,11 +47,10 @@ internal sealed class ReadBrowser(string home, string scenario)
             var body = doc.RootElement;
             var messages = body.GetProperty("contents");
             var second = messages.GetArrayLength() == 3;
-            var tools = body.GetProperty("tools")[0].GetProperty("functionDeclarations");
             if (messages.GetArrayLength() is not (1 or 3) ||
                 !messages[0].GetProperty("parts")[0].GetProperty("text").ValueEquals(SingleReadCheck.Question) ||
                 !body.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString()!.EndsWith(SingleReadCheck.Instructions, StringComparison.Ordinal) ||
-                tools.GetArrayLength() != 1 || !tools[0].GetProperty("name").ValueEquals("read_file") ||
+                second == body.TryGetProperty("tools", out var groups) ||
                 body.GetProperty("generationConfig").GetProperty("maxOutputTokens").GetInt32() != 512)
                 throw new InvalidDataException();
             if (second)
@@ -61,7 +60,13 @@ internal sealed class ReadBrowser(string home, string scenario)
                     !result.GetProperty("response").GetProperty("output").GetString()!.Contains("Tuesday", StringComparison.Ordinal))
                     throw new InvalidDataException();
             }
-            else if (scenario == "owner-hold")
+            else
+            {
+                var tools = groups[0].GetProperty("functionDeclarations");
+                if (groups.GetArrayLength() != 1 || tools.GetArrayLength() != 1 ||
+                    !tools[0].GetProperty("name").ValueEquals("read_file")) throw new InvalidDataException();
+            }
+            if (!second && scenario == "owner-hold")
             {
                 Console.WriteLine("sample waiting");
                 await Task.Delay(TimeSpan.FromSeconds(20), token);

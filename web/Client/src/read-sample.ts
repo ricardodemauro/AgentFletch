@@ -32,7 +32,7 @@ interface Review {
       }
       @if (offer(); as scope) {
         <h3>1. Allow local access</h3>
-        <p>Verifier revision {{scope.revision}} · Workspace {{scope.workspace}} · {{scope.file}}</p>
+        <p>{{agent()?.name || 'Verifier'}} revision {{scope.revision}} · Workspace {{scope.workspace}} · {{scope.file}}</p>
         <p>Allow a local preview and one read in this run. No other files or writes.
           Sharing requires a second decision. Expires {{scope.expiresUtc}}.</p>
         <button [disabled]="busy()" (click)="allowRead(scope)">Allow local read and preview</button>

@@ -231,12 +231,15 @@ class Chat {
   skipSetup = signal(false);
   private settingsDraft?: {agent:string; model:string; revision?:string; text:string;
     autoQuestion:boolean; autoResult:boolean; keepOpen:boolean};
-  settings(navigate = true, page = this.settingsTabs()[0].toLowerCase()) {
-    if (page === this.settingsPage()) return;
+  private rememberNewDraft() {
     if (!this.settingsOpen() && !this.active() && !this.schedulePath() && this.draft()) {
       this.settingsDraft = {agent:this.agent(), model:this.modelId(), revision:this.sessionModel()?.revision,
         text:this.draft(), autoQuestion:this.autoQuestion(), autoResult:this.autoResult(), keepOpen:this.keepOpen()};
     }
+  }
+  settings(navigate = true, page = this.settingsTabs()[0].toLowerCase()) {
+    if (page === this.settingsPage()) return;
+    this.rememberNewDraft();
     this.remember();
     this.clear();
     this.settingsPage.set(page);
@@ -400,7 +403,12 @@ class Chat {
       await this.refresh(gen);
       if (gen !== this.generation) return;
       const thread = this.threads().find(t => t.id === id && t.readSample && t.archived);
-      if (thread) { this.select(thread); return; }
+      if (thread) {
+        this.rememberNewDraft();
+        this.managing.set(false);
+        this.select(thread);
+        return;
+      }
     } catch { if (gen !== this.generation) return; }
     this.error.set('Refresh to check saved history. Do not resubmit the request.');
   }
