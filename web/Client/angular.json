@@ -11,6 +11,7 @@
           "options": {
             "browser": "src/main.ts",
             "index": "src/index.html",
+            "assets": ["src/starship.svg"],
             "styles": ["src/styles.css"],
             "tsConfig": "tsconfig.json",
             "outputPath": "dist/client",
