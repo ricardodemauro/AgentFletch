@@ -1,0 +1,13 @@
+<Project>
+  <Import Project="../../Directory.Packages.props" />
+  <PropertyGroup>
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="[10.0.4]" />
+    <PackageVersion Include="Npgsql" Version="[10.0.4]" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="[10.0.16]" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="[10.0.16]" />
+    <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="[10.0.16]" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RestoreLockedMode>true</RestoreLockedMode>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Update="Npgsql-notices.txt" CopyToOutputDirectory="PreserveNewest" />
+    <ProjectReference Include="../../src/AgentFletch/AgentFletch.csproj" />
+    <Compile Include="../../src/AgentFletch.Storage.Sqlite/ConversationModel.cs" Link="ConversationModel.cs" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="Npgsql" />
+  </ItemGroup>
+</Project>
