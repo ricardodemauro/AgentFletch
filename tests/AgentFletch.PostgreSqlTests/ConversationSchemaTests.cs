@@ -16,7 +16,7 @@ public sealed class ConversationSchemaTests
         var sql = db.Database.GenerateCreateScript();
         static IEnumerable<string> Commands(string ddl) =>
             ddl.ReplaceLineEndings("\n").Trim().Split("\n\n\n").Order(StringComparer.Ordinal);
-        Assert.Equal(Commands(Conversations.Sql).Concat(Commands(History.Sql)).Concat(Commands(Ownership.Sql)).Concat(Commands(Revisions.Sql)).Order(StringComparer.Ordinal), Commands(sql));
+        Assert.Equal(Commands(Conversations.Sql).Concat(Commands(History.Sql)).Concat(Commands(Ownership.Sql)).Concat(Commands(Revisions.Sql)).Concat(Commands(Owners.Sql)).Order(StringComparer.Ordinal), Commands(sql));
         var script = Bootstrap.Script(db);
         Assert.Contains(Conversations.Id, script);
         Assert.Contains("af.\"Migrations\"", script);
@@ -40,6 +40,19 @@ public sealed class ConversationSchemaTests
             var cluster = Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_SYSTEM") ?? "";
             var store = new Bootstrap(root, cluster);
             var mode = Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_MODE");
+            if (mode is "hold" or "contend" or "orphan" or "inspect" or "check-hold")
+            {
+                var expected = Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_STAMP") ?? "";
+                if (mode == "hold")
+                {
+                    await Assert.ThrowsAsync<InvalidDataException>(() =>
+                        OwnerScenario.RunAsync(new Bootstrap(root, "1"), root, mode, expected));
+                    await Assert.ThrowsAsync<InvalidDataException>(() => OwnerScenario.RunAsync(store, root, mode, "wrong"));
+                    Assert.False(File.Exists(Path.Join(root, "installation")));
+                }
+                await OwnerScenario.RunAsync(store, root, mode, expected);
+                return;
+            }
             if (mode == "compete")
             {
                 await InteractiveRace.CompeteAsync(store, Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_STAMP") ?? "");
