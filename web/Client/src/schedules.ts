@@ -105,13 +105,22 @@ export class Schedules {
     });
   }
 
-  history(end = 0) {
+  draftConflict = signal(false);
+  history(end = 0, expectedVersion?: number) {
     void this.request(this.http.get<Detail>(this.api + '/' + this.id + '/history/' + end), detail => {
+      const previous = this.detail();
       this.detail.set(detail);
+      this.archive.set(false);
+      if (expectedVersion !== undefined && this.dirty()) {
+        // Safety actions refresh the ledger, never save or rebase an unsent edit.
+        this.preview.set(null);
+        if (detail.version !== expectedVersion || detail.revision !== previous?.revision ||
+            !detail.available || detail.state !== 'Paused') this.draftConflict.set(true);
+        return;
+      }
       this.draft = {...detail.draft};
       this.elapsed = this.draft.interval > 0;
       this.original = JSON.stringify(this.draft);
-      this.archive.set(false);
       if (this.runId) queueMicrotask(() => this.request(
         this.http.get<RunDetail>(this.api + '/' + this.id + '/runs/' + this.runId), run => this.run.set(run)));
       else if (detail.available && detail.state === 'Paused') queueMicrotask(() => this.check());
@@ -130,6 +139,7 @@ export class Schedules {
     void this.request(this.http.post<Preview>(this.api + '/preview', this.draft), p => this.preview.set(p));
   }
   save() {
+    if (this.draftConflict()) return;
     void this.request(this.http.post<{id:string}>(this.api + '/save', {
       id:this.id || null, operation:this.operation, version:this.detail()?.version ?? 0, draft:this.draft
     }), result => {
@@ -140,11 +150,14 @@ export class Schedules {
   }
   grantMinutes = 60;
   script(action:string, run?:string) {
+    if (this.draftConflict() && action === 'run') return;
     const detail = this.detail()!;
+    // Cancellation signals the current run without appending a schedule change.
+    const expectedVersion = detail.version + (action === 'cancel' ? 0 : 1);
     void this.request(this.http.post(this.api + '/' + this.id + '/script/' + action, {
       operation:crypto.randomUUID(), version:detail.version, permit:detail.script!.permit, run,
       minutes:action==='approve' ? this.grantMinutes : undefined
-    }), () => queueMicrotask(() => this.history()), true);
+    }), () => queueMicrotask(() => this.history(0, expectedVersion)), true);
   }
   change(action: string, run?: string) {
     void this.request(this.http.post(this.api + '/' + this.id + '/' + action,

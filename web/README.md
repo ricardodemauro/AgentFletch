@@ -1188,6 +1188,11 @@ when the local agent is still available. Match the thread, occurrence, run and
 revision before relying on an older answer. An expired grant requires revocation
 and fresh approval before any further work.
 
+While editing a paused schedule you can still revoke access or cancel a running script.
+Your unsaved changes stay in the current tab. Preview the times again before saving.
+If another update arrives during the refresh, copy your draft before reloading.
+Closing or reloading the tab discards unsaved changes.
+
 For the published Chromium walkthrough use
 `python3 web/tests/scripted.py /absolute/web`. The real Quartz timer runs
 against disposable SQLite state and the system UTC clock. The separate

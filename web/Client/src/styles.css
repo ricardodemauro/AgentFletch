@@ -182,7 +182,8 @@ af-schedules { min-height:0; flex:1; display:flex }
 .agenda a,.agenda .back { color:#126556 }
 .agenda fieldset { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); margin:22px 0; padding:0; gap:16px; border:none; min-width:0 }
 .agenda label { display:grid; gap:5px; font-size:14px; min-width:0 }
-.agenda input,.agenda select { width:100%; min-width:0; padding:10px; border-radius:9px; border:1px solid #bdcec8; font-size:16px; font-weight:400; background:white }
+.agenda textarea:focus-visible { outline:3px solid #358475 }
+.agenda input,.agenda select,.agenda textarea { width:100%; min-width:0; padding:10px; border-radius:9px; border:1px solid #bdcec8; font-size:16px; font-weight:400; background:white }
 .agenda .bar select { width:auto }
 .agenda .wide { grid-column:1/-1 }
 .agenda .days { display:flex; gap:5px; flex-wrap:wrap }

@@ -114,7 +114,7 @@
               }
               @if (s?.state === 'Planning') {
                 <button [disabled]="busy()" (click)="script('pause')">Pause schedule</button>
-                <button [disabled]="busy() || !policy.valid" (click)="script('run')">Run now</button>
+                <button [disabled]="busy() || draftConflict() || !policy.valid" (click)="script('run')">Run now</button>
               }
             } @else if (!policy.blocked && s?.state === 'Paused') {
               <label>Grant minutes<input type="number" min="1" max="1440" [value]="grantMinutes" (input)="grantMinutes=+$any($event.target).value"></label>
@@ -138,7 +138,18 @@
         @if (catalog.scripts) { <p>Save a paused schedule first. Editing removes its grant.</p> }
         @else { <p>Planning only · No automatic runs, catch-up or Run now.</p> }
       }
-      @if (creating() || (s?.available && s?.state === 'Paused')) {
+      @if (draftConflict()) {
+        <p role="alert">The schedule changed again. Copy your unsaved draft before reloading the current schedule.</p>
+        <label>Unsaved title<input readonly [value]="draft.title"></label>
+        <label>Unsaved instructions<textarea readonly rows="4" [value]="draft.instruction"></textarea></label>
+        @if (elapsed) {
+          <p>From {{draft.anchor}} UTC · Every {{draft.interval}} minutes</p>
+        } @else {
+          <p>{{weekdays(draft.days)}} · {{draft.time}} {{draft.zone}} · Missing time: {{draft.gap}} · Repeated time: {{draft.repeat}}</p>
+        }
+        <p>Timeout {{draft.timeout}} min · Catch-up {{draft.catchUp}} min</p>
+      } @else if (creating() || (s?.available && s?.state === 'Paused')) {
+        @if (s && dirty()) { <p role="status">Unsaved draft · {{preview() ? 'Review times before saving.' : 'Preview times before saving.'}}</p> }
         <fieldset [disabled]="busy()" (input)="changed()" (change)="changed()">
           <label>Title<input maxlength="128" [value]="draft.title" (input)="draft.title=$any($event.target).value" placeholder="Morning briefing"></label>
           <label>Assigned agent
