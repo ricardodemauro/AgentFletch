@@ -69,7 +69,7 @@ internal sealed class CheckpointRace(
                 started.SetResult();
                 return await prove(mark);
             }, TestContext.Current.CancellationToken);
-            await started.Task;
+            await started.Task.WaitAsync(TestContext.Current.CancellationToken);
             await observeWait(writer);
             Assert.False(result.IsCompleted);
             if (commit) await tx.CommitAsync();
