@@ -24,7 +24,7 @@ interface Review {
     <dialog #panel [attr.aria-label]="agent() ? 'README permissions' : 'One synthetic read'" (keydown.escape)="$event.stopPropagation()"
         (cancel)="$event.preventDefault(); cancel(panel)">
       @if (agent(); as selected) {
-        <h2>{{selected.name}} · one README</h2>
+        <h2>{{selected.name}} · {{selected.alias}}/README.md</h2>
         <p>Selected provider · {{selected.destination}}</p>
       } @else {
         <h2>One synthetic read</h2>
@@ -59,7 +59,7 @@ interface Review {
   `
 })
 export class ReadSample implements OnDestroy {
-  agent = input<{id:string; binding:string; workspace:string; name:string; destination:string} | null>(null);
+  agent = input<{id:string; binding:string; alias:string; workspace:string; name:string; destination:string} | null>(null);
   question = signal('');
   private get api() { return this.agent() ? '/api/read-once/' : '/api/read-sample/'; }
   private destroyed = false;
@@ -95,7 +95,7 @@ export class ReadSample implements OnDestroy {
     panel.scrollTop = 0;
     try {
       const selected = this.agent();
-      const body = selected ? {id:selected.id, binding:selected.binding, workspace:selected.workspace,
+      const body = selected ? {id:selected.id, binding:selected.binding, alias:selected.alias, workspace:selected.workspace,
         question:this.question(), generation:this.generation()} : {generation:this.generation()};
       const offer = await firstValueFrom(this.http.post<Offer>(this.api + 'access', body));
       if (this.destroyed) { await firstValueFrom(this.http.post(this.api + 'cancel', {nonce:offer.nonce})); return; }

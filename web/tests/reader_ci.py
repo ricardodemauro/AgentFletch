@@ -145,13 +145,13 @@ def exercise(site, env, driver):
         assert db.execute('SELECT count(*) FROM Runs').fetchone() == (1,)
         assert db.execute('SELECT Name, Status FROM ToolInvocations').fetchall() == [('read_file', 3)]
 
-    # Same saved revision, new consent on each destination. The test executable
+    # Two disjoint assignments. Each run needs its own disclosure decision. The test executable
     # supplies only a terminal Google handler and exclusively owns port 11434.
     call('/cookie', method='DELETE')
     call('/goog/cdp/execute', {'cmd': 'Emulation.clearDeviceMetricsOverride', 'params': {}})
     with TemporaryDirectory() as isolated:
-        site, source = read_sample.owner_site(Path(isolated))
-        with read_sample.running(site, 'owner') as log:
+        site, exports = read_sample.manifest_site(Path(isolated))
+        with read_sample.running(site, 'manifest') as log:
             pair('/settings/providers')
             click('//af-ollama-settings/button[contains(., "Google Gemini")]')
             google = '//dialog[@open and @aria-label="Google Gemini"]'
@@ -162,15 +162,16 @@ def exercise(site, env, driver):
             element('//af-ollama-settings/button[contains(., "Key set")]')
             call('/url', {'url': site.origin + '/settings/workspaces'})
             click('//button[normalize-space()="Manage agents"]')
-            click('//button[normalize-space()="Create agent" and not(@disabled)]')
-            enter('//*[@id="agent-name"]', 'Manual reader')
-            enter('//*[@id="agent-instructions"]', read_sample.INSTRUCTIONS)
-            click('//fieldset//input[@type="checkbox"]')
-            element('//details//p[contains(., "two model calls")]')
-            click('//button[normalize-space()="Review permissions" and not(@disabled)]')
-            element('//section[contains(., "manual/README.md")]')
-            click('//button[normalize-space()="Approve and save" and not(@disabled)]')
-            element('//input[@aria-label="README question"]')
+            for alias in ['guide', 'notice']:
+                click('//button[normalize-space()="Create agent" and not(@disabled)]')
+                enter('//*[@id="agent-name"]', alias.title() + ' reader')
+                enter('//*[@id="agent-instructions"]', read_sample.INSTRUCTIONS)
+                click(f'//select[@id="review-file"]/option[@value="{alias}"]')
+                element('//details//p[contains(., "two model calls")]')
+                click('//button[normalize-space()="Review permissions" and not(@disabled)]')
+                element(f'//section[contains(., "{alias}/README.md")]')
+                click('//button[normalize-space()="Approve and save" and not(@disabled)]')
+                element(f'//af-read-sample[label[contains(., "{alias.title()} reader")]]')
             call('/url', {'url': site.origin + '/'})
             click('//select[@aria-label="Agent" and not(@disabled)]/option[@value="Outline"]')
             composer = '//textarea[@aria-label="Message" and not(@readonly)]'
@@ -194,11 +195,14 @@ def exercise(site, env, driver):
                     call('/goog/cdp/execute', {'cmd': 'Emulation.setDeviceMetricsOverride', 'params': {
                         'width': 320, 'height': 740, 'deviceScaleFactor': 1, 'mobile': True}})
                     call('/url', {'url': site.origin + '/agents'})
-                enter('//input[@aria-label="README question"]', read_sample.QUESTION)
-                click('//button[normalize-space()="Review README access" and not(@disabled)]')
-                element(dialog + '//p[contains(., "Manual reader revision 1")]')
+                alias, day = ('notice', 'Friday') if mobile else ('guide', 'Tuesday')
+                control = f'//af-read-sample[label[contains(., "{alias.title()} reader")]]'
+                result = f'//article[contains(., "{day} (README.md, line 1).")]'
+                enter(control + '//input[@aria-label="README question"]', 'When does it close?' if mobile else read_sample.QUESTION)
+                click(control + '//button[normalize-space()="Review README access" and not(@disabled)]')
+                element(dialog + f'//p[contains(., "{alias.title()} reader revision 1") and contains(., "Workspace {alias}")]')
                 click(dialog + '//button[normalize-space()="Allow local read and preview" and not(@disabled)]')
-                element(dialog + '//pre[contains(., "Tuesday")]')
+                element(dialog + f'//pre[contains(., "{day}")]')
                 element(dialog + ('//p[contains(., "127.0.0.1")]' if mobile else '//p[contains(., "55 days")]'))
                 assert log().count('google request') == (2 if mobile else 0) and 'sample request' not in log()
                 assert call('/execute/sync', {'script': 'const m=document.querySelector("af-read-sample dialog[open]");'
@@ -219,7 +223,7 @@ def exercise(site, env, driver):
                     assert call('/url') == original
                     assert call(element(composer) + '/property/value') == 'Local unsent draft'
             assert log().count('google request') == log().count('sample request') == 2
-        with read_sample.running(site, 'owner') as log:
+        with read_sample.running(site, 'manifest') as log:
             pair(path)
             element(result)
             element('//span[@role="status" and text()="Read only"]')
@@ -227,7 +231,7 @@ def exercise(site, env, driver):
         with sqlite3.connect(site.data / 'agentfletch.db') as db:
             assert db.execute('SELECT count(*) FROM Runs').fetchone() == (3,)
             assert db.execute('SELECT Name, Status FROM ToolInvocations').fetchall() == [('read_file', 3)] * 2
-        assert source.read_text() == read_sample.FACT + '\n'
+        assert (exports / 'guide/README.md').read_text() == read_sample.FACT + '\n'
     call('', method='DELETE')
 
 

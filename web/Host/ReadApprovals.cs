@@ -6,7 +6,7 @@ using AgentFletch.Tools.FileSystem;
 
 // One pending decision per paired host. The file is opened only after
 // explicit local permission. Approval never accepts a user-supplied path.
-internal sealed class ReadApprovals(string root, Guid? workspace)
+internal sealed class ReadApprovals(string? root, Guid? workspace, ReviewedExport? registry = null)
 {
     private readonly object _gate = new();
     private sealed class Slot(ReadTicket ticket, CancellationTokenSource stop) : IDisposable
@@ -47,7 +47,11 @@ internal sealed class ReadApprovals(string root, Guid? workspace)
                     settings.Eligible(session, out var route) != input.Generation ||
                     !ReviewedReader.Destination.For(route).Functions ||
                     stopping.IsCancellationRequested) return Results.Conflict();
-                var offer = new Offer(Guid.NewGuid(), row.Revision, "manual", "README.md",
+                var alias = row.ReadScope?.Alias;
+                if (alias == null || workspace != null && (registry?.Resolve(alias) == null ||
+                    registry.Aliases.Length > 1 && input.Alias != alias || input.Alias != null && input.Alias != alias))
+                    return Results.Conflict();
+                var offer = new Offer(Guid.NewGuid(), row.Revision, alias, "README.md",
                     DateTimeOffset.UtcNow.AddSeconds(shortExpiry ? 2 : 120));
                 _access = new(offer, input.Generation, session, settings.Grant(input.Generation, session),
                     row, binding.Lifetime?.Token ?? session, question ?? input.Question!);
@@ -83,9 +87,12 @@ internal sealed class ReadApprovals(string root, Guid? workspace)
                 _access = null;
                 try
                 {
-                    var ticket = new ReadTicket(owner, ctx, settings, store, row, root, TimeProvider.System,
-                        access.Question, expectedText, access.Offer.ExpiresUtc, models, workspace, access.Assignment);
-                    if (!access.Active || ticket.Pending.Model.Generation != access.Generation || ticket.Lease.IsCancellationRequested ||
+                    var entry = registry?.Resolve(access.Offer.Workspace);
+                    if (workspace != null && entry == null) return Results.Conflict();
+                    var ticket = new ReadTicket(owner, ctx, settings, store, row, entry?.Root ?? root!, TimeProvider.System,
+                        access.Question, expectedText, access.Offer.ExpiresUtc, models, workspace, access.Assignment, registry);
+                    if (entry?.Digest != null && ticket.Pending.Digest != entry.Digest || registry?.Current() == false ||
+                        !access.Active || ticket.Pending.Model.Generation != access.Generation || ticket.Lease.IsCancellationRequested ||
                         ctx.RequestAborted.IsCancellationRequested || !settings.CanBind(access.Generation, session))
                     {
                         ticket.Dispose();
@@ -166,7 +173,7 @@ internal sealed class ReadApprovals(string root, Guid? workspace)
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     private sealed record Selection(Guid Generation, Guid? Id = null, string? Binding = null,
-        Guid? Workspace = null, string? Question = null);
+        Guid? Workspace = null, string? Question = null, string? Alias = null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     private sealed record Cancel(Guid Nonce);
     private void Clear(Slot slot)

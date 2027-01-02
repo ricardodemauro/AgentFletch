@@ -7,7 +7,7 @@ using AgentFletch.Storage.Sqlite;
 
 // One local owner and one writer process. Bindings are dispatcher projections of the
 // canonical revisions. Admission and model middleware still consult the store.
-internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Owner owner, string directory, CancellationToken stopping, string? manual)
+internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Owner owner, string directory, CancellationToken stopping, ReviewedExport? reviewed)
 {
     private const string Profile = "outline-v1", Cloud = "owner-ollama-gpt-oss-120b-v1", Loop = "owner-loopback-llama32-1b-v1";
 
@@ -22,7 +22,7 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
     };
 
     private static bool Known(AgentRevision row) => row.ProfileId == Profile ||
-        row.ProfileId == SingleRead.OwnerProfile && row.ReadScope is { Alias: "manual", Readers: ["read_file"], Skills: [] } ||
+        row.ProfileId == SingleRead.OwnerProfile && row.ReadScope is { Alias: "manual" or "guide" or "notice", Readers: ["read_file"], Skills: [] } ||
         row.ReadScope == null && (row.ProfileId is Cloud or Loop or Lite or Fast || OwnerLink.Known(row.ProfileId));
 
     private readonly OwnerLink? link = OwnerLink.Configure();
@@ -44,7 +44,7 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
         _ => throw new InvalidOperationException("Unknown local agent policy.")
     };
 
-    private readonly OwnerExport? export = manual == null ? OwnerExport.Load(directory) : OwnerExport.OneFile(directory, manual);
+    private readonly OwnerExport? export = reviewed == null ? OwnerExport.Load(directory) : null;
     // Single-use owner review. Do not cache the draft or ticket in the host.
     private sealed record Review(string Digest, CancellationToken Session, long Started);
     private Review? pending;
@@ -63,7 +63,7 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
         if (row.ProfileId == SingleRead.OwnerProfile)
         {
             // A history projection only. No ordinary Pi dispatcher can attach.
-            if (export?.ReviewRoot == null || !session.CanBeCanceled || session.IsCancellationRequested) return;
+            if (reviewed?.Resolve(row.ReadScope?.Alias) == null || !session.CanBeCanceled || session.IsCancellationRequested) return;
             models.Bindings.Add(row.Binding, new(row.Binding, row.Binding, null, null, DefinitionId: row.Id,
                 Display: Display(row), Lifetime: CancellationTokenSource.CreateLinkedTokenSource(session, stopping),
                 Scope: row.ReadScope, ReadSample: true));
@@ -102,7 +102,7 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
         if (row.ReadScope != null)
         {
             // Reopening a database never grants access, even with the same export.
-            if (export == null || export.ReviewRoot != null || !session.CanBeCanceled || session.IsCancellationRequested) return;
+            if (export == null || !session.CanBeCanceled || session.IsCancellationRequested) return;
             var access = CancellationTokenSource.CreateLinkedTokenSource(session);
             var reader = await export.Bind(store, row, access.Token);
             var resolved = new AgentRegistry([reader]).Get(row.Binding);
@@ -122,7 +122,7 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
 
     private object Summary(AgentRevision row)
     {
-        var active = models.Bindings.TryGetValue(row.Binding, out var entry) && (entry.Available || entry.ReadSample && entry.Lifetime is { IsCancellationRequested: false });
+        var active = models.Bindings.TryGetValue(row.Binding, out var entry) && (entry.Available || entry.ReadSample && reviewed?.Current() == true && entry.Lifetime is { IsCancellationRequested: false });
         return new
         {
             row.Id,
@@ -141,8 +141,8 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
 
     public async Task Map(WebApplication app, Conversations history)
     {
-        if (enabled && export?.ReviewRoot is { } root)
-            new ReadApprovals(root, export.Generation).Map(app, owner, models.Session!, store, models, history);
+        if (enabled && reviewed != null)
+            new ReadApprovals(null, reviewed.Generation, reviewed).Map(app, owner, models.Session!, store, models, history);
         foreach (var row in await store.ActiveAgentsAsync(CancellationToken.None))
             await Register(row);
 
@@ -152,7 +152,9 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
             provider = owner.Authorized(http, out var currentSession) ? Eligible(currentSession) : null,
             link = enabled ? link?.Menu : null,
             profiles = enabled ? new[] { Profile } : [],
-            menu = enabled && export != null ? new { export.Alias, export.Skills, export.Generation, oneFile = export.ReviewRoot != null, exportId = manual } : null,
+            menu = enabled && reviewed?.Current() == true
+                ? (object)new { alias = reviewed.Aliases[0], aliases = reviewed.Aliases, skills = Array.Empty<string>(), reviewed.Generation, oneFile = true, exportId = reviewed.Id }
+                : enabled && export != null ? new { export.Alias, export.Skills, export.Generation, oneFile = false } : null,
             agents = (await store.ActiveAgentsAsync(token)).Where(Known).Select(Summary)
         }));
         routes.MapGet("/{id:guid}", async (Guid id, CancellationToken token) =>
@@ -236,12 +238,12 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
                     else
                     {
                         if (current != null && current.ProfileId != profile) return Results.BadRequest();
-                        if (export == null || export.Generation.ToString() != menu) return Results.Conflict();
+                        if ((reviewed?.Generation ?? export?.Generation)?.ToString() != menu || reviewed?.Current() == false) return Results.Conflict();
                         alias = Field("alias");
                         skill = Field("skill");
-                        if (once != (export.ReviewRoot != null) || once && (alias != "manual" || skill != "" ||
+                        if (once != (reviewed != null) || once && (reviewed!.Resolve(alias) == null || skill != "" ||
                             System.Text.Encoding.UTF8.GetByteCount(instructions) > 2048)) return Results.BadRequest();
-                        scope = export.Select(alias, skill);
+                        scope = once ? new(alias, ["read_file"], []) : export!.Select(alias, skill);
                     }
                     var ticket = review ? RandomNumberGenerator.GetHexString(64) : Field("ticket");
                     var digest = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(

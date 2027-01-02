@@ -13,8 +13,8 @@ internal sealed class ReadBrowser(string home, string scenario)
 
     internal static async Task Run(string home, string port, string scenario)
     {
-        if (scenario is not ("owner" or "owner-hold" or "success" or "lost" or "hold" or "blocked" or "expire" or "wrong-model") ||
-            !Path.IsPathFullyQualified(home) || Path.GetFileName(home) != "synthetic-read" ||
+        if (scenario is not ("manifest" or "owner" or "owner-hold" or "success" or "lost" or "hold" or "blocked" or "expire" or "wrong-model") ||
+            !Path.IsPathFullyQualified(home) || Path.GetFileName(home) != (scenario == "manifest" ? ".agentfletch-demo" : "synthetic-read") ||
             Environment.GetEnvironmentVariable("AGENTFLETCH_OWNER_AGENTS") != null ||
             Environment.GetEnvironmentVariable("AGENTFLETCH_OWNER_EXPORT") != null ||
             Environment.GetEnvironmentVariable("AGENTFLETCH_OWNER_LINK") != null)
@@ -22,6 +22,11 @@ internal sealed class ReadBrowser(string home, string scenario)
         Linux.PrivateRoot(home);
         var browser = new ReadBrowser(home, scenario);
         await using var receiver = await SingleReadCheck.Listen(browser.Receive);
+        if (scenario == "manifest")
+        {
+            await WebEntry.Run(["--workspace", home, port], () => new GoogleReceiver(scenario));
+            return;
+        }
         if (scenario is "owner" or "owner-hold")
         {
             await WebEntry.Run(["--review-reader", "11111111111111111111111111111111", home, port],
@@ -53,13 +58,14 @@ internal sealed class ReadBrowser(string home, string scenario)
             var second = messages.GetArrayLength() == 3;
             if (messages.GetArrayLength() is not (1 or 3) ||
                 !messages[0].GetProperty("parts")[0].GetProperty("text").ValueEquals(SingleReadCheck.Question) ||
-                !Guid.TryParseExact(id, "N", out var agent) || name is not ("Notebook" or "Manual reader") ||
+                !Guid.TryParseExact(id, "N", out var agent) || name is not ("Notebook" or "Manual reader" or "Guide reader") ||
                 system != new AgentIdentity(agent.ToString("N"), name).Compose(SingleReadCheck.Instructions) ||
                 second == body.TryGetProperty("tools", out var groups) ||
                 body.GetProperty("generationConfig").GetProperty("maxOutputTokens").GetInt32() != 512)
                 throw new InvalidDataException();
             if (second)
             {
+                if (body.ToString().Contains("Friday", StringComparison.Ordinal)) throw new InvalidDataException();
                 var result = messages[2].GetProperty("parts")[0].GetProperty("functionResponse");
                 if (!result.GetProperty("id").ValueEquals("manual1") ||
                     !result.GetProperty("response").GetProperty("output").GetString()!.Contains("Tuesday", StringComparison.Ordinal))
@@ -124,6 +130,9 @@ internal sealed class ReadBrowser(string home, string scenario)
             {
                 var turn = Interlocked.Increment(ref _calls);
                 Console.WriteLine("sample request");
+                if (scenario == "manifest" && (json.ToString().Contains("Tuesday", StringComparison.Ordinal) ||
+                    turn == 2 && !json.GetProperty("messages")[3].GetProperty("content").GetString()!.Contains("Friday", StringComparison.Ordinal)))
+                    throw new InvalidDataException();
                 if (turn == 2 && scenario == "hold") await Hold(ctx);
                 if (turn == 2 && scenario == "lost") { ctx.Abort(); return; }
                 if (turn <= 2) { await SingleReadCheck.Respond(ctx, scenario, turn); return; }

@@ -39,7 +39,8 @@ internal sealed class SingleRead : IDisposable
     {
         static bool Digest(string value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigitLower);
         if (!OperatingSystem.IsLinux() || !session.CanBeCanceled || session.IsCancellationRequested ||
-            review.Agent is not { Archived: false, ReadScope: { Alias: "manual", Readers: ["read_file"], Skills: [] } } ||
+            review.Agent is not { Archived: false, ReadScope: { Alias: "manual" or "guide" or "notice", Readers: ["read_file"], Skills: [] } } ||
+            (capture ? Path.GetFileName(root) != review.Agent.ReadScope.Alias : review.Agent.ReadScope.Alias != "manual") ||
             review.Agent.ProfileId != (capture ? OwnerProfile : Profile) ||
             review.Destination.Generation == Guid.Empty || string.IsNullOrWhiteSpace(review.Destination.Tag) ||
             (review.Destination.HostedRoute == null

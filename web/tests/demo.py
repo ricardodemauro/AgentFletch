@@ -321,10 +321,15 @@ def verify(output, home, chromium):
             model, = json.loads(site.request("/api/models"))
             assert not model["configured"] and model["id"] == "v1/loopback-ollama/llama3.2:1b"
         site.data = demo
+        prepare = [site.output / 'start-demo', '--prepare-workspaces']
+        subprocess.run(prepare, env=env, cwd=home, check=True, capture_output=True, timeout=15)
+        assert subprocess.run(prepare, env=env, cwd=home, capture_output=True, timeout=15).returncode
         with launch(site, env) as new:
             assert new != code
             site.request('/api/session', 401, 'POST', {'code': code})
             site.request('/api/session', 204, 'POST', {'code': new})
+            info = json.loads(site.request('/api/definitions'))
+            assert info['menu']['aliases'] == ['guide', 'notice'] and info['provider'] is None
     site.data.chmod(0o755)
     refuse(b'insecure')
 

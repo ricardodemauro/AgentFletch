@@ -107,7 +107,9 @@ internal static class WebEntry
             throw new InvalidOperationException("The weekly planner requires local planning-only mode.");
         var models = new Models(store, directory, transport, workspaceFixtureTimeout, research, operations, sessionProvider);
         var threads = new Conversations(store, models, directory, stopping);
-        var definitions = hosted ? null : new OwnerDefinitions(store, models, owner, directory, stopping, manual);
+        var reviewed = manual != null ? ReviewedExport.Legacy(directory, manual)
+            : unified && containerCertificate == null ? ReviewedExport.Discover(directory) : null;
+        var definitions = hosted ? null : new OwnerDefinitions(store, models, owner, directory, stopping, reviewed);
         if (definitions != null) await definitions.Map(app, threads);
         if (readSample != null)
         {

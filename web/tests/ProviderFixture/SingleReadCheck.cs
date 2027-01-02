@@ -193,7 +193,7 @@ internal static class SingleReadCheck
         var call = new { id = "r1", type = "function", function = new { name = "read_file", arguments } };
         var read = n == 1 || scenario == "repeat";
         object message = read ? new { role = "assistant", content = "", tool_calls = new[] { call } }
-            : new { role = "assistant", content = Answer };
+            : new { role = "assistant", content = scenario == "manifest" ? "Friday (README.md, line 1)." : Answer };
         var response = new Dictionary<string, object>
         {
             ["model"] = scenario == "wrong-model" ? "other" : Tag,

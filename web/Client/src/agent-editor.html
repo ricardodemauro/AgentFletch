@@ -28,7 +28,7 @@
       <button class="entry" [disabled]="busy()" (click)="edit(agent.id)">
         <span>{{agent.name}}{{agent.retired ? ' · Access ended' : ''}}</span><span>r{{agent.revision}} · {{agent.id.slice(0,8)}}</span>
         @if (agent.profileId === once) {
-          <small>One README · manual · approval per run</small>
+          <small>{{agent.alias ? agent.alias + '/README.md · approval per run' : 'Reviewed read ended'}}</small>
         } @else if (!agent.retired && (agent.alias || agent.skill)) {
           <small>Local reader · {{describe(agent)}}</small>
         } @else if (!agent.retired) {
@@ -38,7 +38,7 @@
       @if (agent.profileId === once && !agent.retired && menu()?.oneFile) {
         @if (provider(); as target) {
           @if (!stale() && target.reviewedRead) {
-            <af-read-sample [agent]="{id:agent.id,binding:agent.binding,name:agent.name,workspace:menu()!.generation,destination:target.destination}"
+            <af-read-sample [agent]="{id:agent.id,binding:agent.binding,alias:agent.alias!,name:agent.name,workspace:menu()!.generation,destination:target.destination}"
               [generation]="target.generation" (completed)="result.emit($event)" (expired)="expired.emit()" />
           } @else { <p>Reload after switching providers. Ollama Cloud chat cannot use this tool.</p> }
         } @else { <p>In Settings choose Gemini or Ollama loopback llama3.2:1b. No model is selected automatically.</p> }
@@ -62,7 +62,7 @@
     <p>{{draft().name}} · {{saved() ? 'replacing revision ' + saved()!.agent.revision : 'new agent'}}</p>
     <p>Current access<br>{{describe(saved()?.agent)}}</p>
     @if (menu()?.oneFile && proposal.alias) {
-      <section>One file · manual/README.md · export {{menu()?.exportId}}</section>
+      <section>One file · {{proposal.alias}}/README.md · export {{menu()?.exportId}}</section>
       <p>Only read_file. No other files, skills or writes. Saving opens no file and contacts no model.
         Each run requires local approval and separate sharing consent for the exact data and selected model.
         Archive to end access. Sign-out, expiry and restart end this assignment.</p>
@@ -103,7 +103,7 @@
     } @else if (selected(); as route) {
       <p>{{route.destination}} · Paired session only. No tools, files or skills. Review before saving.</p>
     } @else if (saved()?.agent?.profileId === once || menu()?.oneFile && access().alias) {
-      <p>One read of manual/README.md per approved run. Review the destination before sharing. Archive to revoke.</p>
+      <p>One read of {{access().alias || "an assigned file"}}/README.md per approved run. Review the destination before sharing. Archive to revoke.</p>
     } @else if (access().alias || access().skill) {
       <p class="hint">Local reader · Scripted commands only. Ignores saved instructions. No network or writes.</p>
     } @else if (profile()) {
@@ -155,8 +155,18 @@
       @if ((!menu()?.oneFile || !saved() || saved()?.agent?.profileId === once) && (!saved() || saved()?.agent?.profileId !== once || menu()?.oneFile) && !saved()?.agent?.destination && !selected() && !assignment() && !saved()?.agent?.linked && menu(); as options) {
         <fieldset [disabled]="!!frozen">
           <legend>Session permissions</legend>
+          @if (options.aliases && options.aliases.length > 1) {
+            <label for="review-file">Reviewed file · one per agent</label>
+            <select id="review-file" (change)="access.set({alias:$any($event.target).value,skill:''})">
+              <option value="" [selected]="!access().alias">None</option>
+              @for (alias of options.aliases; track alias) {
+                <option [value]="alias" [selected]="access().alias === alias">{{alias}}/README.md</option>
+              }
+            </select>
+          } @else {
           <label><input type="checkbox" [disabled]="saved()?.agent?.profileId === once && !!saved()?.agent?.alias" [checked]="!!access().alias"
             (change)="access.set({alias:$any($event.target).checked ? options.alias : '',skill:access().skill})"> {{options.oneFile ? 'Allow reviewed reads of manual/README.md only' : 'Read files in ' + options.alias}}</label>
+          }
           @if (options.skills.length) {
             <label for="recipe">Instruction-only recipe</label>
             <select id="recipe" (change)="access.set({alias:access().alias,skill:$any($event.target).value})">
@@ -182,7 +192,7 @@
       <details>
         <summary>Advanced · enforced limits and access</summary>
         @if (saved()?.agent?.profileId === once || menu()?.oneFile && access().alias) {
-          <p>One read of manual/README.md. Up to two model calls of 512 output tokens each in 90 seconds.
+          <p>One read of {{access().alias || "an assigned file"}}/README.md. Up to two model calls of 512 output tokens each in 90 seconds.
             An external model can receive this line only after separate sharing approval. No other files or writes.</p>
         } @else if (selected()) {
           <p>One text request per run · 90 seconds · 4,000 input characters · no tools. These limits are fixed.</p>
