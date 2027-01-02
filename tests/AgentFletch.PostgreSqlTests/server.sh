@@ -46,6 +46,20 @@ AF_REPLY_SOCKET=$(mktemp -d /tmp/agentfletch-pg.XXXXXXXXXX)
 export AF_REQUEST_SOCKET AF_REPLY_SOCKET
 exercise provision
 [[ -s $root/stamp ]]
+# Stop the disposable cluster while the independent owner still holds its run file.
+exercise hold "$(< "$root/stamp")" &
+owner=$!
+for ((i=0; i<600; i++)); do
+    [[ ! -e "$root/holding" ]] || break
+    kill -0 "$owner"
+    sleep 0.1
+done
+[[ -e "$root/holding" ]]
+[[ $(admin -d fletch -c 'SELECT pg_try_advisory_lock(702315)') == f ]]
+control restart -m fast
+exercise inspect "$(< "$root/stamp")"
+wait "$owner"
+exercise recover "$(< "$root/stamp")"
 # Separate, one-day test identities. No trust store changes or production certificates.
 ca() {
     openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$1" \

@@ -166,12 +166,7 @@ public sealed partial class SqliteAgentStore : IHandoffStore
 
     // This OS handle witnesses liveness across connections and processes. It is
     // independent of SQLite and survives cancellation until a terminal commit.
-    private FileStream Acquire(Guid runId)
-    {
-        var path = Path.Combine(_directory, $"agentfletch-{runId:N}.lease");
-        try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
-        catch (IOException error) { throw new InvalidOperationException("Cannot establish exclusive ownership.", error); }
-    }
+    private FileStream Acquire(Guid runId) => RunLeaseFile.Acquire(_directory, runId);
 
     private static void Release(FileStream handle)
     {

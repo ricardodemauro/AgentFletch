@@ -40,6 +40,11 @@ public sealed class ConversationSchemaTests
             var cluster = Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_SYSTEM") ?? "";
             var store = new Bootstrap(root, cluster);
             var mode = Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_MODE");
+            if (mode is "hold" or "inspect" or "recover")
+            {
+                await ProcessLease.ExerciseAsync(root, store, Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_STAMP") ?? "", mode);
+                return;
+            }
             if (mode is "mismatch" or "server")
             {
                 await VerifyTls(root, cluster, mode, Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_STAMP") ?? "");
@@ -56,6 +61,7 @@ public sealed class ConversationSchemaTests
                 await ConversationValues.VerifyAsync(reopened);
                 await OwnerPages.CheckAsync((owner, cursor) => PageAsync(store, expected, owner, cursor));
                 await CheckpointRace.ReopenAsync(reopened);
+                await ProcessLease.CheckHoldAsync(reopened);
                 await CheckDrift(store, expected);
                 return;
             }
