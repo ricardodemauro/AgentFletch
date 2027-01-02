@@ -19,7 +19,9 @@ internal sealed class ReadBrowser(string home, string scenario)
             Environment.GetEnvironmentVariable("AGENTFLETCH_OWNER_EXPORT") != null ||
             Environment.GetEnvironmentVariable("AGENTFLETCH_OWNER_LINK") != null)
             throw new InvalidOperationException();
-        Linux.PrivateRoot(home);
+        if (scenario == "manifest")
+            Linux.RequirePrivateDirectory(home, Linux.PrivateRoot(Path.GetDirectoryName(home)!));
+        else Linux.PrivateRoot(home);
         var browser = new ReadBrowser(home, scenario);
         await using var receiver = await SingleReadCheck.Listen(browser.Receive);
         if (scenario == "manifest")

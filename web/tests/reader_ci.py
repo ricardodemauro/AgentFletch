@@ -172,6 +172,10 @@ def exercise(site, env, driver):
                 element(f'//section[contains(., "{alias}/README.md")]')
                 click('//button[normalize-space()="Approve and save" and not(@disabled)]')
                 element(f'//af-read-sample[label[contains(., "{alias.title()} reader")]]')
+            click('//button[contains(@class, "entry") and contains(., "Guide reader")]')
+            element('//select[@id="review-file"]/option[@value="" and @disabled]')
+            element('//p[contains(., "guide/README.md") and contains(., "Archive to revoke")]')
+            click('//button[normalize-space()="Back to agents"]')
             call('/url', {'url': site.origin + '/'})
             click('//select[@aria-label="Agent" and not(@disabled)]/option[@value="Outline"]')
             composer = '//textarea[@aria-label="Message" and not(@readonly)]'

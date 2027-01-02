@@ -102,8 +102,8 @@
       <p>Linked {{task.target}} · Scripted numbering only. No prior exchanges, files or network. Ignores saved instructions.</p>
     } @else if (selected(); as route) {
       <p>{{route.destination}} · Paired session only. No tools, files or skills. Review before saving.</p>
-    } @else if (saved()?.agent?.profileId === once || menu()?.oneFile && access().alias) {
-      <p>One read of {{access().alias || "an assigned file"}}/README.md per approved run. Review the destination before sharing. Archive to revoke.</p>
+    } @else if (menu()?.oneFile && access().alias) {
+      <p>One read of {{access().alias}}/README.md per approved run. Review the destination before sharing. Archive to revoke.</p>
     } @else if (access().alias || access().skill) {
       <p class="hint">Local reader · Scripted commands only. Ignores saved instructions. No network or writes.</p>
     } @else if (profile()) {
@@ -111,7 +111,7 @@
     }
     @let needsAssignment = saved()?.agent?.profileId === once && !access().alias;
     @if (needsAssignment) {
-      <p>Access ended. {{menu()?.oneFile ? 'Select the reviewed README permission again before saving.' : 'Start the reviewed reader launch with a prepared export to renew access.'}}</p>
+      <p>Access ended. {{menu()?.oneFile ? 'Select the reviewed README permission again before saving.' : 'Check the registered export in Workspaces before renewing access.'}}</p>
     } @else if (saved()?.agent?.retired) { <p>Access ended. Review a new selection to start new chats.</p> }
     @if (conflict()) {
       <section>
@@ -158,7 +158,7 @@
           @if (options.aliases && options.aliases.length > 1) {
             <label for="review-file">Reviewed file · one per agent</label>
             <select id="review-file" (change)="access.set({alias:$any($event.target).value,skill:''})">
-              <option value="" [selected]="!access().alias">None</option>
+              <option value="" [disabled]="!!saved()?.agent?.alias" [selected]="!access().alias">None</option>
               @for (alias of options.aliases; track alias) {
                 <option [value]="alias" [selected]="access().alias === alias">{{alias}}/README.md</option>
               }
@@ -191,8 +191,8 @@
       @if (saved() && !saved()?.agent?.archived) { <p>Saving a revision makes earlier chats read-only.</p> }
       <details>
         <summary>Advanced · enforced limits and access</summary>
-        @if (saved()?.agent?.profileId === once || menu()?.oneFile && access().alias) {
-          <p>One read of {{access().alias || "an assigned file"}}/README.md. Up to two model calls of 512 output tokens each in 90 seconds.
+        @if (menu()?.oneFile && access().alias) {
+          <p>One read of {{access().alias}}/README.md. Up to two model calls of 512 output tokens each in 90 seconds.
             An external model can receive this line only after separate sharing approval. No other files or writes.</p>
         } @else if (selected()) {
           <p>One text request per run · 90 seconds · 4,000 input characters · no tools. These limits are fixed.</p>

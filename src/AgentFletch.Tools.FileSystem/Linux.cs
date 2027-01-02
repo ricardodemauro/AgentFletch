@@ -88,11 +88,17 @@ internal static class Linux
     internal static ulong PrivateRoot(string path)
     {
         var mount = Scope.ValidateRoot(path);
+        RequirePrivateDirectory(path, mount);
+        return mount;
+    }
+
+    // Metadata only. Never substitutes for validating the complete reader root.
+    internal static void RequirePrivateDirectory(string path, ulong mount)
+    {
         if (statx(Current, path, NoFollow | NoAutomount, Fields, out var dir) != 0 ||
             (dir.Mask & Fields) != Fields || dir.Mount != mount ||
             dir.Owner != geteuid() || dir.Mode != 0x41C0) // directory, 0700
             throw new Rejected("denied");
-        return mount;
     }
 
     internal static int PrivateSize(SafeFileHandle file, string path, ulong mount)

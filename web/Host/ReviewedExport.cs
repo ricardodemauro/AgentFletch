@@ -58,10 +58,13 @@ internal sealed class ReviewedExport
         if ((root + "/").StartsWith(AppContext.BaseDirectory, StringComparison.Ordinal) ||
             AppContext.BaseDirectory.StartsWith(root + "/", StringComparison.Ordinal)) return null;
         if (!Linux.Inspect(root, allowMissing: true).Exists) return null;
+        var mount = Linux.PrivateRoot(root);
+        Linux.RequirePrivateDirectory(directory, mount);
         var path = Path.Join(root, "index-v1");
         string Index()
         {
-            var mount = Linux.PrivateRoot(root);
+            if (Linux.PrivateRoot(root) != mount) throw new Rejected("denied");
+            Linux.RequirePrivateDirectory(directory, mount);
             if (Linux.Inspect(path) is not { IsDirectory: false, Replaceable: true }) throw new Rejected("denied");
             using var file = Linux.OpenPrivate(path);
             var bytes = new byte[Linux.PrivateSize(file, path, mount)];
@@ -83,7 +86,7 @@ internal sealed class ReviewedExport
             if (line.Split(':') is not [var key, var hash] || key != alias || hash.Length != 64 ||
                 !hash.All(char.IsAsciiHexDigitLower)) throw new InvalidDataException("Invalid workspace entry.");
             var folder = Path.Join(root, alias);
-            Linux.PrivateRoot(folder);
+            if (Linux.PrivateRoot(folder) != mount) throw new Rejected("denied");
             result.entries.Add(alias, new(folder, hash));
         }
     }
