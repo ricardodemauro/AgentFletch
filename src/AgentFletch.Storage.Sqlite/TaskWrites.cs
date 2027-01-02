@@ -183,8 +183,7 @@ public sealed partial class SqliteAgentStore : IPersistentTaskStore
                 ReleaseTask(claim.Run.Id);
             return false;
         }
-        var expected = TaskTransition.Evidence(change);
-        Require(Key(stamp) == Key(expected) && stamp.ObservationDigest == expected.ObservationDigest);
+        TaskTransition.Verify(stamp, change);
         if (change.Terminal != null && change.Recovery == null)
             ReleaseTask(change.Terminal.Id);
         return true;

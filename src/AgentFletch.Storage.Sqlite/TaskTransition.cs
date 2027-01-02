@@ -26,6 +26,14 @@ internal static class TaskTransition
     private static string Kind(TaskChange c) => c.ExpectedVersion == null ? "CreateRoot" : c.Clearance != null ? "ClearEffectHold" :
         c.Recovery != null ? "Recover" : c.Claim != null ? "Admit" : c.Terminal != null ? "Settle" : c.Authorization != null ? "Authorize" : "Transition";
 
+    internal static void Verify(StampRow actual, TaskChange change)
+    {
+        var expected = Evidence(change);
+        if (RelationalCheckpoint.Key(actual) != RelationalCheckpoint.Key(expected) ||
+            actual.ObservationDigest != expected.ObservationDigest)
+            throw new InvalidDataException("Inconsistent delegation data.");
+    }
+
     internal static StampRow Evidence(TaskChange c)
     {
         var image = c.Next;

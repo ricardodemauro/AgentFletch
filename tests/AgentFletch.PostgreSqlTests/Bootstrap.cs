@@ -105,6 +105,7 @@ internal sealed class Bootstrap(string socket, string cluster, Transport transpo
             GRANT SELECT ON af."Migrations" TO af_app;
             GRANT SELECT, INSERT, UPDATE ON af."Threads", af."Runs" TO af_app;
             GRANT SELECT, INSERT ON af."Messages", af."ToolInvocations" TO af_app;
+            GRANT SELECT ("ThreadId") ON af."QueuedInputs" TO af_app;
             GRANT SELECT, UPDATE ("Id") ON af."WriterBarrier" TO af_app;
             GRANT SELECT, INSERT ON af."TaskCommits", af."TaskMembers" TO af_app;
             GRANT SELECT, INSERT, UPDATE ON af."TaskRuns", af."TaskRoots" TO af_app;

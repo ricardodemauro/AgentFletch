@@ -10,6 +10,8 @@ namespace AgentFletch.PostgreSqlTests;
 // child ledger or dispatch surface. Only the process owning both locks can write.
 internal sealed class RecoveryStore(Bootstrap store, string stamp, Func<CancellationToken, Task<bool>> held) : IPersistentTaskStore
 {
+    private TaskChange? _written;
+
     private static AgentRegistry Registry(ScriptedChatClient client) => new([new(new AgentDefinition("Loss", "", client))]);
     internal static string Policy
     {
@@ -39,6 +41,13 @@ internal sealed class RecoveryStore(Bootstrap store, string stamp, Func<Cancella
             Assert.False(await OperationUsedAsync(operation, token));
             var interrupted = await runner.RecoverTaskRunAsync(observed, operation, token);
             Assert.Equal(RunStatus.Interrupted, interrupted.Status);
+            var written = Assert.IsType<TaskChange>(_written);
+            Assert.True(await ProveAsync(written));
+            Assert.False(await ProveAsync(written with { Operation = Guid.NewGuid() }));
+            await Assert.ThrowsAsync<InvalidDataException>(() => ProveAsync(written with
+            {
+                Recovery = observed with { OwnerNonce = Guid.NewGuid() }
+            }).AsTask());
             Assert.Equal(interrupted, await runner.RecoverTaskRunAsync(observed, operation, token));
             await Assert.ThrowsAsync<InvalidOperationException>(() => runner.RecoverTaskRunAsync(
                 observed with { OwnerNonce = Guid.NewGuid() }, operation, token).AsTask());
@@ -119,6 +128,7 @@ internal sealed class RecoveryStore(Bootstrap store, string stamp, Func<Cancella
         await db.SaveChangesAsync(token);
         if (!await held(token)) throw new InvalidOperationException();
         await tx.CommitAsync(token);
+        _written = change;
         return true;
     }
 
@@ -126,9 +136,10 @@ internal sealed class RecoveryStore(Bootstrap store, string stamp, Func<Cancella
     {
         await using var db = await store.OpenAsync(stamp);
         await using var tx = await OwnershipProbe.EnterAsync(db);
-        var expected = TaskTransition.Evidence(change);
-        if (!await RelationalCheckpoint.ProveAsync(db, RelationalCheckpoint.Key(expected), default)) return false;
-        return await db.Set<StampRow>().AnyAsync(x => x.Operation == change.Operation && x.ObservationDigest == expected.ObservationDigest);
+        var actual = await db.Set<StampRow>().SingleOrDefaultAsync(x => x.Operation == change.Operation);
+        if (actual == null) return false;
+        TaskTransition.Verify(actual, change);
+        return true;
     }
 
     public async ValueTask<bool> OperationUsedAsync(Guid operation, CancellationToken token)
