@@ -1,6 +1,6 @@
 # 0010 · Reserve each model awakening before dispatch
 
-Recorded 2027-01-01 · Proposed · Supersedes none · Superseded by none
+Recorded 2027-01-01 · Offline ledger implemented, activation proposed · Supersedes none · Superseded by none
 
 **Context** — [Local scheduling](0005-schedules.md) already has one execution path. Quartz projects IDs, EF owns occurrences and [admission](../../src/AgentFletch.Scheduling.Sqlite/Admission.cs) commits a lease, receipt and run before AgentRunner dispatch. [Echo and Outline](../../web/Host/ScriptSession.cs) use a separate three-admission script permit. [The pilot](../v3-handoff.md) settled one synthetic request through a [test controller](../../web/tests/schedule_pilot.py). Its private files cannot authorize another request. [SessionOllama](../../web/Host/SessionOllama.cs) drops an in-memory credential on loss of the session. [Usage summaries](../../web/Host/DirectoryUsage.cs) count reported tokens, including possible gaps. They cannot prove a charge. Today no ordinary model-backed recurrence is enabled.
 
@@ -23,7 +23,13 @@ A loopback daemon may forward to cloud. Require a verified local model, cloud-di
 
 **Alternatives** — Reusing the browser credential across logout breaks its lifetime. A timer-owned counter loses atomicity with admission. Refunding unused reserves complicates concurrent recovery. Fixed reservations sacrifice throughput for a small auditable upper bound on admitted estimates.
 
-**Consequences and definition of done** — Only offline arithmetic is in scope here. Before any activation require separate reviewed steps under [#258](https://github.com/ricardodemauro/AgentFletch/issues/258).
+**Consequences and definition of done** — The [internal accounting primitive](../../src/AgentFletch.Scheduling.Sqlite/Reservations.cs) uses the existing quote and one additive, forward-only SQLite table. Only the [integration fixture](../../tests/AgentFletch.IntegrationTests/ScheduleReservationTests.cs) stages a reservation at the real admission save boundary. Ordinary stores migrate with an empty table. Existing schedules, script permits and past admissions acquire no provider authority.
+
+Each row retains an ordinal, fixed reserve and estimate. The fingerprint binds the immutable terms, including the opaque grant, account and binding IDs. The last ordinal and identical terms determine cumulative ceilings without summing debits. Reserved, marked and uncertain rows hold the account across grants in that store. Only the original live lease holder may mark once. An unsent cancellation or confirmed in-bounds settlement releases the hold without refunding capacity. Missing or out-of-bounds settlement after marking leaves a permanent hold in this increment. Exact settlement replay only confirms the prior record.
+
+The fixture uses synthetic terms and independently simulated debits. The marker records accounting state only. It does not authorize a send or prove one occurred. A future trusted caller must establish stable account identity, rate and grant validity, authoritative settlement correlation and exclusion of other traffic. There is no production caller, reconciliation override, cross-store lock or integration with provider I/O. Restore from an older backup cannot prove that budget remains. Require fresh approval and independent reconciliation before considering any future spending after restore.
+
+Before any activation require separate reviewed steps under [#258](https://github.com/ricardodemauro/AgentFletch/issues/258).
 
 1. [Unit vectors](../../tests/AgentFletch.UnitTests/OccurrenceBudgetTests.cs) prove exact exhaustion, invalid and unavailable estimates and overflow safety. Then test stale owner, model, tariff and session at both fences with a controlled clock and zero sends.
 2. Race manual and Quartz admissions against one remaining reservation in real SQLite. Interrupt before and after dispatch marking, debit and result commit. Reopen after each and prove one receipt, no double debit or replay, bounded latest-only wake and account holds across reapproval.

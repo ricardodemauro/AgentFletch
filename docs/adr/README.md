@@ -13,7 +13,7 @@ This [decision catalog](https://github.com/ricardodemauro/AgentFletch/issues/198
 | 0007 | [Keep a fixed tool catalog and disclose privileged schemas on demand](0007-disclosure.md) | Shipped locally |
 | 0008 | [Extend native middleware without editing the journal](0008-middleware.md) | Shipped locally |
 | 0009 | [Separate deterministic acceptance from live evidence](0009-evidence.md) | Shipped locally |
-| 0010 | [Reserve each model awakening before dispatch](0010-provider-recurrence.md) | Proposed |
+| 0010 | [Reserve each model awakening before dispatch](0010-provider-recurrence.md) | Offline ledger implemented, activation proposed |
 
 ## Review practice
 

@@ -587,6 +587,75 @@ namespace AgentFletch.Storage.Sqlite.Migrations
                         });
                 });
 
+            modelBuilder.Entity("AgentFletch.Storage.Sqlite.ReservationRow", b =>
+                {
+                    b.Property<Guid>("Occurrence")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("Account")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("Debit")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Estimate")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("Grant")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("Input")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Ordinal")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("Output")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Reserved")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("Run")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("Schedule")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("State")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Terms")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Version")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Occurrence");
+
+                    b.HasIndex("Account")
+                        .IsUnique()
+                        .HasFilter("State IN ('Reserved','Marked','Uncertain')");
+
+                    b.HasIndex("Run")
+                        .IsUnique();
+
+                    b.HasIndex("Grant", "Ordinal")
+                        .IsUnique();
+
+                    b.HasIndex("Schedule", "Version")
+                        .IsUnique();
+
+                    b.ToTable("ScheduleReservations", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Reservation", "Ordinal > 0 AND Estimate >= 0 AND Reserved >= Estimate AND ((State IN ('Reserved','Marked','Uncertain','Unsent') AND Input IS NULL AND Output IS NULL AND Debit IS NULL) OR (State = 'Settled' AND Input IS NOT NULL AND Output IS NOT NULL AND Debit IS NOT NULL AND Input >= 0 AND Output >= 0 AND Debit >= 0 AND Debit <= Reserved))");
+                        });
+                });
+
             modelBuilder.Entity("AgentFletch.Storage.Sqlite.RunRow", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1156,6 +1225,15 @@ namespace AgentFletch.Storage.Sqlite.Migrations
                         .WithMany()
                         .HasForeignKey("Destination", "Run")
                         .HasPrincipalKey("ThreadId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AgentFletch.Storage.Sqlite.ReservationRow", b =>
+                {
+                    b.HasOne("AgentFletch.Storage.Sqlite.ScheduleChangeRow", null)
+                        .WithOne()
+                        .HasForeignKey("AgentFletch.Storage.Sqlite.ReservationRow", "Schedule", "Version")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
