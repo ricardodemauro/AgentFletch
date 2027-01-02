@@ -13,15 +13,16 @@ This builds locally using digest-pinned official Node 24, .NET 10 SDK and ASP.NE
 The first start generates a private 90-day, self-signed localhost **leaf** in the identity volume. The health check pins that certificate. Browser trust is separate. Export only the public certificate to a new private directory outside the checkout.
 
 ```sh
-private=$(mktemp -d)
-docker compose exec -T app cat /identity/localhost.crt > "$private/localhost.crt"
+private=$(mktemp -d) || exit 1
+docker compose exec -T app cat /identity/localhost.crt > "$private/localhost.crt" || exit 1
 openssl x509 -in "$private/localhost.crt" -noout -fingerprint -sha256 -dates
 ```
 
 Trust only this server certificate in a dedicated browser profile. For Linux Chromium using a fresh isolated HOME and the NSS tools already installed, one option is
 
 ```sh
-mkdir -m 700 -p "$private/.pki/nssdb"
+test -d "${private:?Keep the certificate shell open}" || exit 1
+mkdir -m 700 -p "$private/.pki/nssdb" || exit 1
 certutil -N --empty-password -d "sql:$private/.pki/nssdb"
 certutil -A -d "sql:$private/.pki/nssdb" -n Fletch -t 'P,,' -i "$private/localhost.crt"
 HOME="$private" chromium --user-data-dir="$private/browser" https://localhost:7246
@@ -54,17 +55,20 @@ Container loopback is the container itself. Host Ollama and sibling daemons are 
 Keep the same Compose project name and checkout location for normal restarts. `docker compose down` preserves both named volumes. Avoid `down -v` and volume pruning. Never share either volume. Docker volume data including the private TLS key is not encrypted by the app.
 
 ```sh
-docker compose stop
+docker compose stop || exit 1
 umask 077
-docker compose run --rm --no-deps -T --entrypoint tar app -C /state -cf - data > "$private/state.tar"
-tar -tf "$private/state.tar" >/dev/null
+backup=$(mktemp -d "$HOME/fletch-backup.XXXXXXXX") || exit 1
+docker compose run --rm --no-deps -T --entrypoint tar app -C /state -cf - data > "$backup/state.tar" || exit 1
+tar -tf "$backup/state.tar" data/agentfletch.db >/dev/null || exit 1
+printf 'Backup at %s/state.tar\n' "$backup"
 ```
 
 Protect the archive as private data. Restore only your trusted stopped backup to a **new, unused** project with the same version and the original stopped. Substitute a unique name throughout.
 
 ```sh
-docker compose -p fletch-restore build
-docker compose -p fletch-restore run --rm --no-deps -T --entrypoint sh app -ec 'test ! -e /state/data && tar -C /state -xf -' < "$private/state.tar"
+test -f "${backup:?Set backup to the verified directory}/state.tar" || exit 1
+docker compose -p fletch-restore build || exit 1
+docker compose -p fletch-restore run --rm --no-deps -T --entrypoint sh app -ec 'test ! -e /state/data && tar -C /state -xf -' < "$backup/state.tar" || exit 1
 docker compose -p fletch-restore up --wait
 ```
 
