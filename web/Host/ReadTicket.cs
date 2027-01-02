@@ -28,7 +28,7 @@ internal sealed class ReadTicket : IDisposable
 
     internal ReadTicket(Owner owner, HttpContext request, SessionProvider settings, SqliteAgentStore store,
         AgentRevision row, string root, TimeProvider clock, string question, string? expectedText,
-        DateTimeOffset? expiresUtc = null, Models? models = null, Guid? workspace = null, CancellationToken assignment = default, ReviewedExport? registry = null)
+        DateTimeOffset? expiresUtc = null, Models? models = null, Guid? workspace = null, CancellationToken assignment = default, ReviewedExport? registry = null, string? adapter = null)
     {
         if (!owner.MutationAllowed(request.Request) || !owner.Authorized(request, out _session) ||
             settings.Eligible(_session, out var route) is not { } generation ||
@@ -42,11 +42,13 @@ internal sealed class ReadTicket : IDisposable
         _assignment = assignment;
         _registry = registry;
         _lease = settings.Grant(generation, _session);
-        _target = ReviewedReader.Destination.For(route);
-        var local = settings.LocalSelection(generation, _session);
-        if (!_target.Functions || (local == null ? !settings.Google : local.Model != _target.Model))
+        _target = ReviewedReader.Destination.For(adapter ?? route);
+        if (_target.SessionRoute != route || adapter != null && (registry == null || adapter != ReviewedReader.CloudAdapter))
             throw new UnauthorizedAccessException();
-        var model = new SingleRead.Model(_target.Model, local?.Digest, generation) { HostedRoute = local == null ? route : null };
+        var local = settings.LocalSelection(generation, _session);
+        if (!_target.Functions || (local == null ? !settings.Google && adapter == null : local.Model != _target.Model))
+            throw new UnauthorizedAccessException();
+        var model = new SingleRead.Model(_target.Model, local?.Digest, generation) { HostedRoute = local == null ? _target.Route : null };
         var system = new AgentIdentity(row.Id.ToString("N"), row.Name).Compose(row.Instructions);
         _pin = expectedText == null ? SingleRead.Preview(root, row, model, question, _session)
             : new(root, new(row, model, question, Document.Hash(System.Text.Encoding.UTF8.GetBytes(expectedText))), _session, clock);
@@ -60,7 +62,11 @@ internal sealed class ReadTicket : IDisposable
                 "Send the displayed system text, question, model tag and read_file schema. After one read, send these again with " +
                 "the tool call, file line, size, digest and any provider continuation signature. No prior history. Results stay in local history. " +
                 "Cancel stops future sends but cannot recall sent data. " +
-                (local == null
+                (adapter == ReviewedReader.CloudAdapter
+                    ? "Ollama Cloud · GPT-OSS 120B · reviewed tool calls. This session’s key authenticates both requests. " +
+                      "Ollama describes transient processing without training and collects account and usage metadata. " +
+                      "Access and tier unverified. Charges may apply. Do not send sensitive data."
+                    : local == null
                     ? "Google Gemini uses this session’s key for authentication. Account and tier unverified. Charges may apply. " +
                       "Unpaid content may be reviewed by people and used to improve products. Google retains prompts, context and outputs " +
                       "for 55 days for abuse monitoring. Other processing may last longer. Do not send sensitive data."
@@ -96,7 +102,7 @@ internal sealed class ReadTicket : IDisposable
                 new(LoopbackOllama.Route, Pending.Model.Tag, Pending.Model.Digest!)) == true;
 
         bool Active() => _registry?.Current() != false && !_lease.IsCancellationRequested && !_session.IsCancellationRequested &&
-            !_assignment.IsCancellationRequested && _settings.CanBind(Pending.Model.Generation, _session, _target.Route) &&
+            !_assignment.IsCancellationRequested && _settings.CanBind(Pending.Model.Generation, _session, _target.SessionRoute) &&
             (Pending.Model.HostedRoute != null || _settings.LocalSelection(Pending.Model.Generation, _session) is { } local &&
                 local.Model == Pending.Model.Tag && local.Digest == Pending.Model.Digest);
 

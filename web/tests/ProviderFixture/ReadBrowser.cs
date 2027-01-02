@@ -26,13 +26,13 @@ internal sealed class ReadBrowser(string home, string scenario)
         await using var receiver = await SingleReadCheck.Listen(browser.Receive);
         if (scenario == "manifest")
         {
-            await WebEntry.Run(["--workspace", home, port], () => new GoogleReceiver(scenario));
+            await WebEntry.Run(["--workspace", home, port], () => new HostedReceiver(scenario));
             return;
         }
         if (scenario is "owner" or "owner-hold")
         {
             await WebEntry.Run(["--review-reader", "11111111111111111111111111111111", home, port],
-                () => new GoogleReceiver(scenario));
+                () => new HostedReceiver(scenario));
             return;
         }
         browser._receiver = receiver;
@@ -42,10 +42,12 @@ internal sealed class ReadBrowser(string home, string scenario)
 
     // Terminal handler only. Use the ordinary startup, session, adapter, and
     // serializer. No path from this handler to a socket or a live account.
-    private sealed class GoogleReceiver(string scenario) : HttpMessageHandler
+    private sealed class HostedReceiver(string scenario) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
+            if (scenario == "manifest" && request.RequestUri!.OriginalString == "https://ollama.com/v1/chat/completions")
+                return await CloudReadReceiver.Reply(request, token);
             Console.WriteLine("google request");
             if (request.Method != HttpMethod.Post || request.RequestUri!.OriginalString != Gemini.GenerationEndpoint(Gemini.Fast) ||
                 request.Headers.GetValues("x-goog-api-key").Single() != "fixture-google-only")

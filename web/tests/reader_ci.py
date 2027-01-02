@@ -186,8 +186,23 @@ def exercise(site, env, driver):
             assert original.startswith(site.origin + '/t/')
             enter(composer, 'Local unsent draft')
             click('//aside/button[contains(., "My agents")]')
-            for mobile in (False, True):
-                if mobile:
+            paths = []
+            for adapter, mobile in [('google', False), ('cloud', False), ('cloud', True), ('local', True)]:
+                cloud = adapter == 'cloud'
+                if cloud and not mobile:
+                    call('/url', {'url': site.origin + '/settings/providers'})
+                    click('//af-ollama-settings/button[contains(., "Ollama Cloud")]')
+                    panel = '//dialog[@open and @aria-label="Ollama Cloud"]'
+                    enter(panel + '//input[@type="password"]', read_sample.CLOUD_KEY)
+                    click(panel + '//input[@type="checkbox" and not(@disabled)]')
+                    click(panel + '//button[normalize-space()="Use for this session"]')
+                    element('//af-ollama-settings/button[contains(., "Ollama Cloud") and contains(., "Key set")]')
+                    call('/url', {'url': site.origin + '/agents'})
+                elif cloud:
+                    call('/goog/cdp/execute', {'cmd': 'Emulation.setDeviceMetricsOverride', 'params': {
+                        'width': 320, 'height': 740, 'deviceScaleFactor': 1, 'mobile': True}})
+                    call('/url', {'url': site.origin + '/agents'})
+                elif mobile:
                     call('/url', {'url': site.origin + '/settings/providers'})
                     click('//af-ollama-settings/button[contains(., "Ollama loopback")]')
                     loop = '//dialog[@open and @aria-label="Ollama loopback"]'
@@ -203,12 +218,15 @@ def exercise(site, env, driver):
                 control = f'//af-read-sample[label[contains(., "{alias.title()} reader")]]'
                 result = f'//article[contains(., "{day} (README.md, line 1).")]'
                 enter(control + '//input[@aria-label="README question"]', 'When does it close?' if mobile else read_sample.QUESTION)
-                click(control + '//button[normalize-space()="Review README access" and not(@disabled)]')
+                label = 'Review Ollama Cloud read' if cloud else 'Review README access'
+                click(control + f'//button[normalize-space()="{label}" and not(@disabled)]')
                 element(dialog + f'//p[contains(., "{alias.title()} reader revision 1") and contains(., "Workspace {alias}")]')
                 click(dialog + '//button[normalize-space()="Allow local read and preview" and not(@disabled)]')
                 element(dialog + f'//pre[contains(., "{day}")]')
-                element(dialog + ('//p[contains(., "127.0.0.1")]' if mobile else '//p[contains(., "55 days")]'))
-                assert log().count('google request') == (2 if mobile else 0) and 'sample request' not in log()
+                disclosure = 'ollama.com/v1/chat/completions' if cloud else '127.0.0.1' if mobile else '55 days'
+                element(dialog + f'//p[contains(., "{disclosure}")]')
+                assert log().count('google request') == (0 if adapter == 'google' else 2) and 'sample request' not in log()
+                assert log().count('cloud read request') == (0 if adapter == 'google' else 4 if not cloud else 2 if mobile else 0)
                 assert call('/execute/sync', {'script': 'const m=document.querySelector("af-read-sample dialog[open]");'
                                              'return m.scrollWidth <= m.clientWidth;', 'args': []})
                 click(dialog + '//input[@type="checkbox"]')
@@ -221,13 +239,14 @@ def exercise(site, env, driver):
                 element('//span[@role="status" and text()="Read only"]')
                 path = call('/url').removeprefix(site.origin)
                 assert path.startswith('/t/')
-                if not mobile:
+                paths.append((path, result))
+                if adapter == 'google':
                     guide_path = path
                     call('/back', {})
                     element('//article[contains(., "Original conversation")]')
                     assert call('/url') == original
                     assert call(element(composer) + '/property/value') == 'Local unsent draft'
-            assert path != guide_path
+            assert len({url for url, _ in paths}) == 4
             call('/url', {'url': site.origin + '/agents'})
             click('//button[contains(@class, "entry") and contains(., "Guide reader")]')
             click('//*[@id="archive-agent"]')
@@ -235,21 +254,24 @@ def exercise(site, env, driver):
             element('//p[@role="status" and contains(., "Archived.")]')
             element('//af-read-sample[label[contains(., "Notice reader")]]')
             assert 'Guide reader' not in call(element('//af-agent-editor') + '/text')
+            assert log().count('cloud read request') == 4
             assert log().count('google request') == log().count('sample request') == 2
         with read_sample.running(site, 'manifest') as log:
             pair(path)
             element(result)
             element('//span[@role="status" and text()="Read only"]')
-            call('/url', {'url': site.origin + guide_path})
-            element(f'//article[contains(., "{read_sample.CITED}")]')
-            element('//span[@role="status" and text()="Read only"]')
+            for url, answer in paths[:-1]:
+                call('/url', {'url': site.origin + url})
+                element(answer)
+                element('//span[@role="status" and text()="Read only"]')
+            assert 'cloud read request' not in log()
             call('/url', {'url': site.origin + '/agents'})
             click('//button[contains(@class, "entry") and contains(., "Notice reader")]')
             element('//p[contains(., "no current file assignment")]')
             assert 'sample request' not in log() and 'google request' not in log()
         with sqlite3.connect(site.data / 'agentfletch.db') as db:
-            assert db.execute('SELECT count(*) FROM Runs').fetchone() == (3,)
-            assert db.execute('SELECT Name, Status FROM ToolInvocations').fetchall() == [('read_file', 3)] * 2
+            assert db.execute('SELECT count(*) FROM Runs').fetchone() == (5,)
+            assert db.execute('SELECT Name, Status FROM ToolInvocations').fetchall() == [('read_file', 3)] * 4
         assert (exports / 'guide/README.md').read_text() == read_sample.FACT + '\n'
     call('', method='DELETE')
 

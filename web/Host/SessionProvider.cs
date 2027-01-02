@@ -280,6 +280,21 @@ internal sealed class SessionProvider(bool loopback, bool google = false, string
         catch (InvalidOperationException) { return Results.BadRequest(); }
     }
 
+    internal ReadTransport ReviewedOllama(ReviewedReader.Scope scope, ReadTicket.Review review,
+        Func<HttpMessageHandler> guarded, SemaphoreSlim slots)
+    {
+        lock (gate)
+        {
+            if (!Unified || key == null || scope.Target != ReviewedReader.Destination.For(ReviewedReader.CloudAdapter) ||
+                !CanBind(scope.Credential, scope.Owner, Route) || review.Model.Generation != scope.Credential ||
+                review.Model.HostedRoute != scope.Target.Route || review.Model.Tag != Model ||
+                review.Endpoint != scope.Target.Endpoint || review.Workspace == null ||
+                review.SystemText.Contains(key, StringComparison.Ordinal) || review.Prompt.Contains(key, StringComparison.Ordinal) ||
+                review.Text.Contains(key, StringComparison.Ordinal)) throw new UnauthorizedAccessException();
+            return new(review, guarded, key, slots);
+        }
+    }
+
     internal Gemini ReviewedGemini(ReviewedReader.Scope scope, ModelOption option,
         SemaphoreSlim slots, Func<HttpMessageHandler> guarded)
     {

@@ -6,7 +6,7 @@ import { firstValueFrom } from 'rxjs';
 interface Menu { aliases?:string[]; oneFile?: boolean; exportId?: string; alias: string; skills: string[]; generation: string }
 interface Access { alias: string; skill: string }
 interface Link { profileId: string; generation: string; target: string }
-interface Provider { profileId: string; destination: string; generation: string; loopback: boolean; reviewedRead: boolean }
+interface Provider { profileId: string; destination: string; generation: string; loopback: boolean; reviewedRead: boolean; readAdapter:string|null }
 interface Review extends Access { link: Link | null; provider: Provider | null; ticket: string }
 interface Summary { linked: boolean; destination: string | null; alias: string | null; skill: string | null; retired: boolean; id: string; name: string; revision: number; binding: string; profileId: string; archived: boolean }
 interface Detail { agent: Summary; instructions: string }

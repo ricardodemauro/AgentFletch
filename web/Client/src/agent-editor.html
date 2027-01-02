@@ -38,10 +38,10 @@
       @if (agent.profileId === once && !agent.retired && menu()?.oneFile) {
         @if (provider(); as target) {
           @if (!stale() && target.reviewedRead) {
-            <af-read-sample [agent]="{id:agent.id,binding:agent.binding,alias:agent.alias!,name:agent.name,workspace:menu()!.generation,destination:target.destination}"
+            <af-read-sample [agent]="{id:agent.id,binding:agent.binding,alias:agent.alias!,name:agent.name,workspace:menu()!.generation,destination:target.destination,adapter:target.readAdapter}"
               [generation]="target.generation" (completed)="result.emit($event)" (expired)="expired.emit()" />
-          } @else { <p>Reload after switching providers. Ollama Cloud chat cannot use this tool.</p> }
-        } @else { <p>In Settings choose Gemini or Ollama loopback llama3.2:1b. No model is selected automatically.</p> }
+          } @else { <p>Reload after switching providers. Text-only connections cannot perform reviewed reads.</p> }
+        } @else { <p>In Settings choose Gemini, Ollama Cloud GPT-OSS 120B or Ollama loopback llama3.2:1b. No model is selected automatically.</p> }
       }
     } @empty {
       @if (!busy() && !error()) { <p>No saved agents yet.</p> }
