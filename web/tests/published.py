@@ -483,9 +483,12 @@ def verify(site):
     for skill in [Path('Skills/test-plan-v1/SKILL.md'), Path('SharedSkills/project-brief-v1/SKILL.md')]:
         assert (site.output / skill).read_bytes() == (Path(__file__).resolve().parents[1] / 'Host' / skill).read_bytes()
     files = [str(p.relative_to(site.output / 'wwwroot')) for p in (site.output / 'wwwroot').rglob('*')]
+    assert files.count('starship.svg') == 1
+    files.remove('starship.svg')
     assert len(files) == 3 and all(re.fullmatch(r'index\.html|main-[\w-]+\.js|styles-[\w-]+\.css', p) for p in files)
     with site.running():
         get = site.request
+        assert get('/starship.svg', 200) == (Path(__file__).resolve().parents[1] / 'Client/src/starship.svg').read_bytes()
         get('/', 403, host='untrusted.invalid')
         get('/api/agents', 401)
         get('/api/agents/details', 401)

@@ -19,7 +19,7 @@
 body { margin:0; background:var(--color-paper); color:var(--color-ink); font:15px/1.55 system-ui,sans-serif }
 af-chat { height:100dvh; display:flex }
 .defs { position:absolute; width:0; height:0; pointer-events:none }
-svg { width:32px; height:32px; flex:none }
+.starship { width:32px; height:32px; flex:none }
 .icon { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round }
 .large { width:64px; height:64px }
 button,input,select,textarea { font:inherit; color:inherit; border:none; background:transparent }
@@ -65,7 +65,7 @@ main[tabindex]:focus-visible { outline-offset:-3px }
 article { margin:32px 0; font-size:16px; overflow-wrap:anywhere }
 article > div, af-markdown .literal { white-space:pre-wrap; line-height:1.75 }
 article b { font-size:14px; margin:0 0 6px -4px; gap:5px }
-article svg { width:26px; height:26px }
+article .starship { width:26px; height:26px; background:url("/starship.svg") center / contain no-repeat }
 .user { width:fit-content; max-width:86%; margin-left:auto; padding:12px 18px; border-radius:19px 19px 4px 19px; background:var(--color-mist) }
 .stream af-markdown:after { content:'●'; color:#197762; font-size:12px }
 .composer { border:1px solid #cad6d1; box-shadow:0 2px 5px #18383208; border-radius:18px; padding:16px; display:flex; gap:12px; align-items:flex-end }
@@ -266,7 +266,7 @@ af-read-sample label { display:block; margin-bottom:.75rem }
 .pairing { padding:clamp(22px,4vw,40px); border:1px solid var(--color-rule); border-radius:24px }
 .pairing p { font-size:14px }
 .emblem { width:78px; height:78px; margin-bottom:24px; box-shadow:0 0 0 6px var(--color-paper),0 0 0 7px #cddfd8 }
-.emblem .large { width:50px; height:50px; transform:translate(2px,1px) }
+.emblem .large { width:50px; height:50px }
 .welcome { padding-block:24px; overflow-wrap:anywhere }
 .welcome > .example { width:auto; margin:24px auto 10px; padding:11px 18px; border-radius:12px }
 .example + p { font-size:13px }
