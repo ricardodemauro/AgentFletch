@@ -59,6 +59,7 @@ def exercise(site, env, driver):
         enter('//input[@aria-label="Pairing code"]', site.code() + '\ue007')
 
     revision, note = prepare_reader(site, env)
+    (note.parent.parent / 'outside.txt').write_text('forbidden-sentinel')
     with launch(site, env, '--reader', revision):
         pair('/settings/workspaces')
         element('//af-access-settings//p[contains(., "manual")]')
@@ -82,8 +83,13 @@ def exercise(site, env, driver):
             element('//span[@role="status" and text()="Ready"]')
         path = call('/url').removeprefix(site.origin)
         assert path.startswith('/t/')
+        assert 'forbidden-sentinel' not in call(element('//body') + '/text')
+        call('/goog/cdp/execute', {'cmd': 'Emulation.setDeviceMetricsOverride', 'params': {
+            'width': 320, 'height': 740, 'deviceScaleFactor': 1, 'mobile': True}})
         call('/url', {'url': site.origin + '/settings/skills'})
-        element('//section[h3[normalize-space()="Reporter"] and contains(., "project-brief-v1")]')
+        element('//section[h3[starts-with(normalize-space(), "Custom · Reporter · r1 ·")] and contains(., "project-brief-v1")]')
+        assert call('/execute/sync', {'script': 'const m=document.querySelector("main");'
+                                     'return innerWidth === 320 && m.scrollWidth <= m.clientWidth;', 'args': []})
     with launch(site, env, '--reader', revision):
         pair(path)
         element('//span[@role="status" and text()="Read only"]')
