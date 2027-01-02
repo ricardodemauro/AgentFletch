@@ -31,7 +31,7 @@ Each `agentfletch.run` starts a private root with `thread.id`, `run.id`, `agent.
 
 * `agentfletch.model` records attempt number and outcome. Time includes client waits and any buffering.
 * `agentfletch.tool` records `tool.hash`, `call.hash`, dispatched, outcome and an optional bounded runner reason. Time includes eligibility and checkpoint work. A rejected span can have no native invocation.
-* Spans use a UTC anchor and monotonic offsets. They are created retrospectively with no ambient parent or baggage. No trace context is sent with inference. IDs and SHA-256 hashes match the [log conventions](operational-logs.md) and can be linked or guessed. Never treat them as anonymous. No prompt, exception detail, argument, result, model reasoning or provider credential is included.
+* Spans use a UTC anchor and monotonic offsets. They are created retrospectively with no ambient parent or baggage. The web host disables automatic trace and baggage propagation on its own provider HTTP handler for inference and loopback inventory, even with the SDK off. This leaves unrelated HTTP clients and global propagation settings alone. IDs and SHA-256 hashes match the [log conventions](operational-logs.md) and can be linked or guessed. Never treat them as anonymous. No prompt, exception detail, argument, result, model reasoning or provider credential is included.
 
 Coverage follows M9-equipped agents, including the host's scripted task profiles and local schedule registrations. Pi transports, browser interaction, Quartz firing delay, worker queue latency, raw HTTP, direct clients outside the runner and uninstrumented agents have no separate spans. Recovery reads do not re-emit settlements. Crashes, lost acknowledgements, unavailable SDK providers or throwing listeners can leave gaps. Inspect durable receipts before acting. Never retry an uncertain effect based on a missing signal.
 
@@ -62,7 +62,9 @@ var policy = new AgentMiddleware {
 };
 ```
 
-For an SDK example see the [private in-memory test](../web/tests/ProviderFixture/TelemetryCheck.cs). Run it with `AGENTFLETCH_OTEL=local dotnet run --project web/tests/ProviderFixture -- --telemetry`. Review privacy, bounded queues, resource attributes, access, retention and destination approval separately before considering any consumer-owned export.
+For an SDK example see the [private in-memory test](../web/tests/ProviderFixture/TelemetryCheck.cs). Run it with `AGENTFLETCH_OTEL=local dotnet run --project web/tests/ProviderFixture -- --telemetry`. The check also sends synthetic provider requests to an ephemeral loopback receiver before and during SDK activation. It checks for W3C and legacy correlation headers under deliberately supplied ambient activities. This tests the .NET transport boundary. It does not establish that a particular browser session supplied trace data or that an external proxy will never add headers.
+
+Review privacy, bounded queues, resource attributes, access, retention and destination approval separately before considering any consumer-owned export.
 
 ## Dependency review
 
