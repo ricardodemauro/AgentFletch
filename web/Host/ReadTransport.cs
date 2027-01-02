@@ -3,7 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 
-// Only used while the fixture exclusively owns the numeric Ollama port.
+// Fixed loopback only. Inventory and disclosure are checked by ReviewedReader.
 // This client projects the runner's two turns. It never dispatches tools.
 internal sealed class ReadTransport(ReadTicket.Review review,
     Func<HttpMessageHandler> transport) : IChatClient

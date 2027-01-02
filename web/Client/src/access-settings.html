@@ -29,9 +29,15 @@
         @for (id of offer.skills; track id) { <p>{{id}}</p> }
         @empty { <p>No recipes offered.</p> }
       } @else {
+        @if (offer.oneFile) {
+          <p>Read only manual/README.md in export <code>{{offer.exportId}}</code>. No directory browsing, writes or skills.</p>
+          <p>Choose a compatible model in Providers. Create a new agent with reviewed reads in Manage agents.
+            Approve the local preview, then decide whether to send that exact line. Archive the agent to revoke access.</p>
+        } @else {
         <p>{{offer.alias}} · Read-only. No writes, external requests or directory browsing.</p>
+        }
       }
-      @if (!skills || offer.skills.length) {
+      @if (!offer.oneFile && (!skills || offer.skills.length)) {
         <p>Available only by approval. In Manage agents, create or edit a Local Outline agent. Under Session permissions,
           {{skills ? 'choose one instruction-only recipe. Leave file access unchecked for a recipe alone.' : 'check Read files in ' + offer.alias + '. A recipe is optional.'}}</p>
         <p>Review permissions before saving. Start a new chat with that agent and send
@@ -58,6 +64,9 @@
     <button class="primary" (click)="manage.emit()">Manage agents</button>
   </section>
   <h2>Current assignments</h2>
+  @if (!skills) {
+    @for (label of reviewed(); track $index) { <section>{{label}} · manual/README.md · review required per run</section> }
+  }
   @for (item of assignments(); track item.agent) {
     <section>
       <h3>{{item.display || item.agent}}</h3>
@@ -65,5 +74,5 @@
         @for (recipe of item.skills; track $index) { <p>{{recipe.label}} · {{recipe.id}} · {{recipe.scope}}</p> }
       } @else { <p>{{item.workspace}} · {{item.direct}}</p> }
     </section>
-  } @empty { <p>No current agent has {{skills ? 'a visible skill' : 'a workspace'}}.</p> }
+  } @empty { @if (skills || !reviewed().length) { <p>No current agent has {{skills ? 'a visible skill' : 'a workspace'}}.</p> } }
 }

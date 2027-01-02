@@ -18,6 +18,14 @@ internal static class WebEntry
         System.Security.Cryptography.X509Certificates.X509Certificate2? containerCertificate = null)
     {
         SessionProvider? sessionProvider = null;
+        string? manual = null;
+        if (args is ["--review-reader", var revision, _, ..])
+        {
+            if (containerCertificate != null || readSample != null || !Guid.TryParseExact(revision, "N", out _))
+                throw new InvalidOperationException("Use a prepared private export.");
+            manual = revision;
+            args = ["--workspace", .. args[2..]];
+        }
         var unified = args is ["--workspace", _, ..];
         if (args is ["--workspace" or "--ollama" or "--loopback" or "--gemini", _, ..])
         {
@@ -99,8 +107,8 @@ internal static class WebEntry
             throw new InvalidOperationException("The weekly planner requires local planning-only mode.");
         var models = new Models(store, directory, transport, workspaceFixtureTimeout, research, operations, sessionProvider);
         var threads = new Conversations(store, models, directory, stopping);
-        var definitions = hosted ? null : new OwnerDefinitions(store, models, owner, directory, stopping);
-        if (definitions != null) await definitions.Map(app);
+        var definitions = hosted ? null : new OwnerDefinitions(store, models, owner, directory, stopping, manual);
+        if (definitions != null) await definitions.Map(app, threads);
         if (readSample != null)
         {
             if (hosted || sessionProvider is not { Loopback: true }) throw new InvalidOperationException();

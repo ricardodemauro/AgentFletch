@@ -76,7 +76,7 @@ internal static class LocalHistoryCheck
         }
         var saved = await reopened.ReadAsync(thread.Id, default);
         Require(saved.Runs.Length == 4 && saved.Invocations is [{ Result: { IsError: false } result }] &&
-            result.Text.Contains(ReadTicket.FileText.Trim()) && saved.Messages.SelectMany(m => m.Content)
+            result.Text.Contains(SingleReadCheck.FileText.Trim()) && saved.Messages.SelectMany(m => m.Content)
                 .OfType<TextBlock>().Any(t => t.Text.StartsWith(paraphrase, StringComparison.Ordinal) && t.Text.Length > 200));
     }
 }

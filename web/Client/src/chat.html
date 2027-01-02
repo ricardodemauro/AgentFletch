@@ -376,7 +376,7 @@
       @let blocked = !!pending() || uncertain();
       @if (active()?.archived) {
         @if (active()?.readSample) {
-          <p class="notice">Read-only synthetic run · {{active()?.status}}.
+          <p class="notice">Read-only README run · {{active()?.status}}.
             @if (active()?.status !== 'Completed') { No confirmed answer. }
             No automatic retry.</p>
         } @else if (sessionModel() && active()?.model) {

@@ -2,7 +2,7 @@ import { Component, DestroyRef, inject, input, output, signal } from '@angular/c
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 
-interface Offer { alias:string; skills:string[] }
+interface Offer { oneFile?:boolean; exportId?:string; alias:string; skills:string[] }
 interface HostStatus { container:boolean; logs:boolean; telemetry:boolean }
 interface Access {
   agent:string; display?:string; workspace:string|null; direct:string;
@@ -21,6 +21,7 @@ export class AccessSettings {
   expired = output<void>();
   private http = inject(HttpClient);
   private destroy = inject(DestroyRef);
+  reviewed = signal<string[]>([]);
   menu = signal<Offer|null>(null);
   host = signal<HostStatus|null>(null);
   status = signal<'loading'|'ready'|'failed'>('loading');
@@ -35,8 +36,10 @@ export class AccessSettings {
       if (this.page() === 'system') {
         this.host.set(await firstValueFrom(this.http.get<HostStatus>('/api/system', options)));
       } else {
-        const definitions = await firstValueFrom(this.http.get<{menu:Offer|null}>('/api/definitions', options));
+        const definitions = await firstValueFrom(this.http.get<{menu:Offer|null;agents:{name:string;revision:number;retired:boolean;profileId:string}[]}>('/api/definitions', options));
         this.menu.set(definitions.menu);
+        this.reviewed.set(definitions.agents.filter(a => !a.retired && a.profileId === 'owner-read-once-v1')
+          .map(a => a.name + ' · revision ' + a.revision));
       }
       this.status.set('ready');
     } catch (e) {

@@ -7,30 +7,13 @@ using AgentFletch.Tools.FileSystem;
 // Only this test executable installs the routes, after acquiring the fake daemon port.
 internal sealed class ReadBrowser(string home, string scenario)
 {
-    private const string Api = "/api/read-sample";
-    private readonly object _gate = new();
-    private sealed class Slot(ReadTicket ticket, CancellationTokenSource stop) : IDisposable
-    {
-        internal ReadTicket Ticket => ticket;
-        internal CancellationTokenSource Stop => stop;
-        internal bool Running;
-        public void Dispose() { ticket.Dispose(); stop.Dispose(); }
-    }
-    private sealed record Offer(Guid Nonce, long Revision, string Workspace, string File, DateTimeOffset ExpiresUtc);
-    private sealed record Access(Offer Offer, Guid Generation, CancellationToken Session, CancellationToken Lease)
-    {
-        internal bool Active => !Session.IsCancellationRequested && !Lease.IsCancellationRequested &&
-            Offer.ExpiresUtc > DateTimeOffset.UtcNow;
-    }
-    private Access? _access;
-    private Slot? _slot;
     private WebApplication _receiver = null!;
     private int _calls;
     private int _checks;
 
     internal static async Task Run(string home, string port, string scenario)
     {
-        if (scenario is not ("success" or "lost" or "hold" or "blocked" or "expire" or "wrong-model") ||
+        if (scenario is not ("owner" or "owner-hold" or "success" or "lost" or "hold" or "blocked" or "expire" or "wrong-model") ||
             !Path.IsPathFullyQualified(home) || Path.GetFileName(home) != "synthetic-read" ||
             Environment.GetEnvironmentVariable("AGENTFLETCH_OWNER_AGENTS") != null ||
             Environment.GetEnvironmentVariable("AGENTFLETCH_OWNER_EXPORT") != null ||
@@ -39,9 +22,63 @@ internal sealed class ReadBrowser(string home, string scenario)
         Linux.PrivateRoot(home);
         var browser = new ReadBrowser(home, scenario);
         await using var receiver = await SingleReadCheck.Listen(browser.Receive);
+        if (scenario is "owner" or "owner-hold")
+        {
+            await WebEntry.Run(["--review-reader", "11111111111111111111111111111111", home, port],
+                () => new GoogleReceiver(scenario));
+            return;
+        }
         browser._receiver = receiver;
         await WebEntry.Run(["--loopback", home, port], () => throw new InvalidOperationException(),
             readSample: browser.Map);
+    }
+
+    // Terminal handler only. Use the ordinary startup, session, adapter, and
+    // serializer. No path from this handler to a socket or a live account.
+    private sealed class GoogleReceiver(string scenario) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Console.WriteLine("google request");
+            if (request.Method != HttpMethod.Post || request.RequestUri!.OriginalString != Gemini.GenerationEndpoint(Gemini.Fast) ||
+                request.Headers.GetValues("x-goog-api-key").Single() != "fixture-google-only")
+                throw new InvalidDataException();
+            using var doc = JsonDocument.Parse(await request.Content!.ReadAsByteArrayAsync(token));
+            var body = doc.RootElement;
+            var messages = body.GetProperty("contents");
+            var second = messages.GetArrayLength() == 3;
+            var tools = body.GetProperty("tools")[0].GetProperty("functionDeclarations");
+            if (messages.GetArrayLength() is not (1 or 3) ||
+                !messages[0].GetProperty("parts")[0].GetProperty("text").ValueEquals(SingleReadCheck.Question) ||
+                !body.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString()!.EndsWith(SingleReadCheck.Instructions, StringComparison.Ordinal) ||
+                tools.GetArrayLength() != 1 || !tools[0].GetProperty("name").ValueEquals("read_file") ||
+                body.GetProperty("generationConfig").GetProperty("maxOutputTokens").GetInt32() != 512)
+                throw new InvalidDataException();
+            if (second)
+            {
+                var result = messages[2].GetProperty("parts")[0].GetProperty("functionResponse");
+                if (!result.GetProperty("id").ValueEquals("manual1") ||
+                    !result.GetProperty("response").GetProperty("output").GetString()!.Contains("Tuesday", StringComparison.Ordinal))
+                    throw new InvalidDataException();
+            }
+            else if (scenario == "owner-hold")
+            {
+                Console.WriteLine("sample waiting");
+                await Task.Delay(TimeSpan.FromSeconds(20), token);
+                throw new InvalidDataException();
+            }
+            object part = second ? new { text = "Tuesday (README.md, line 1)." } :
+                new { functionCall = new { name = "read_file", id = "manual1", args = new { path = "README.md" } }, thoughtSignature = "YWJj" };
+            var response = new
+            {
+                modelVersion = Gemini.Fast,
+                candidates = new[] { new { content = new { role = "model", parts = new[] { part } }, finishReason = "STOP" } }
+            };
+            return new(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("data: " + JsonSerializer.Serialize(response) + "\n\n", System.Text.Encoding.UTF8, "text/event-stream")
+            };
+        }
     }
 
     private async Task Receive(HttpContext ctx)
@@ -98,138 +135,14 @@ internal sealed class ReadBrowser(string home, string scenario)
         _receiver.Lifetime.ApplicationStopping.Register(app.Lifetime.StopApplication);
         var stopping = app.Lifetime.ApplicationStopping;
         var row = (await store.ActiveAgentsAsync(stopping)).SingleOrDefault() ??
-            await store.CreateAgentAsync("Verifier", ReadTicket.Instructions, SingleRead.Profile,
+            await store.CreateAgentAsync("Verifier", SingleReadCheck.Instructions, SingleRead.Profile,
                 new("manual", ["read_file"], []), stopping);
         if (row.ProfileId != SingleRead.Profile || row.ReadScope is not { Alias: "manual", Readers: ["read_file"], Skills: [] })
             throw new InvalidOperationException();
         models.Bindings.Add(row.Binding, new(row.Binding, row.Binding, null, null,
             DefinitionId: row.Id, Display: $"Synthetic Verifier · r{row.Revision}", Scope: row.ReadScope, ReadSample: true));
 
-        app.MapPost(Api + "/access", (Selection input, HttpContext ctx) =>
-        {
-            lock (_gate)
-            {
-                if (_slot != null || _access is { Active: true } || !owner.Authorized(ctx, out var session) ||
-                    settings.LocalSelection(input.Generation, session) is not { Model: LoopbackOllama.Model } ||
-                    stopping.IsCancellationRequested) return Results.Conflict();
-                var offer = new Offer(Guid.NewGuid(), row.Revision, "manual", "README.md",
-                    DateTimeOffset.UtcNow.AddSeconds(scenario == "expire" ? 2 : 120));
-                _access = new(offer, input.Generation, session, settings.Grant(input.Generation, session));
-                return Results.Ok(offer);
-            }
-        });
-        app.MapPost(Api + "/review", async (HttpContext ctx) =>
-        {
-            if (!ctx.Request.HasJsonContentType()) return Results.BadRequest();
-            JsonDocument body;
-            try
-            {
-                body = await JsonDocument.ParseAsync(ctx.Request.Body, new() { AllowDuplicateProperties = false, MaxDepth = 2 }, ctx.RequestAborted);
-            }
-            catch (JsonException) { return Results.BadRequest(); }
-            using var decision = body;
-            var current = await store.CurrentAgentAsync(row.Id, ctx.RequestAborted);
-            lock (_gate)
-            {
-                if (_slot != null || _access is not { Active: true } access ||
-                    current?.Binding != row.Binding || !owner.Authorized(ctx, out var session) ||
-                    session != access.Session || !settings.CanBind(access.Generation, session) ||
-                    stopping.IsCancellationRequested || ctx.RequestAborted.IsCancellationRequested ||
-                    !JsonElement.DeepEquals(body.RootElement, JsonSerializer.SerializeToElement(
-                        new { nonce = access.Offer.Nonce, allowRead = true }))) return Results.Conflict();
-                _access = null;
-                try
-                {
-                    var ticket = new ReadTicket(owner, ctx, settings, store, row, Path.Join(home, "manual"),
-                        TimeProvider.System, access.Offer.ExpiresUtc);
-                    if (!access.Active || ticket.Pending.Model.Generation != access.Generation || ticket.Lease.IsCancellationRequested ||
-                        ctx.RequestAborted.IsCancellationRequested || !settings.CanBind(access.Generation, session))
-                    {
-                        ticket.Dispose();
-                        return Results.Conflict();
-                    }
-                    var stop = CancellationTokenSource.CreateLinkedTokenSource(session, ticket.Lease, stopping);
-                    var slot = _slot = new Slot(ticket, stop);
-                    var remaining = ticket.Pending.ExpiresUtc - DateTimeOffset.UtcNow;
-                    stop.CancelAfter(remaining < TimeSpan.Zero ? TimeSpan.Zero : remaining);
-                    _ = Retire(slot, stop.Token);
-                    return Results.Ok(ticket.Pending);
-                }
-                catch (Exception ex) when (ex is Rejected or UnauthorizedAccessException or InvalidOperationException or IOException)
-                { return Results.Conflict(); }
-            }
-        });
-        app.MapPost(Api + "/cancel", (Cancel input, HttpContext ctx) =>
-        {
-            lock (_gate)
-            {
-                if (!owner.Authorized(ctx, out var session)) return Results.Conflict();
-                if (_access is { } offer && offer.Session == session && offer.Offer.Nonce == input.Nonce)
-                {
-                    _access = null;
-                    return Results.NoContent();
-                }
-                if (_slot is not { } slot ||
-                    !settings.CanBind(slot.Ticket.Pending.Model.Generation, session) ||
-                    slot.Ticket.Pending.Nonce != input.Nonce) return Results.Conflict();
-                slot.Stop.Cancel();
-                if (!slot.Running) Clear(slot);
-                return Results.NoContent();
-            }
-        });
-        app.MapPost(Api + "/approve", (Delegate)Approve).WithMetadata(new ReviewBody());
-
-        async Task<IResult> Approve(HttpContext ctx)
-        {
-            if (!ctx.Request.HasJsonContentType()) return Results.BadRequest();
-            JsonDocument body;
-            try
-            {
-                body = await JsonDocument.ParseAsync(ctx.Request.Body, new() { AllowDuplicateProperties = false, MaxDepth = 5 }, ctx.RequestAborted);
-            }
-            catch (JsonException) { return Results.BadRequest(); }
-            Slot slot;
-            using (body)
-                lock (_gate)
-                {
-                    if (_slot is not { Running: false } pending || pending.Stop.IsCancellationRequested ||
-                        pending.Ticket.Pending.ExpiresUtc <= DateTimeOffset.UtcNow ||
-                        !owner.Authorized(ctx, out var session) || !settings.CanBind(pending.Ticket.Pending.Model.Generation, session) ||
-                        !JsonElement.DeepEquals(body.RootElement, JsonSerializer.SerializeToElement(
-                            new { consent = true, review = pending.Ticket.Pending }, JsonSerializerOptions.Web)))
-                        return Results.Conflict();
-                    slot = pending;
-                    slot.Running = true;
-                    Interlocked.Exchange(ref _calls, 0);
-                }
-            try
-            {
-                var result = await slot.Ticket.Approve(ctx, slot.Ticket.Pending, true, history, slot.Stop.Token);
-                if (result.Run.Status != RunStatus.Completed || slot.Stop.IsCancellationRequested ||
-                    !owner.Authorized(ctx, out var session) || !settings.CanBind(slot.Ticket.Pending.Model.Generation, session)) return Results.Conflict();
-                return Results.Ok(new { id = result.Run.ThreadId });
-            }
-            catch (Exception ex) when (ex is OperationCanceledException or UnauthorizedAccessException or InvalidOperationException or IOException)
-            { return Results.Conflict(); }
-            finally { lock (_gate) Clear(slot); }
-        }
-    }
-
-    private async Task Retire(Slot slot, CancellationToken token)
-    {
-        try { await Task.Delay(Timeout.Infinite, token); }
-        catch (OperationCanceledException) { lock (_gate) if (!slot.Running) Clear(slot); }
-    }
-
-    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-    private sealed record Selection(Guid Generation);
-    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-    private sealed record Cancel(Guid Nonce);
-    private void Clear(Slot slot)
-    {
-        if (_slot != slot) return;
-        _slot = null;
-        if (!slot.Stop.IsCancellationRequested) slot.Stop.Cancel();
-        slot.Dispose();
+        new ReadApprovals(Path.Join(home, "manual"), null).Map(app, owner, settings, store, models, history,
+            row, SingleReadCheck.Question, SingleReadCheck.FileText, scenario == "expire", () => Interlocked.Exchange(ref _calls, 0));
     }
 }

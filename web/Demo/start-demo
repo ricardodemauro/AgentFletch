@@ -11,7 +11,7 @@ case "${1:-}" in
         [[ $# == 1 ]] || fail 'Unexpected argument.'
         folder=.agentfletch-${1#--}
         if [[ $1 == --prepare-reader ]]; then folder=AgentFletch-Reader; fi ;;
-    --reader)
+    --reader|--review-reader)
         [[ $# == 2 && $2 =~ ^[0-9a-f]{32}$ && $2 != 00000000000000000000000000000000 ]] ||
             fail 'Use the exact export ID printed by ./start-demo --prepare-reader.'
         folder=AgentFletch-Reader ;;
@@ -37,7 +37,7 @@ clean=(env -i HOME="$HOME" PATH="$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOL
 
 data="$HOME/$folder"
 marker="$data/.demo-v1"
-if [[ ${1:-} != --reader && ! -e $data && ! -L $data ]]; then
+if [[ ${1:-} != --reader && ${1:-} != --review-reader && ! -e $data && ! -L $data ]]; then
     mkdir -m 700 -- "$data"
     printf 'AgentFletch demo v1\n' > "$marker"
 fi
@@ -77,6 +77,12 @@ if [[ $folder == AgentFletch-Reader ]]; then
     [[ ${#entries[@]} == 1 && ${entries[0]} == "$file" && ! -L $file && -f $file && -O $file &&
        $(stat -c '%a:%h' -- "$file") == 600:1 && -s $file && $(stat -c %s -- "$file") -le 65536 ]] ||
         fail 'Reader requires only a private, nonempty README.md up to 64 KiB. No links or other entries.'
+    if [[ $1 == --review-reader ]]; then
+        [[ $(stat -c %s -- "$file") -le 1024 ]] || fail 'Use one printable ASCII line ending in LF, up to 1024 bytes.'
+        echo 'Open https://localhost:7246 and pair with ~/AgentFletch-Reader/pairing.txt.'
+        echo 'Use Agents to approve one README. Stop editing the export until shutdown. No secret or sensitive files.'
+        exec "${clean[@]}" dotnet AgentFletch.Web.dll --review-reader "$2" "$data"
+    fi
     clean+=("AGENTFLETCH_OWNER_EXPORT=manual:$2:project-brief-v1,test-plan-v1")
 fi
 

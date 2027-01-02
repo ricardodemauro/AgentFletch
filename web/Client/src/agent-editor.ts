@@ -1,8 +1,9 @@
+import { ReadSample } from './read-sample';
 import { afterNextRender, Component, DestroyRef, ElementRef, inject, Injector, input, output, signal, viewChild } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 
-interface Menu { alias: string; skills: string[]; generation: string }
+interface Menu { oneFile?: boolean; exportId?: string; alias: string; skills: string[]; generation: string }
 interface Access { alias: string; skill: string }
 interface Link { profileId: string; generation: string; target: string }
 interface Provider { profileId: string; destination: string; generation: string; loopback: boolean }
@@ -15,9 +16,12 @@ const profileId = 'outline-v1';
 
 @Component({
   selector: 'af-agent-editor',
+  imports: [ReadSample],
   templateUrl: './agent-editor.html'
 })
 export class AgentEditor {
+  readonly once = 'owner-read-once-v1';
+  result(id: string) { location.assign('/t/' + encodeURIComponent(id)); }
   settingsAvailable = input(false);
   stale = input(false);
   readonly starters = [
@@ -175,6 +179,7 @@ export class AgentEditor {
   }
 
   private initial(detail: Detail | null) {
+    if (detail?.agent.profileId === this.once) return this.once;
     if (!detail?.agent.destination && !detail?.agent.linked) return profileId;
     return detail.agent.retired ? '' : detail.agent.profileId;
   }
@@ -238,7 +243,9 @@ export class AgentEditor {
       this.focus('[role=alert]');
       return;
     }
-    const fields = {...body, ...this.draft(), profileId:this.profile(),
+    const once = this.menu()?.oneFile && this.access().alias;
+    if (base?.profileId === this.once && !archive && !once) return;
+    const fields = {...body, ...this.draft(), profileId:once ? this.once : this.profile(),
       ...(link ? {generation:link.generation, target:link.target} : {}),
       ...(provider ? {generation:provider.generation} : {}),
       ...(scoped ? {...this.access(), generation:this.menu()?.generation} : {})};
@@ -256,6 +263,6 @@ export class AgentEditor {
     this.review.set(null);
     this.changed.emit();
     await this.list(archive ? 'Archived. Previous chats are read-only.' :
-      'Saved. Choose this agent in a new chat.');
+      once ? 'Saved. Review README access here to run once.' : 'Saved. Choose this agent in a new chat.');
   }
 }

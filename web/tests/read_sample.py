@@ -93,8 +93,8 @@ def api():
             call(BASE + 'cancel', 204, 'POST', dict(nonce=review['nonce']))
             previous = review
             review = prepare()
-            call(BASE + 'approve', 409, 'POST', dict(review=previous, consent=True))
-            approval = dict(review=review, consent=True)
+            call(BASE + 'approve', 409, 'POST', dict(nonce=previous['nonce'], consent=True))
+            approval = dict(nonce=review['nonce'], consent=True)
             for kwargs in [dict(origin=False), dict(xsrf=False)]:
                 call(BASE + 'approve', 403, 'POST', approval, **kwargs)
             for patch in [dict(text='Other'), dict(prompt='Other'), dict(revision=2), dict(extra=True)]:
@@ -108,7 +108,7 @@ def api():
             review = prepare()
             call('/api/session', 204, 'DELETE')
             call('/api/session', 204, 'POST', {'code': site.code()})
-            call(BASE + 'approve', 409, 'POST', dict(review=review, consent=True))
+            call(BASE + 'approve', 409, 'POST', dict(nonce=review['nonce'], consent=True))
             assert review['nonce'] not in log() and log().count('sample request') == 2
         with running(site) as log:
             call('/api/session', 204, 'POST', {'code': site.code()})
@@ -226,8 +226,136 @@ def journey(browser, width, case):
         context.close()
 
 
+ONCE = '/api/read-once/'
+GOOGLE = 'v1/gemini/gemini-3.5-flash-lite'
+KEY = 'fixture-google-only'
+INSTRUCTIONS = 'Read README.md once. Cite the source.'
+QUESTION = 'When does the demo open?'
+
+
+def owner_site(home):
+    site = setup(home)
+    root = site.data / 'owner-exports'
+    root.mkdir(mode=0o700)
+    export = root / ('1' * 32)
+    export.mkdir(mode=0o700)
+    (site.data / 'manual').rename(export / 'manual')
+    return site, export / 'manual' / 'README.md'
+
+
+def ordinary(hold=False):
+    from concurrent.futures import ThreadPoolExecutor
+    with TemporaryDirectory() as home:
+        site, source = owner_site(Path(home))
+        call = site.request
+
+        def version():
+            return json.loads(call('/api/models'))[0]['revision']
+
+        def configure(route=GOOGLE):
+            args = dict(digest=TAG['digest']) if route == ROUTE else dict(key=KEY)
+            call('/api/provider', 204, 'POST', dict(action='enable', revision=version(), route=route,
+                                                   consent=True, **args))
+
+        def pair():
+            call('/api/session', 204, 'POST', dict(code=site.code()))
+
+        def preview():
+            offer = json.loads(call(ONCE + 'access', 200, 'POST', selection))
+            assert 'text' not in offer
+            decision = dict(nonce=offer['nonce'], allowRead=True)
+            call(ONCE + 'review', 403, 'POST', decision, origin=False)
+            review = json.loads(call(ONCE + 'review', 200, 'POST', decision))
+            assert review['text'] == FACT + '\n' and review['workspace'] == generation
+            assert review['digest'] == hashlib.sha256(source.read_bytes()).hexdigest()
+            assert review['model']['generation'] == selection['generation']
+            return dict(nonce=review['nonce'], consent=True)
+
+        with running(site, 'owner-hold' if hold else 'owner') as log:
+            call(ONCE + 'access', 401, 'POST', {'x': True})
+            pair()
+            generation = json.loads(call('/api/definitions'))['menu']['generation']
+            draft = dict(name='Notebook', instructions=INSTRUCTIONS, profileId='owner-read-once-v1',
+                         generation=generation, alias='manual', skill='')
+            for change in [dict(alias='other'), dict(skill='project-brief-v1'), dict(profileId='outline-v1')]:
+                call('/api/definitions/review', 400, 'POST', dict(draft, **change))
+            ticket = json.loads(call('/api/definitions/review', 200, 'POST', draft))['ticket']
+            agent = json.loads(call('/api/definitions', 200, 'POST', dict(draft, ticket=ticket)))
+            assert not agent['retired']
+            call('/api/threads', 409, 'POST', dict(agentId=agent['binding']))
+            selection = dict(id=agent['id'], binding=agent['binding'], workspace=generation, question=QUESTION,
+                             generation=version())
+            call(ONCE + 'access', 409, 'POST', selection)
+            configure('v1/session-ollama/gpt-oss:120b')
+            call(ONCE + 'access', 409, 'POST', dict(selection, generation=version()))
+            configure()
+            selection.update(generation=version())
+            for patch in [dict(binding='stale'), dict(workspace='00000000-0000-0000-0000-000000000001')]:
+                call(ONCE + 'access', 409, 'POST', dict(selection, **patch))
+            call(ONCE + 'access', 400, 'POST', dict(selection, path='../secret'))
+            approval = preview()
+            call(ONCE + 'approve', 403, 'POST', approval, xsrf=False)
+            call(ONCE + 'approve', 409, 'POST', dict(approval, destination='forged'))
+            configure()
+            call(ONCE + 'approve', 409, 'POST', approval)
+            call(ONCE + 'access', 409, 'POST', selection)
+            selection.update(generation=version())
+            approval = preview()
+            assert 'google request' not in log() and 'sample request' not in log()
+            if hold:
+                with ThreadPoolExecutor(1) as work:
+                    pending = work.submit(call, ONCE + 'approve', 409, 'POST', approval)
+                    for _ in range(100):
+                        if 'sample waiting' in log():
+                            break
+                        time.sleep(.04)
+                    assert 'sample waiting' in log()
+                    call('/api/provider', 204, 'POST', dict(action='remove', revision=version()))
+                    pending.result()
+                assert log().count('google request') == 1
+                with sqlite3.connect(site.data / 'agentfletch.db') as db:
+                    assert db.execute('select count(*) from ToolInvocations').fetchone() == (0,)
+                return
+            configure(ROUTE)
+            call(ONCE + 'approve', 409, 'POST', approval)
+            selection.update(generation=version())
+            approval = preview()
+            old = source.with_suffix('.parked')
+            source.rename(old)
+            source.write_text(FACT + '\n')
+            source.chmod(0o600)
+            call(ONCE + 'approve', 409, 'POST', approval)
+            assert 'sample request' not in log()
+            approval = preview()
+            call(ONCE + 'cancel', 204, 'POST', dict(nonce=approval['nonce']))
+            call(ONCE + 'approve', 409, 'POST', approval)
+            for route in [ROUTE, GOOGLE]:
+                configure(route)
+                selection.update(generation=version())
+                approval = preview()
+                thread = json.loads(call(ONCE + 'approve', 200, 'POST', approval))['id']
+                call(ONCE + 'approve', 409, 'POST', approval)
+                assert CITED.encode() in call('/api/threads/' + thread + '/history')
+            approval = preview()
+            call('/api/definitions/' + agent['id'] + '/archive', 200, 'POST', dict(expectedBinding=agent['binding']))
+            call(ONCE + 'approve', 409, 'POST', approval)
+            assert log().count('google request') == log().count('sample request') == 2
+            assert KEY not in log() and approval['nonce'] not in log()
+        with running(site, 'owner') as log:
+            pair()
+            assert json.loads(call('/api/definitions'))['menu']['generation'] != generation
+            call(ONCE + 'approve', 409, 'POST', approval)
+            entries = json.loads(call('/api/threads'))
+            assert len(entries) == 2 and all(t['archived'] for t in entries)
+            assert 'google request' not in log() and 'sample request' not in log()
+            with sqlite3.connect(site.data / 'agentfletch.db') as db:
+                assert db.execute('select Name, Status from ToolInvocations').fetchall() == [('read_file', 3)] * 2
+
+
 if __name__ == '__main__':
     api()
+    ordinary()
+    ordinary(True)
     if sys.argv[3:] == ['--chromium']:
         from playwright.sync_api import sync_playwright
         from demo import trust_demo

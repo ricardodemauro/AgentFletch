@@ -7,6 +7,9 @@ using AgentFletch.Tools.FileSystem;
 
 internal static class SingleReadCheck
 {
+    internal const string FileText = "The demo opens on Tuesday.\n";
+    internal const string Instructions = "Read README.md once. Cite the source.";
+    internal const string Question = "When does the demo open?";
     private const string Tag = LoopbackOllama.Model;
     private static readonly string Digest = new('a', 64);
     private const string Answer = "Tuesday (README.md, line 1).";
@@ -58,12 +61,12 @@ internal static class SingleReadCheck
         request.Request.Headers["X-XSRF-TOKEN"] = request.Request.Cookies["__Host-XSRF-TOKEN"];
         Require(owner.Authorized(request, out var session));
         var store = await SqliteAgentStore.OpenAsync(home, default);
-        var row = await store.CreateAgentAsync("Verifier", ReadTicket.Instructions, SingleRead.Profile,
+        var row = await store.CreateAgentAsync("Verifier", SingleReadCheck.Instructions, SingleRead.Profile,
             new("manual", ["read_file"], []), default);
         var root = Path.Join(home, "manual");
         Directory.CreateDirectory(root, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var file = Path.Join(root, "README.md");
-        File.WriteAllText(file, ReadTicket.FileText);
+        File.WriteAllText(file, SingleReadCheck.FileText);
         File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite);
 
         int inventory = 0, bodies = 0, unexpected = 0;
@@ -115,12 +118,12 @@ internal static class SingleReadCheck
                 tools.GetArrayLength() == 1 && tools[0].GetProperty("function").GetProperty("name").ValueEquals("read_file") &&
                 messages.GetArrayLength() == 2 * n && messages[0].GetProperty("content").ValueEquals(
                     new AgentIdentity(row.Id.ToString("N"), row.Name).Compose(row.Instructions)) &&
-                messages[1].GetProperty("content").ValueEquals(ReadTicket.Question);
+                messages[1].GetProperty("content").ValueEquals(SingleReadCheck.Question);
             if (n == 2)
             {
                 valid &= messages[2].GetProperty("tool_calls")[0].GetProperty("id").ValueEquals("r1") &&
                     messages[3].GetProperty("tool_call_id").ValueEquals("r1") &&
-                    messages[3].GetProperty("content").GetString()!.Contains(ReadTicket.FileText.Trim());
+                    messages[3].GetProperty("content").GetString()!.Contains(SingleReadCheck.FileText.Trim());
                 if (scenario == "lost") { ctx.Abort(); return; }
                 if (scenario == "logout") owner.Logout(request);
             }
@@ -140,7 +143,7 @@ internal static class SingleReadCheck
             consent = true
         }));
         await settings.Change(request, owner, () => throw new InvalidOperationException());
-        using var ticket = new ReadTicket(owner, request, settings, store, row, root, clock);
+        using var ticket = new ReadTicket(owner, request, settings, store, row, root, clock, Question, FileText);
         var review = ticket.Pending;
         async Task Denied(HttpContext caller, ReadTicket.Review submitted, bool approve)
         {

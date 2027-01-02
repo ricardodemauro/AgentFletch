@@ -33,6 +33,14 @@ internal sealed class Models
     private readonly SemaphoreSlim slots = new(2);
     private readonly Func<HttpMessageHandler> transport;
     internal Func<ModelOption, RunTelemetryMiddleware?> SessionTelemetry { get; } = _ => null;
+    internal ReviewedReader CreateReader(ReviewedReader.Scope scope, ReviewedReader.Consent approval,
+        Func<CancellationToken, ValueTask<ReviewedReader.Scope?>> current,
+        Func<CancellationToken, ValueTask<bool>> inventory, ReadTicket.Review review) =>
+        new(scope, approval, current, inventory,
+            scope.Target.Route == LoopbackOllama.Route ? () => ProviderClient.Transport(true) : transport,
+            guarded => scope.Target.Route == LoopbackOllama.Route ? new ReadTransport(review, guarded)
+                : Session!.ReviewedGemini(scope, Options.Single(o => o.Id == scope.Target.Route), slots, guarded));
+
     internal ProviderClient Placeholder(ModelOption option) => new(option, null, slots, transport);
     internal Microsoft.Extensions.AI.IChatClient? Acquire(ModelContext context, ModelOption option, CancellationToken lifetime) =>
         Session?.Client(context.Run.ThreadId, option, slots, transport,
