@@ -12,6 +12,41 @@ internal sealed class Gemini(ModelOption target, string key, SemaphoreSlim slots
 {
     internal const string Lite = "gemini-3.1-flash-lite", Fast = "gemini-3.5-flash-lite";
     internal const string LiteRoute = "v1/gemini/" + Lite, FastRoute = "v1/gemini/" + Fast;
+    // A draft-key metadata lookup. Never return upstream content or credentials to the caller.
+    internal static async Task<bool> Visible(string model, string secret, Func<HttpMessageHandler> transport,
+        CancellationToken token)
+    {
+        if (model is not (Lite or Fast)) return false;
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get,
+                $"https://generativelanguage.googleapis.com/v1beta/models/{model}")
+            {
+                Version = HttpVersion.Version11,
+                VersionPolicy = HttpVersionPolicy.RequestVersionExact
+            };
+            request.Headers.ConnectionClose = true;
+            request.Headers.Add("x-goog-api-key", secret);
+            using var client = new HttpMessageInvoker(transport());
+            token.ThrowIfCancellationRequested();
+            using var response = await client.SendAsync(request, token);
+            if (response.StatusCode != HttpStatusCode.OK || response.Content.Headers.ContentType?.MediaType != "application/json")
+                return false;
+            await response.Content.LoadIntoBufferAsync(32768, token);
+            using var data = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token),
+                new() { AllowDuplicateProperties = false, MaxDepth = 8 });
+            var root = data.RootElement;
+            return root.ValueKind == JsonValueKind.Object && !root.TryGetProperty("error", out _) &&
+                root.TryGetProperty("name", out var name) && name.ValueEquals("models/" + model) &&
+                root.TryGetProperty("supportedGenerationMethods", out var methods) &&
+                methods.ValueKind == JsonValueKind.Array && methods.EnumerateArray().Any(m => m.ValueEquals("generateContent"));
+        }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException or JsonException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
     private sealed record Pending(string Id, string Name, JsonElement Part);
     private Pending? pending;
     private int calls;

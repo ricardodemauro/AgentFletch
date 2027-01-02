@@ -82,7 +82,7 @@ Skip setup for the offline demo. To connect later, open **Settings** in the side
 
 1. Choose **Google Gemini**, **Ollama Cloud** or **Ollama loopback**. See the provider sections below for terms and limitations. Review the destination, model and data shared before approval. Only check installed models against your own trusted daemon. It could forward requests.
 2. Copy drafts before saving. Saving reloads the tab and sets the default for new Assistant and Editor conversations. Only the model choice persists. Session keys are never displayed again. Setting a key does not verify access or tier.
-3. **Test connection…** prepares a saved Assistant chat. Review the sample before **Send**. Sending shares instructions, agent identity, message and recent history. Charges may apply. Alternatively open **My agents** and approve a separate tool-free definition for an eligible current model.
+3. **Prepare test chat…** prepares a saved Assistant chat. Review the sample before **Send**. Sending shares instructions, agent identity, message and recent history. Charges may apply. Alternatively open **My agents** and approve a separate tool-free definition for an eligible current model.
 4. Open the active provider to replace or remove it. Sign-out, expiry and restart also end access. Old provider chats stay read-only, even if you reconnect. Check history and usage before repeating an interrupted send.
 
 The separate launch commands below still work for their original folders. They do not migrate history or grant tools to this workspace.
@@ -94,6 +94,8 @@ Open **My agents** from the sidebar or the phone menu. Choose **Create agent**, 
 Local Outline numbers lines and ignores instructions. To use a template with a model, first connect an eligible provider in **Settings**. Select the model in the editor, check **Advanced** for fixed limits and review the destination and instructions before approval. Saving does not send a message. Workspace and delegation controls require separately configured grants.
 
 Close the screen and choose your saved revision in **New chat**. Editing creates another revision. Archived and superseded chats stay readable. Back protects a pending edit, but a full page reload discards unsaved drafts.
+
+For Gemini, **Test model visibility** sends just the entered key in an authentication header and the selected model name to Google. It checks metadata for that draft without saving it. A visible model does not verify generation access, billing tier or privacy. Edit the key or model and test again if needed. Ollama Cloud access remains unverified. Native **Check installed models** refreshes supported loopback tags only.
 
 ## Check access and local status
 

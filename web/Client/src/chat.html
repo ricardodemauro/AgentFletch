@@ -130,7 +130,7 @@
                   @else if (current.configured) {
                     <p>{{loopback() ? 'Tag approved · Locality unverified' : 'Key set · Access and billing tier unverified'}}</p>
                     <p>Prepare a sample in a new Assistant chat. Only Send makes a request. Up to 1,536 completion tokens and 90 seconds. Charges may apply.</p>
-                    <button class="primary" (click)="prepareTest()">Test connection…</button>
+                    <button class="primary" (click)="prepareTest()">Prepare test chat…</button>
                   } @else { <p>Last choice only. Reconnect for this session.</p> }
                 } @else {
                   <h2>Offline</h2><p>No provider connected. AgentFletch collects no analytics.</p>

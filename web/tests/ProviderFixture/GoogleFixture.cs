@@ -64,6 +64,35 @@ internal sealed class GoogleFixture(string? log = null) : HttpMessageHandler
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
         var model = request.RequestUri!.AbsolutePath.Contains(Gemini.Lite, StringComparison.Ordinal) ? Gemini.Lite : Model;
+        if (request.Method == HttpMethod.Get)
+        {
+            CheckThat(log != null && request.RequestUri.OriginalString ==
+                $"https://generativelanguage.googleapis.com/v1beta/models/{model}" &&
+                request.Content == null && request.Headers.Authorization == null &&
+                request.Headers.All(h => h.Key is "Connection" or "x-goog-api-key"));
+            var key = request.Headers.GetValues("x-goog-api-key").Single();
+            File.AppendAllText(log + ".metadata", model + "\n");
+            if (key == "synthetic-google-redirect") return new(HttpStatusCode.Redirect);
+            if (key == "synthetic-google-denied") return new(HttpStatusCode.Forbidden);
+            if (key == "synthetic-google-offline") throw new HttpRequestException("private-sentinel");
+            var payload = key switch
+            {
+                Secret or "synthetic-google-second" => JsonSerializer.Serialize(new
+                {
+                    name = "models/" + model,
+                    supportedGenerationMethods = new[] { "generateContent" },
+                    description = "private-sentinel"
+                }),
+                "synthetic-google-oversized" => new string(' ', 33000),
+                "synthetic-google-wrong" => JsonSerializer.Serialize(new
+                {
+                    name = "models/other",
+                    supportedGenerationMethods = new[] { "generateContent" }
+                }),
+                _ => "{}"
+            };
+            return new(HttpStatusCode.OK) { Content = new StringContent(payload, Encoding.UTF8, "application/json") };
+        }
         CheckThat(request.RequestUri.OriginalString == $"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse" &&
             request.Method == HttpMethod.Post && request.Headers.Authorization == null &&
             request.Headers.GetValues("x-goog-api-key").Single() == Secret);

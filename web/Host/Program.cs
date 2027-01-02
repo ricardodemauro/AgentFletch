@@ -154,7 +154,7 @@ internal static class WebEntry
         else
         {
             app.MapGet("/api/models", () => new[] { sessionProvider.Catalog(models.Options, readSample != null) });
-            app.MapPost(unified ? "/api/provider" : sessionProvider.Google ? "/api/gemini" : "/api/ollama", (Delegate)((HttpContext context) => sessionProvider.Change(context, owner)));
+            app.MapPost(unified ? "/api/provider" : sessionProvider.Google ? "/api/gemini" : "/api/ollama", (Delegate)((HttpContext context) => sessionProvider.Change(context, owner, transport)));
         }
         app.MapGet("/api/threads/{id:guid}/history", threads.History);
         app.MapGet("/api/threads", threads.List);

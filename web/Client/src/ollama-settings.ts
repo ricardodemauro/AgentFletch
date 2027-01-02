@@ -65,7 +65,7 @@ interface Installed { route: string; model: string; digest: string }
           <button [disabled]="saving()" (click)="change(false)">Remove key from session</button>
         }
         <label>Google model
-          <select [value]="selected()" (change)="selected.set($any($event.target).value); consent.checked = false" [disabled]="saving()">
+          <select [value]="selected()" (change)="selected.set($any($event.target).value); consent.checked = false; invalidate()" [disabled]="saving()">
             <option value="" disabled selected>Choose a model</option>
             @for (item of models; track item.id) { <option [value]="item.id">{{item.model}}</option> }
           </select>
@@ -78,7 +78,7 @@ interface Installed { route: string; model: string; digest: string }
         recent chat history, agent name, ID and instructions with ollama.com, along with the model ID,
         generation settings and your API key for authentication. Charges may apply.</p>
       <p>Ollama says it processes cloud content transiently without training and collects account and usage
-        metadata. Review its current policy at <code>ollama.com/privacy</code>.</p>
+        metadata. Model access remains unverified. Review its current policy at <code>ollama.com/privacy</code>.</p>
       <p>The local host holds your key in memory until sign-out, expiry, removal or restart.
         Saving reloads this tab without contacting Ollama. Copy unsent drafts first.</p>
       @if (configured()) {
@@ -88,8 +88,13 @@ interface Installed { route: string; model: string; digest: string }
       }
       }
       <label>{{google() ? 'Gemini' : 'Ollama'}} API key
-        <input #secret type="password" maxlength="512" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <input #secret (input)="invalidate(); consent.checked = false" type="password" maxlength="512" autocomplete="off" autocapitalize="off" spellcheck="false">
       </label>
+      }
+      @if (google()) {
+        <p>Test sends this draft key in a header and the selected model name to Google. No chat or generation. By testing you accept Google’s terms. Nothing is saved.</p>
+        <button [disabled]="!selected() || checking() || saving()" (click)="testModel()">Test model visibility</button>
+        <p role="status">{{checking() ? 'Checking model metadata…' : result()}}</p>
       }
       @if (unified()) {
         <p>This becomes the default for new Assistant and Editor chats. Only the model choice survives restart.
@@ -120,7 +125,41 @@ export class OllamaSettings {
   private http = inject(HttpClient);
 
   private secret = viewChild<ElementRef<HTMLInputElement>>('secret');
+  private attempt = 0;
+  checking = signal(false);
+  result = signal('');
+  invalidate() {
+    this.attempt++;
+    this.result.set('');
+  }
+
+  async testModel() {
+    const field = this.secret()?.nativeElement;
+    if (!this.google() || this.checking() || this.saving() || !this.selected() || !field) return;
+    this.invalidate();
+    if (!field.value) { this.result.set('Enter a draft key to test.'); return; }
+    const attempt = this.attempt;
+    const body = {action:'inspectGoogle', route:this.selected(), key:field.value, revision:this.revision(), consent:true};
+    const current = () => this.attempt === attempt && field.value === body.key &&
+      this.selected() === body.route && this.revision() === body.revision && field.isConnected;
+    this.checking.set(true);
+    const unavailable = 'Model visibility unverified. Check the key and model. Nothing saved.';
+    try {
+      const result = await firstValueFrom(this.http.post<{visible:boolean}>(
+        this.unified() ? '/api/provider' : '/api/gemini', body, {timeout:8000}));
+      if (current()) this.result.set(result?.visible === true
+        ? 'Model metadata visible. Inference, entitlement, billing and privacy are unverified. Nothing saved.'
+        : unavailable);
+    } catch (error) {
+      if (current()) {
+        if (error instanceof HttpErrorResponse && error.status === 401) this.expired.emit();
+        else this.result.set(unavailable);
+      }
+    } finally { this.checking.set(false); }
+  }
+
   clearKey() {
+    this.invalidate();
     const field = this.secret()?.nativeElement;
     if (field) field.value = '';
   }
