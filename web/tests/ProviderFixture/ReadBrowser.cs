@@ -85,7 +85,7 @@ internal sealed class ReadBrowser(string home, string scenario)
         ctx.Abort();
     }
 
-    private async Task Map(WebApplication app, Owner owner, SessionOllama settings, SqliteAgentStore store,
+    private async Task Map(WebApplication app, Owner owner, SessionProvider settings, SqliteAgentStore store,
         Models models, Conversations history)
     {
         _receiver.Lifetime.ApplicationStopping.Register(app.Lifetime.StopApplication);

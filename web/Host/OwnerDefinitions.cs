@@ -10,15 +10,18 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
 {
     private const string Profile = "outline-v1", Cloud = "owner-ollama-gpt-oss-120b-v1", Loop = "owner-loopback-llama32-1b-v1";
 
+    private const string Lite = "owner-gemini-31-lite-v1", Fast = "owner-gemini-35-lite-v1";
     private static string? Destination(string profile) => profile switch
     {
-        Cloud => "Ollama Cloud · " + SessionOllama.Model,
+        Lite => "Google · " + Gemini.Lite,
+        Fast => "Google · " + Gemini.Fast,
+        Cloud => "Ollama Cloud · " + SessionProvider.Model,
         Loop => "Ollama loopback · " + LoopbackOllama.Model,
         _ => null
     };
 
     private static bool Known(AgentRevision row) => row.ProfileId == Profile ||
-        row.ReadScope == null && (row.ProfileId is Cloud or Loop || OwnerLink.Known(row.ProfileId));
+        row.ReadScope == null && (row.ProfileId is Cloud or Loop or Lite or Fast || OwnerLink.Known(row.ProfileId));
 
     private readonly OwnerLink? link = OwnerLink.Configure();
 
@@ -26,9 +29,9 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
 
     private Choice? Eligible(CancellationToken session)
     {
-        if (!enabled || models.Session is not { } provider || provider.Eligible(session) is not Guid revision)
+        if (!enabled || models.Session is not { } provider || provider.Eligible(session, out var route) is not Guid revision)
             return null;
-        var profile = provider.Loopback ? Loop : Cloud;
+        var profile = route switch { Gemini.LiteRoute => Lite, Gemini.FastRoute => Fast, LoopbackOllama.Route => Loop, SessionProvider.Route => Cloud, _ => throw new InvalidOperationException() };
         return new(profile, Destination(profile)!, revision, provider.Loopback);
     }
     private readonly SemaphoreSlim writes = new(1, 1);
@@ -78,9 +81,9 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
             var registration = await AgentRevision.ResolveSessionAsync(store, row.Binding,
                 models.Placeholder(option), Models.TextLimits(), Allowed, context =>
                     Conversations.CatalogAgent(directory, context.Run.ThreadId) == row.Binding
-                        ? models.Acquire(context, option, access.Token) : null, CancellationToken.None, models.SessionTelemetry);
+                        ? models.Acquire(context, option, access.Token) : null, CancellationToken.None, models.SessionTelemetry(option));
             var definition = new AgentRegistry([registration]).Get(row.Binding).Definition;
-            var remote = new PiDispatcher(store, definition, new PiModel("openai-completions", option.Provider, option.Model));
+            var remote = new PiDispatcher(store, definition, new PiModel(provider.Google ? "google-generative-ai" : "openai-completions", option.Provider, option.Model));
             models.Bindings.Add(row.Binding, new(row.Binding, row.Binding, null, remote, DefinitionId: row.Id,
                 Display: Display(row), Lifetime: access, ProviderRevision: choice.Generation, Destination: choice.Destination));
             return;
@@ -171,7 +174,7 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
             }
             if (body.ValueKind != JsonValueKind.Object) return Results.BadRequest();
             var profile = archive ? Profile : Field("profileId");
-            var remote = profile is Cloud or Loop;
+            var remote = profile is Cloud or Loop or Lite or Fast;
             var linked = OwnerLink.Known(profile);
             if (!linked && !remote && profile != Profile) return Results.BadRequest();
             var scoped = !archive && body.TryGetProperty("generation", out _);
@@ -205,7 +208,7 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
                     var target = linked ? Field("target") : null;
                     if (linked)
                     {
-                        if (current?.ReadScope != null || current?.ProfileId is Cloud or Loop) return Results.BadRequest();
+                        if (current?.ReadScope != null || current?.ProfileId is Cloud or Loop or Lite or Fast) return Results.BadRequest();
                         if (link?.Matches(profile, menu, target!) != true) return Results.Conflict();
                     }
                     else if (remote)

@@ -2,11 +2,13 @@ using System.Text.Json;
 
 // One paired owner's in-memory credential. Never put a key into a catalog entry,
 // persistent binding, settings response, exception or long-lived dispatcher.
-internal sealed class SessionOllama(bool loopback)
+internal sealed class SessionProvider(bool loopback, bool google = false)
 {
+    internal bool Google { get; } = google;
+    private string googleRoute = Gemini.LiteRoute;
     internal bool Loopback { get; } = loopback;
     private LoopbackOllama.Installed? local;
-    internal string SavedRoute => Loopback ? LoopbackOllama.Route : Route;
+    internal string SavedRoute { get { lock (gate) return Google ? googleRoute : Loopback ? LoopbackOllama.Route : Route; } }
     private string SelectedRoute => local?.Route ?? SavedRoute;
     internal const string Route = "v1/session-ollama/gpt-oss:120b";
     internal const string Model = "gpt-oss:120b";
@@ -18,7 +20,9 @@ internal sealed class SessionOllama(bool loopback)
     private CancellationTokenSource? lease;
 
     internal static bool Managed(string binding) =>
-        binding is Models.Assistant + "/" + Route or Models.Editor + "/" + Route or
+        binding is Models.Assistant + "/" + Gemini.LiteRoute or Models.Editor + "/" + Gemini.LiteRoute or
+            Models.Assistant + "/" + Gemini.FastRoute or Models.Editor + "/" + Gemini.FastRoute or
+            Models.Assistant + "/" + Route or Models.Editor + "/" + Route or
             Models.Assistant + "/" + LoopbackOllama.Route or Models.Editor + "/" + LoopbackOllama.Route or
             Models.Assistant + "/" + LoopbackOllama.LargerRoute or Models.Editor + "/" + LoopbackOllama.LargerRoute;
 
@@ -27,6 +31,16 @@ internal sealed class SessionOllama(bool loopback)
         lock (gate)
         {
             var option = options.Single(m => m.Id == SelectedRoute);
+            if (Google) return new
+            {
+                option.Id,
+                option.Provider,
+                option.Model,
+                option.Label,
+                configured = Active,
+                revision,
+                choices = options.Select(o => new { o.Id, o.Label, o.Model })
+            };
             if (sample && local?.Route == LoopbackOllama.Route) return new { option.Id, option.Provider, option.Model, option.Label, configured = Active, revision, readSample = true };
             return new { option.Id, option.Provider, option.Model, option.Label, configured = Active, revision };
         }
@@ -45,9 +59,9 @@ internal sealed class SessionOllama(bool loopback)
             SelectedRoute == (route ?? SavedRoute);
     }
 
-    internal Guid? Eligible(CancellationToken owner)
+    internal Guid? Eligible(CancellationToken owner, out string route)
     {
-        lock (gate) return CanBind(revision, owner) ? revision : null;
+        lock (gate) { route = SavedRoute; return CanBind(revision, owner) ? revision : null; }
     }
 
     internal LoopbackOllama.Installed? LocalSelection(Guid expected, CancellationToken owner)
@@ -129,7 +143,7 @@ internal sealed class SessionOllama(bool loopback)
             else if (action.ValueEquals("enable"))
             {
                 if (root.EnumerateObject().Count() != 5 || !root.TryGetProperty("route", out var route) ||
-                    !route.ValueEquals(Route) || !root.TryGetProperty("consent", out var consent) ||
+                    (Google ? route.GetString() is not (Gemini.LiteRoute or Gemini.FastRoute) : !route.ValueEquals(Route)) || !root.TryGetProperty("consent", out var consent) ||
                     consent.ValueKind != JsonValueKind.True || !root.TryGetProperty("key", out var value) ||
                     value.ValueKind != JsonValueKind.String || value.GetString() is not { Length: >= 16 and <= 512 } secret ||
                     !secret.All(c => char.IsAsciiLetterOrDigit(c) || "-._~+/=".Contains(c)))
@@ -152,6 +166,7 @@ internal sealed class SessionOllama(bool loopback)
                     lease = new();
                     session = lifetime;
                     key = replacement;
+                    if (Google) googleRoute = root.GetProperty("route").GetString()!;
                     local = selection;
                 }
                 return Results.NoContent();
@@ -162,20 +177,22 @@ internal sealed class SessionOllama(bool loopback)
         catch (InvalidOperationException) { return Results.BadRequest(); }
     }
 
-    internal ProviderClient? Client(Guid thread, ModelOption option, SemaphoreSlim slots,
+    internal Microsoft.Extensions.AI.IChatClient? Client(Guid thread, ModelOption option, SemaphoreSlim slots,
         Func<HttpMessageHandler> transport, Action<CompletionStop> stopped, CancellationToken definition = default)
     {
         lock (gate)
         {
             if (!Allows(thread) || option.Id != SelectedRoute) return null;
             var token = lease!.Token;
+            if (Google) return new Gemini(option, key!, slots, () => new Fence(this, thread, token, definition, transport()),
+                definition.CanBeCanceled ? definition : token);
             return new ProviderClient(option, key, slots, () => new Fence(this, thread, token, definition, Loopback ? ProviderClient.Transport(true) : transport()),
                 onStop: stopped, revocation: definition.CanBeCanceled ? definition : token, loopbackDigest: local?.Digest);
         }
     }
 
     // Revalidate at the actual transport handoff, including after waiting for a slot.
-    private sealed class Fence(SessionOllama settings, Guid thread, CancellationToken lease, CancellationToken definition,
+    private sealed class Fence(SessionProvider settings, Guid thread, CancellationToken lease, CancellationToken definition,
         HttpMessageHandler inner) : DelegatingHandler(inner)
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)

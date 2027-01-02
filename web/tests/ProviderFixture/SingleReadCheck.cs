@@ -46,7 +46,7 @@ internal static class SingleReadCheck
     {
         if (!OperatingSystem.IsLinux()) throw new PlatformNotSupportedException();
         var clock = new ScheduleProbes.ManualClock(DateTimeOffset.UtcNow);
-        var settings = new SessionOllama(true);
+        var settings = new SessionProvider(true);
         var owner = new Owner(home, true, settings);
         owner.Reset();
         var pairing = new DefaultHttpContext();

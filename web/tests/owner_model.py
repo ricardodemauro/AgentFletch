@@ -24,7 +24,7 @@ def select_saved_model(page, name, label):
     expect(picker).to_have_value('outline-v1')
     picker.select_option(label=label)
     button(page, 'Review permissions').click()
-    expect(modal).to_contain_text('Locality unverified' if 'loopback' in label else 'Ollama Cloud')
+    expect(modal).to_contain_text('Locality unverified' if 'loopback' in label else 'Google Gemini' if label.startswith('Google') else 'Ollama Cloud')
     expect(modal).to_contain_text('No tools')
     assert modal.evaluate('d => d.scrollWidth <= d.clientWidth')
     button(page, 'Approve and save').click()

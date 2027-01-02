@@ -104,6 +104,24 @@ Stop the other launcher first. This separate Linux mode uses a private, link-fre
 
 Clear permissions and save to remove access. Sign-out, expiry or a restart retires reader access. Review a new revision to read again. Old chats can still include plaintext previews and recipes. For a different export, stop and prepare a new ID. Earlier exports stay on disk. Apply the backup and cleanup steps above to the whole `~/AgentFletch-Reader` folder. Plain `./start-demo` still uses its separate workspace.
 
+## Optional Google Gemini session
+
+Run `./start-demo --gemini` on Linux. Pair with the new code in `~/.agentfletch-gemini/pairing.txt`.
+This separate state folder uses the same stopped backup rules as the demo.
+Open **Conversations → Google Gemini · Set up**. Choose Gemini 3.1 or 3.5 Flash-Lite.
+Use a trusted browser and paste your restricted Gemini Developer API key only in the password field.
+Decline password saving. Review the destination and consent. Saving reloads the tab without validating
+the key online. In **New chat → Assistant**, select the model and review the sample before **Send**.
+Editor and explicitly reviewed saved agents also support this text-only session. No tool access.
+
+Each send shares chat context, agent identity and instructions with Google. Charges may apply.
+Use only for eligible professional use by adults. Check [terms](https://ai.google.dev/gemini-api/terms)
+and [pricing](https://ai.google.dev/gemini-api/docs/pricing) first. Unpaid data may be reviewed by people
+and used to improve products. Paid service is required for users in the EEA, Switzerland and UK.
+Paid prompts and responses are excluded from product improvement but may be logged to monitor abuse.
+Do not send sensitive data. Local history remains on disk. Removing or replacing the in-memory key,
+signing out, expiry or restart retires chats to read-only. Revoke compromised keys at Google.
+
 ## Optional Ollama Cloud session
 
 Stop the demo before switching modes. Use the same trusted Linux account, browser and HTTPS setup.
