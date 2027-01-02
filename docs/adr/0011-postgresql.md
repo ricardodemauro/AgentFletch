@@ -1,0 +1,67 @@
+# 0011 · Optional PostgreSQL storage
+
+Recorded 2027-01-02 · Accepted, offline mapping check only · Supersedes none · Superseded by none
+
+**Context** — The owner selected PostgreSQL as a second EF Core provider.
+[Canonical evidence](0002-storage.md) must survive process loss and competing
+claims. SQLite serializes writers, checks actual DDL and uses local file leases.
+Changing a connection string would lose those assumptions.
+
+**Decision** — Keep SQLite as the default and preserve its existing migrations,
+CLR names and public APIs. Share internal rows and relational mappings by source
+where both providers apply the same rules. Keep SQL dialects, migrations, history,
+DDL validation and connection configuration provider-specific. Keep EF outside
+the runner, workers and Pi. No provider selector ships in this increment.
+
+Support one selected store per installation on one trusted host. Keep local
+owner and per-run file leases. Bind a database identity to a private directory.
+A copy can retain that identity. Require exclusive operator control during
+restore. Fence each writer with the current host epoch, a dedicated unpooled
+advisory lock for the host lifetime and a persistent dirty marker. On lock loss
+stop admission and dispatch. Require explicit recovery after verifying the old
+process is gone and effects have settled or are quarantined.
+
+Use a repeatable snapshot for multi-query reads. Initially serialize mutations
+with one transaction-scoped row lock before checking current state under READ
+COMMITTED. For ambiguous commits acquire the same barrier and **then** query
+the operation stamp, digest and run in a fresh statement. A missing stamp in
+an earlier snapshot cannot release a claim. Preserve nonce and revision checks.
+Do not retry unknown effects or hold transactions over external work.
+
+**Alternatives** — Separate implementations of the whole runtime can drift on
+authorization and recovery. Dual writes and automatic imports would introduce
+new partial-commit states. Defer MySQL and multi-host operation.
+
+**Consequences and acceptance gates**
+
+1. Isolate the approved Npgsql 10.0.4 driver and EF provider. Lock and audit the
+   graph. Compare the existing SQLite snapshot, migration fixtures, lease and
+   admission tests, package consumers and Pi replay. The offline
+   [probe](../../tests/AgentFletch.PostgreSqlTests/ConversationSchemaTests.cs)
+   generates PostgreSQL DDL for conversations only. It exercises quoted predicates
+   and UTC ticks. It opens no connection and does not establish server parity.
+2. Before activation, test explicit offline provisioning with a separate DDL
+   role, verified TLS, private credentials, least privilege and exact schema
+   validation. Reject unsupported versions, wrong identities, conflicting
+   configuration and unported host paths before serving. Never fall back.
+   Verify timestamp ties, offset requirements, UUID ordering, owner-bound
+   pagination, exact receipt bytes and Unicode limits on both engines.
+3. Race processes on claim, question, answer and delivery. Inject failure before
+   and after commit, at external dispatch and during lock loss. Prove one
+   terminal receipt or a hold with no replay, including a writer paused before commit.
+4. Prove atomic run, schedule and receipt admission. Race expired and replaced
+   grants, account holds, duplicate triggers and latest-only catch-up. Verify
+   same thread, distinct runs and unresolved timeout holds on restart. Keep
+   [Quartz](0005-schedules.md) on a private SQLite projection and reconcile
+   from canonical state. [Reservations](0010-provider-recurrence.md) stay offline.
+5. Verify stopped matched database and directory backups, interrupted upgrades,
+   isolated restore, HTTPS pairing, WSS chat, cancellation and owner isolation.
+   Roll back to a matched prior set only before new work. Otherwise reconcile
+   newer effects first. A future named Compose profile must leave the database
+   port private and ordinary SQLite startup unchanged.
+
+**Evidence** — Run `dotnet restore tests/AgentFletch.PostgreSqlTests --locked-mode -p:NuGetAuditMode=all`
+and `dotnet test --project tests/AgentFletch.PostgreSqlTests --no-restore`.
+The optional project stays outside the default solution and web publish.
+The [notices](../../tests/AgentFletch.PostgreSqlTests/Npgsql-notices.txt)
+identify the upstream source for each approved package.
