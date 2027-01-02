@@ -10,10 +10,13 @@ Use the complete private publish folder on a trusted Linux x86-64 desktop with B
 
 Use your normal account, a private home on a local disk with file locking, and a dedicated browser profile on the same computer. Localhost cookies can be shared across ports. Stop untrusted local services first. Never expose this port to the network or use a shared or synced home.
 
-**One-time HTTPS setup.** If you already trust your own working ASP.NET Core development certificate, skip this step. Otherwise review Microsoft's [development certificate instructions](https://learn.microsoft.com/dotnet/core/tools/dotnet-dev-certs) and, if you agree, run the following as the same user. Trust changes affect your user account beyond this demo.
+**One-time HTTPS setup.** Stop if you have custom NSS settings or an inherited `DOTNET_DEV_CERTS_NSSDB_PATHS` override. If you already trust your own working ASP.NET Core development certificate, skip this step. Otherwise review Microsoft's [development certificate instructions](https://learn.microsoft.com/dotnet/core/tools/dotnet-dev-certs) and, if you agree, run the following as the same user. Trust changes affect your user account beyond this demo.
 
 ```bash
-DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet dev-certs https --trust
+(
+  [[ ! -v DOTNET_DEV_CERTS_NSSDB_PATHS ]] || exit 1
+  DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet dev-certs https --trust
+)
 ```
 
 **Partial trust on Debian 13.** If the SDK reports partial trust and prints a user-local OpenSSL certificate directory, verify it belongs to you and contains only certificates you trust. In that terminal, set `SSL_CERT_DIR` to the reported directory **and** the system CA directory, separated by a colon (for example `export SSL_CERT_DIR="/replace/with/reported/directory:/etc/ssl/certs"`). Preserve any required trusted CA directories. Repeat the trust command above and check with `DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet dev-certs https --check --trust`. This affects OpenSSL clients in that environment. It does not establish browser trust.
@@ -26,20 +29,35 @@ without proceeding and stop the launcher with Ctrl+C. On Debian 13, Chromium
 Use the following only if you have NSS `certutil`, have verified this is your
 own active Chromium database on a private local disk, and accept user-wide
 trust of your own development certificate. Keep the OpenSSL setting above
-if needed. Skip this if you already have a custom NSS configuration.
+if needed. Use Bash and GNU findutils. Verify the directories above your
+home are trusted and no other process can change this tree during setup.
+The checks below cover this explicit NSS location at inspection time only.
+The SDK reopens paths and may also use other trust stores. If you cannot
+exclude concurrent changes, stop.
 
 ```bash
 (
-  set -e
+  [[ ! -v DOTNET_DEV_CERTS_NSSDB_PATHS ]] || exit 1
+  # Only for a trusted, idle local account with a conventional home path.
+  [[ $EUID != 0 && $HOME =~ ^/[a-zA-Z0-9._/-]+$ && $HOME != / ]] || exit 1
+  [[ $(realpath -e -- "$HOME") == "$HOME" ]] || exit 1
   db="$HOME/.local/share/pki/nssdb"
-  test -O "$db" && test -O "$db/cert9.db" || exit 1
-  export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_DEV_CERTS_NSSDB_PATHS="$db"
-  dotnet dev-certs https --trust
+  for dir in "$HOME" "$HOME/.local" "$HOME/.local/share" "$HOME/.local/share/pki" "$db"; do
+    [[ ! -L $dir && -d $dir && -O $dir && -r $dir && -x $dir ]] || exit 1
+    mode=$(stat -c %a -- "$dir") || exit 1
+    (( (8#$mode & 0022) == 0 )) || exit 1
+  done
+  [[ -f $db/cert9.db && ! -L $db/cert9.db ]] || exit 1
+  unsafe=$(find -P "$db" -mindepth 1 -maxdepth 1 \
+    \( ! -type f -o ! -uid "$EUID" -o ! -links 1 -o -perm /022 \) -printf x -quit) || exit 1
+  [[ -z $unsafe ]] || exit 1
+  export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_DEV_CERTS_NSSDB_PATHS="$db" || exit 1
+  dotnet dev-certs https --trust || exit 1
   dotnet dev-certs https --check --trust
 )
 ```
 
-If either check fails or the location is uncertain, stop. Never create a
+If any check fails or the location is uncertain, stop. Do not loosen permissions. Never create a
 database at a guessed path. Restart the launcher and Chromium and confirm
 there is no warning **before pairing**. Removing the app does not undo trust.
 
