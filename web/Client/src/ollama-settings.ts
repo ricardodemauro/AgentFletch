@@ -45,7 +45,7 @@ interface Installed { route: string; model: string; digest: string }
       @if (google(); as models) {
         <h2>Google Gemini Developer API</h2>
         <p>Assistant, Editor and separately approved saved agents send messages, recent history,
-          agent name, ID and instructions to generativelanguage.googleapis.com. Text only. No tools.</p>
+          agent name, ID and instructions to generativelanguage.googleapis.com. Ordinary chat is text only. Reviewed file sharing requires separate approval in Agents.</p>
         <p>For eligible adults in supported regions using Gemini professionally. Paid service required
           for users in the EEA, UK and Switzerland. Charges and quotas may apply.</p>
         <p>Unpaid content may be reviewed by humans and used to improve Google products.
@@ -77,6 +77,10 @@ interface Installed { route: string; model: string; digest: string }
         separately approved saved agents can use this cloud session. Sending shares your message,
         recent chat history, agent name, ID and instructions with ollama.com, along with the model ID,
         generation settings and your API key for authentication. Charges may apply.</p>
+      @if (unified()) {
+        <p>Ordinary chat is text only. If a reviewed workspace is registered, a separate approval in Agents
+          can send the displayed file line, digest and tool exchange to this model. Saving a key grants no file access.</p>
+      }
       <p>Ollama says it processes cloud content transiently without training and collects account and usage
         metadata. Model access remains unverified. Review its current policy at <code>ollama.com/privacy</code>.</p>
       <p>The local host holds your key in memory until sign-out, expiry, removal or restart.

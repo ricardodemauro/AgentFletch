@@ -5,6 +5,7 @@ internal sealed class CompletionBudget
     private const string Revision = "deepseek-v4.1-flash:1214";
     private const string Extended = "deepseek-1214-3072-v1";
     public static readonly CompletionBudget Standard = new("", 1536);
+    internal static readonly CompletionBudget ReviewedFile = new("reviewed-file-v1:", ReviewedReader.MaxTokens);
     private static readonly CompletionBudget Flash = new("deepseek-1214-1536-v1:", Standard.Tokens);
     private static readonly CompletionBudget FlashExtended = new(Extended + ":", 3072);
 

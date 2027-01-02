@@ -15,12 +15,15 @@ interface Review {
   selector: 'af-read-sample',
   template: `
     @if (agent(); as selected) {
+      @if (selected.adapter) {
+        <p>{{selected.destination}} · Reviewed tool calls. File sharing needs separate approval. Charges may apply.</p>
+      }
       <label>Question for {{selected.name}}
         <input aria-label="README question" maxlength="512" autocomplete="off" [disabled]="busy()"
           [value]="question()" (input)="question.set($any($event.target).value)">
       </label>
     }
-    <button [disabled]="busy() || (agent() && !question().trim())" (click)="prepare(panel)">{{agent() ? 'Review README access' : 'Review sample README'}}</button>
+    <button [disabled]="busy() || (agent() && !question().trim())" (click)="prepare(panel)">{{agent()?.adapter ? 'Review Ollama Cloud read' : agent() ? 'Review README access' : 'Review sample README'}}</button>
     <dialog #panel [attr.aria-label]="agent() ? 'README permissions' : 'One synthetic read'" (keydown.escape)="$event.stopPropagation()"
         (cancel)="$event.preventDefault(); cancel(panel)">
       @if (agent(); as selected) {
@@ -59,7 +62,7 @@ interface Review {
   `
 })
 export class ReadSample implements OnDestroy {
-  agent = input<{id:string; binding:string; alias:string; workspace:string; name:string; destination:string} | null>(null);
+  agent = input<{id:string; binding:string; alias:string; adapter:string|null; workspace:string; name:string; destination:string} | null>(null);
   question = signal('');
   private get api() { return this.agent() ? '/api/read-once/' : '/api/read-sample/'; }
   private destroyed = false;
@@ -95,7 +98,7 @@ export class ReadSample implements OnDestroy {
     panel.scrollTop = 0;
     try {
       const selected = this.agent();
-      const body = selected ? {id:selected.id, binding:selected.binding, alias:selected.alias, workspace:selected.workspace,
+      const body = selected ? {id:selected.id, binding:selected.binding, alias:selected.alias, adapter:selected.adapter, workspace:selected.workspace,
         question:this.question(), generation:this.generation()} : {generation:this.generation()};
       const offer = await firstValueFrom(this.http.post<Offer>(this.api + 'access', body));
       if (this.destroyed) { await firstValueFrom(this.http.post(this.api + 'cancel', {nonce:offer.nonce})); return; }

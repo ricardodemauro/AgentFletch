@@ -18,7 +18,7 @@ internal sealed class ReadApprovals(string? root, Guid? workspace, ReviewedExpor
     }
     private sealed record Offer(Guid Nonce, long Revision, string Workspace, string File, DateTimeOffset ExpiresUtc);
     private sealed record Access(Offer Offer, Guid Generation, CancellationToken Session, CancellationToken Lease,
-        AgentRevision Row, CancellationToken Assignment, string Question)
+        AgentRevision Row, CancellationToken Assignment, string Question, string? Adapter)
     {
         internal bool Active => !Assignment.IsCancellationRequested && !Session.IsCancellationRequested && !Lease.IsCancellationRequested &&
             Offer.ExpiresUtc > DateTimeOffset.UtcNow;
@@ -45,7 +45,9 @@ internal sealed class ReadApprovals(string? root, Guid? workspace, ReviewedExpor
             {
                 if (_slot != null || _access is { Active: true } || !owner.Authorized(ctx, out var session) ||
                     settings.Eligible(session, out var route) != input.Generation ||
-                    !ReviewedReader.Destination.For(route).Functions ||
+                    input.Adapter != null && (input.Adapter != ReviewedReader.CloudAdapter ||
+                        route != SessionProvider.Route || registry == null || !settings.Unified) ||
+                    !ReviewedReader.Destination.For(input.Adapter ?? route).Functions ||
                     stopping.IsCancellationRequested) return Results.Conflict();
                 var alias = row.ReadScope?.Alias;
                 if (alias == null || workspace != null && (registry?.Resolve(alias) == null ||
@@ -54,7 +56,7 @@ internal sealed class ReadApprovals(string? root, Guid? workspace, ReviewedExpor
                 var offer = new Offer(Guid.NewGuid(), row.Revision, alias, "README.md",
                     DateTimeOffset.UtcNow.AddSeconds(shortExpiry ? 2 : 120));
                 _access = new(offer, input.Generation, session, settings.Grant(input.Generation, session),
-                    row, binding.Lifetime?.Token ?? session, question ?? input.Question!);
+                    row, binding.Lifetime?.Token ?? session, question ?? input.Question!, input.Adapter);
                 return Results.Ok(offer);
             }
         }).WithMetadata(new ReviewBody());
@@ -90,7 +92,7 @@ internal sealed class ReadApprovals(string? root, Guid? workspace, ReviewedExpor
                     var entry = registry?.Resolve(access.Offer.Workspace);
                     if (workspace != null && entry == null) return Results.Conflict();
                     var ticket = new ReadTicket(owner, ctx, settings, store, row, entry?.Root ?? root!, TimeProvider.System,
-                        access.Question, expectedText, access.Offer.ExpiresUtc, models, workspace, access.Assignment, registry);
+                        access.Question, expectedText, access.Offer.ExpiresUtc, models, workspace, access.Assignment, registry, access.Adapter);
                     if (entry?.Digest != null && ticket.Pending.Digest != entry.Digest || registry?.Current() == false ||
                         !access.Active || ticket.Pending.Model.Generation != access.Generation || ticket.Lease.IsCancellationRequested ||
                         ctx.RequestAborted.IsCancellationRequested || !settings.CanBind(access.Generation, session))
@@ -173,7 +175,7 @@ internal sealed class ReadApprovals(string? root, Guid? workspace, ReviewedExpor
 
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     private sealed record Selection(Guid Generation, Guid? Id = null, string? Binding = null,
-        Guid? Workspace = null, string? Question = null, string? Alias = null);
+        Guid? Workspace = null, string? Question = null, string? Alias = null, string? Adapter = null);
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     private sealed record Cancel(Guid Nonce);
     private void Clear(Slot slot)

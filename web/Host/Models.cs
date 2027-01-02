@@ -39,6 +39,7 @@ internal sealed class Models
         new(scope, approval, current, inventory,
             scope.Target.Route == LoopbackOllama.Route ? () => ProviderClient.Transport(true) : transport,
             guarded => scope.Target.Route == LoopbackOllama.Route ? new ReadTransport(review, guarded)
+                : scope.Target.Route == ReviewedReader.CloudAdapter ? Session!.ReviewedOllama(scope, review, guarded, slots)
                 : Session!.ReviewedGemini(scope, Options.Single(o => o.Id == scope.Target.Route), slots, guarded));
 
     internal ProviderClient Placeholder(ModelOption option) => new(option, null, slots, transport);

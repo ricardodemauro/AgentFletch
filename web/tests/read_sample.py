@@ -40,7 +40,7 @@ def running(site, case='success'):
             code = site.code()
             yield log
         assert not any(s in log() for s in (code, str(site.data), FACT, TAG['digest'], 'refused headers',
-                                            'Executing agent', 'When does the demo', 'traceparent'))
+                                            'Executing agent', 'When does the demo', 'traceparent', 'fixture-cloud-only', 'withheld-fixture-reasoning'))
 
 
 def api():
@@ -321,6 +321,86 @@ def manifest_access():
             assert json.loads(call('/api/definitions'))['menu'] is None
 
 
+CLOUD_KEY = 'fixture-cloud-only'
+CLOUD = 'v1/session-ollama/gpt-oss:120b'
+ADAPTER = 'ollama-cloud-reviewed-v1'
+
+
+def cloud_contract():
+    from concurrent.futures import ThreadPoolExecutor
+    with TemporaryDirectory() as home:
+        site, root = manifest_site(Path(home))
+        call = site.request
+
+        def version():
+            return json.loads(call('/api/models'))[0]['revision']
+
+        def enable(route=CLOUD):
+            call('/api/provider', 204, 'POST', dict(action='enable', revision=version(), route=route,
+                                                   key=CLOUD_KEY if route == CLOUD else KEY, consent=True))
+
+        def prepare(question):
+            offer = json.loads(call(ONCE + 'access', 200, 'POST',
+                               dict(selection, question=question, adapter=ADAPTER, generation=version())))
+            preview = json.loads(call(ONCE + 'review', 200, 'POST', dict(nonce=offer['nonce'], allowRead=True)))
+            assert preview['text'] == FACT + '\n' and preview['prompt'] == question
+            assert preview['endpoint'] == 'https://ollama.com/v1/chat/completions'
+            assert 'Ollama Cloud' in preview['disclosure'] and CLOUD_KEY not in str(preview)
+            return dict(nonce=preview['nonce'], consent=True)
+
+        with running(site, 'manifest') as log:
+            call('/api/session', 204, 'POST', dict(code=site.code()))
+            menu = json.loads(call('/api/definitions'))['menu']
+            draft = dict(name='Notebook', instructions=INSTRUCTIONS, profileId='owner-read-once-v1',
+                         generation=menu['generation'], alias='guide', skill='')
+            ticket = json.loads(call('/api/definitions/review', 200, 'POST', draft))['ticket']
+            agent = json.loads(call('/api/definitions', 200, 'POST', dict(draft, ticket=ticket)))
+            selection = dict(id=agent['id'], binding=agent['binding'], workspace=menu['generation'],
+                             alias='guide', question=QUESTION)
+            enable()
+            for patch in [{}, {'adapter': CLOUD}, {'adapter': 'unknown'}, {'adapter': ADAPTER, 'alias': 'notice'}]:
+                call(ONCE + 'access', 409, 'POST', dict(selection, generation=version(), **patch))
+            stale = prepare(QUESTION)
+            enable()
+            call(ONCE + 'approve', 409, 'POST', stale)
+            stale = prepare(QUESTION)
+            enable(GOOGLE)
+            call(ONCE + 'approve', 409, 'POST', stale)
+            call(ONCE + 'access', 409, 'POST', dict(selection, adapter=ADAPTER, generation=version()))
+            enable()
+            assert 'cloud read request' not in log()
+            count = 0
+            for question in ('wrong', 'outside', 'duplicate', 'index', 'parallel', 'reflect', 'quota', 'cut',
+                             'excess', 'invalid', 'oversize', 'repeat', 'echo'):
+                approval = prepare(question)
+                call(ONCE + 'approve', 409, 'POST', approval)
+                call(ONCE + 'approve', 409, 'POST', approval)
+                count += 2 if question in ('repeat', 'echo') else 1
+                assert log().count('cloud read request') == count, question
+            with ThreadPoolExecutor(1) as work:
+                pending = work.submit(call, ONCE + 'approve', 409, 'POST', prepare('hold'))
+                for _ in range(125):
+                    if 'cloud read waiting' in log():
+                        break
+                    time.sleep(.04)
+                assert 'cloud read waiting' in log()
+                call('/api/provider', 204, 'POST', dict(action='remove', revision=version()))
+                pending.result()
+            assert log().count('cloud read request') == count + 1
+            assert 'google request' not in log() and 'sample request' not in log()
+        with running(site, 'manifest') as log:
+            call('/api/session', 204, 'POST', dict(code=site.code()))
+            history = json.loads(call('/api/threads'))
+            assert len(history) == 14 and all(row['archived'] for row in history)
+            for row in history:
+                transcript = call('/api/threads/' + row['id'] + '/history')
+                assert CLOUD_KEY.encode() not in transcript and b'withheld-fixture-reasoning' not in transcript
+            assert 'cloud read request' not in log()
+        with sqlite3.connect(site.data / 'agentfletch.db') as db:
+            assert db.execute('SELECT Name, Status FROM ToolInvocations').fetchall() == [('read_file', 3)] * 2
+            assert not any(CLOUD_KEY in line or 'withheld-fixture-reasoning' in line for line in db.iterdump())
+
+
 def ordinary(hold=False):
     from concurrent.futures import ThreadPoolExecutor
     with TemporaryDirectory() as home:
@@ -435,6 +515,7 @@ if __name__ == '__main__':
     ordinary()
     ordinary(True)
     manifest_access()
+    cloud_contract()
     if sys.argv[3:] == ['--chromium']:
         from playwright.sync_api import sync_playwright
         from demo import trust_demo

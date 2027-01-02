@@ -4,20 +4,23 @@ using System.Text.Json;
 using AgentFletch;
 using Microsoft.Extensions.AI;
 
-// Only wired by the single-file acceptance fixture. The host supplies the independent
+// For a single-file run the host supplies the independent
 // approvals. Neither a model name nor an adapter can create or enlarge a read grant.
 internal sealed class ReviewedReader : IChatClient
 {
+    internal const string CloudAdapter = "ollama-cloud-reviewed-v1";
     internal const int MaxTokens = 512;
     internal const int MaxBytes = 16384;
     internal sealed record Destination(string Route, string Model, string Endpoint, bool Functions)
     {
+        internal string SessionRoute => Route == CloudAdapter ? SessionProvider.Route : Route;
         internal static Destination For(string route) => route switch
         {
             LoopbackOllama.Route => new(route, LoopbackOllama.Model, LoopbackOllama.Chat, true),
             Gemini.FastRoute => new(route, Gemini.Fast, Gemini.GenerationEndpoint(Gemini.Fast), true),
             Gemini.LiteRoute => new(route, Gemini.Lite, Gemini.GenerationEndpoint(Gemini.Lite), true),
-            SessionProvider.Route => new(route, SessionProvider.Model, "https://ollama.com/v1/chat/completions", false),
+            SessionProvider.Route or CloudAdapter => new(route, SessionProvider.Model,
+                "https://ollama.com/v1/chat/completions", route == CloudAdapter),
             _ => throw new NotSupportedException("Unknown reviewed route.")
         };
     }
