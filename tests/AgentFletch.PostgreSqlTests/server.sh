@@ -74,6 +74,9 @@ owner() {
         AGENTFLETCH_TEST_STAMP="$(< "$root/stamp")" \
         dotnet tests/AgentFletch.PostgreSqlTests/bin/Debug/net10.0/AgentFletch.PostgreSqlTests.dll
 }
+TMPDIR="$root" dotnet tests/AgentFletch.TaskFixture/bin/Debug/net10.0/AgentFletch.TaskFixture.dll \
+    --synthetic-deliveries > "$root/deliveries.json"
+owner seed-deliveries
 owner hold & holder=$!
 for tick in {1..300}; do
     [[ -f $root/staged ]] && break
@@ -119,6 +122,7 @@ CONF
     exercise "$identity" "$(< "$root/stamp")"
 done
 owner proof
+owner read-deliveries
 owner check-hold
 exercise reopen "$(< "$root/stamp")"
 result=$(admin -d fletch -c 'SELECT count(*) FROM af."Runs" r JOIN af."Threads" t ON r."Id" = t."ActiveRunId" AND r."ThreadId" = t."Id" WHERE t."Revision" = 1 AND t."AgentId" NOT IN ($$QueueProbe$$, $$CommitProbe$$)')

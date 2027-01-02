@@ -5,6 +5,69 @@ using AgentFletch.UnitTests.TestSupport;
 using AgentFletch.Workers;
 using Microsoft.Extensions.AI;
 
+if (args is ["--synthetic-deliveries"])
+{
+    // Never accept a source directory, agent definition or provider from the caller.
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+    var token = deadline.Token;
+    var scratch = Directory.CreateTempSubdirectory("af-synthetic-");
+    var sourceStore = await SqliteAgentStore.OpenAsync(scratch.FullName, token);
+    List<TaskState> expected = [];
+    foreach (var detached in new[] { false, true })
+    {
+        Dictionary<string, object?> answer = [];
+        using var parentModel = new ScriptedChatClient(Say("frozen"), Call(detached ? "detach_task" : "delegate_task", new()
+        {
+            ["targetId"] = "child",
+            ["historyExchanges"] = detached ? 0 : 1,
+            ["brief"] = new { objective = "inspect", relevantContext = "fixture", priorDecisions = "none", constraints = "local", expectedResult = "report" }
+        }), detached ? Say("summary") : Call("answer_child", answer), Say("summary"));
+        using var childModel = new ScriptedChatClient(detached ? Say("background") :
+            Call("ask_parent", new() { ["text"] = "Which environment?" }), Say("test 🌐"));
+        var parent = new AgentDefinition("parent", "", parentModel);
+        var agents = new AgentRegistry([new(parent, ["child"]), new(new AgentDefinition("child", "", childModel))]);
+        var engine = AgentRunner.CreateDelegating(sourceStore, agents, [new("parent", "child", 1)], [new("parent", "child")]);
+        var id = (await engine.CreateThreadAsync("parent", token)).Id;
+        await engine.RunAsync(parent, id, "Prior", token);
+        if (detached)
+        {
+            await using var worker = new DelegationWorker(engine, 1);
+            await worker.StartAsync(token);
+            await engine.RunAsync(parent, id, "Inspect", token);
+            while (true)
+            {
+                var tree = await engine.ReadLinkedAsync(id, token);
+                if (tree.Receipts.Length == 2 && tree.Receipts.All(x => x.Status == RunStatus.Completed)) break;
+                await Task.Delay(25, token);
+            }
+            await worker.StopAsync(token);
+        }
+        else
+        {
+            await engine.RunAsync(parent, id, "Inspect", token);
+            foreach (var kind in new[] { DeliveryKind.Start, DeliveryKind.Question, DeliveryKind.Answer, DeliveryKind.Result })
+            {
+                var next = (await engine.ReadLinkedAsync(id, token)).Eligible.Single(x => x.Kind == kind);
+                if (kind == DeliveryKind.Question)
+                {
+                    answer["taskId"] = next.TaskId.ToString();
+                    answer["questionId"] = next.QuestionId.ToString();
+                    answer["text"] = "test";
+                }
+                await foreach (var _ in engine.DeliverAsync(id, next.DeliveryId, token)) { }
+            }
+        }
+        expected.Add(await sourceStore.ReadTasksAsync(id, token));
+    }
+    using var db = sourceStore.OpenContext();
+    var sample = new AgentFletch.TaskFixture.ProjectionVector([.. expected], [.. db.Threads], [.. db.Runs],
+        [.. db.Messages], [.. db.ToolInvocations], [.. db.TaskRoots], [.. db.TaskMembers], [.. db.TaskRuns],
+        [.. db.TaskCommits], [.. db.Tasks], [.. db.FrozenPairs], [.. db.Questions], [.. db.Deliveries],
+        [.. db.Receipts], [.. db.Answers]);
+    await System.Text.Json.JsonSerializer.SerializeAsync(Console.OpenStandardOutput(), sample, cancellationToken: token);
+    return;
+}
+
 // A real owner with no shared memory or clocks. The test kills it while
 // parked at a pipe barrier, including while holding an executing lease.
 var (directory, action) = (args[0], args[1]);

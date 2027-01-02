@@ -109,53 +109,8 @@ public sealed partial class SqliteAgentStore : IHandoffStore
         using var read = ((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: true);
         db.Database.UseTransaction(read);
         var thread = await FindAsync(db, threadId, cancellationToken);
-        var snapshot = await SnapshotAsync(db, thread, cancellationToken);
+        var snapshot = await LedgerView.SnapshotAsync(db, thread, cancellationToken);
         read.Commit();
-        return snapshot;
-    }
-
-    private static async Task<ThreadSnapshot> SnapshotAsync(ConversationDb db, ThreadRow thread, CancellationToken cancellationToken)
-    {
-        var threadId = thread.Id;
-        var runs = db.Runs.AsNoTracking().Where(r => r.ThreadId == threadId);
-        var history = await runs.OrderBy(r => r.Position).ToListAsync(cancellationToken);
-        var messages = await db.Messages.AsNoTracking().Where(m => m.ThreadId == threadId)
-            .OrderBy(m => m.Ordinal).ToListAsync(cancellationToken);
-        var calls = await (from r in runs
-                           join c in db.ToolInvocations.AsNoTracking() on r.Id equals c.RunId
-                           orderby r.Position, c.Position
-                           select c).ToListAsync(cancellationToken);
-        var inputs = await db.QueuedInputs.Where(i => i.ThreadId == threadId && i.State == "Pending")
-            .OrderBy(i => i.Position).ToListAsync(cancellationToken);
-        HandoffState? state = null;
-        if (thread.RootId == null && (history.Any(r => r.ContinuationOf != null) ||
-            await db.Handoffs.AnyAsync(h => h.ThreadId == threadId, cancellationToken)))
-            throw new InvalidDataException("Missing handoff root.");
-        if (thread.RootId != null)
-        {
-            var rows = await db.Handoffs.AsNoTracking().Where(h => h.ThreadId == threadId)
-                .ToDictionaryAsync(h => h.RunId, cancellationToken);
-            ImmutableArray<HandoffChange> changes = [.. history.Where(r => rows.ContainsKey(r.Id)).Select(r =>
-            {
-                var h = rows[r.Id];
-                return new HandoffChange(h.RunId, h.CallId, h.FromId, h.ToId, h.IsReturn,
-                    JsonSerializer.Deserialize<ImmutableArray<long>>(h.Ordinals), h.RemainingSwitches, h.RemainingQueuedRuns);
-            })];
-            state = new(thread.RootId, changes, changes.Length > 0 && changes[^1].RunId == history[^1].Id ? changes[^1] : null);
-        }
-        var root = await db.TaskMembers.Where(m => m.Thread == threadId).Select(m => (Guid?)m.Root).SingleOrDefaultAsync(cancellationToken);
-        var deliveries = await db.Receipts.Where(r => r.Destination == threadId).ToDictionaryAsync(r => r.Run, r => r.Delivery, cancellationToken);
-        if (root != null && state != null)
-            throw new InvalidDataException("Mixed thread markers.");
-        var snapshot = new ThreadSnapshot(thread.Snapshot(), [.. messages.Select(Transcript.Read)], [.. history.Select(r => r.Snapshot() with { DeliveryId = deliveries.TryGetValue(r.Id, out var id) ? id : null })])
-        {
-            Handoffs = state,
-            LinkedRootId = root,
-            Invocations = [.. calls.Select(Transcript.Read)],
-            PendingInputs = [.. inputs.Select(i => i.Snapshot())]
-        };
-        if (state != null)
-            _ = new HandoffHistory(snapshot);
         return snapshot;
     }
 
@@ -206,7 +161,7 @@ public sealed partial class SqliteAgentStore : IHandoffStore
         var thread = await InteractiveLedger.OrdinaryAsync(db, threadId, cancellationToken);
         if (source.HasValue)
         {
-            run = HandoffHistory.Start(await SnapshotAsync(db, thread, cancellationToken), source.Value);
+            run = HandoffHistory.Start(await LedgerView.SnapshotAsync(db, thread, cancellationToken), source.Value);
             if (run == null) return null;
             InteractiveLedger.CheckIdle(thread, expectedRevision);
             return await CommitStartAsync(db, transaction, thread, run, [], [], DateTimeOffset.UtcNow, cancellationToken);
@@ -378,7 +333,7 @@ public sealed partial class SqliteAgentStore : IHandoffStore
         var calls = await db.ToolInvocations.Where(c => c.RunId == runId).OrderBy(c => c.Position).ToListAsync(token);
         if (handoff is { } request)
         {
-            var snapshot = await SnapshotAsync(db, thread, token);
+            var snapshot = await LedgerView.SnapshotAsync(db, thread, token);
             if (!snapshot.PendingInputs.IsEmpty)
                 return thread.Snapshot();
             var change = request.Change;

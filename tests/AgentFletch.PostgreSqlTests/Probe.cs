@@ -21,6 +21,7 @@ internal sealed class Probe(string? connection = null) : ConversationModel(new D
         ConfigureConversations(model);
         ScheduleHistory.Configure(model);
         OwnershipMapping.Configure(model);
+        DeliveryMapping.Configure(model);
         RevisionLedger.ConfigureRevisions(model);
         var journal = model.Entity<OwnerEntry>();
         journal.ToTable("OwnerJournal", t => t.HasCheckConstraint("CK_Sequence", "\"Sequence\" > 0"));

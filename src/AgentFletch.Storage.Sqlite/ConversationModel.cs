@@ -5,6 +5,17 @@ namespace AgentFletch.Storage.Sqlite;
 
 internal abstract class ConversationModel(DbContextOptions options) : DbContext(options)
 {
+    internal DbSet<TaskRootRow> TaskRoots => Set<TaskRootRow>();
+    internal DbSet<MemberRow> TaskMembers => Set<MemberRow>();
+    internal DbSet<TaskRunRow> TaskRuns => Set<TaskRunRow>();
+    internal DbSet<LedgerRow> Tasks => Set<LedgerRow>();
+    internal DbSet<PairRow> FrozenPairs => Set<PairRow>();
+    internal DbSet<QuestionRow> Questions => Set<QuestionRow>();
+    internal DbSet<DeliveryRow> Deliveries => Set<DeliveryRow>();
+    internal DbSet<ReceiptRow> Receipts => Set<ReceiptRow>();
+    internal DbSet<AnswerRow> Answers => Set<AnswerRow>();
+    internal DbSet<StampRow> TaskCommits => Set<StampRow>();
+
     public DbSet<AgentRevision> AgentRevisions => Set<AgentRevision>();
     public DbSet<HandoffRow> Handoffs => Set<HandoffRow>();
     public DbSet<ThreadRow> Threads => Set<ThreadRow>();
