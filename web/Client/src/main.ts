@@ -316,6 +316,8 @@ class Chat {
     this.catalogRead++;
     this.managing.set(false);
     this.agents.set([]);
+    this.agent.set('');
+    this.modelId.set('');
     this.models.set([]);
     this.files.set([]);
     this.draft.set('');
