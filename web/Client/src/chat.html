@@ -47,7 +47,7 @@
       @if (cloud.readSample && cloud.configured && !providerStale()) {
         <af-read-sample [generation]="cloud.revision!" (expired)="accessEnded()" (completed)="openSample($event)" />
       }
-      <af-ollama-settings [loopback]="loopback()" [model]="cloud.model" [configured]="cloud.configured" [revision]="cloud.revision!"
+      <af-ollama-settings [google]="cloud.choices" [loopback]="loopback()" [model]="cloud.model" [configured]="cloud.configured" [revision]="cloud.revision!"
         (changed)="providerChanged()" (expired)="accessEnded()" />
     }
     <footer><i>O</i>Owner
@@ -94,7 +94,7 @@
       }
     }
     @if (signOutWarning && !drawer()) { <p class="mobile column" role="alert">{{signOutWarning}}</p> }
-    @if (providerStale()) { <p class="notice" role="alert">Ollama settings changed. Copy unsent work and reload before using Ollama.</p> }
+    @if (providerStale()) { <p class="notice" role="alert">{{sessionModel()?.choices ? 'Gemini' : 'Ollama'}} settings changed. Copy unsent work and reload before using {{sessionModel()?.choices ? 'Gemini' : 'Ollama'}}.</p> }
     @if (schedulePath()) {
       @for (path of [schedulePath()]; track path) {
         <af-schedules [path]="path" (open)="schedules($event)" (locked)="accessEnded()" />
@@ -183,7 +183,7 @@
                   @if (loopback()) {
                     <p>Open Ollama loopback in the conversations menu, or choose Outline for a local demo.</p>
                   } @else {
-                  <p>Open Ollama Cloud in the conversations menu to set a session key, or choose Outline for a local demo.</p>
+                  <p>Open {{sessionModel()?.choices ? 'Google Gemini' : 'Ollama Cloud'}} in the conversations menu to set a session key, or choose Outline for a local demo.</p>
                   }
                 }
               } @else if (hasSkill('test-plan-v1') && hasSkill('project-brief-v1') && configured()) {
@@ -318,7 +318,7 @@
             @if (active()?.status !== 'Completed') { No confirmed answer. }
             No automatic retry.</p>
         } @else if (sessionModel() && active()?.model) {
-          <p class="notice">Read-only Ollama history. The configuration or session changed. Start a new chat to send.</p>
+          <p class="notice">Read-only {{sessionModel()?.choices ? 'Gemini' : 'Ollama'}} history. The configuration or session changed. Start a new chat to send.</p>
         } @else if (planning()) {
           @if (active()?.plannerRecovery || active()?.status === 'Interrupted') {
             <p class="notice">Interrupted planner. A draft change may already be saved. Inspect Schedules and its history before making another request.</p>

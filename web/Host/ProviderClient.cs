@@ -266,7 +266,7 @@ internal sealed class ProviderClient(ModelOption target, string? key, SemaphoreS
     public void Dispose() { }
 
     // Limit the source before the SSE parser can buffer an unterminated event.
-    private sealed class BoundedStream(Stream inner) : Stream
+    internal sealed class BoundedStream(Stream inner) : Stream
     {
         private int remaining = MaxBytes;
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default)

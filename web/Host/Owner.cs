@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 
-internal sealed class Owner(string directory, bool local, SessionOllama? ollama = null)
+internal sealed class Owner(string directory, bool local, SessionProvider? sessionProvider = null)
 {
     private const string Cookie = "__Host-Fletch";
     private const string Xsrf = "__Host-XSRF-TOKEN";
@@ -64,7 +64,7 @@ internal sealed class Owner(string directory, bool local, SessionOllama? ollama 
             _session = RandomNumberGenerator.GetHexString(64);
             _paired = System.Diagnostics.Stopwatch.GetTimestamp();
             _expiry = new CancellationTokenSource(Lifetime);
-            if (ollama != null) _expiry.Token.Register(ollama.Clear);
+            if (sessionProvider != null) _expiry.Token.Register(sessionProvider.Clear);
             context.Response.Cookies.Append(Cookie, _session, Options(true));
             return Results.NoContent();
         }

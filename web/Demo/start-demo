@@ -7,7 +7,7 @@ fail() { printf '%s\n' "$1" >&2; exit 1; }
 folder=.agentfletch-demo
 case "${1:-}" in
     '') [[ $# == 0 ]] || fail 'Unexpected argument.' ;;
-    --ollama|--loopback|--prepare-reader)
+    --gemini|--ollama|--loopback|--prepare-reader)
         [[ $# == 1 ]] || fail 'Unexpected argument.'
         folder=.agentfletch-${1#--}
         if [[ $1 == --prepare-reader ]]; then folder=AgentFletch-Reader; fi ;;
@@ -90,8 +90,12 @@ if [[ ${1:-} == --reader ]]; then
     echo 'Local reader · Approve manual access in My agents. Keep the export unchanged until shutdown.'
     exec "${clean[@]}" dotnet AgentFletch.Web.dll "$data"
 fi
-if [[ ${1:-} == --ollama ]]; then
-    echo 'Optional Ollama Cloud · Pair and open Ollama Cloud settings. No key loaded.'
+if [[ ${1:-} == --ollama || ${1:-} == --gemini ]]; then
+    if [[ $1 == --gemini ]]; then
+        echo 'Optional Google Gemini · Pair and open Google Gemini settings. No key loaded.'
+    else
+        echo 'Optional Ollama Cloud · Pair and open Ollama Cloud settings. No key loaded.'
+    fi
     # Preserve operator proxy and CA settings without placing proxy credentials on argv.
     while IFS= read -r name; do
         case "$name" in
@@ -100,7 +104,7 @@ if [[ ${1:-} == --ollama ]]; then
         esac
     done < <(compgen -e)
     export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE=true
-    exec dotnet AgentFletch.Web.dll --ollama "$data"
+    exec dotnet AgentFletch.Web.dll "$1" "$data"
 fi
 echo 'Private demo · No cloud model or scheduled execution enabled.'
 exec "${clean[@]}" dotnet AgentFletch.Web.dll "$data"

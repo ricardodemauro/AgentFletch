@@ -29,12 +29,12 @@ internal sealed class Models
         .. Standard,
         .. Environment.GetEnvironmentVariable("AGENTFLETCH_DIRECTORY") == "1" ? new[] { DirectoryProfile.Agent } : Array.Empty<string>(),
         .. Environment.GetEnvironmentVariable("AGENTFLETCH_CHECKLIST") == "1" ? new[] { CloudList } : Array.Empty<string>()];
-    public SessionOllama? Session { get; }
+    public SessionProvider? Session { get; }
     private readonly SemaphoreSlim slots = new(2);
     private readonly Func<HttpMessageHandler> transport;
-    internal RunTelemetryMiddleware? SessionTelemetry { get; }
+    internal Func<ModelOption, RunTelemetryMiddleware?> SessionTelemetry { get; } = _ => null;
     internal ProviderClient Placeholder(ModelOption option) => new(option, null, slots, transport);
-    internal ProviderClient? Acquire(ModelContext context, ModelOption option, CancellationToken lifetime) =>
+    internal Microsoft.Extensions.AI.IChatClient? Acquire(ModelContext context, ModelOption option, CancellationToken lifetime) =>
         Session?.Client(context.Run.ThreadId, option, slots, transport,
             reason => Stops.Record(context.Run.RunId, context.CallNumber, reason), lifetime);
     internal static RunLimits TextLimits() => new(maxModelCalls: 1, maxToolCalls: 0, timeout: TimeSpan.FromSeconds(90),
@@ -48,7 +48,7 @@ internal sealed class Models
 
     public RunTelemetryMiddleware? LocalTelemetry { get; }
 
-    public Models(SqliteAgentStore store, string directory, Func<HttpMessageHandler> transport, TimeSpan? workspaceFixtureTimeout, ResearchSample? research, OperationalLog operations, SessionOllama? session = null)
+    public Models(SqliteAgentStore store, string directory, Func<HttpMessageHandler> transport, TimeSpan? workspaceFixtureTimeout, ResearchSample? research, OperationalLog operations, SessionProvider? session = null)
     {
         LocalTelemetry = operations.Local;
         if (Environment.GetEnvironmentVariable("AGENTFLETCH_EDITOR") == null)
@@ -103,15 +103,19 @@ internal sealed class Models
         Session = session;
         if (session != null)
         {
-            if (session.Loopback)
+            if (session.Google)
+            {
+                Add("Google", Gemini.Lite, "Gemini 3.1 Flash-Lite", "gemini", null);
+                Add("Google", Gemini.Fast, "Gemini 3.5 Flash-Lite", "gemini", null);
+            }
+            else if (session.Loopback)
             {
                 Add("Ollama", LoopbackOllama.Model, "Loopback · Llama 3.2 1B", "loopback-ollama", null);
                 Add("Ollama", LoopbackOllama.Larger, "Loopback · Llama 3.2 3B", "loopback-ollama", null);
             }
-            else Add("Ollama", SessionOllama.Model, "GPT-OSS 120B", "session-ollama", null);
+            else Add("Ollama", SessionProvider.Model, "GPT-OSS 120B", "session-ollama", null);
             // Saved definitions retain only their original approved session model.
-            var saved = Options.Single(o => o.Id == session.SavedRoute);
-            SessionTelemetry = operations.Observe(saved.Provider, saved.Model);
+            SessionTelemetry = saved => operations.Observe(saved.Provider, saved.Model);
             return;
         }
         Add("Ollama", "kimi-k2.7-code", "Kimi K2.7 Code", "ollama", "OLLAMA_API_KEY");
@@ -148,7 +152,7 @@ internal sealed class Models
                     var reader = Notes.Reader();
                     Agents = [.. Agents, reader.Id];
                     Bindings.Add(reader.Id, new(reader.Id, reader.Id, null,
-                        new PiDispatcher(store, reader, new PiModel("openai-completions", provider, model))));
+                        new PiDispatcher(store, reader, new PiModel(provider == "Google" ? "google-generative-ai" : "openai-completions", provider, model))));
                 }
                 if (draft == SkillProposal.Mode)
                 {
@@ -156,7 +160,7 @@ internal sealed class Models
                     var author = SkillProposal.Profile(store, directory, (granted, run) => TextClient(granted, run, 1));
                     Agents = [.. Agents, author.Id];
                     Bindings.Add(author.Id, new(author.Id, author.Id, null,
-                        new PiDispatcher(store, author, new PiModel("openai-completions", provider, model))));
+                        new PiDispatcher(store, author, new PiModel(provider == "Google" ? "google-generative-ai" : "openai-completions", provider, model))));
                 }
                 Bind(DirectoryProfile.Agent, "Help with synthetic directory references. Use the lookup for new questions about an entry. Answer from its result. Do not invent codes or include internal tool messages.");
 
@@ -243,7 +247,7 @@ internal sealed class Models
                     { Identity = new AgentIdentity(publicName, publicName) };
                     if (inspecting && Workspace!.Choices[agent] is { Length: > 0 } skills)
                         profile = WorkspaceAgents.Resolve(profile, skills);
-                    dispatcher = new PiDispatcher(store, profile, new PiModel("openai-completions", provider, model));
+                    dispatcher = new PiDispatcher(store, profile, new PiModel(provider == "Google" ? "google-generative-ai" : "openai-completions", provider, model));
                 }
                 Bindings.Add(id, new(id, agent, option with { Configured = dispatcher != null }, dispatcher,
                     [.. tools.Where(tool => tool is not IDeferredTool).Select(tool => tool.Name)]));

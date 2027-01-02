@@ -20,7 +20,7 @@ internal static class LocalContainer
             Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") != "true")
             return 1;
         if (args is ["--health"]) return await Health();
-        if (args is not ([] or ["--ollama"]) || Environment.GetEnvironmentVariables().Keys.Cast<string>()
+        if (args is not ([] or ["--ollama"] or ["--gemini"]) || Environment.GetEnvironmentVariables().Keys.Cast<string>()
             .Any(k => k.StartsWith("AGENTFLETCH_", StringComparison.Ordinal) || k is "OLLAMA_API_KEY" or "OPENROUTER_API_KEY"))
             throw new InvalidOperationException("Use the no-key container or the explicit session option.");
         using var certificate = Load();

@@ -165,6 +165,18 @@ if (args is [_, _, "--research", var scenario])
     return;
 }
 
+if (args is ["--gemini", var googleHome, _])
+{
+    await WebEntry.Run(args, () => new GoogleFixture(Path.Combine(googleHome, "dispatches")));
+    return;
+}
+
+if (args is ["--check-google"])
+{
+    await GoogleFixture.Check();
+    return;
+}
+
 if (args is ["--ollama", var home, _])
 {
     await WebEntry.Run(args, () => new Offline(Path.Combine(home, "dispatches")));

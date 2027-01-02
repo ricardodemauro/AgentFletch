@@ -1522,3 +1522,23 @@ adjacent HTML and TypeScript templates. Keep Markdown, narrow-screen layout and
 interaction states in the shared stylesheet. Keep motion short and optional.
 Check keyboard focus, reduced motion and wide code/tables inside a 320px chat
 with the published browser suite before changing those rules.
+
+### Google Gemini Developer API
+
+Use the [paired setup](Demo/START-HERE.md#optional-google-gemini-session) or start the
+published Linux host with `dotnet AgentFletch.Web.dll --gemini "$PRIVATE_ABSOLUTE_DIRECTORY"`.
+For a fresh private Compose project, use only the app command override `["--gemini"]`.
+Keep the default no-key launch for offline work. No URL, key, proxy credential or model is accepted
+in chat. Keep the existing host TLS/proxy policy and use a trusted network and browser.
+
+The [fixed model menu](https://ai.google.dev/gemini-api/docs/models) avoids an automatic discovery
+request. No fallback. One [streamGenerateContent](https://ai.google.dev/api/generate-content)
+POST per sent message to generativelanguage.googleapis.com with the key in x-goog-api-key.
+The existing 90-second turn, 64 KiB request, 1 MiB SSE and 1,536 maxOutputTokens limits apply.
+Thinking uses provider defaults. Thought text is discarded. Final usage comes from provider metadata
+when available and is not a billing guarantee. Quota, authentication, refusal, unexpected model
+versions and incomplete streams fail the turn without provider error text or automatic retry.
+
+The isolated adapter fixture also tests a single declared function call and the matching response
+with in-memory thought signature. It rejects parallel and incomplete calls. No Gemini tool grant,
+multi-step agent session, background work, Vertex AI or live Google validation is implied.

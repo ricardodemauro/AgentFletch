@@ -16,7 +16,7 @@ interface AgentDetails {
   display?: string; agent: string; kind: string; modelIds: string[]; fixedModel: string | null;
   workspace: string | null; skills: {id: string; label: string; scope: string}[]; direct: string; deferred: string; guidance: string;
 }
-interface ModelOption {readSample?: boolean;revision?: string; id: string; provider: string; model: string; label: string; configured: boolean}
+interface ModelOption {choices?: {id:string; label:string; model:string}[];readSample?: boolean;revision?: string; id: string; provider: string; model: string; label: string; configured: boolean}
 interface Thread { readSample?: boolean; destination?: string; reader?: boolean; display?: string; plannerRecovery?: string | null; archived?: boolean; model: ModelOption | null; kind: "chat" | "handoff" | "linked" | "detached"; id: string; agentId: string; title: string; updated: string; status: string | null }
 interface Message { role: 'user' | 'assistant'; stopReason?: string; content: {type: string; text: string}[] }
 type Mutation = 'prompt' | 'steer' | 'follow_up' | 'abort' | 'clear_queue' | 'drain' | 'recover';

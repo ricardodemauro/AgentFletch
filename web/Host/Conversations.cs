@@ -134,7 +134,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         ? !custom.Available || custom.Destination != null && models.Session?.Allows(id) != true
         : binding is DraftPlanner.Label or CloudPlanner.Label
         ? !_planning.TryGetValue(id, out var session) || session.IsCancellationRequested
-        : SessionOllama.Managed(binding) ? models.Session?.Allows(id) != true
+        : SessionProvider.Managed(binding) ? models.Session?.Allows(id) != true
         : models.Notes is { } notes && binding == notes.Label && !notes.Grant.Active(id);
     public bool StillAuthorized(Summary thread) => CatalogAgent(directory, thread.Id) == thread.Binding && !Archived(thread.Id, thread.Binding);
 
@@ -244,9 +244,9 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
         }
         else if (request.ModelId != null)
             return Results.BadRequest();
-        if (SessionOllama.Managed(target) && models.Session?.CanBind(request.ProviderRevision, session, request.ModelId) != true)
+        if (SessionProvider.Managed(target) && models.Session?.CanBind(request.ProviderRevision, session, request.ModelId) != true)
             return Results.Conflict();
-        if (!SessionOllama.Managed(target) && request.ProviderRevision.HasValue) return Results.BadRequest();
+        if (!SessionProvider.Managed(target) && request.ProviderRevision.HasValue) return Results.BadRequest();
         if (custom)
         {
             try
@@ -275,7 +275,7 @@ internal sealed class Conversations(SqliteAgentStore store, Models models, strin
             Reviews.Label => (await Coordinator.Create(token), Reviews.Marker),
             _ => (await store.CreateThreadAsync(target, token), target)
         };
-        if (SessionOllama.Managed(binding) && models.Session?.Bind(thread.Id, request.ProviderRevision, session, request.ModelId) != true)
+        if (SessionProvider.Managed(binding) && models.Session?.Bind(thread.Id, request.ProviderRevision, session, request.ModelId) != true)
             return Results.Conflict();
         if (models.Notes is { } notes && binding == notes.Label) notes.Grant.Bind(thread.Id);
         if (binding is DraftPlanner.Label or CloudPlanner.Label)

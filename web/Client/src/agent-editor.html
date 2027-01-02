@@ -32,7 +32,7 @@
     } @else if (proposal.provider; as route) {
       <section>Send to {{route.destination}}<pre>{{draft().instructions}}</pre></section>
       <p>When you send, the agent name, ID, instructions, messages and recent chat history go to
-        {{route.loopback ? '127.0.0.1:11434. Locality unverified. The daemon could forward data to the cloud.' : 'Ollama Cloud. Its privacy policy applies.'}}
+        {{route.loopback ? '127.0.0.1:11434. Locality unverified. The daemon could forward data to the cloud.' : route.destination.startsWith('Google') ? 'Google Gemini. Unpaid content may be reviewed by humans and used to improve products. Do not send sensitive information.' : 'Ollama Cloud. Its privacy policy applies.'}}
         Usage metadata may be recorded and charges may apply. Chat history stays on this device too.</p>
       <p>No tools. Saving sends no request to the model. Access ends on replacement, revocation, sign-out, expiry or restart. Review expires in two minutes.</p>
     } @else {
