@@ -19,6 +19,7 @@ internal sealed class ReadTicket : IDisposable
     private readonly CancellationToken _session;
     private readonly CancellationToken _lease;
     private readonly SingleRead _pin;
+    private readonly ReviewedReader.Scope _review;
     private int _used;
     internal CancellationToken Lease => _lease;
     internal Review Pending { get; }
@@ -43,6 +44,8 @@ internal sealed class ReadTicket : IDisposable
             "Check /api/tags and send the displayed system text, question, model tag and read_file schema to 127.0.0.1:11434. " +
             "After one read, send the call, file line, size and digest there too. The daemon could forward data. " +
             "Only approve with cloud disabled and external egress blocked. History retains the result.");
+        _review = new(_session, row.Binding, Pending.Nonce, ReviewedReader.Destination.For(LoopbackOllama.Route),
+            generation, Pending.SystemText, Question, Receipt(FileText, digest));
         _pin = new(root, new(row, model, Question, digest), _session, clock);
     }
 
@@ -55,9 +58,18 @@ internal sealed class ReadTicket : IDisposable
             throw new UnauthorizedAccessException();
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(_lease, request.RequestAborted, cancel);
-        using var client = new ReadTransport(Pending, Current);
+        var scope = new ReviewedReader.Scope(session, Pending.Binding, Pending.Nonce,
+            ReviewedReader.Destination.For(LoopbackOllama.Route), Pending.Model.Generation, Pending.SystemText,
+            Pending.Prompt, Receipt(Pending.Text, Pending.Digest));
+        using var client = new ReviewedReader(scope, new ReviewedReader.Consent(_review),
+            async ct => await Current(ct) ? _review : null,
+            Installed, () => ProviderClient.Transport(true), transport => new ReadTransport(Pending, transport));
         return await _pin.RunAsync(_store, session, _pin.Pending,
-            () => Active() ? (Pending.Model, client) : null, stop.Token, Verify);
+            () => Active() ? (Pending.Model, client) : null, stop.Token, Verify, client.Bind);
+
+        async ValueTask<bool> Installed(CancellationToken ct) =>
+            (await LoopbackOllama.Inventory(ct))?.Contains(
+                new(LoopbackOllama.Route, Pending.Model.Tag, Pending.Model.Digest!)) == true;
 
         bool Active() => !_lease.IsCancellationRequested && !_session.IsCancellationRequested &&
             _settings.LocalSelection(Pending.Model.Generation, _session) is { } local &&
@@ -71,9 +83,13 @@ internal sealed class ReadTicket : IDisposable
         {
             if (history != null && context.CallNumber == 1)
                 await history.Publish(context.Run.ThreadId, Pending.Binding, CancellationToken.None);
-            return await Current(ct) && await client.Installed(ct) ? Pending.Model : null;
+            return await Current(ct) && await Installed(ct) ? Pending.Model : null;
         }
     }
+
+    internal static string Receipt(string text, string digest) =>
+        System.Text.Json.JsonSerializer.Serialize(new AgentFletch.Tools.FileSystem.Page(null, [new AgentFletch.Tools.FileSystem.Line(1, text[..^1])], 1, 1,
+            System.Text.Encoding.UTF8.GetByteCount(text), digest), System.Text.Json.JsonSerializerOptions.Web);
 
     public void Dispose() => _pin.Dispose();
 }
