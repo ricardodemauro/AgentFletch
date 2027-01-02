@@ -1,0 +1,120 @@
+"""Real reader launch on the Linux CI runner's disk. Use its installed ChromeDriver
+via W3C WebDriver. No package/browser download, global trust or remote service.
+"""
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from urllib.request import build_opener, ProxyHandler, Request
+
+from demo import Site, launch, prepare_reader
+
+
+def exercise(site, env, driver):
+    port = None
+    for line in driver.stdout:
+        match = re.search(r'started successfully on port (\d+)', line)
+        if match:
+            port = int(match[1])
+            break
+    assert port
+    http = build_opener(ProxyHandler({}))
+    root = f'http://127.0.0.1:{port}/session'
+
+    def call(path, body=None, method=None):
+        data = None if body is None else json.dumps(body).encode()
+        request = Request(root + path, data, {'Content-Type': 'application/json'}, method=method)
+        with http.open(request, timeout=25) as response:
+            return json.load(response)['value']
+
+    # Pin just this temporary home's HTTPS dev certificate in the disposable browser.
+    pem = subprocess.check_output(['openssl', 'x509', '-in', site.data.parent / 'demo.pem', '-noout', '-pubkey'])
+    der = subprocess.check_output(['openssl', 'pkey', '-pubin', '-outform', 'DER'], input=pem)
+    pin = base64.b64encode(hashlib.sha256(der).digest()).decode()
+    session = call('', {'capabilities': {'alwaysMatch': {'goog:chromeOptions': {'args': [
+        '--headless', '--disable-background-networking', '--ignore-certificate-errors-spki-list=' + pin,
+        '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost', '--no-proxy-server',
+        '--window-size=1280,850']}}}})
+    root += '/' + session['sessionId']
+    call('/timeouts', {'implicit': 10000})
+
+    def element(xpath):
+        result = call('/element', {'using': 'xpath', 'value': xpath})
+        return '/element/' + result['element-6066-11e4-a52e-4f735466cecf']
+
+    def click(xpath):
+        call(element(xpath) + '/click', {})
+
+    def enter(xpath, text):
+        call(element(xpath) + '/value', {'text': text})
+
+    def pair(path):
+        call('/url', {'url': site.origin + path})
+        enter('//input[@aria-label="Pairing code"]', site.code() + '\ue007')
+
+    revision, note = prepare_reader(site, env)
+    (note.parent.parent / 'outside.txt').write_text('forbidden-sentinel')
+    with launch(site, env, '--reader', revision):
+        pair('/settings/workspaces')
+        element('//af-access-settings//p[contains(., "manual")]')
+        click('//button[normalize-space()="Manage agents"]')
+        click('//button[normalize-space()="Create agent" and not(@disabled)]')
+        enter('//*[@id="agent-name"]', 'Reporter')
+        enter('//*[@id="agent-instructions"]', 'Local only')
+        click('//fieldset//input[@type="checkbox"]')
+        click('//select[@id="recipe"]/option[@value="project-brief-v1"]')
+        click('//button[normalize-space()="Review permissions" and not(@disabled)]')
+        element('//dialog//section[contains(., "manual") and contains(., "project-brief-v1")]')
+        click('//button[normalize-space()="Approve and save" and not(@disabled)]')
+        element('//dialog//button[contains(., "Reporter")]')
+        click('//dialog//button[normalize-space()="Close"]')
+        click('//aside/button[contains(., "New chat")]')
+        click('//select[@aria-label="Agent" and not(@disabled)]/option[contains(., "Reporter")]')
+        for command, expected in [('read README.md', 'Tuesday'), ('skill', 'Loaded project-brief-v1'),
+                                  ('read ../outside.txt', 'Not read')]:
+            enter('//textarea[@aria-label="Message" and not(@readonly)]', command + '\ue007')
+            element(f'//article[not(contains(@class,"user")) and contains(., "{expected}")]')
+            element('//span[@role="status" and text()="Ready"]')
+        path = call('/url').removeprefix(site.origin)
+        assert path.startswith('/t/')
+        assert 'forbidden-sentinel' not in call(element('//body') + '/text')
+        call('/goog/cdp/execute', {'cmd': 'Emulation.setDeviceMetricsOverride', 'params': {
+            'width': 320, 'height': 740, 'deviceScaleFactor': 1, 'mobile': True}})
+        call('/url', {'url': site.origin + '/settings/skills'})
+        element('//section[h3[starts-with(normalize-space(), "Custom · Reporter · r1 ·")] and contains(., "project-brief-v1")]')
+        assert call('/execute/sync', {'script': 'const m=document.querySelector("main");'
+                                     'return innerWidth === 320 && m.scrollWidth <= m.clientWidth;', 'args': []})
+    with launch(site, env, '--reader', revision):
+        pair(path)
+        element('//span[@role="status" and text()="Read only"]')
+        element('//article[contains(., "Tuesday")]')
+    call('', method='DELETE')
+    assert note.read_text() == 'The demo opens on Tuesday.\n'
+    with sqlite3.connect(site.data / 'agentfletch.db') as db:
+        assert db.execute('SELECT count(*) FROM Runs').fetchone() == (3,)
+        assert db.execute('SELECT Name FROM ToolInvocations WHERE StartedUtc IS NOT NULL ORDER BY Name').fetchall() == [
+            ('load_skill',), ('read_file',), ('read_file',)]
+
+
+if __name__ == '__main__':
+    with TemporaryDirectory() as directory:
+        home = Path(directory)
+        env = dict(HOME=directory, PATH=os.environ['PATH'], DOTNET_CLI_TELEMETRY_OPTOUT='1',
+                   DOTNET_GENERATE_ASPNET_CERTIFICATE='false', DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE='true')
+        subprocess.run(['dotnet', 'dev-certs', 'https', '-ep', home / 'demo.pem', '--format', 'PEM'],
+                       cwd=home, env=env, stdout=subprocess.DEVNULL, check=True)
+        site = Site(sys.argv[1], home / 'AgentFletch-Reader')
+        site.port, site.origin = 7246, 'https://localhost:7246'
+        with subprocess.Popen(['chromedriver', '--port=0'], env=env, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+            try:
+                exercise(site, env, process)
+            finally:
+                process.terminate()
+    print('Reader grant, scoped read and recipe, refusal and retired history passed.')

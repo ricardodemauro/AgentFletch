@@ -28,6 +28,8 @@ System reports the session expiry estimate, SQLite storage guidance and local di
 
 **Check installed models** refreshes the supported subset of [Ollama tags](https://docs.ollama.com/api/tags) on native numeric loopback. A public tag listing cannot establish access to a cloud account. Ollama Cloud remains unverified. No automatic checks, discovery, inference or retries. **Prepare test chat…** still requires a deliberate Send.
 
+The native Linux reader demo uses a separate launch, pairing and history. Settings explains how to prepare the fixed sample and how to approve or remove its session access. A configured export alone grants nothing. To support another folder later, require a separate operator-approved root and generation, independent read and recipe review, and revalidation at dispatch. A browser path or recipe must never confer filesystem authority. Arbitrary folder registration and recipe installation remain unavailable.
+
 ## Remaining acceptance
 
 - [#256](https://github.com/ricardodemauro/AgentFletch/issues/256) · Providers. Preserve drafts across settings reload without silently transferring text to another destination. Keep discovery limited to approved routes. Same-model reconnect would require reviewed history disclosure, new authorization and reconciliation first. Persistent keys need a separate vault decision.
