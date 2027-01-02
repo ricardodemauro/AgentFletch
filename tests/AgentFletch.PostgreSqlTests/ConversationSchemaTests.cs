@@ -14,7 +14,9 @@ public sealed class ConversationSchemaTests
     {
         using var db = new Probe();
         var sql = db.Database.GenerateCreateScript();
-        Assert.Equal(Conversations.Sql.Trim(), sql.Trim(), ignoreLineEndingDifferences: true);
+        static IEnumerable<string> Commands(string ddl) =>
+            ddl.ReplaceLineEndings("\n").Trim().Split("\n\n\n").Order(StringComparer.Ordinal);
+        Assert.Equal(Commands(Conversations.Sql).Concat(Commands(History.Sql)).Order(StringComparer.Ordinal), Commands(sql));
         var script = Bootstrap.Script(db);
         Assert.Contains(Conversations.Id, script);
         Assert.Contains("af.\"Migrations\"", script);
@@ -52,6 +54,7 @@ public sealed class ConversationSchemaTests
                 Assert.Equal(run.Id, saved.ActiveRunId);
                 Assert.Equal(instant, run.StartedUtc);
                 await ConversationValues.VerifyAsync(reopened);
+                await OwnerPages.CheckAsync((owner, cursor) => PageAsync(store, expected, owner, cursor));
                 await CheckDrift(store, expected);
                 return;
             }
@@ -109,6 +112,25 @@ public sealed class ConversationSchemaTests
             new Bootstrap(root, "1", Transport.MutualTls).OpenAsync(stamp));
     }
 
+    // PostgreSQL equivalent of the unfiltered owner and cursor portion of RunsAsync.
+    private static async Task<Guid[]> PageAsync(Bootstrap store, string stamp, Guid owner, Guid? before)
+    {
+        await using var db = await store.OpenAsync(stamp);
+        return await db.Database.SqlQuery<Guid>($"""
+            SELECT c."RunId" AS "Value"
+              FROM af."ScheduleChanges" c
+              JOIN af."Schedules" s ON s."Id" = c."Schedule"
+              JOIN af."Occurrences" o ON o."Id" = c."AdmittedOccurrence"
+                AND o."Schedule" = c."Schedule" AND o."Revision" = c."Revision"
+             WHERE s."Owner" = {owner} AND c."RunId" IS NOT NULL AND o."State" = 'Admitted'
+               AND (CAST({before} AS uuid) IS NULL OR (c."Recorded", c."Schedule", c."Version") <
+                   (SELECT x."Recorded", x."Schedule", x."Version" FROM af."ScheduleChanges" x
+                       JOIN af."Schedules" y ON y."Id" = x."Schedule" WHERE x."RunId" = {before} AND y."Owner" = {owner}))
+             ORDER BY c."Recorded" DESC, c."Schedule" DESC, c."Version" DESC
+             LIMIT 2
+            """).ToArrayAsync();
+    }
+
     private static async Task CheckDrift(Bootstrap store, string stamp)
     {
         await using var app = await store.OpenAsync(stamp);
@@ -160,5 +182,9 @@ public sealed class ConversationSchemaTests
         Assert.Equal("IX_Runs_ThreadId", error.ConstraintName);
         Assert.Equal(active.Id, (await second.Runs.AsNoTracking().SingleAsync()).Id);
         await ConversationValues.SeedAsync(first);
+        await using var setup = await store.ConnectAsync(true);
+        await OwnerPages.SeedAsync(setup);
+        await using var staleWriter = await store.ConnectAsync(true);
+        await OwnerPages.RetireAsync(setup, staleWriter);
     }
 }

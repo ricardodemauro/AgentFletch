@@ -99,4 +99,14 @@ ordinal cursor with timestamp ties, the last UTC tick before midnight, nullable
 receipt times, embedded NULs, combining and supplementary characters and
 opaque JSON including duplicate keys. These are storage round trips only.
 The PostgreSQL mapping rejects non-UTC offsets and malformed UTF-8 or UTF-16
-payloads. Owner-facing pagination and provider activation remain separate gates.
+payloads. Provider activation remains a separate gate.
+
+The optional second migration covers only the four tables used by the
+[schedule run index](../../src/AgentFletch.Scheduling.Sqlite/RunIndex.cs).
+[Shared vectors](../../tests/AgentFletch.IntegrationTests/OwnerPages.cs)
+compare the SQLite ledger API with a read-only PostgreSQL query after restart.
+They check competing readers, equal timestamps across schedules, version ties,
+foreign and unknown cursors, archival and refusal of a stale update. The
+PostgreSQL fixture grants column reads for this query only. Ownership is a
+query invariant, not a database row security policy. Other filters, actual
+admission, upgrades of populated stores and crash recovery remain unproved.
