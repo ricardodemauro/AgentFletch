@@ -50,8 +50,10 @@ def api():
         with site.running(ollama='loopback'):
             call('/api/session', 204, 'POST', {'code': site.code()})
             assert 'readSample' not in json.loads(call('/api/models'))[0]
+            call(BASE + 'access', 404, 'POST', {})
             call(BASE + 'review', 404, 'POST', {})
         with running(site) as log:
+            call(BASE + 'access', 401, 'POST', {})
             call(BASE + 'review', 401, 'POST', {})
             call('/api/session', 204, 'POST', {'code': site.code()})
             def model():
@@ -59,13 +61,38 @@ def api():
             call('/api/ollama', 204, 'POST', dict(action='enable', revision=model(), route=ROUTE,
                                                    digest=TAG['digest'], consent=True))
             body = dict(generation=model())
-            call(BASE + 'review', 409, 'POST', dict(generation='00000000-0000-0000-0000-000000000001'))
-            call(BASE + 'review', 400, 'POST', dict(body, path='other.txt'))
-            review = json.loads(call(BASE + 'review', 200, 'POST', body))
+            call(BASE + 'access', 409, 'POST', dict(generation='00000000-0000-0000-0000-000000000001'))
+            call(BASE + 'access', 400, 'POST', dict(body, path='other.txt'))
+            def access():
+                offer = json.loads(call(BASE + 'access', 200, 'POST', body))
+                assert set(offer) == {'nonce', 'revision', 'workspace', 'file', 'expiresUtc'}
+                assert offer['workspace'] == 'manual' and offer['file'] == 'README.md'
+                return dict(nonce=offer['nonce'], allowRead=True)
+
+            def prepare():
+                decision = access()
+                review = json.loads(call(BASE + 'review', 200, 'POST', decision))
+                assert review['nonce'] != decision['nonce']
+                call(BASE + 'review', 409, 'POST', decision)
+                return review
+
+            source = site.data / 'manual/README.md'
+            parked = source.with_suffix('.parked')
+            source.rename(parked)
+            decision = access()  # The file does not even exist at the offered path yet.
+            for kwargs in [dict(origin=False), dict(xsrf=False)]:
+                call(BASE + 'review', 403, 'POST', decision, **kwargs)
+            for patch in [dict(allowRead=False), dict(path='other.txt'), dict(consent=True)]:
+                call(BASE + 'review', 409, 'POST', dict(decision, **patch))
+            call(BASE + 'approve', 409, 'POST', dict(nonce=decision['nonce'], consent=True))
+            call(BASE + 'cancel', 204, 'POST', dict(nonce=decision['nonce']))
+            parked.rename(source)
+            call(BASE + 'review', 409, 'POST', decision)
+            review = prepare()
             assert review['text'] == FACT + '\n' and review['model']['digest'] == TAG['digest']
             call(BASE + 'cancel', 204, 'POST', dict(nonce=review['nonce']))
             previous = review
-            review = json.loads(call(BASE + 'review', 200, 'POST', body))
+            review = prepare()
             call(BASE + 'approve', 409, 'POST', dict(review=previous, consent=True))
             approval = dict(review=review, consent=True)
             for kwargs in [dict(origin=False), dict(xsrf=False)]:
@@ -78,7 +105,7 @@ def api():
             thread = json.loads(call(BASE + 'approve', 200, 'POST', approval))['id']
             call(BASE + 'approve', 409, 'POST', approval)
             assert review['nonce'] not in log() and log().count('sample request') == 2
-            review = json.loads(call(BASE + 'review', 200, 'POST', body))
+            review = prepare()
             call('/api/session', 204, 'DELETE')
             call('/api/session', 204, 'POST', {'code': site.code()})
             call(BASE + 'approve', 409, 'POST', dict(review=review, consent=True))
@@ -120,10 +147,13 @@ def journey(browser, width, case):
             button(page, 'Ollama loopback · Set up').click()
             choose(page, ROUTE, TAG)
             menu(page)
-            with page.expect_response('**/read-sample/review') as pending:
-                button(page, 'Review sample README').click()
-            assert pending.value.status == 200
+            button(page, 'Review sample README').click()
             dialog = page.get_by_role('dialog')
+            expect(dialog).to_contain_text('Workspace manual')
+            expect(dialog).not_to_contain_text(FACT)
+            with page.expect_response('**/read-sample/review') as pending:
+                button(dialog, 'Allow local read and preview').click()
+            assert pending.value.status == 200
             consent = dialog.get_by_role('checkbox')
             send = button(dialog, 'Approve and run once')
             expect(send).to_be_disabled()

@@ -25,7 +25,7 @@ internal sealed class ReadTicket : IDisposable
     internal Review Pending { get; }
 
     internal ReadTicket(Owner owner, HttpContext request, SessionProvider settings, SqliteAgentStore store,
-        AgentRevision row, string root, TimeProvider clock, bool shortExpiry = false)
+        AgentRevision row, string root, TimeProvider clock, DateTimeOffset? expiresUtc = null)
     {
         if (!owner.MutationAllowed(request.Request) || !owner.Authorized(request, out _session) ||
             settings.Eligible(_session, out _) is not { } generation ||
@@ -39,7 +39,7 @@ internal sealed class ReadTicket : IDisposable
         var model = new SingleRead.Model(installed.Model, installed.Digest, generation);
         var digest = Document.Hash(System.Text.Encoding.UTF8.GetBytes(FileText));
         Pending = new(Guid.NewGuid(), row.Binding, row.Revision, new AgentIdentity(row.Id.ToString("N"), row.Name).Compose(Instructions),
-            Question, model, "README.md", FileText, digest, clock.GetUtcNow().AddSeconds(shortExpiry ? 2 : 120),
+            Question, model, "README.md", FileText, digest, expiresUtc ?? clock.GetUtcNow().AddSeconds(120),
             "One run before expiry. Up to 90 seconds and two requests of 16 KiB and 512 completion tokens each. " +
             "Check /api/tags and send the displayed system text, question, model tag and read_file schema to 127.0.0.1:11434. " +
             "After one read, send the call, file line, size and digest there too. The daemon could forward data. " +
