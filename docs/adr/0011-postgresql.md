@@ -38,7 +38,7 @@ new partial-commit states. Defer MySQL and multi-host operation.
    graph. Compare the existing SQLite snapshot, migration fixtures, lease and
    admission tests, package consumers and Pi replay. The
    [probe](../../tests/AgentFletch.PostgreSqlTests/ConversationSchemaTests.cs)
-   generates PostgreSQL DDL for conversations only. It exercises quoted predicates
+   generates PostgreSQL DDL for the covered tables. It exercises quoted predicates
    and UTC ticks. The default probe opens no connection. CI also exercises an isolated server.
    Neither enables a PostgreSQL store.
 2. Before activation, test explicit offline provisioning with a separate DDL
@@ -121,3 +121,32 @@ in-memory counter increment, then a simulated lost result leaves a persistent
 uncertain invocation and hold. This does not provide exactly-once external
 delivery. Process lease loss, transport failure during commit and PostgreSQL
 runner integration remain separate gates.
+
+### Operational acceptance matrix
+
+SQLite remains the only selectable store. The disposable server exercises real
+SQL with synthetic data. The closed [commit experiment](https://github.com/ricardodemauro/AgentFletch/pull/316)
+and [single-root recovery experiment](https://github.com/ricardodemauro/AgentFletch/pull/318)
+are design evidence only. Neither is part of this implementation. A test
+adapter for one interrupted root cannot establish that *all* writes and
+dispatches are fenced.
+
+| Boundary | Current evidence | Required before selection |
+| --- | --- | --- |
+| Bootstrap | Fresh isolated cluster, separate roles, schema stamp and loopback mTLS | Reject wrong provider, identity, configuration and populated schema drift before startup. Test explicit stopped upgrade and rollback from backup. |
+| Saved agents | [Shared EF predicates and inserts](../../src/AgentFletch.Storage.Sqlite/RevisionLedger.cs), append-only application privileges and [competing connections](../../tests/AgentFletch.PostgreSqlTests/RevisionRace.cs) | Also fence run start, enqueue, task creation and task admission under the same writer lock. Loading a selection never restores authority. |
+| Conversation and queue | Value vectors and isolated stale row update | Compare public store transcripts, checkpoints, queue preconditions, clear and claim across competing processes. Require the same winning revision and no partial claims. |
+| Host and recovery | Writer barrier and simulated uncertain result | Lose the dedicated connection during work, stop stale dispatch and completion, require process exit and explicit epoch takeover. Interrupt COMMIT, reconcile the exact stamp via an independent connection after the barrier. Recover once, preserve uncertain holds across restart and count effects without retry. |
+| Tasks | Root and run ownership rows only | Exercise real runner and workers with linked and detached children. Race nonce replacement, cancellation, clarification and completion. Reopen with one correlated answer and delivery or an explicit hold. |
+| Schedules | Read-only owner pages | Compare occurrence CAS, grant expiry, reservations, missed slots, cancellation and Quartz projection rebuild after restart. Reject duplicate admission. |
+| Operator path | Separate development database volume | Verify private backup and isolated restore of database plus matching local state. Pair and chat over HTTPS/WSS on native and Compose hosts, prove selected provider, history and no replay. Never fall back to another database. |
+
+The fourth frozen migration adds immutable agent snapshots. Thread creation
+checks the current opaque binding and inserts in one transaction. PostgreSQL
+takes the writer row **before** reading the binding in a separate statement.
+The server test holds an archive open, demonstrates a blocked admission and
+rolls it back. A committed replacement defeats a competing edit, and a
+committed archive defeats a waiting admission. After a server restart a fresh
+test process checks the two admitted historical threads, removed selection
+and terminal archive. This tests concurrent connections and stopped restart,
+not loss of a running owner.

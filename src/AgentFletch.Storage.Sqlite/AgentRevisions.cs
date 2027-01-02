@@ -2,30 +2,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AgentFletch.Storage.Sqlite;
 
-internal sealed partial class ConversationDb
-{
-    public DbSet<AgentRevision> AgentRevisions => Set<AgentRevision>();
-
-    private static void ConfigureRevisions(ModelBuilder model)
-    {
-        var revision = model.Entity<AgentRevision>();
-        revision.HasKey(r => new { r.Id, r.Revision });
-        revision.HasIndex(r => r.Binding).IsUnique();
-        revision.Property(r => r.Name);
-        revision.Property(r => r.Instructions);
-        revision.Property(r => r.ProfileId);
-        revision.Property(r => r.Archived);
-        revision.Property(r => r.Selection);
-        revision.Ignore(r => r.ReadScope);
-    }
-}
-
 public sealed partial class SqliteAgentStore : IAgentRevisionStore
 {
-    private static Task<AgentRevision?> Current(ConversationDb db, Guid id, CancellationToken token) =>
-        db.AgentRevisions.AsNoTracking().Where(r => r.Id == id).OrderByDescending(r => r.Revision)
-            .FirstOrDefaultAsync(token);
-
     public async ValueTask<IReadOnlyList<AgentRevision>> ActiveAgentsAsync(CancellationToken token)
     {
         using var db = new ConversationDb(_options);
@@ -37,7 +15,7 @@ public sealed partial class SqliteAgentStore : IAgentRevisionStore
     public async ValueTask<AgentRevision?> CurrentAgentAsync(Guid id, CancellationToken token)
     {
         using var db = new ConversationDb(_options);
-        return await Current(db, id, token);
+        return await RevisionLedger.Current(db, id, token);
     }
 
     public async ValueTask<AgentRevision?> ReadAgentAsync(string binding, CancellationToken token)
@@ -53,13 +31,8 @@ public sealed partial class SqliteAgentStore : IAgentRevisionStore
         AgentReadScope? selection, CancellationToken token)
     {
         using var db = new ConversationDb(_options);
-        var first = new AgentRevision(Guid.NewGuid(), 1, NewBinding(), name, instructions, profileId, false, selection?.Encode());
-        db.AgentRevisions.Add(first);
-        await db.SaveChangesAsync(token);
-        return first;
+        return await RevisionLedger.CreateAsync(db, name, instructions, profileId, selection, token);
     }
-
-    private static string NewBinding() => AgentRevision.Prefix + Guid.NewGuid().ToString("N");
 
     public ValueTask<AgentRevision> ReviseAgentAsync(Guid id, string expectedBinding, string name, string instructions,
         CancellationToken token) => AppendAsync(id, expectedBinding, name, instructions, false, null, token);
@@ -82,23 +55,11 @@ public sealed partial class SqliteAgentStore : IAgentRevisionStore
     {
         using var db = new ConversationDb(_options);
         using var transaction = await db.Database.BeginTransactionAsync(token);
-        var current = await Current(db, id, token);
-        if (current == null || current.Archived || current.Binding != expected || profileId != null && current.ReadScope != null)
-            throw new InvalidOperationException("Agent revision unavailable.");
-        var next = new AgentRevision(id, checked(current.Revision + 1), NewBinding(),
-            archive ? current.Name : name, archive ? current.Instructions : instructions, profileId ?? current.ProfileId, archive,
-            archive ? current.Selection : selection?.Encode());
-        db.AgentRevisions.Add(next);
-        await db.SaveChangesAsync(token);
+        var next = await RevisionLedger.AppendAsync(db, id, expected, name, instructions, archive, selection, token, profileId);
         await transaction.CommitAsync(token);
         return next;
     }
 
-    private static async ValueTask RequireCurrentAsync(ConversationDb db, string binding, CancellationToken token)
-    {
-        if (!binding.StartsWith(AgentRevision.Prefix, StringComparison.Ordinal)) return;
-        if (!await db.AgentRevisions.AnyAsync(r => r.Binding == binding && !r.Archived &&
-            !db.AgentRevisions.Any(s => s.Id == r.Id && s.Revision > r.Revision), token))
-            throw new InvalidOperationException("Agent revision unavailable.");
-    }
+    private static ValueTask RequireCurrentAsync(ConversationDb db, string binding, CancellationToken token) =>
+        RevisionLedger.RequireCurrentAsync(db, binding, token);
 }

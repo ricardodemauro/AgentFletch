@@ -16,7 +16,7 @@ public sealed class ConversationSchemaTests
         var sql = db.Database.GenerateCreateScript();
         static IEnumerable<string> Commands(string ddl) =>
             ddl.ReplaceLineEndings("\n").Trim().Split("\n\n\n").Order(StringComparer.Ordinal);
-        Assert.Equal(Commands(Conversations.Sql).Concat(Commands(History.Sql)).Concat(Commands(Ownership.Sql)).Order(StringComparer.Ordinal), Commands(sql));
+        Assert.Equal(Commands(Conversations.Sql).Concat(Commands(History.Sql)).Concat(Commands(Ownership.Sql)).Concat(Commands(Revisions.Sql)).Order(StringComparer.Ordinal), Commands(sql));
         var script = Bootstrap.Script(db);
         Assert.Contains(Conversations.Id, script);
         Assert.Contains("af.\"Migrations\"", script);
@@ -56,6 +56,7 @@ public sealed class ConversationSchemaTests
                 await ConversationValues.VerifyAsync(reopened);
                 await OwnerPages.CheckAsync((owner, cursor) => PageAsync(store, expected, owner, cursor));
                 await CheckpointRace.ReopenAsync(reopened);
+                await RevisionRace.ReopenAsync(reopened);
                 await CheckDrift(store, expected);
                 return;
             }
@@ -188,5 +189,6 @@ public sealed class ConversationSchemaTests
         await using var staleWriter = await store.ConnectAsync(true);
         await OwnerPages.RetireAsync(setup, staleWriter);
         await OwnershipProbe.ExerciseAsync(store, stamp);
+        await RevisionRace.ExerciseAsync(store, stamp);
     }
 }

@@ -96,6 +96,7 @@ internal sealed class Bootstrap(string socket, string cluster, Transport transpo
         await db.Database.ExecuteSqlRawAsync(Script(db));
         await db.Database.ExecuteSqlRawAsync("""
             GRANT USAGE ON SCHEMA af TO af_app;
+            GRANT SELECT, INSERT ON af."AgentRevisions" TO af_app;
             GRANT SELECT ON af."Migrations" TO af_app;
             GRANT SELECT, INSERT, UPDATE ON af."Threads", af."Runs" TO af_app;
             GRANT SELECT, INSERT ON af."Messages", af."ToolInvocations" TO af_app;
@@ -138,7 +139,7 @@ internal sealed class Bootstrap(string socket, string cluster, Transport transpo
         var history = await db.Database.SqlQueryRaw<string>("""
             SELECT "MigrationId" AS "Value" FROM af."Migrations" ORDER BY "MigrationId"
             """).ToListAsync();
-        if (history is not [Conversations.Id, History.Id, Ownership.Id]) throw new InvalidDataException("Unexpected migration history.");
+        if (history is not [Conversations.Id, History.Id, Ownership.Id, Revisions.Id]) throw new InvalidDataException("Unexpected migration history.");
         var rows = await db.Database.SqlQueryRaw<string>("""
             WITH objects AS (SELECT * FROM pg_class WHERE relnamespace = 'af'::regnamespace),
             evidence AS (

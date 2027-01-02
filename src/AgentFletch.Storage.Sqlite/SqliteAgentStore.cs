@@ -93,14 +93,9 @@ public sealed partial class SqliteAgentStore : IHandoffStore
         using var db = new ConversationDb(_options);
         using var transaction = agentId.StartsWith(AgentRevision.Prefix, StringComparison.Ordinal)
             ? await db.Database.BeginTransactionAsync(cancellationToken) : null;
-        if (transaction != null && marked) throw new InvalidOperationException("Ordinary chat required.");
-        await RequireCurrentAsync(db, agentId, cancellationToken);
-        var now = DateTimeOffset.UtcNow;
-        var row = new ThreadRow { Id = Guid.NewGuid(), AgentId = agentId, RootId = marked ? agentId : null, CreatedUtc = now, UpdatedUtc = now };
-        db.Threads.Add(row);
-        await db.SaveChangesAsync(cancellationToken);
+        var thread = await RevisionLedger.CreateThreadAsync(db, agentId, marked, cancellationToken);
         if (transaction != null) await transaction.CommitAsync(cancellationToken);
-        return row.Snapshot();
+        return thread;
     }
 
     private static async Task<ThreadRow> FindAsync(ConversationDb db, Guid id, CancellationToken token) =>
