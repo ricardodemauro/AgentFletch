@@ -49,6 +49,99 @@ def enqueue(tab, text, action):
     expect(queue(tab).filter(has_text=text)).to_be_visible()
 
 
+def verify_fences(tab, reply):
+    tab.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    diagram = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 196">
+<title>Weekly builds completed, Monday through Friday</title>
+<defs><linearGradient id="jade"><stop offset="0%" stop-color="#238670"/>
+<stop offset="100%" stop-color="#0d6557"/></linearGradient></defs>
+<path d="M24 148 L456 148" stroke="#b7cfc7"/>
+<g>""" + "".join(
+        f'<rect x="{x-25}" y="{148-v*4}" width="50" height="{v*4}" rx="5" fill="url(#jade)"/>'
+        f'<text x="{x}" y="{137-v*4}" text-anchor="middle" fill="#184b46">{v}</text>'
+        f'<text x="{x}" y="174" text-anchor="middle" font-size="14" fill="#465663">{day}</text>'
+        for x, v, day in zip(range(64, 425, 88), [12, 18, 15, 22, 26], ["Mon", "Tue", "Wed", "Thu", "Fri"])
+    ) + "</g></svg>"
+    code = "const builds = [12, 18, 15, 22, 26];\nconst total = builds.reduce((sum, n) => sum + n, 0);"
+
+    def send(source):
+        count = reply.count()
+        editor(tab).fill(source)
+        editor(tab).press("Enter")
+        expect(reply).to_have_count(count + 1, timeout=TIMEOUT)
+        state(tab, "Ready")
+        return reply.last
+
+    panel = send("## Weekly builds\n\n**93 builds** completed this week. Friday led with 26.\n\n"
+                 f"```svg\n{diagram}\n```\n\n### Calculate the total\n\n```ts\n{code}\n```")
+    image = panel.get_by_role("img", name="Weekly builds completed, Monday through Friday")
+    expect(image).to_be_visible()
+    assert image.evaluate("c => c.getContext('2d').getImageData(160,300,1,1).data[3]") == 255
+    expect(panel.locator('[data-tone=keyword]').first).to_have_text("const")
+    for width in (1280, 390, 320):
+        tab.set_viewport_size({"width": width, "height": 840})
+        assert panel.evaluate("e => e.scrollWidth <= e.clientWidth && document.documentElement.scrollWidth <= innerWidth")
+        if width == 320:
+            assert panel.locator("pre").evaluate("p => p.scrollWidth > p.clientWidth")
+    button(panel, "Show source").press("Enter")
+    expect(panel.locator("pre")).to_have_count(2)
+    for index, expected in enumerate((diagram, code)):
+        assert panel.locator("pre").nth(index).text_content() == expected
+        panel.get_by_role("button", name="Copy source").nth(index).click()
+        tab.wait_for_function("async text => await navigator.clipboard.readText() === text", arg=expected)
+    tab.evaluate("window.chatSocket.close()")
+    state(tab, "Disconnected")
+    button(tab, "Reconnect").click()
+    state(tab, "Ready")
+    expect(image).to_be_visible()
+    tab.reload()
+    state(tab, "Ready")
+    expect(image).to_be_visible()
+    expect(panel.locator("pre")).to_have_count(1)
+    snippets = {"cs": "public class Box {}", "py": "def count(): return 1", "js": "let x = 1;",
+                "json": '{"ok":true}', "sql": "SELECT 1", "sh": "echo hello",
+                "html": "<script>alert(1)</script>", "css": "a { color: red }",
+                "yml": "key: true", "xml": '<node id="x"/>'}
+    sample = send("\n".join(f"```{lang}\n{text}\n```" for lang, text in snippets.items()))
+    for i, expected in enumerate(snippets.values()):
+        block = sample.locator("pre").nth(i)
+        expect(block.locator("span:not([data-tone=''])").first).to_be_visible()
+        assert block.text_content() == expected
+    expect(sample.locator("script,node")).to_have_count(0)
+    sample = send('```html"><img src=https://example.org/x>\n</code><script>bad()</script>\n```\n```svg\n' + diagram)
+    expect(sample.locator("canvas,img,script,[data-tone]")).to_have_count(0)
+    expect(sample).to_contain_text("Close the SVG fence")
+    for first, second in [
+        ('<script>alert(1)</script>', '<g onload="alert(1)"/>'),
+        ('<foreignObject><iframe src="https://example.org"/></foreignObject>', '<animate/>'),
+        ('<g><image href="https://example.org"/></g>', '<style>@import "https://example.org";</style>'),
+        ('<text style="fill:red">x</text>', '<circle r="3" fill="url(https://example.org)"/>'),
+        ('<a href="javascript:bad()"/>', '<defs><linearGradient id="x" href="//example.org"/></defs>'),
+        ('<path d="M0 0L"/>', '<rect width="50000" height="10"/>'),
+        ('<g>'*9 + '</g>'*9, '<g/>'*129),
+        ('</svg><html>', '<text>&amp;</text>'),
+        ('<!DOCTYPE svg SYSTEM "https://example.org">', '<use href="#x"/>'),
+    ]:
+        bad = send("\n".join(f'```svg\n<svg viewBox="0 0 10 10"><circle r="4"/>{bad}</svg>\n```'
+                             for bad in (first, second)))
+        expect(bad.locator(".code-note")).to_have_count(2)
+        expect(bad.locator("canvas,img,object,iframe,svg,script,a")).to_have_count(0)
+    expect(send("```svg\n" + "界"*2800 + "\n```")).to_contain_text("8 KiB")
+    pair_of_charts = f"```svg\n{diagram}\n```\n"*2
+    for _ in range(3):
+        send(pair_of_charts)
+    for restart in (False, True):
+        if restart:
+            tab.reload()
+            state(tab, "Ready")
+        expect(reply.locator("canvas")).to_have_count(6)
+        expect(reply.last.locator("pre")).to_have_count(2)
+        assert reply.last.locator("pre").first.text_content() == diagram
+        reply.first.scroll_into_view_if_needed()
+        reply.last.scroll_into_view_if_needed()
+        expect(reply.locator("canvas")).to_have_count(6)
+
+
 def verify_markdown(site, browser):
     context = browser.new_context(ignore_https_errors=True, has_touch=True, viewport={"width": 1280, "height": 900})
     tab = context.new_page()
@@ -100,6 +193,10 @@ def verify_markdown(site, browser):
         tab.get_by_label("Agent", exact=True).select_option("Echo")
         source = r"""## Trip plan
 
+```svg
+<svg viewBox="0 0 10 10"><circle r="4"/></svg>
+```
+
 > *Note* and ~~old~~ `code`
 
 - Pack
@@ -127,7 +224,7 @@ def verify_markdown(site, browser):
         editor(tab).fill(source)
         editor(tab).press("Enter")
         expect(stream).to_contain_text("Departure station")
-        expect(stream.locator("table")).to_have_count(0)
+        expect(stream.locator("table,canvas")).to_have_count(0)
         log = tab.get_by_role("main", name="Conversation history")
         tab.wait_for_function("document.querySelector('main').scrollTop > 50")
         log.evaluate("el => el.scrollTop = 10")
@@ -184,6 +281,7 @@ def verify_markdown(site, browser):
                 if width < 400:
                     assert region.evaluate("el => { el.scrollLeft = 60; return el.scrollLeft > 0; }")
             expect(editor(tab)).to_be_in_viewport()
+        verify_fences(tab, reply)
         overflow = "**unparsed** " + "|" * 3800
         editor(tab).fill(overflow)
         editor(tab).press("Enter")

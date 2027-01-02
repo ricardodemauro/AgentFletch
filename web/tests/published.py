@@ -205,8 +205,9 @@ def verify_notices(output):
     angular = (notices / "3rdpartylicenses.txt").read_text(encoding="utf-8")
     assert set(re.findall(r'^Package: (\S+)\nLicense: "([^"]+)"', angular, re.MULTILINE)) == {
         ("@angular/common", "MIT"), ("@angular/core", "MIT"), ("@angular/platform-browser", "MIT"),
-        ("marked", "MIT"), ("rxjs", "Apache-2.0"), ("tslib", "0BSD")}
+        ("highlight.js", "BSD-3-Clause"), ("marked", "MIT"), ("rxjs", "Apache-2.0"), ("tslib", "0BSD")}
     assert (web / "Client/node_modules/marked/LICENSE").read_text(encoding="utf-8").strip() in angular
+    assert (web / "Client/node_modules/highlight.js/LICENSE").read_text(encoding="utf-8").strip() in angular
 
     # DependencyModel 10.0.16 ships this notice with CRLF. Compare the original bytes.
     runtime = (notices / "THIRD-PARTY-NOTICES.TXT").read_bytes()
@@ -485,6 +486,8 @@ def verify(site):
     files = [str(p.relative_to(site.output / 'wwwroot')) for p in (site.output / 'wwwroot').rglob('*')]
     assert files.count('starship.svg') == 1
     files.remove('starship.svg')
+    worker, = [name for name in files if re.fullmatch(r"worker-[\w-]+\.js", name)]
+    files.remove(worker)
     assert len(files) == 3 and all(re.fullmatch(r'index\.html|main-[\w-]+\.js|styles-[\w-]+\.css', p) for p in files)
     with site.running():
         get = site.request
