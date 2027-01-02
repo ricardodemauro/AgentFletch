@@ -47,15 +47,16 @@
       @if (cloud.readSample && cloud.configured && !providerStale()) {
         <af-read-sample [generation]="cloud.revision!" (expired)="accessEnded()" (completed)="openSample($event)" />
       }
-      @if (cloud.workspace) {
+      @if (!cloud.workspace) {
+      <af-ollama-settings [google]="cloud.choices" [loopback]="loopback()" [model]="cloud.model" [configured]="cloud.configured" [revision]="cloud.revision!"
+        (changed)="providerChanged()" (expired)="accessEnded()" />
+      }
+    }
+    @if (hasSchedules()) {
         <button (click)="settings()" [attr.aria-current]="settingsOpen() ? 'page' : null">
           <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>
           Settings
         </button>
-      } @else {
-      <af-ollama-settings [google]="cloud.choices" [loopback]="loopback()" [model]="cloud.model" [configured]="cloud.configured" [revision]="cloud.revision!"
-        (changed)="providerChanged()" (expired)="accessEnded()" />
-      }
     }
     <footer><i>O</i>Owner
       <button (click)="logout()" [disabled]="signOutState() === 'pending'">{{signOutState() === 'pending' ? 'Signing out…' : 'Sign out'}}</button>
@@ -64,7 +65,7 @@
   <section class="workspace" [attr.inert]="drawer() ? '' : null">
     <header>
       <button #menu class="mobile" aria-label="Conversations" [attr.aria-expanded]="drawer()" (click)="toggleDrawer(newChat)"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h13"/></svg></button>
-      @if (settingsOpen()) { <b>Settings</b><span class="tag">Providers</span> }
+      @if (settingsOpen()) { <b>Settings</b> }
       @else if (schedulePath()) { <b>Schedules</b><span class="tag">Local</span> }
       @else {
       @if (active()) { <b>{{agentLabel()}}</b> }
@@ -104,10 +105,22 @@
     @if (signOutWarning && !drawer()) { <p class="mobile column" role="alert">{{signOutWarning}}</p> }
     @if (providerStale()) { <p class="notice" role="alert">{{sessionModel()?.workspace ? 'Provider' : sessionModel()?.choices ? 'Gemini' : 'Ollama'}} settings changed. Copy unsent work and reload before using {{sessionModel()?.workspace ? 'Provider' : sessionModel()?.choices ? 'Gemini' : 'Ollama'}}.</p> }
     @if (settingsOpen()) {
-      <main tabindex="0" aria-label="Provider preferences">
-        @if (sessionModel(); as current) {
+      <main tabindex="0" aria-label="Settings">
+        <div class="providers">
+          <div role="group" aria-label="Settings sections" class="settings-tabs">
+            @for (tab of settingsTabs(); track tab) {
+              <button [attr.aria-current]="settingsPage() === tab.toLowerCase() ? 'page' : null" (click)="settings(true,tab.toLowerCase())">{{tab}}</button>
+            }
+          </div>
+          @if (settingsPage() !== 'providers') {
+            @if (error()) { <p role="alert">{{error()}}</p> }
+            @else {
+            @for (page of [settingsPage()]; track page) {
+              <af-access-settings [page]="page" [agents]="agents()" [expires]="expires()" (manage)="openAgents()" (expired)="accessEnded()" />
+            }
+            }
+          } @else if (sessionModel(); as current) {
           @if (current.workspace; as config) {
-            <div class="providers">
               <h1>Model providers</h1>
               <p>Outline works offline without a key. Choose one connection for new Assistant and Editor chats. Saved agents need separate approval.</p>
               <section>
@@ -132,10 +145,10 @@
                   <af-ollama-settings [unified]="true" [loopback]="true" [model]="current.model" [configured]="current.configured && loopback()" [revision]="current.revision!" (changed)="providerChanged()" (expired)="accessEnded()" />
                 } @else { <p>Host loopback is unavailable inside Docker.</p> }
               }
-              <button (click)="select()">Back to chat</button>
-            </div>
+            }
           }
-        }
+          <button (click)="select()">Back to chat</button>
+        </div>
       </main>
     } @else if (schedulePath()) {
       @for (path of [schedulePath()]; track path) {

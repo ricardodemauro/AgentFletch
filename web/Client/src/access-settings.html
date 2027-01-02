@@ -1,0 +1,49 @@
+@if (status() === 'loading') { <p role="status">Checking local settings…</p> }
+@else if (status() === 'failed') {
+  <p role="alert">Could not verify these settings. Check your connection and reopen the page.</p>
+} @else if (host(); as system) {
+  <h1>System</h1>
+  <section>
+    <h2>Paired owner</h2>
+    <p>Session expires around {{expires()}} on this device. Sign out from the sidebar to end access now.</p>
+    <p>Local SQLite · {{system.container ? 'Docker volumes' : 'Private host folder'}}</p>
+  </section>
+  <h2>Backup and recovery</h2>
+  @if (system.container) {
+    <p>Stop the app with <code>docker compose stop</code>. Keep both state and identity volumes private. Back up both together and restore only while stopped. Never prune these volumes.</p>
+  } @else {
+    <p>Stop the host first. Copy the entire private data folder for this launch, including its access permissions. Restore into a separate private folder while stopped and keep the original.</p>
+  }
+  <p>Pair again after restart. Check history before resending an interrupted request. Session credentials are never restored.</p>
+  <h2>Local diagnostics</h2>
+  <p>Operational console logs {{system.logs ? 'enabled' : 'off'}} · Local metrics and traces {{system.telemetry ? 'enabled' : 'off'}}.</p>
+  <p>AgentFletch does not upload diagnostics. Keep backups, logs and pairing codes private. Report problems using synthetic steps only.</p>
+} @else {
+  @let skills = page() === 'skills';
+  <h1>{{skills ? 'Skills' : 'Workspaces'}}</h1>
+  <p>{{skills ? 'Recipes guide an agent. They cannot grant tools, file access or permission to send data.' : 'The host chooses which folders to offer. Only approved aliases are shown here.'}}</p>
+  <section>
+    <h2>Available for saved agents</h2>
+    @if (menu(); as offer) {
+      @if (skills) {
+        @for (id of offer.skills; track id) { <p>{{id}}</p> }
+        @empty { <p>No recipes offered.</p> }
+      } @else {
+        <p>{{offer.alias}} · Read-only. No writes, external requests or directory browsing.</p>
+      }
+      <p>Choose an agent, select session permissions and review the exact change. Access ends on sign-out or restart.</p>
+    } @else {
+      <p>No {{skills ? 'recipes' : 'folders'}} offered for saved agents in this launch. A separate operator-approved reader export is required.</p>
+    }
+    <button class="primary" (click)="manage.emit()">Manage agents</button>
+  </section>
+  <h2>Current assignments</h2>
+  @for (item of assignments(); track item.agent) {
+    <section>
+      <h3>{{item.display || item.agent}}</h3>
+      @if (skills) {
+        @for (recipe of item.skills; track $index) { <p>{{recipe.label}} · {{recipe.id}} · {{recipe.scope}}</p> }
+      } @else { <p>{{item.workspace}} · {{item.direct}}</p> }
+    </section>
+  } @empty { <p>No current agent has {{skills ? 'a visible skill' : 'a workspace'}}.</p> }
+}

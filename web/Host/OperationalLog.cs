@@ -9,6 +9,7 @@ internal sealed class OperationalLog : IDisposable
     private readonly ILoggerFactory? factory;
     private readonly ILogger? log;
     private readonly bool diagnostics;
+    internal bool Enabled => log != null;
     public OperationalLog(bool diagnostics = false)
     {
         this.diagnostics = diagnostics;

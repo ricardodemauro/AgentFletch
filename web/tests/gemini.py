@@ -140,6 +140,21 @@ def workspace(site, fixture, browser):
         expect(editor(tab)).to_have_value('')
         expect(tab.get_by_label('Agent', exact=True)).to_have_value('Outline')
         settings()
+        button(tab, 'Workspaces').press('Enter')
+        expect(tab.locator('main')).to_contain_text('No folders offered')
+        button(tab, 'Skills').click()
+        expect(tab.locator('main')).to_contain_text('No recipes offered')
+        button(tab, 'Manage agents').click()
+        expect(screen).to_contain_text('No saved agents')
+        button(tab, 'Close').click()
+        expect(tab).to_have_url(site.origin + '/settings/skills')
+        button(tab, 'System').click()
+        tab.reload()
+        expect(tab.locator('main')).to_contain_text('Local SQLite')
+        expect(tab.locator('main')).to_contain_text('Operational console logs enabled · Local metrics and traces enabled')
+        assert str(site.data) not in tab.locator('main').inner_text()
+        button(tab, 'Providers').click()
+        assert not log.exists()
         button(tab, 'Ollama Cloud · Set up').click()
         tab.get_by_label('Ollama API key', exact=True).fill('invalid')
         dialog = tab.get_by_role('dialog')
@@ -204,7 +219,9 @@ def api(site, fixture, mode='gemini'):
     with site.running(fixture, ollama=mode):
         call = site.request
         call(endpoint, 401, 'POST', {})
+        call('/api/system', 401)
         call('/api/session', 204, 'POST', {'code': site.code()})
+        assert json.loads(call('/api/system')) == {'container': False, 'logs': False, 'telemetry': False}
         revision = json.loads(call('/api/models'))[0]['revision']
         body = dict(action='enable', key=KEY, route='v1/gemini/' + FAST, consent=True, revision=revision)
         for change in [dict(route='other'), dict(endpoint='fake'), dict(consent=False)]:

@@ -124,6 +124,17 @@ def browser_check(site):
                 button(page, 'Assign to Outline').click()
                 expect(page.locator('.report.outline').last).to_have_text(result, timeout=15000)
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+            settings = context.new_page()
+            settings.set_viewport_size({'width': 320, 'height': 720})
+            settings.goto(site.origin + '/settings/skills')
+            assignments = settings.locator('af-access-settings')
+            for name in ['Alpha', 'Beta']:
+                expect(assignments.locator('section').filter(has_text=name)).to_contain_text('delegation-v1')
+            assert 'Ignored' not in assignments.inner_text()
+            assert settings.locator('main').evaluate('e => e.scrollWidth <= e.clientWidth')
+            button(settings, 'Workspaces').click()
+            expect(assignments).to_contain_text('No folders offered')
+            settings.close()
             link = desktop.url
             waiting = context.new_page()
             waiting.goto(site.origin)

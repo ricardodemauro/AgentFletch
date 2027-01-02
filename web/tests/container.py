@@ -41,6 +41,7 @@ def smoke():
             get('/api/session', 403, 'POST', code, xsrf=False)
             get('/api/session', 204, 'POST', code)
             model, = json.loads(get('/api/models'))
+            assert json.loads(get('/api/system'))['container'] is True
             assert not model['configured'] and not model['workspace']['allowLocal']
             get('/api/provider', 400, 'POST', dict(action='inspect', revision=model['revision']))
             if first:
