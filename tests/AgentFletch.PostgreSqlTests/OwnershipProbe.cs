@@ -8,7 +8,7 @@ namespace AgentFletch.PostgreSqlTests;
 
 internal static class OwnershipProbe
 {
-    private static async Task<IDbContextTransaction> EnterAsync(ConversationModel db)
+    internal static async Task<IDbContextTransaction> EnterAsync(ConversationModel db)
     {
         var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
         try
@@ -43,7 +43,7 @@ internal static class OwnershipProbe
         return new CheckpointRace(Open, EnterAsync, Prove, ObserveWaitAsync).ExerciseAsync();
     }
 
-    private static async Task ObserveWaitAsync(ConversationModel writer)
+    internal static async Task ObserveWaitAsync(ConversationModel writer)
     {
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         while (!await writer.Database.SqlQueryRaw<bool>("""

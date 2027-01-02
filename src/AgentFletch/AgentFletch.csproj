@@ -3,6 +3,7 @@
     <Description>Standalone .NET agent runner with streaming, typed native tools and IChatClient.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="AgentFletch.PostgreSqlTests" />
     <InternalsVisibleTo Include="AgentFletch.Tools.FileSystem" />
     <PackageReference Include="Microsoft.Extensions.AI.Abstractions" />
   </ItemGroup>

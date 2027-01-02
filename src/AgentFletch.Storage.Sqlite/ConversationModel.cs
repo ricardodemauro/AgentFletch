@@ -5,6 +5,7 @@ namespace AgentFletch.Storage.Sqlite;
 
 internal abstract class ConversationModel(DbContextOptions options) : DbContext(options)
 {
+    public DbSet<AgentRevision> AgentRevisions => Set<AgentRevision>();
     public DbSet<HandoffRow> Handoffs => Set<HandoffRow>();
     public DbSet<ThreadRow> Threads => Set<ThreadRow>();
     public DbSet<RunRow> Runs => Set<RunRow>();

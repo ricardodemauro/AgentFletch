@@ -21,6 +21,7 @@ internal sealed class Probe(string? connection = null) : ConversationModel(new D
         ConfigureConversations(model);
         ScheduleHistory.Configure(model);
         OwnershipMapping.Configure(model);
+        RevisionLedger.ConfigureRevisions(model);
         model.Entity<ScheduleRow>().ToTable("Schedules", t => t.HasCheckConstraint("CK_Schedule",
             "\"Version\" >= \"Revision\" AND \"Revision\" > 0 AND \"Generation\" >= 0 AND \"Generation\" <= \"Version\" AND \"State\" IN ('Pending','Paused','Planning','Archived')"));
         model.Entity<OccurrenceRow>().HasIndex(r => new { r.Schedule, r.State }).IsUnique().HasFilter("\"State\" IN ('Planned','Waiting')");

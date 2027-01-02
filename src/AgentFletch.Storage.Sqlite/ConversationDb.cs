@@ -12,7 +12,7 @@ internal sealed partial class ConversationDb(DbContextOptions<ConversationDb> op
     {
         ConfigureTasks(model);
         ConfigureSchedules(model);
-        ConfigureRevisions(model);
+        RevisionLedger.ConfigureRevisions(model);
         ConfigureConversations(model);
         model.Entity<RunRow>().HasIndex(r => r.ThreadId).IsUnique().HasFilter($"Status = {(int)RunStatus.Running}");
         model.Entity<InputRow>().ToTable(t =>
