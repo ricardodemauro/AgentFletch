@@ -38,8 +38,8 @@ internal static class CommitLoss
             var directory = Environment.GetEnvironmentVariable(after ? "AF_REPLY_SOCKET" : "AF_REQUEST_SOCKET") ?? "";
             var relay = new Bootstrap(directory, cluster);
             // Validate both private socket paths before binding.
-            _ = relay.Connection(false);
-            _ = store.Connection(false);
+            relay.RequirePrivateSocket();
+            store.RequirePrivateSocket();
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             using var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
             listener.Bind(new UnixDomainSocketEndPoint(Path.Join(directory, ".s.PGSQL.55432")));

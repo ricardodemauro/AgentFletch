@@ -119,7 +119,7 @@ commit or rollback. A separate statement reads the exact operation after the
 barrier. A stale owner cannot update the run. Competing claims permit one
 in-memory counter increment, then a simulated lost result leaves a persistent
 uncertain invocation and hold. This does not provide exactly-once external
-delivery. Process lease loss, transport failure during commit and PostgreSQL
+delivery. Process lease loss, remote failover and PostgreSQL
 runner integration remain separate gates.
 
 The [commit loss probe](../../tests/AgentFletch.PostgreSqlTests/CommitLoss.cs)

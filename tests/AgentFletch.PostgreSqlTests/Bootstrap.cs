@@ -48,14 +48,20 @@ internal sealed class Bootstrap(string socket, string cluster, Transport transpo
     internal static string Script(Probe db) => db.GetService<IMigrator>()
         .GenerateScript(options: MigrationsSqlGenerationOptions.NoTransactions);
 
+    internal void RequirePrivateSocket()
+    {
+        _ = Connection(false);
+        if (!OperatingSystem.IsLinux() || new DirectoryInfo(socket).LinkTarget != null ||
+            File.GetUnixFileMode(socket) != (UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute))
+            throw new InvalidDataException("Private socket required.");
+    }
+
     internal async Task<Probe> ConnectAsync(bool provision)
     {
         var db = new Probe(Connection(provision));
         try
         {
-            if (!OperatingSystem.IsLinux() || new DirectoryInfo(socket).LinkTarget != null ||
-                File.GetUnixFileMode(socket) != (UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute))
-                throw new InvalidDataException("Private socket required.");
+            RequirePrivateSocket();
             await db.Database.OpenConnectionAsync();
             var identity = await db.Database.SqlQueryRaw<string>("""
                 SELECT c.system_identifier::text AS "Value"
