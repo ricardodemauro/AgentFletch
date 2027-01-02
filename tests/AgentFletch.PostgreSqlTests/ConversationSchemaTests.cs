@@ -40,6 +40,11 @@ public sealed class ConversationSchemaTests
             var cluster = Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_SYSTEM") ?? "";
             var store = new Bootstrap(root, cluster);
             var mode = Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_MODE");
+            if (mode is "prepare" or "reject" or "confirm" or "absent" or "proof")
+            {
+                await QueueOutcome.CheckAsync(store, Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_STAMP") ?? "", mode);
+                return;
+            }
             if (mode is "hold" or "contend" or "orphan" or "inspect" or "check-hold")
             {
                 var expected = Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_STAMP") ?? "";

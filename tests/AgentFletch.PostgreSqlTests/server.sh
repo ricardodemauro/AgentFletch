@@ -55,6 +55,19 @@ failed=0
 wait "$left" || failed=1
 wait "$right" || failed=1
 [[ $failed == 0 ]]
+# Coordination only, outside af. A deferred constraint makes COMMIT wait without
+# changing application constraints or sending any protocol bytes through a relay.
+admin -d fletch <<'SQL'
+CREATE SCHEMA coordination;
+CREATE TABLE coordination.parent(id integer PRIMARY KEY);
+CREATE TABLE coordination.waiter(id integer REFERENCES coordination.parent(id) DEFERRABLE INITIALLY DEFERRED);
+INSERT INTO coordination.parent VALUES (1), (2);
+GRANT USAGE ON SCHEMA coordination TO af_app;
+GRANT SELECT, UPDATE ON coordination.parent TO af_app;
+GRANT INSERT ON coordination.waiter TO af_app;
+SQL
+AGENTFLETCH_TEST_CLUSTER="$root" AGENTFLETCH_TEST_SYSTEM="$system" AGENTFLETCH_TEST_STAMP="$(< "$root/stamp")" \
+    python3 tests/AgentFletch.PostgreSqlTests/commit-window.py "$bin/psql"
 # Stop the private cluster while a live owner holds an uncommitted checkpoint.
 owner() {
     AGENTFLETCH_TEST_CLUSTER="$root" AGENTFLETCH_TEST_SYSTEM="$system" AGENTFLETCH_TEST_MODE="$1" \
@@ -105,7 +118,8 @@ CONF
     control restart -m fast
     exercise "$identity" "$(< "$root/stamp")"
 done
+owner proof
 owner check-hold
 exercise reopen "$(< "$root/stamp")"
-result=$(admin -d fletch -c 'SELECT count(*) FROM af."Runs" r JOIN af."Threads" t ON r."Id" = t."ActiveRunId" AND r."ThreadId" = t."Id" WHERE t."Revision" = 1 AND t."AgentId" <> $$QueueProbe$$')
+result=$(admin -d fletch -c 'SELECT count(*) FROM af."Runs" r JOIN af."Threads" t ON r."Id" = t."ActiveRunId" AND r."ThreadId" = t."Id" WHERE t."Revision" = 1 AND t."AgentId" NOT IN ($$QueueProbe$$, $$CommitProbe$$)')
 [[ $result == 1 ]]
