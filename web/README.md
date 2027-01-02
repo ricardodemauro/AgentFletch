@@ -756,7 +756,7 @@ absolute M/L/C/Q/Z paths and solid colors. Horizontal linear gradients in defs c
 rectangles and ellipses by local ID. Use a title for readers who cannot see the diagram.
 The preview approximates text layout. No HTML, images, styles, links, scripts, animations,
 entities or external references. Unsupported input remains code. Limits include two previews
-per Markdown block, 8 KiB each, 128 elements, eight drawing levels, 1,024 characters per path
+per Markdown block and six across the page, 8 KiB each, 128 elements, eight drawing levels, 1,024 characters per path
 and a 2,048-unit viewport limit per side.
 
 Use csharp, python, javascript, typescript, json, sql, bash, html, css, yaml or xml fences.

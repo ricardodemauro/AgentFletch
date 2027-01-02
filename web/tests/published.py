@@ -486,8 +486,8 @@ def verify(site):
     files = [str(p.relative_to(site.output / 'wwwroot')) for p in (site.output / 'wwwroot').rglob('*')]
     assert files.count('starship.svg') == 1
     files.remove('starship.svg')
-    assert sum(bool(re.fullmatch(r"worker-[\w-]+\.js", name)) for name in files) == 1
-    files = [name for name in files if not name.startswith("worker-")]
+    worker, = [name for name in files if re.fullmatch(r"worker-[\w-]+\.js", name)]
+    files.remove(worker)
     assert len(files) == 3 and all(re.fullmatch(r'index\.html|main-[\w-]+\.js|styles-[\w-]+\.css', p) for p in files)
     with site.running():
         get = site.request

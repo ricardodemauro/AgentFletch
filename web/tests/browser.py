@@ -127,6 +127,19 @@ def verify_fences(tab, reply):
         expect(bad.locator(".code-note")).to_have_count(2)
         expect(bad.locator("canvas,img,object,iframe,svg,script,a")).to_have_count(0)
     expect(send("```svg\n" + "界"*2800 + "\n```")).to_contain_text("8 KiB")
+    pair_of_charts = f"```svg\n{diagram}\n```\n"*2
+    for _ in range(3):
+        send(pair_of_charts)
+    for restart in (False, True):
+        if restart:
+            tab.reload()
+            state(tab, "Ready")
+        expect(reply.locator("canvas")).to_have_count(6)
+        expect(reply.last.locator("pre")).to_have_count(2)
+        assert reply.last.locator("pre").first.text_content() == diagram
+        reply.first.scroll_into_view_if_needed()
+        reply.last.scroll_into_view_if_needed()
+        expect(reply.locator("canvas")).to_have_count(6)
 
 
 def verify_markdown(site, browser):

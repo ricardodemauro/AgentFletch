@@ -1,4 +1,4 @@
-import { Component, computed, effect, Directive, ElementRef, inject, input, Input, signal } from '@angular/core';
+import { Component, computed, effect, Directive, Injectable, ElementRef, inject, input, Input, signal } from '@angular/core';
 import type { Tokens } from 'marked';
 import { diagram, type Diagram } from './diagram';
 
@@ -18,6 +18,13 @@ function closed(raw: string) {
   return !!(lines.length > 1 && open && end && end[1].startsWith(open[1]));
 }
 
+// One budget shared by the whole page, including restored messages. Never
+// evict a preview while someone is reading it.
+@Injectable({providedIn:'root'})
+class PreviewBudget {
+  active = 0;
+}
+
 @Directive({selector: 'canvas[afPixels]'})
 class Pixels {
   private canvas = inject(ElementRef<HTMLCanvasElement>).nativeElement;
@@ -25,6 +32,7 @@ class Pixels {
     this.canvas.width = image.width;
     this.canvas.height = image.height;
     this.canvas.getContext('2d')!.drawImage(image, 0, 0);
+    image.width = image.height = 0;
   }
 }
 
@@ -58,15 +66,26 @@ export class CodeBlock {
   label = computed(() => labels.get(this.block().lang?.trim().toLowerCase() ?? '') ?? 'Text');
   expanded = signal(false);
   status = signal<{source:string; message:string} | null>(null);
-  preview = computed<Diagram | null>(() => {
+  private budget = inject(PreviewBudget);
+  preview = signal<Diagram | null>(null);
+  private paint(): Diagram | null {
     const block = this.block();
     if (this.label() !== 'SVG' || this.streaming()) return null;
     if (!closed(block.raw)) return {reason:'Close the SVG fence on its own line.'};
     if (block.limited) return {reason:'Only the first two SVG blocks per reply can be previewed.'};
+    if (this.budget.active >= 6) return {reason:'Six previews are already open. Use the source below.'};
     return diagram(block.text);
-  });
+  }
   tokens = signal<Span[] | null>(null);
   constructor() {
+    effect(cleanup => {
+      const diagram = this.paint();
+      if (diagram?.pixels) {
+        this.budget.active++;
+        cleanup(() => { this.budget.active--; });
+      }
+      this.preview.set(diagram);
+    });
     effect(cleanup => {
       this.tokens.set(null);
       const label = this.label();
