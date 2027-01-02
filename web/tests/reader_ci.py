@@ -222,15 +222,30 @@ def exercise(site, env, driver):
                 path = call('/url').removeprefix(site.origin)
                 assert path.startswith('/t/')
                 if not mobile:
+                    guide_path = path
                     call('/back', {})
                     element('//article[contains(., "Original conversation")]')
                     assert call('/url') == original
                     assert call(element(composer) + '/property/value') == 'Local unsent draft'
+            assert path != guide_path
+            call('/url', {'url': site.origin + '/agents'})
+            click('//button[contains(@class, "entry") and contains(., "Guide reader")]')
+            click('//*[@id="archive-agent"]')
+            click('//button[normalize-space()="Confirm archive" and not(@disabled)]')
+            element('//p[@role="status" and contains(., "Archived.")]')
+            element('//af-read-sample[label[contains(., "Notice reader")]]')
+            assert 'Guide reader' not in call(element('//af-agent-editor') + '/text')
             assert log().count('google request') == log().count('sample request') == 2
         with read_sample.running(site, 'manifest') as log:
             pair(path)
             element(result)
             element('//span[@role="status" and text()="Read only"]')
+            call('/url', {'url': site.origin + guide_path})
+            element(f'//article[contains(., "{read_sample.CITED}")]')
+            element('//span[@role="status" and text()="Read only"]')
+            call('/url', {'url': site.origin + '/agents'})
+            click('//button[contains(@class, "entry") and contains(., "Notice reader")]')
+            element('//p[contains(., "no current file assignment")]')
             assert 'sample request' not in log() and 'google request' not in log()
         with sqlite3.connect(site.data / 'agentfletch.db') as db:
             assert db.execute('SELECT count(*) FROM Runs').fetchone() == (3,)

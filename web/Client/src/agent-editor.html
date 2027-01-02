@@ -106,6 +106,8 @@
       <p>One read of {{access().alias}}/README.md per approved run. Review the destination before sharing. Archive to revoke.</p>
     } @else if (access().alias || access().skill) {
       <p class="hint">Local reader · Scripted commands only. Ignores saved instructions. No network or writes.</p>
+    } @else if (profile() === once) {
+      <p>Reviewed reader · no current file assignment. No model requests are available.</p>
     } @else if (profile()) {
     <p class="hint">Local Outline · {{available() ? 'No key' : 'Disabled'}}<br>Numbers lines deterministically. It ignores saved instructions. No files, tools, skills or network.</p>
     }
