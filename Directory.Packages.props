@@ -3,6 +3,8 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup>
+    <PackageVersion Include="OpenTelemetry" Version="[1.22.0]" />
+    <PackageVersion Include="Quartz" Version="[4.10.1]" />
     <PackageVersion Include="Microsoft.Extensions.AI.Abstractions" Version="10.11.1" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16" />

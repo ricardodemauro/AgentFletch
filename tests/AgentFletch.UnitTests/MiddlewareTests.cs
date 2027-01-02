@@ -272,6 +272,7 @@ public partial class ToolLoopTests
         Assert.Equal(RunStatus.Completed, result.Run.Status);
         Assert.Single(_tool.Calls);
         Assert.Collection(model.Requests[1].Messages,
+            message => Assert.Equal(agent.SystemInstructions, message.Text),
             message => Assert.Equal("first", message.Text),
             message => Assert.Equal("A", Assert.IsType<FunctionCallContent>(Assert.Single(message.Contents)).CallId),
             message => Assert.Equal("A", Assert.IsType<FunctionResultContent>(Assert.Single(message.Contents)).CallId),
@@ -310,6 +311,6 @@ public partial class ToolLoopTests
         Assert.Equal(RunStatus.Completed, result.Run.Status);
         var snapshot = await _store.ReadAsync(thread.Id, token);
         Assert.Equal("unchecked", Assert.IsType<TextBlock>(Assert.Single(snapshot.Messages[0].Content)).Text);
-        Assert.Equal("allowed", Assert.Single(Assert.Single(model.Requests).Messages).Text);
+        Assert.Equal([agent.SystemInstructions, "allowed"], Assert.Single(model.Requests).Messages.Select(m => m.Text));
     }
 }

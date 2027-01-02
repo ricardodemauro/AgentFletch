@@ -3,11 +3,21 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 
 interface Review {
+  local?: boolean;
+  retired?: boolean;
+  childThread?: string;
+  parentRun?: string;
+  childRun?: string;
+  resultRun?: string;
   snapshot: string;
   recovery?: {detail: string; action: 'interrupt' | 'reopen' | 'resume' | null};
   owner: string;
-  phase: 'Working' | 'Paused' | 'Ready' | 'Blocked';
-  steps: {owner: string; status: string; request: string | null; result: string | null}[];
+  reviewer?: string;
+  handoffLead?: string;
+  canStart?: boolean;
+  checklist?: {items: {title: string; status: string}[]};
+  phase: 'Read only' | 'Working' | 'Paused' | 'Ready' | 'Blocked';
+  steps: {owner: string; status: string; completionLimited?: boolean; toolAdvice?: string | null; request: string | null; result: string | null}[];
   canQueue: boolean;
   taskId?: string;
   background?: {wake: 'question' | 'result' | null; requested: boolean; question: boolean; completion: boolean; held: boolean};
@@ -15,6 +25,7 @@ interface Review {
   available?: boolean;
   delivered?: boolean;
   canNote?: boolean;
+  canSave?: boolean;
   canAbort?: boolean;
   canCancel?: boolean;
   canDrain?: boolean;
@@ -26,9 +37,9 @@ interface Review {
 export class ReviewPanel {
   linked = input(false);
   detached = input(false);
-  autoQuestion = signal(true);
-  autoResult = signal(true);
-  keepOpen = signal(false);
+  autoQuestion = model.required<boolean>();
+  autoResult = model.required<boolean>();
+  keepOpen = model.required<boolean>();
   validCount() { return /^[1-9][0-9]{0,2}$/.test(this.draft().trim()); }
 
   id = input.required<string>();

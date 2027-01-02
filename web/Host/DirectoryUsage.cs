@@ -5,16 +5,16 @@ using AgentFletch;
 // authorized journal runs, never a filename or ID supplied by the browser.
 internal sealed record DirectoryUsage(int Input, int Output, int? Cached, int Bytes)
 {
-    private bool Valid => Input is > 0 and <= 131072 && Output is > 0 and <= 1536 &&
+    private bool Valid(CompletionBudget budget) => Input is > 0 and <= 131072 && Output > 0 && Output <= budget.Tokens &&
         (Cached == null || Cached >= 0 && Cached <= Input) && Bytes is > 0 and <= 65536;
 
-    public static DirectoryUsage Parse(JsonElement value, int bytes)
+    public static DirectoryUsage Parse(JsonElement value, int bytes, CompletionBudget budget)
     {
         var usage = new DirectoryUsage(value.GetProperty("prompt_tokens").GetInt32(),
             value.GetProperty("completion_tokens").GetInt32(),
             value.TryGetProperty("prompt_tokens_details", out var details) && details.ValueKind != JsonValueKind.Null &&
                 details.TryGetProperty("cached_tokens", out var cached) ? cached.GetInt32() : null, bytes);
-        if (!usage.Valid || value.GetProperty("total_tokens").GetInt32() != usage.Input + usage.Output)
+        if (!usage.Valid(budget) || value.GetProperty("total_tokens").GetInt32() != usage.Input + usage.Output)
             throw new InvalidDataException();
         return usage;
     }
@@ -45,7 +45,8 @@ internal sealed record DirectoryUsage(int Input, int Output, int? Cached, int By
                 try
                 {
                     if (new FileInfo(path) is { Exists: true, LinkTarget: null, Length: <= 256 } &&
-                        JsonSerializer.Deserialize<DirectoryUsage>(File.ReadAllBytes(path)) is { Valid: true } usage)
+                        JsonSerializer.Deserialize<DirectoryUsage>(File.ReadAllBytes(path)) is { } usage &&
+                        usage.Valid(CompletionBudget.Standard))
                     {
                         input += usage.Input;
                         output += usage.Output;

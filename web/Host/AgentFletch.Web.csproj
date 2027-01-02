@@ -1,18 +1,38 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
     <IsPackable>false</IsPackable>
+    <DefineConstants Condition="'$(LocalContainer)' == 'true'">$(DefineConstants);LOCAL_CONTAINER</DefineConstants>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <Browser>../Client/dist/client/browser</Browser>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="OpenTelemetry" />
+    <Compile Include="../../samples/SearchWeb/SearchTool.cs;../../samples/SearchWeb/OllamaSearchTool.cs;../../samples/FetchPage/FetchPage.cs" Link="Research/%(Filename)%(Extension)" />
+    <Compile Include="../../samples/SkillCreator/Authoring.cs" Link="Authoring.cs" />
+    <EmbeddedResource Include="../../samples/SkillCreator/search-contract.json" LogicalName="search-contract.json" />
+    <EmbeddedResource Include="../../samples/SkillCreator/example.md" LogicalName="ddgs-docs.md" />
+    <None Include="../../samples/SearchWeb/skills/ddgs-docs/SKILL.md" Link="ResearchSkills/ddgs-docs/SKILL.md"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../../samples/SkillCreator/skills/skill-creator/SKILL.md" Link="Creator/skill-creator/SKILL.md"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../../samples/SkillCreator/draft.py;../../samples/SkillCreator/search-contract.json"
+          Link="Creator/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Compile Include="../../samples/Todo/*.cs" Link="Todo/%(Filename)%(Extension)" />
     <ProjectReference Include="../../src/AgentFletch.Workers/AgentFletch.Workers.csproj" />
+    <ProjectReference Include="../../src/AgentFletch.Tools.FileSystem/AgentFletch.Tools.FileSystem.csproj" />
     <ProjectReference Include="../../src/AgentFletch.Protocol/AgentFletch.Protocol.csproj" />
     <ProjectReference Include="../../src/AgentFletch.Storage.Sqlite/AgentFletch.Storage.Sqlite.csproj" />
+    <ProjectReference Include="../../src/AgentFletch.Scheduling.Quartz/AgentFletch.Scheduling.Quartz.csproj" />
+    <ProjectReference Include="../../src/AgentFletch.Scheduling.Sqlite/AgentFletch.Scheduling.Sqlite.csproj" />
     <Compile Include="../../samples/AgentFletch.Stdio/EchoClient.cs" Link="EchoClient.cs" />
     <Compile Include="../../samples/AgentFletch.WebSockets/SocketTransport.cs" Link="SocketTransport.cs" />
-    <None Include="$(Browser)/index.html;$(Browser)/main-*.js;$(Browser)/styles-*.css"
+    <None Condition="'$(LocalContainer)' != 'true'" Include="../Demo/start-demo;../Demo/START-HERE.md" Link="%(Filename)%(Extension)" CopyToPublishDirectory="Always" />
+    <None Include="$(Browser)/index.html;$(Browser)/starship.svg;$(Browser)/main-*.js;$(Browser)/styles-*.css"
              Link="wwwroot/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Skills/delegation-v1/SKILL.md;Skills/scheduling-v1/SKILL.md;Skills/test-plan-v1/SKILL.md;SharedSkills/project-brief-v1/SKILL.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- Offline distribution files only. Do not add these to the HTTP asset routes. -->
+    <None Include="$(NuGetPackageRoot)/opentelemetry/1.22.0/THIRD-PARTY-NOTICES.TXT" Link="notices/OpenTelemetry-Notices.txt" CopyToPublishDirectory="Always" />
+    <None Include="$(NuGetPackageRoot)/system.diagnostics.diagnosticsource/11.0.0/THIRD-PARTY-NOTICES.TXT" Link="notices/DiagnosticSource-Notices.txt" CopyToPublishDirectory="Always" />
     <None Include="../../LICENSE;../../LICENSE-SCOPE.txt;../../LICENSES/Apache-2.0.txt;../Client/dist/client/3rdpartylicenses.txt;
                    ../Notices/README.txt;../Notices/EFCore-MIT.txt;../Notices/Runtime-MIT.txt;
                    ../Notices/Extensions-MIT.txt;../Notices/Extensions-Notices.txt;

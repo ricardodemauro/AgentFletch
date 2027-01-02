@@ -17,10 +17,14 @@ internal static class AgentSkills
     {
         var original = agent.Definition.Original;
         var effective = original;
-        if (!agent.AllowedSkills.IsEmpty)
+        if (!agent.AllowedSkills.IsEmpty || agent.OnDemand != null)
         {
-            var remaining = original.Limits.MaxContextBytes - Utf8.GetByteCount(original.Instructions);
+            if (agent.OnDemand is { } menu && (menu.AlwaysInclude.IsDefault ||
+                menu.AlwaysInclude.Any(id => !agent.AllowedSkills.Contains(id, StringComparer.Ordinal))))
+                throw new ArgumentException("Only selected instructions may be included.");
+            var remaining = original.Limits.MaxContextBytes - Utf8.GetByteCount(original.SystemInstructions);
             var text = new StringBuilder(original.Instructions);
+            var recipes = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var id in agent.AllowedSkills.Order(StringComparer.Ordinal))
             {
                 var header = $"\n\n## Skill: {id}\n";
@@ -32,12 +36,22 @@ internal static class AgentSkills
                     ?? throw new InvalidDataException($"Missing skill '{id}'.");
                 var file = Find(directory, "SKILL.md")
                     ?? throw new InvalidDataException($"Missing SKILL.md for '{id}'.");
-                text.Append(header).Append(Read(file, ref remaining));
+                var body = Read(file, ref remaining);
+                if (agent.OnDemand == null || agent.OnDemand.AlwaysInclude.Contains(id, StringComparer.Ordinal))
+                    text.Append(header).Append(body);
+                else
+                    recipes.Add(id, body);
             }
             effective = new AgentDefinition(original, text.ToString());
+            if (agent.OnDemand != null)
+                effective = new AgentDefinition(effective, new SkillDiscovery(agent.OnDemand, recipes));
+            // An initially empty prompt gains a separator before the identity.
+            if (Utf8.GetByteCount(effective.SystemInstructions) > original.Limits.MaxContextBytes)
+                throw new InvalidDataException("Skill instructions exceed the context limit.");
         }
         return effective == agent.Definition ? agent : new AgentRegistration(effective,
-            agent.AllowedTargets, agent.AllowedSkills, agent.SkillRoot, agent.Workspace);
+            agent.AllowedTargets, agent.AllowedSkills, agent.SkillRoot, agent.Workspace)
+        { OnDemand = agent.OnDemand };
     }
 
     // Match the actual entry name even on case-insensitive filesystems. Roots and

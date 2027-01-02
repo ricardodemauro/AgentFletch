@@ -97,7 +97,7 @@ def verify_markdown(site, browser):
         state(tab, "Ready")
         expect(tab.locator("article ol a")).to_have_text("Docs")
         tab.locator("aside .primary").click()
-        tab.get_by_label("Agent").select_option("Echo")
+        tab.get_by_label("Agent", exact=True).select_option("Echo")
         source = r"""## Trip plan
 
 > *Note* and ~~old~~ `code`
@@ -128,16 +128,27 @@ def verify_markdown(site, browser):
         editor(tab).press("Enter")
         expect(stream).to_contain_text("Departure station")
         expect(stream.locator("table")).to_have_count(0)
+        log = tab.get_by_role("main", name="Conversation history")
+        tab.wait_for_function("document.querySelector('main').scrollTop > 50")
+        log.evaluate("el => el.scrollTop = 10")
+        latest = button(tab, "Latest reply")
+        expect(latest).to_be_in_viewport()
         tab.evaluate("window.advance()")
         expect(stream.locator("table")).to_have_count(1)
         tab.evaluate("window.advance()")
         expect(stream.locator("pre")).to_be_visible()
+        assert log.evaluate("el => el.scrollTop") == 10
         expect(stream.locator("a,script,img,svg[onload]")).to_have_count(0)
         tab.evaluate("window.advance()")
         reply = tab.locator("article:not(.stream) af-markdown")
         expect(reply.get_by_role("heading", level=2)).to_have_text("Trip plan")
         state(tab, "Ready")
         expect(tab.locator("article.user")).to_have_text(source)
+        assert log.evaluate("el => el.scrollTop") == 10
+        latest.focus()
+        latest.press("Enter")
+        expect(reply.locator("..")).to_be_focused()
+        expect(reply.get_by_role("heading", name="Trip plan")).to_be_in_viewport()
         expect(tab.locator("article.user table,article.user a")).to_have_count(0)
         expect(reply.locator("blockquote em")).to_have_text("Note")
         expect(reply.locator("blockquote code")).to_have_text("code")
@@ -210,23 +221,27 @@ def verify(site, browser):
         }
       };
     """)
-    with site.running():
+    with site.observed("Check seating", "Send a recap") as logs:
         desktop.goto(site.origin)
         pair(desktop, site)
         state(desktop, "Ready")
         # The longest agent option sets the intrinsic width even before selection.
         desktop.set_viewport_size({"width": 320, "height": 568})
-        desktop.get_by_label("Agent").select_option("Background workshop")
+        desktop.get_by_label("Agent", exact=True).select_option("Background workshop")
         expect(button(desktop, "New background check")).to_be_visible()
         assert desktop.evaluate("document.documentElement.scrollWidth <= 320")
         expect(desktop.get_by_role("status")).to_be_in_viewport(ratio=1)
         menu = button(desktop, "Conversations")
+        desktop.emulate_media(reduced_motion="reduce")
         menu.press("Enter")
         expect(desktop.locator("aside .primary")).to_be_focused()
+        assert desktop.locator("aside").evaluate("el => el.getAnimations({subtree:true}).length === 0")
+        assert desktop.locator("aside .primary").evaluate("el => getComputedStyle(el).outlineStyle !== 'none'")
         desktop.keyboard.press("Escape")
         expect(menu).to_be_focused()
+        desktop.emulate_media(reduced_motion="no-preference")
         desktop.set_viewport_size({"width": 1380, "height": 900})
-        desktop.get_by_label("Agent").select_option("Outline")
+        desktop.get_by_label("Agent", exact=True).select_option("Outline")
         start(desktop)
         link = desktop.url
         with mobile.expect_websocket() as connection:
@@ -261,6 +276,9 @@ def verify(site, browser):
         state(desktop, "Paused")
         state(mobile, "Disconnected")
         expect(editor(mobile)).to_have_value("Keep this pending")
+        cancelled = desktop.get_by_role("alert").filter(has_text="Last run cancelled")
+        expect(cancelled).to_be_visible()
+        expect(desktop.locator("article.stream")).to_have_count(0)
 
         # Hold the real GET until the warning has been checked. No fabricated state.
         held = []
@@ -269,6 +287,7 @@ def verify(site, browser):
             button(mobile, "Reconnect").click()
         state(mobile, "Paused")
         expect(button(mobile, "Checking…")).to_be_disabled()
+        expect(mobile.get_by_text("Last run cancelled", exact=False)).to_have_count(0)
         assert len(held) == 1
         held[0].continue_()
         expect(queue(mobile)).to_have_count(1)
@@ -285,6 +304,8 @@ def verify(site, browser):
         assert mobile.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
     # A new process must not resume automatically or accept the previous cookie.
+    assert any(kind == 1001 and event["Status"] == "Cancelled" for kind, event in logs)
+    assert any(kind == 1002 and event["InputTokens"] is None for kind, event in logs)
     with site.running():
         mobile.goto(link)
         pair(mobile, site)
@@ -292,10 +313,14 @@ def verify(site, browser):
         desktop.goto(link)
         state(desktop, "Paused")
         expect(queue(desktop)).to_have_count(1)
+        expect(cancelled).to_be_visible()
+        expect(mobile.get_by_text("Last run cancelled", exact=False)).to_be_visible()
         button(mobile, "Resume queue").click()
         state(desktop, "Working")
         state(desktop, "Ready")
         expect(users).to_have_text([NOTES, "Check seating", "Send a recap", NOTES, "Keep this pending"])
+        expect(cancelled).to_have_count(0)
+        assert snapshot(desktop)["status"] == "Completed"
         start(desktop)
         state(mobile, "Working")
         enqueue(mobile, "Discard this", "Follow up")
@@ -314,7 +339,19 @@ def verify(site, browser):
         state(mobile, "Ready")
         expect(editor(mobile)).to_have_value("Unsent notes")
         expect(mobile.locator("article.user")).to_have_count(6)
+        # Confirmed sign-out must reach a tab without WSS even when the
+        # initiating chat sees the closed socket and the DELETE reply is lost.
+        idle = context.new_page()
+        idle.goto(site.origin + "/schedules")
+        expect(button(idle, "Run history")).to_be_visible()
+        held = []
+        desktop.route("**/api/session", lambda route: held.append((route, route.fetch())), times=1)
         button(desktop, "Sign out").click()
+        expect(desktop.get_by_label("Pairing code")).to_be_visible()
+        (route, response), = held
+        assert route.request.method == "DELETE" and response.status == 204
+        route.abort()
+        expect(idle.get_by_label("Pairing code")).to_be_visible()
         expect(mobile.get_by_label("Pairing code")).to_be_visible()
         mobile.reload()
         expect(mobile.get_by_label("Pairing code")).to_be_visible()
@@ -503,7 +540,7 @@ def verify_recovery(site, browser):
         marker.unlink()
         editor(tab).fill("Must never run")
         editor(tab).press("Enter")
-        expect(tab.get_by_role("alert")).to_contain_text("unavailable")
+        expect(tab.get_by_role("alert").filter(has_text="unavailable")).to_be_visible()
         expect(users).to_have_count(0)
         expect(replies).to_have_count(0)
         assert recover_status(peer, orphan) == 404
@@ -528,7 +565,7 @@ def verify_handoff(site, browser):
         tab.goto(site.origin)
         pair(tab, site)
         state(tab, "Ready")
-        tab.get_by_label("Agent").select_option("Task review")
+        tab.get_by_label("Agent", exact=True).select_option("Task review")
         button(tab, "Start task review").click()
         state(tab, "Lead · Ready")
         link = tab.url
@@ -647,6 +684,17 @@ def workshop_submit(tab, path, action, payload):
     })).status""", [path, action, payload])
 
 
+def check_deliveries(site, logs, task):
+    import sqlite3
+    with sqlite3.connect(site.data / "agentfletch.db") as db:
+        expected = db.execute("""SELECT lower(d.Delivery), lower(r.Run) FROM Deliveries d JOIN Receipts r
+                              ON d.Delivery=r.Delivery AND d.Root=r.Root AND d.Destination=r.Destination WHERE d.Task=?""", (task.upper(),)).fetchall()
+    assert len(expected) == 4
+    assert set(expected) == {(e["DeliveryId"], e["RunId"]) for kind, e in logs
+                             if kind == 1001 and e["TaskId"] == task and e["DeliveryId"]}
+    assert any(kind == 1003 and e["Status"] == "Succeeded" and e["Dispatched"] for kind, e in logs)
+
+
 def verify_linked(site, browser):
     import sqlite3
 
@@ -656,7 +704,7 @@ def verify_linked(site, browser):
     report = "Prepare 18 packs for 16 attendees, including 2 spares."
 
     def launch(available=False):
-        tab.get_by_label("Agent").select_option("Workshop planner")
+        tab.get_by_label("Agent", exact=True).select_option("Workshop planner")
         button(tab, "Start workshop").click()
         tab.get_by_label("Attendees").fill("16")
         if available:
@@ -674,7 +722,7 @@ def verify_linked(site, browser):
     def db():
         return sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True)
 
-    with site.running():
+    with site.observed(report, "Check chairs") as logs:
         tab.goto(site.origin)
         pair(tab, site)
         state(tab, "Ready")
@@ -766,6 +814,7 @@ def verify_linked(site, browser):
         button(tab, "Queue note").click()
         expect(tab.get_by_role("region", name="Queued for Planner")).to_contain_text("Extra table")
         site.crash()
+    check_deliveries(site, logs, initial["taskId"])
     with site.running():
         tab.goto(interrupted)
         pair(tab, site)
@@ -830,12 +879,27 @@ def verify_background(site, browser):
     tab.bring_to_front()
     report = "Prepare 26 packs for 24 attendees, including 2 spares."
 
-    def launch(manual):
-        tab.get_by_label("Agent").select_option("Background workshop")
+    def launch(manual, *, switch=False):
+        tab.get_by_label("Agent", exact=True).select_option("Background workshop")
         button(tab, "New background check").click()
-        tab.get_by_label("Attendees").fill("24")
+        attendees = tab.get_by_label("Attendees")
+        attendees.fill("24")
+        questions = tab.get_by_label("Wake Organizer for questions")
+        result = tab.get_by_label("Wake Organizer for the result")
+        expect(questions).to_be_checked()
+        expect(result).to_be_checked()
         if manual:
             tab.get_by_label("Wake Organizer for " + manual).uncheck()
+        if switch:
+            pending = tab.url
+            tab.locator('nav button[aria-current="false"]').click()
+            expect(tab.get_by_text(report, exact=True)).to_be_visible()
+            tab.go_back()
+            expect(tab).to_have_url(pending)
+            expect(attendees).to_have_value("24")
+            expect(questions).to_be_checked()
+            expect(result).not_to_be_checked()
+            expect(tab.get_by_text(report, exact=True)).to_have_count(0)
         button(tab, "Start background check").click()
         expect(tab.locator(".supply")).to_contain_text("Running", timeout=TIMEOUT)
         return tab.url
@@ -861,7 +925,7 @@ def verify_background(site, browser):
     def send(action, snapshot, task):
         return workshop_submit(tab, "background", action, {"snapshot": snapshot, "taskId": task})
 
-    with site.running():
+    with site.observed(report, "When does check-in open?") as logs:
         tab.goto(site.origin)
         pair(tab, site)
         state(tab, "Ready")
@@ -919,7 +983,7 @@ def verify_background(site, browser):
 
         tab.bring_to_front()
         button(tab, "＋ New chat").click()
-        launch("the result")
+        launch("the result", switch=True)
         expect(wake).to_be_visible(timeout=TIMEOUT)
         held = view()
         assert held["background"]["wake"] == "result" and not held["delivered"]
@@ -958,6 +1022,7 @@ def verify_background(site, browser):
         ["dotnet", fixture, site.data, "web-hold"], text=True, timeout=40).strip())
     effects = (site.data / "effects").read_bytes()
     assert len(effects.splitlines()) == 1
+    check_deliveries(site, logs, task)
     with site.running():
         tab.goto(interrupted)
         pair(tab, site)
@@ -1170,6 +1235,198 @@ def verify_checklist(site, browser):
     context.close()
 
 
+def verify_author(site, browser):
+    import hashlib
+    import sqlite3
+    import subprocess
+
+    label = "Skill Author · ddgs-docs"
+    command = "Draft ddgs-docs"
+    approved = (Path(__file__).resolve().parents[2] / "samples/SkillCreator/example.md").read_bytes()
+    parent = site.data / "drafts"
+    site.data.mkdir(mode=0o700)
+    parent.mkdir(mode=0o700)
+    root = parent / "ddgs-docs"
+    file = root / "SKILL.md"
+    sibling = parent / "untouched"
+    sibling.write_bytes(b"unchanged")
+
+    def validator(action):
+        return subprocess.check_output(["/usr/bin/python3", "-ISB", site.output / "Creator/draft.py",
+                                        action, parent, root.name], env={}, text=True, timeout=10).strip()
+
+    assert validator("reserve") == "reserved"
+    context = browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 820})
+    desktop, mobile = context.new_page(), context.new_page()
+    mobile.set_viewport_size({"width": 390, "height": 844})
+    wire = []
+
+    def start(tab, name=label, text=command):
+        state(tab, "Ready")
+        tab.get_by_label("Agent", exact=True).select_option(name)
+        editor(tab).fill(text)
+        button(tab, "Send").click()
+
+    def reply(tab):
+        return tab.locator("article:not(.user,.stream) af-markdown").last
+
+    def review(tab):
+        button(tab, "Review draft").click()
+        panel = tab.get_by_role("dialog", name="SKILL.md")
+        expect(panel).to_be_visible()
+        return panel
+
+    def preview(tab):
+        panel = review(tab)
+        expect(panel).to_contain_text("Validated snapshot")
+        expect(panel).to_contain_text("Inactive")
+        expect(panel).to_contain_text(hashlib.sha256(approved).hexdigest())
+        assert panel.locator("pre").text_content().encode() == approved
+        expect(panel.locator("a,script,img,af-markdown")).to_have_count(0)
+        assert panel.evaluate("p => p.scrollWidth <= p.clientWidth && p.offsetWidth <= innerWidth")
+        button(tab, "Close").click()
+
+    def confirmed():
+        with sqlite3.connect(f"file:{site.data}/agentfletch.db?mode=ro", uri=True) as db:
+            return db.execute("""SELECT lower(r.ThreadId), t.RunId, t.CallId, t.Name FROM ToolInvocations t
+                JOIN Runs r ON r.Id=t.RunId WHERE t.Status=3""").fetchall()
+
+    with site.running(author=root.name):
+        desktop.goto(site.origin)
+        pair(desktop, site)
+        start(desktop, "Echo")
+        expect(reply(desktop)).to_have_text(command)
+        echo = desktop.url.split("/")[-1]
+        state(desktop, "Ready")
+        assert desktop.evaluate("""async path => {
+          const xsrf = document.cookie.split('; ').find(x => x.startsWith('__Host-XSRF-TOKEN=')).split('=')[1];
+          return (await fetch(path, {method:'POST', headers:{'X-XSRF-TOKEN':xsrf}})).status;
+        }""", "/api/threads/" + echo + "/draft-review") == 404
+        for tab in (desktop, mobile):
+            tab.on("websocket", lambda ws: ws.on("framereceived", lambda data: wire.append(str(data))))
+        button(desktop, "＋ New chat").click()
+        for request in ("Propose metadata only for public docs", "Propose a skill for private docs"):
+            start(desktop, text=request)
+            expect(reply(desktop)).to_contain_text("No approved proposal")
+            state(desktop, "Ready")
+            panel = review(desktop)
+            expect(panel).to_contain_text("No matching write")
+            expect(panel.locator("pre")).to_have_count(0)
+            button(desktop, "Close").click()
+            button(desktop, "＋ New chat").click()
+        start(desktop, text="Propose a test plan for search challenges")
+        expect(reply(desktop)).to_contain_text("blocked HTTP 202")
+        state(desktop, "Ready")
+        desktop.reload()
+        state(desktop, "Ready")
+        panel = review(desktop)
+        expect(panel).to_contain_text("Proposal only")
+        assert panel.locator("pre").text_content().encode() == approved
+        button(desktop, "Close").click()
+        editor(desktop).fill(command)
+        button(desktop, "Send").click()
+        expect(reply(desktop)).to_contain_text("No write requested")
+        assert not (site.data / "ddgs-docs-v1.claim").exists()
+        button(desktop, "＋ New chat").click()
+        start(desktop, text="Draft ../escape")
+        expect(reply(desktop)).to_contain_text("No write requested")
+        assert not list(root.iterdir()) and not confirmed()
+        button(desktop, "＋ New chat").click()
+        mobile.goto(site.origin)
+        start(desktop)
+        start(mobile)
+        for tab in (desktop, mobile):
+            expect(reply(tab)).to_contain_text("draft", ignore_case=True)
+            state(tab, "Ready")
+            assert snapshot(tab)["checklist"] is None
+            assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        winner, = [tab for tab in (desktop, mobile) if "Validation passed" in reply(tab).inner_text()]
+        expect(reply(winner)).to_contain_text("drafts/ddgs-docs/SKILL.md")
+        expect(reply(winner)).to_contain_text("not active")
+        link = winner.url
+        thread = link.split("/")[-1]
+        endpoint = "/api/threads/" + thread + "/draft-review"
+        site.request(endpoint, 401, "POST")
+        assert desktop.request.post(site.origin + endpoint).status == 403
+        loser = mobile if winner == desktop else desktop
+        other = review(loser)
+        expect(other).to_contain_text("No matching write")
+        expect(other.locator("pre")).to_have_count(0)
+        button(loser, "Close").click()
+        preview(winner)
+        rows = confirmed()
+        assert rows == [(thread, rows[0][1], "draft", "write_file")]
+        assert file.read_bytes() == approved and list(root.iterdir()) == [file]
+        original = file.stat()
+        winner.reload()
+        state(winner, "Ready")
+        expect(reply(winner)).to_contain_text("Validation passed")
+        preview(winner)
+        assert confirmed() == rows
+    assert validator("validate") == hashlib.sha256(approved).hexdigest()
+
+    with site.running(author=root.name):
+        desktop.goto(link)
+        pair(desktop, site)
+        state(desktop, "Ready")
+        expect(reply(desktop)).to_contain_text("Validation passed")
+        preview(desktop)
+        mobile.goto(link)
+        state(mobile, "Ready")
+        preview(mobile)
+        button(desktop, "＋ New chat").click()
+        start(desktop)
+        expect(reply(desktop)).to_contain_text("No new draft confirmed")
+        assert file.stat().st_ino == original.st_ino and file.read_bytes() == approved
+        assert confirmed() == rows and sibling.read_bytes() == b"unchanged"
+    claim = site.data / "ddgs-docs-v1.claim"
+    original_claim = claim.read_bytes()
+    claim.write_bytes(bytes(16))
+    with site.running(author=root.name):
+        desktop.goto(link)
+        pair(desktop, site)
+        state(desktop, "Ready")
+        panel = review(desktop)
+        expect(panel).to_contain_text("No matching write")
+        expect(panel.locator("pre")).to_have_count(0)
+    claim.write_bytes(original_claim)
+    # Valid structure with an unreviewed instruction and hostile markup.
+    file.write_bytes(approved + b"\n<img src=x onerror=alert(1)> PRIVATE_CANARY\n")
+    with site.running(author=root.name):
+        desktop.goto(link)
+        pair(desktop, site)
+        state(desktop, "Ready")
+        panel = review(desktop)
+        expect(panel).to_contain_text("digest no longer matches")
+        expect(panel.locator("pre,img")).to_have_count(0)
+        assert "PRIVATE_CANARY" not in panel.inner_text()
+        button(desktop, "Close").click()
+    # An operator moving the file while stopped must not re-arm the write.
+    file.rename(parent / "review-copy")
+    with site.running(author=root.name):
+        desktop.goto(link)
+        pair(desktop, site)
+        state(desktop, "Ready")
+        panel = review(desktop)
+        expect(panel).to_contain_text("draft is missing")
+        expect(panel.locator("pre")).to_have_count(0)
+        button(desktop, "Close").click()
+        button(desktop, "＋ New chat").click()
+        start(desktop)
+        expect(reply(desktop)).to_contain_text("No new draft confirmed")
+        assert not list(root.iterdir()) and confirmed() == rows
+    with site.running():
+        site.request("/api/session", 204, "POST", {"code": site.code()})
+        assert label not in json.loads(site.request("/api/agents"))
+        site.request(endpoint, 404, "POST")
+        site.request("/api/threads", 400, "POST", {"agentId": label})
+        site.request("/ws/" + thread, 404, upgrade=True)
+        site.request("/api/threads/" + thread + "/queue", 404)
+    assert not any(s in json.dumps(wire) for s in
+                   ("toolCall", "toolResult", "write_file", "skill-creator", "ddgs==", str(site.data)))
+    context.close()
+
+
 if __name__ == "__main__":
     binary = os.environ.get("CHROMIUM") or shutil.which("chromium") or shutil.which("google-chrome")
     if not binary or not __debug__:
@@ -1177,6 +1434,8 @@ if __name__ == "__main__":
     with TemporaryDirectory() as folder, sync_playwright() as playwright:
         client = playwright.chromium.launch(executable_path=binary)
         try:
+            if sys.platform == "linux":
+                verify_author(Site(Path(sys.argv[1]), Path(folder) / "author"), client)
             verify_markdown(Site(Path(sys.argv[1]), Path(folder) / "markdown"), client)
             verify(Site(Path(sys.argv[1]), folder), client)
             verify_checklist(Site(Path(sys.argv[1]), Path(folder) / "checklist"), client)

@@ -93,8 +93,8 @@ def draft(action, root, name):
         try:
             info = os.fstat(child)
             require(info.st_uid == os.geteuid() and info.st_mode & 0o077 == 0, "draft must be private")
-            require(os.listdir(child) == ["SKILL.md"], "expected only SKILL.md")
             entry = os.stat("SKILL.md", dir_fd=child, follow_symlinks=False)
+            require(os.listdir(child) == ["SKILL.md"], "expected only SKILL.md")
             require(stat.S_ISREG(entry.st_mode) and entry.st_nlink == 1, "expected unlinked regular file")
             fd = os.open("SKILL.md", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=child)
             with os.fdopen(fd, "rb") as file:
@@ -110,14 +110,40 @@ def draft(action, root, name):
             os.close(child)
 
 
+def review(root, name, claim):
+    """Only the local host's single DDGS reservation. Never emit file contents."""
+    require(name == "ddgs-docs" and claim and re.fullmatch("[0-9a-f]{32}", claim), "expected DDGS claim")
+    with private_directory(root) as parent:
+        try:
+            path = "ddgs-docs-v1.claim"
+            entry = os.stat(path, dir_fd=parent, follow_symlinks=False)
+            require(stat.S_ISREG(entry.st_mode) and entry.st_nlink == 1, "unsafe claim")
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            with os.fdopen(fd, "rb") as file:
+                require(os.path.samestat(entry, os.fstat(fd)) and file.read(17).hex() == claim, "wrong claim")
+        except (OSError, ValueError):
+            return "unconfirmed"
+    try:
+        return draft("validate", os.path.join(root, "drafts"), name)
+    except FileNotFoundError:
+        return "missing"
+    except (OSError, ValueError):
+        return "invalid"
+
+
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("action", choices=["reserve", "validate"])
+    cli.add_argument("action", choices=["reserve", "validate", "review"])
     cli.add_argument("root", help="absolute host-owned mode 0700 authoring directory")
     cli.add_argument("name", help="lowercase letters and digits separated by single hyphens")
+    cli.add_argument("--claim", help="host reservation bytes in hex for review")
     args = cli.parse_args()
     try:
-        print(draft(args.action, args.root, args.name))
+        if args.action == "review":
+            print(review(args.root, args.name, args.claim))
+        else:
+            require(args.claim is None, "unexpected claim")
+            print(draft(args.action, args.root, args.name))
     except FileExistsError:
         cli.error("draft already exists")
     except OSError:

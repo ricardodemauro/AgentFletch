@@ -6,7 +6,18 @@ A lightweight, C#-first framework for building AI agents. The [streaming runner 
 
 ## Try the local candidate
 
-Try [private browser chat](web/README.md) with SQLite, local demos or opt-in Ollama and OpenRouter text chat.
+Follow the [illustrated no-key walkthrough](docs/first-run.md). See the [private preview readiness matrix](docs/preview-readiness.md) for verified workflows and open gates.
+
+Keep private trial notes in the [offline worksheet](docs/first-tester.md). See [feedback and changes](CONTRIBUTING.md) and [security guidance](SECURITY.md) before sharing anything.
+
+For a local container build, see [Docker Compose](docs/docker.md). Use a trusted checkout and a private Docker engine.
+For a separate [PostgreSQL development volume](docs/postgres-compose.md), use the database-only project. The app still uses SQLite.
+
+Have a private Linux x86-64 web publish folder? Follow [Start here](web/Demo/START-HERE.md) and run `./start-demo` for an offline conversation. No public download is available. Developers can [build and verify a private demo](docs/local-candidate.md#private-browser-demo).
+
+See the [V3 local scheduling walkthrough](docs/v3-handoff.md) for draft planning and isolated scripted runs.
+
+See the [V2 local handoff and acceptance limits](docs/v2-handoff.md). Try [private browser chat](web/README.md) with SQLite, local demos or opt-in Ollama and OpenRouter text chat.
 
 Run `python3 scripts/terminal.py` for the [interactive terminal and restart walkthrough](samples/Terminal/README.md). Use `python3 scripts/terminal.py --test` for the automated stdio and WebSocket comparison.
 
@@ -17,7 +28,7 @@ dotnet restore AgentFletch.slnx -warnaserror -p:NuGetAuditMode=all
 python3 scripts/verify-packages.py
 ```
 
-This builds a temporary NuGet feed and runs five new console projects.
+This builds a temporary NuGet feed and runs eight isolated consumer projects before checking the delegation CLI.
 The [search-web sample](samples/SearchWeb/README.md) checks skill selection and typed tool access offline. It also offers separate opt-in Ollama retrieval and DDGS checks.
 Use `python3 scripts/delegation.py` after restore for the interactive
 [delegation console](samples/Delegation/README.md) with handoff, linked review,
@@ -37,6 +48,7 @@ The application starts and stops the worker and authorizes recovery.
 
 ## V1 design
 
+- [Architecture decision records](docs/adr/README.md) and [optional model middleware](docs/model-middleware.md)
 - [Architecture and proposed public API](docs/architecture.md)
 - [Pi-compatible wire protocol and transport compatibility matrix](docs/pi-protocol.md)
 - [Implementation milestones and acceptance gates](docs/milestones.md)

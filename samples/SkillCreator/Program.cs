@@ -116,7 +116,7 @@ internal sealed class Author(string skill) : IChatClient
         await Task.Yield();
         cancellationToken.ThrowIfCancellationRequested();
         var history = messages.ToArray();
-        if (history.Single(m => m.Role == ChatRole.System).Text != "Draft one instruction skill.\n\n## Skill: skill-creator\n" + skill
+        if (history.Single(m => m.Role == ChatRole.System).Text != new AgentIdentity("author", "author").Compose("Draft one instruction skill.\n\n## Skill: skill-creator\n" + skill)
             || options?.Tools?.Single().Name != "write_file") throw new InvalidDataException();
         if (history[^1].Role == ChatRole.User)
         {

@@ -438,7 +438,7 @@ public sealed partial class LinkedTests
         await Prompt("private later");
         await Step(Start);
         var request = Assert.Single(b.Requests);
-        Assert.Equal("specialist", request.Messages[0].Text);
+        Assert.Equal(new AgentIdentity("b", "b").Compose("specialist"), request.Messages[0].Text);
         Assert.Equal(count, request.Messages.Count(m => m.Text == "permitted"));
         Assert.Equal(count, request.Messages.Count(m => m.Text == "prior"));
         Assert.DoesNotContain(request.Messages, m => m.Text.Contains("private"));
@@ -840,7 +840,7 @@ public sealed partial class LinkedTests
     {
         var utf8 = System.Text.Encoding.UTF8;
         var tools = request.Options!.Tools!.Cast<AIFunctionDeclaration>();
-        return utf8.GetByteCount(request.Messages[^1].Text) + tools.Sum(t =>
+        return utf8.GetByteCount(request.Messages[0].Text + request.Messages[^1].Text) + tools.Sum(t =>
             utf8.GetByteCount(t.Description) + utf8.GetByteCount(t.Name) + utf8.GetByteCount(t.JsonSchema.GetRawText()));
     }
 

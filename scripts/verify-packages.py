@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -103,9 +104,10 @@ def consumer(work, name, references, sources):
         subprocess.run(["python3", "-ISB", str(root / "verify.py"), str(output / "SkillCreator.dll")],
                        check=True, timeout=120)
         return
+    if name in ("SearchWeb", "Retrieval"):
+        shutil.copytree(ROOT / "samples/SearchWeb/skills", project / "bin/Release/net10.0/skills")
     if name == "SearchWeb":
         from search_web_test import verify_process
-        shutil.copytree(ROOT / "samples/SearchWeb/skills", project / "bin/Release/net10.0/skills")
         dotnet(project, "run", "-c", "Release", "--no-build")
         dotnet(project, "run", "-c", "Release", "--no-build", "--", "--ollama-fixture")
         verify_process(project / "bin/Release/net10.0")
@@ -136,7 +138,7 @@ def build(work, project, name, references):
             check(f"{name_pin}/{PINS[name_pin]}" in libraries, name_pin)
     if name in ("FileSystem", "SkillCreator"):
         check(set(libraries) == {f"{FS}/{VERSION}", f"{CORE}/{VERSION}", f"{AI}/{PINS[AI]}"}, libraries.keys())
-    if name in ("Standalone", "SearchWeb", "FetchPage"):
+    if name in ("Standalone", "SearchWeb", "FetchPage", "Retrieval"):
         check(set(libraries) == {f"{CORE}/{VERSION}", f"{AI}/{PINS[AI]}"}, libraries.keys())
     if name == "Sqlite":
         check(f"{EF}/{PINS[EF]}" in libraries, "Missing provider")
@@ -196,6 +198,17 @@ def check_snapshot_mismatch(work):
         raise AssertionError("Audit accepted a different checkout's README")
 
 
+def verify_skill_and_retrieval(work):
+    consumer(work, "SkillCreator", [FS], ["samples/SkillCreator/Program.cs", "samples/SkillCreator/Authoring.cs"])
+    consumer(work, "FetchPage", [CORE], ["samples/FetchPage/Program.cs", "samples/FetchPage/FetchPage.cs", "samples/FetchPage/Standalone.cs"])
+    consumer(work, "SearchWeb", [CORE], [
+        "samples/SearchWeb/Program.cs", "samples/SearchWeb/SearchTool.cs",
+        "samples/SearchWeb/OllamaSearchTool.cs", "samples/SearchWeb/OllamaRetrieval.cs", "samples/SearchWeb/OllamaFixture.cs"])
+    consumer(work, "Retrieval", [CORE], [
+        "tests/RetrievalConsumer/Program.cs", "samples/SearchWeb/SearchTool.cs",
+        "samples/SearchWeb/OllamaSearchTool.cs", "samples/FetchPage/FetchPage.cs", "samples/FetchPage/Standalone.cs"])
+
+
 def verify(temp):
     work = Path(temp)
     pack(work, ROOT)
@@ -204,24 +217,26 @@ def verify(temp):
         "tests/FileSystemConsumer/Program.cs", "tests/FileSystemConsumer/EditingTask.cs"])
     consumer(work, "Standalone", [CORE], [
         "samples/Standalone/Program.cs", "samples/AgentFletch.Stdio/EchoClient.cs"])
-    consumer(work, "SkillCreator", [FS], ["samples/SkillCreator/Program.cs", "samples/SkillCreator/Authoring.cs"])
-    consumer(work, "FetchPage", [CORE], ["samples/FetchPage/Program.cs", "samples/FetchPage/FetchPage.cs"])
-    consumer(work, "SearchWeb", [CORE], [
-        "samples/SearchWeb/Program.cs", "samples/SearchWeb/SearchTool.cs",
-        "samples/SearchWeb/OllamaSearchTool.cs", "samples/SearchWeb/OllamaRetrieval.cs", "samples/SearchWeb/OllamaFixture.cs"])
     consumer(work, "Sqlite", [SQL], [
         "samples/Sqlite/Program.cs", "samples/AgentFletch.Stdio/EchoClient.cs",
         "samples/Todo/TodoTool.cs", "samples/Todo/ChecklistClient.cs"])
     consumer(work, "Fixture", [*PACKAGES, CORE + ".Workers", "Microsoft.Extensions.AI.OpenAI", "OpenAI"], [
         "tests/PackageConsumer/Program.cs", "tests/PackageConsumer/Transport.cs",
+        "tests/PackageConsumer/MiddlewareMatrix.cs", "tests/AgentFletch.UnitTests/TestSupport/ScriptedChatClient.cs",
+        "tests/PackageConsumer/CatalogComparison.cs",
         "tests/AgentFletch.ChatFixture/ChatServer.cs", "tests/AgentFletch.ChatFixture/Completion.cs",
         "tests/AgentFletch.ChatFixtureTests/Loopback.cs", "samples/AgentFletch.Stdio/StdioHost.cs",
         "samples/AgentFletch.WebSockets/LoopbackHost.cs", "samples/AgentFletch.WebSockets/SocketTransport.cs"])
 
     from delegation import prepare, verify_cli
     from terminal import stage
-    driver = prepare(work)
-    verify_cli(driver, work / "Fixture/bin/Release/net10.0/Fixture.dll")
+    # Delegation restores into its own fresh cache and needs the completed Fixture.
+    # Keep shared-cache consumers serial and join before Terminal uses that cache.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        samples = pool.submit(verify_skill_and_retrieval, work)
+        driver = prepare(work)
+        verify_cli(driver, work / "Fixture/bin/Release/net10.0/Fixture.dll")
+        samples.result()
     subprocess.run(["dotnet", str(driver), "--phase-b-test", str(stage(work))], check=True, timeout=90)
 
 

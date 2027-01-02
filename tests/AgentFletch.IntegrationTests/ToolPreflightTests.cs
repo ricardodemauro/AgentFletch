@@ -397,7 +397,7 @@ public class ToolPreflightTests : IDisposable
         Assert.All(model.Requests, request =>
         {
             Assert.Equal("probe", Assert.Single(request.Options!.Tools!).Name);
-            Assert.Equal("base\n\n## Skill: review\n" + skill, Assert.Single(request.Messages, m => m.Role == ChatRole.System).Text);
+            Assert.Equal(new AgentIdentity("target", "target").Compose("base\n\n## Skill: review\n" + skill), Assert.Single(request.Messages, m => m.Role == ChatRole.System).Text);
         });
         Assert.Empty(callerTool.Calls);
         Assert.Equal(["valid"], probe.Calls);
@@ -406,7 +406,9 @@ public class ToolPreflightTests : IDisposable
             .Where(i => i.Status == InvocationStatus.Rejected && i.Result!.IsError).Select(i => i.Result!.CallId));
         Assert.Equal(InvocationStatus.Succeeded, snapshot.Invocations[^1].Status);
 
-        var limited = new AgentDefinition("limited", "", model, [probe], limits: new(maxContextBytes: 100));
+        var system = new AgentIdentity("limited", "limited").Compose("\n\n## Skill: review\n" + skill);
+        var limited = new AgentDefinition("limited", "", model, [probe],
+            limits: new(maxContextBytes: System.Text.Encoding.UTF8.GetByteCount(system)));
         var bounded = new AgentRegistry([new(limited, allowedSkills: ["review"])], root.FullName).Get("limited");
         var other = await runner.CreateThreadAsync(limited.Id, Token);
         Assert.Equal(RunFailure.ContextLimit, (await runner.RunAsync(bounded.Definition, other.Id, "review", Token)).Run.Failure);
@@ -489,8 +491,8 @@ public class ToolPreflightTests : IDisposable
         Assert.Equal(RunStatus.Completed, completed.Run.Status);
         Assert.NotEqual(completed.Run.Id, independent.Run.Id);
         await runner.RunAsync(agent, first.Id, "three", Token);
-        Assert.Equal(["base", "two"], model.Requests[1].Messages.Select(m => m.Text));
-        Assert.Equal(["base", "one", "ok", "three"], model.Requests[2].Messages.Select(m => m.Text));
+        Assert.Equal([agent.SystemInstructions, "two"], model.Requests[1].Messages.Select(m => m.Text));
+        Assert.Equal([agent.SystemInstructions, "one", "ok", "three"], model.Requests[2].Messages.Select(m => m.Text));
         Assert.Equal(["one", "three"], (await store.ReadAsync(first.Id, Token)).Runs.Select(r => r.Input));
         Assert.Equal("two", Assert.Single((await store.ReadAsync(second.Id, Token)).Runs).Input);
     }

@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <None Include="../../web/Host/Skills/delegation-v1/SKILL.md" Link="delegation-v1.md" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../FileSystemConsumer/EditingTask.cs" Link="EditingTask.cs" />
     <ProjectReference Include="../../src/AgentFletch.Tools.FileSystem/AgentFletch.Tools.FileSystem.csproj" />
     <Compile Include="../AgentFletch.UnitTests/TestSupport/ScriptedChatClient.cs" Link="ScriptedChatClient.cs" />
@@ -7,5 +8,7 @@
     <ProjectReference Include="../../src/AgentFletch.Workers/AgentFletch.Workers.csproj" />
     <ProjectReference Include="../AgentFletch.TaskFixture/AgentFletch.TaskFixture.csproj" />
     <ProjectReference Include="../../src/AgentFletch.Storage.Sqlite/AgentFletch.Storage.Sqlite.csproj" />
+    <ProjectReference Include="../../src/AgentFletch.Scheduling.Sqlite/AgentFletch.Scheduling.Sqlite.csproj" />
+    <ProjectReference Include="../../src/AgentFletch.Scheduling.Quartz/AgentFletch.Scheduling.Quartz.csproj" />
   </ItemGroup>
 </Project>

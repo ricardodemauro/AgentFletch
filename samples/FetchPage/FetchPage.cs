@@ -32,14 +32,14 @@ internal sealed record Page(string? Url, int Status, string? ContentType, string
 }
 
 // Scope one instance to one run. Only trusted host code chooses documents and transport.
-internal sealed class FetchPage : ITool<PageRequest, Page>, IDisposable
+internal sealed partial class FetchPage : ITool<PageRequest, Page>, IDisposable
 {
     internal const string Metadata = "https://pypi.org/pypi/ddgs/9.16.1/json";
     internal const string Readme = "https://raw.githubusercontent.com/deedy5/ddgs/v9.16.1/README.md";
     private const string Project = "https://github.com/deedy5/ddgs";
     private const int ByteLimit = 65536;
     private readonly HttpMessageHandler? fixture;
-    private readonly Func<HttpMessageHandler>? transport;
+    private readonly Func<Uri, CancellationToken, HttpMessageHandler>? transport;
     private readonly int maxRedirects;
     private readonly Func<bool> verifyRoute;
     private readonly HashSet<string> approved;
@@ -83,7 +83,7 @@ internal sealed class FetchPage : ITool<PageRequest, Page>, IDisposable
         if (proxy is not { IsAbsoluteUri: true, Scheme: "http" or "https", UserInfo: "", PathAndQuery: "/", Fragment: "", Port: > 0 }
             || !verifiedPolicy(proxy))
             throw new InvalidOperationException("Unverified route.");
-        transport = () => NewHandler(proxy, verifiedPolicy, 16 / (1 + redirects));
+        transport = (_, _) => NewHandler(proxy, verifiedPolicy, 16 / (1 + redirects));
     }
 
     // Never resolve origins here. Each GET needs its own verified proxy
@@ -173,7 +173,7 @@ internal sealed class FetchPage : ITool<PageRequest, Page>, IDisposable
                     VersionPolicy = HttpVersionPolicy.RequestVersionExact
                 };
                 request.Headers.Accept.Add(new(expected));
-                using var client = new HttpMessageInvoker(fixture ?? transport!(), disposeHandler: fixture == null);
+                using var client = new HttpMessageInvoker(fixture ?? transport!(request.RequestUri!, token), disposeHandler: fixture == null);
                 using var response = await client.SendAsync(request, token);
                 token.ThrowIfCancellationRequested();
                 status = (int)response.StatusCode;

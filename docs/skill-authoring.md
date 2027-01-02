@@ -40,13 +40,16 @@ A separate BCL sample implements ITool with name `fetch_page`. Accept only
 host-reviewed document in the host's finite table. Match the original
 string ordinally before dispatch. Bind the parser to each approved URL.
 No URL rewriting, userinfo, ports, IP literals, query, fragment or following
-links. Only a trusted managed proxy enforcing public destinations on each
+links. In managed environments only a trusted proxy enforcing public destinations on each
 connection may resolve origins. Require host verification of that policy,
 a fixed credential-free proxy and normal TLS. Fail closed without them.
-Never fall back to direct networking. GET only, no cookies, authentication,
+Never fall back to direct networking. Separately, a standalone operator with
+explicit direct egress permission may opt into [per-connection address
+pinning](../samples/FetchPage/README.md#standalone-linux-only) outside
+managed environments. This option is excluded from the web app. GET only, no cookies, authentication,
 automatic redirects, retries, file writes or script execution. Default to
 no redirects. The host may enable [up to two manual redirects](../samples/FetchPage/README.md)
-within its exact document grants. Verify proxy policy and normal platform
+within its exact document grants. Verify the selected route policy and normal platform
 HTTPS trust on each hop. Limit to one tool call per run, at most three
 GETs, ten seconds including body, 64 KiB decoded bytes and 4096 text
 characters. Reject compressed responses unless safely bounded after decoding.

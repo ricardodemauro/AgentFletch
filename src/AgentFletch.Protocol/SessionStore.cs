@@ -7,6 +7,8 @@ namespace AgentFletch.Protocol;
 // could resurrect inputs cleared meanwhile or hide a more recent enqueue.
 internal sealed class SessionStore(IQueuedAgentStore store, PiSession session) : IQueuedAgentStore
 {
+    public bool OwnsRevisions(IAgentRevisionStore revisions) => store.OwnsRevisions(revisions);
+
     // Only the first MoveNext of an explicit drain already holds Gate. Consume this
     // once, before any model dispatch. Later automatic claims acquire Gate normally.
     internal CancellationToken? Admission { get; set; }

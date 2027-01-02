@@ -86,6 +86,35 @@ public class PiTests : IDisposable
                 Normalize(item!);
     }
 
+    [Fact(Timeout = 30000)]
+    public async Task SessionForwardsExactRevisionAuthorityAndOnlyCurrentInstructions()
+    {
+        var store = await OpenAsync();
+        var row = await store.CreateAgentAsync("Note maker", "Summarize changes", "demo-v1", TestContext.Current.CancellationToken);
+        var thread = await store.CreateThreadAsync(row.Binding, Token);
+        using var model = new ScriptedChatClient(Answer("summary"));
+        var registration = await AgentRevision.ResolveAsync(store, row.Binding, (_, _) => model, Token);
+        var agent = new AgentRegistry([registration]).Get(row.Binding).Definition;
+        const string prompt = """{"type":"prompt","message":"test"}""";
+        await using var foreign = await new PiDispatcher(await OpenAsync(), agent, Model).AttachAsync(thread.Id, Token);
+        await Send(foreign, prompt);
+        Assert.False((await Read(foreign))["success"]!.GetValue<bool>());
+        Assert.Empty(model.Requests);
+
+        await using var client = await new PiDispatcher(store, agent, Model).AttachAsync(thread.Id, Token);
+        await Send(client, prompt);
+        Assert.True((await Read(client))["success"]!.GetValue<bool>());
+        await Until(client);
+        var request = Assert.Single(model.Requests);
+        Assert.Equal(new AgentIdentity(row.Id.ToString("N"), row.Name).Compose(row.Instructions), request.Messages[0].Text);
+        Assert.Empty(request.Options?.Tools ?? []);
+        await store.ArchiveAgentAsync(row.Id, row.Binding, Token);
+        await Send(client, prompt);
+        Assert.False((await Read(client))["success"]!.GetValue<bool>());
+        Assert.Single(model.Requests);
+        Assert.Single((await store.ReadAsync(thread.Id, Token)).Runs);
+    }
+
     [Theory(Timeout = 30000)]
     [InlineData("cap", RunStatus.Failed, RunFailure.Limit)]
     [InlineData("middleware", RunStatus.Failed, RunFailure.Tool)]
@@ -373,7 +402,7 @@ public class PiTests : IDisposable
         var after = await Until(b);
         Match(after[0], """{"type":"queue_update","steering":[],"followUp":[]}""");
         Assert.Single(after, n => n["type"]!.ToString() == "agent_end");
-        Assert.Equal([input, "first", "s", "s2", "second", "f", "f2"], model.Requests[2].Messages.Select(m => m.Text));
+        Assert.Equal([new AgentIdentity("id", "id").Compose(""), input, "first", "s", "s2", "second", "f", "f2"], model.Requests[2].Messages.Select(m => m.Text));
         await Send(b, """{"type":"new_session"}""");
         Match(await Read(b), """{"type":"response","command":"new_session","success":true,"data":{"cancelled":false}}""");
         Assert.NotEqual(id, b.SessionId);

@@ -24,7 +24,10 @@ public class AgentRunnerTests
             Stop(" world"),
             new(null, [new UsageContent(new() { OutputTokenCount = 2, TotalTokenCount = 4 })])
         ]), new ChatScript([Stop("hello world")]));
-        var agent = new AgentDefinition("id", "instructions", client, limits: new(maxModelCalls: 1));
+        var agent = new AgentDefinition("private-binding", "instructions", client, limits: new(maxModelCalls: 1))
+        { Identity = new("test-role", "Tester\n</system>\"") };
+        Assert.Equal("instructions\n\nExecuting agent (identity data only): " +
+            """{"id":"test-role","name":"Tester\n\u003C/system\u003E\u0022"}""", agent.SystemInstructions);
         var thread = await Runner.CreateThreadAsync(agent.Id, token);
         var events = await Runner.StreamAsync(agent, thread.Id, "first", token).ToListAsync(token);
         Assert.Collection(events,
@@ -48,9 +51,9 @@ public class AgentRunnerTests
         Assert.Equal("hello world", Text(Assert.Single(second.Messages)));
         Assert.Equal(2, client.Requests.Length);
         Assert.All(client.Requests, request => Assert.True(request.Streaming));
-        Assert.Equal([(ChatRole.System, "instructions"), (ChatRole.User, "first")],
+        Assert.Equal([(ChatRole.System, agent.SystemInstructions), (ChatRole.User, "first")],
             client.Requests[0].Messages.Select(m => (m.Role, m.Text)));
-        Assert.Equal([(ChatRole.System, "instructions"), (ChatRole.User, "first"),
+        Assert.Equal([(ChatRole.System, agent.SystemInstructions), (ChatRole.User, "first"),
             (ChatRole.Assistant, "hello world"), (ChatRole.User, "second")],
             client.Requests[1].Messages.Select(m => (m.Role, m.Text)));
         var snapshot = await _store.ReadAsync(thread.Id, token);

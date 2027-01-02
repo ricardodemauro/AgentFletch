@@ -2,6 +2,8 @@ using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 
+[assembly: InternalsVisibleTo("AgentFletch.Scheduling.Sqlite")]
+
 namespace AgentFletch;
 
 /// <summary>Runs one bounded turn at a time per conversation.</summary>
@@ -20,6 +22,9 @@ public sealed partial class AgentRunner(IAgentStore store)
 
     private HandoffHistory? Validate(ThreadSnapshot snapshot, AgentDefinition? agent = null)
     {
+        if (agent != null && agent.Id.StartsWith(AgentRevision.Prefix, StringComparison.Ordinal) &&
+            (_policy != null || agent.LinkedOnly != (_linked != null) || agent.RevisionStore == null || !_store.OwnsRevisions(agent.RevisionStore)))
+            throw new InvalidOperationException("Expected a matching resolved agent revision.");
         if (_linked != null && snapshot.LinkedRootId != null)
         {
             if (snapshot.Handoffs != null || snapshot.LinkedRootId != snapshot.Thread.Id || agent != null &&
@@ -86,7 +91,9 @@ public sealed partial class AgentRunner(IAgentStore store)
         ArgumentNullException.ThrowIfNull(agent);
         var queue = Queue;
         var snapshot = await _store.ReadAsync(threadId, cancellationToken);
-        if (Validate(snapshot, agent) == null && _linked == null)
+        var history = Validate(snapshot, agent);
+        await agent.RequireCurrentReadScopeAsync(cancellationToken);
+        if (history == null && _linked == null)
             return await queue.EnqueueAsync(threadId, agent.Id, kind, input, commandId, agent.Limits, cancellationToken);
         ValueTask<QueuedInput> Write() => queue.EnqueueAsync(threadId, agent.Id, kind, input, commandId, agent.Limits,
             new(snapshot.Thread, snapshot.PendingInputs), cancellationToken);
@@ -137,8 +144,33 @@ public sealed partial class AgentRunner(IAgentStore store)
     private sealed class Turn(HandoffHistory? history)
     {
         public HandoffHistory? History { get; } = history;
+        public (Guid Schedule, Guid Occurrence)? Wake { get; init; }
+        public string? HostInput { get; init; }
+        public Func<string?, bool>? HostAllows { get; init; }
+        public Func<bool>? HostExpired { get; init; }
         public LinkedTurn? Linked { get; set; }
         public HandoffChange? Proposal { get; set; }
+    }
+
+    // Host-only roots have no queued user inputs. Only the transaction winner
+    // receives a claim. Observing a receipt must never enter StreamCoreAsync.
+    internal async IAsyncEnumerable<AgentEvent> StreamHostAsync(AgentDefinition agent, ThreadSnapshot snapshot,
+        string input, Func<Run, Task<InputClaim?>> reserve, Func<string?, bool> allows, Func<bool> expired,
+        (Guid Schedule, Guid Occurrence) wake,
+        [EnumeratorCancellation] CancellationToken token)
+    {
+        if (_policy != null || _linked != null || agent.RevisionStore != null)
+            throw new InvalidOperationException("Dedicated host root required.");
+        ArgumentNullException.ThrowIfNull(allows);
+        ArgumentNullException.ThrowIfNull(expired);
+        Validate(snapshot, agent);
+        InputQueue.Validate(input, agent.Limits);
+        token.ThrowIfCancellationRequested();
+        var turn = new Turn(null) { HostInput = input, HostAllows = allows, HostExpired = expired, Wake = wake };
+        var claim = await reserve(new Run(Guid.NewGuid(), snapshot.Thread.Id, input, RunStatus.Created));
+        if (claim != null)
+            await foreach (var item in StreamCoreAsync(agent, snapshot, claim, false, turn, token))
+                yield return item;
     }
 
     private async IAsyncEnumerable<AgentEvent> EpisodeAsync(AgentDefinition? agent, Guid threadId,
@@ -186,6 +218,12 @@ public sealed partial class AgentRunner(IAgentStore store)
             if (_linked != null && snapshot.LinkedRootId != null)
             {
                 Validate(snapshot, agent);
+                var rootOwner = _linked.Registry.Get(snapshot.Thread.AgentId).Definition;
+                if (rootOwner.RevisionAuthorized != null && !await rootOwner.RevisionAuthorized(startToken))
+                {
+                    if (previous != null) yield break;
+                    throw new InvalidOperationException("Agent revision unavailable.");
+                }
                 fromQueue = input == null && delivery == null;
                 if (fromQueue)
                     queued--;
@@ -205,6 +243,7 @@ public sealed partial class AgentRunner(IAgentStore store)
                 if (agent == null)
                     throw new InvalidOperationException("Missing owner.");
                 turn = new Turn(Validate(snapshot, agent));
+                await agent.RequireCurrentReadScopeAsync(startToken);
                 fromQueue = input == null && resume == null;
                 if (fromQueue)
                     queued--;
@@ -284,15 +323,17 @@ public sealed partial class AgentRunner(IAgentStore store)
     {
         var run = claim.Run;
         var lease = claim.Lease;
-        using var deadline = new CancellationTokenSource(agent.Limits.Timeout);
+        // A host admission owns a single tighter clock, including commit latency.
+        using var deadline = turn.HostExpired == null ? new CancellationTokenSource(agent.Limits.Timeout) : null;
+        var timeout = deadline?.Token ?? CancellationToken.None;
         using var watching = turn.Linked != null && _store is IPersistentTaskStore ? new CancellationTokenSource() : null;
         var observer = watching == null ? Task.CompletedTask :
             turn.Linked!.Tree.WatchStopAsync(turn.Linked, token, watching.Token);
         using var cancellation = _store is not IPersistentTaskStore && turn.Linked is { } owned
             ? token.Register(() => owned.Tree.CancelRun(owned)) : default;
         using var stop = turn.Linked == null
-            ? CancellationTokenSource.CreateLinkedTokenSource(token, deadline.Token)
-            : CancellationTokenSource.CreateLinkedTokenSource(token, deadline.Token, turn.Linked.Stop.Token);
+            ? CancellationTokenSource.CreateLinkedTokenSource(token, timeout)
+            : CancellationTokenSource.CreateLinkedTokenSource(token, timeout, turn.Linked.Stop.Token);
         var events = Channel.CreateBounded<AgentEvent>(1);
         List<AgentEvent> settlement = [];
         Task<RunResult>? execution = null;
@@ -309,7 +350,7 @@ public sealed partial class AgentRunner(IAgentStore store)
             if (!stop.IsCancellationRequested)
                 yield return new MessageStarted(run.Id, MessageRole.Assistant);
 
-            execution = ExecuteAsync(agent, snapshot, claim, turn, events.Writer, settlement, stop.Token, deadline.Token);
+            execution = ExecuteAsync(agent, snapshot, claim, turn, events.Writer, settlement, stop.Token, timeout);
             // Keep draining after caller cancellation so the committed outcome is observable.
             await foreach (var item in events.Reader.ReadAllAsync())
                 yield return item;
@@ -371,9 +412,11 @@ public sealed partial class AgentRunner(IAgentStore store)
         ChannelWriter<AgentEvent> events, List<AgentEvent> settlement,
         CancellationToken stop, CancellationToken deadline)
     {
+        var trace = agent.Middleware.Telemetry is { } sink ? new RunTelemetryMiddleware.Trace(sink) : null;
         var lease = claim.Lease;
         var run = claim.Run;
         List<AgentMessage> current = [.. claim.Inputs];
+        DeferredCalls? session = null;
         List<AgentMessage> output = [];
         HashSet<string> seen = new(StringComparer.Ordinal);
         var remaining = agent.Limits.MaxResponseChars;
@@ -381,16 +424,29 @@ public sealed partial class AgentRunner(IAgentStore store)
         List<ToolRejected> rejected = [];
         AgentMessage? final = null;
         HandoffChange? requested = null;
-        var identities = run.ContinuationOf != null || run.DeliveryId != null
-            ? [new RunContext(run.ThreadId, run.Id, run.Input) { ContinuationOf = run.ContinuationOf, DeliveryId = run.DeliveryId }]
+        var identities = turn.HostInput != null || run.ContinuationOf != null || run.DeliveryId != null
+            ? [new RunContext(run.ThreadId, run.Id, run.Input) { IsHostInitiated = turn.HostInput != null, ContinuationOf = run.ContinuationOf, DeliveryId = run.DeliveryId }]
             : Identities(claim);
         var scope = new MiddlewareScope(stop);
+        bool structured = agent.Discovery != null || agent.Middleware.ToolErrors != null || agent.Middleware.ToolPolicy != null;
+        var guard = agent.Middleware.SensitiveData;
+        var loops = agent.Middleware.LoopDetection is { } policy ? new LoopDetectionMiddleware.Tracker(policy) : null;
         bool retrying = false;
         try
         {
             await AuthorizeAsync();
+            if (agent.LinkedOnly && !await agent.RevisionAuthorized!(stop))
+                Fail(RunFailure.Rejected);
             if (run.DeliveryId is Guid delivery && run.Status == RunStatus.Running && !stop.IsCancellationRequested)
                 agent = await turn.Linked!.Tree.DecideAsync(() => turn.Linked.Tree.RecordAuthorization(delivery, turn.Linked), owner: turn.Linked);
+
+            if (agent.Discovery != null && run.Status == RunStatus.Running)
+            {
+                session = new DeferredCalls(agent.Discovery);
+            }
+            // LinkedTree already fences unresolved effects and honors durable owner clearance.
+            if (structured && turn.Linked == null && snapshot.Invocations.Any(i => i.Status == InvocationStatus.Uncertain))
+                Fail(RunFailure.Rejected);
 
             while (run.Status == RunStatus.Running && !stop.IsCancellationRequested)
             {
@@ -415,21 +471,33 @@ public sealed partial class AgentRunner(IAgentStore store)
                     break;
                 }
 
-                response = new(remaining, agent.Limits.MaxToolCalls - run.ToolCalls, seen);
+                response = new(remaining, agent.Limits.MaxToolCalls - run.ToolCalls, seen, guard);
                 IReadOnlyList<MessageBlock>? blocks = null;
+                long? estimate = null;
                 bool awaitingFirstUpdate = false;
                 bool retry = false;
                 try
                 {
-                    var context = ModelHistory.Select(agent, snapshot, current, turn.History, turn.Linked?.History);
-                    if (context == null)
+                    var context = ModelHistory.Select(agent, snapshot, current, turn.History, turn.Linked?.History, turn.HostInput);
+                    var budget = agent.Middleware.ContextBudget;
+                    if (context != null) estimate = budget?.EstimateInputTokens(agent, context);
+                    if (context == null || budget != null && estimate > budget.WindowTokens - budget.ResponseReserve)
                     {
                         await attempt.Scope.ExitAsync(MiddlewareOutcome.Failed);
                         Fail(RunFailure.ContextLimit);
                         break;
                     }
                     stop.ThrowIfCancellationRequested();
+                    if (agent.RevisionAuthorized != null && !await agent.RevisionAuthorized(stop) ||
+                        guard?.Allowed(agent, context) == false || turn.HostAllows?.Invoke(null) == false || session?.StillVisible() == false)
+                    {
+                        await attempt.Scope.ExitAsync(MiddlewareOutcome.Rejected);
+                        Fail(RunFailure.Rejected);
+                        break;
+                    }
+                    stop.ThrowIfCancellationRequested();
                     run = run with { ModelCalls = run.ModelCalls + 1 };
+                    trace?.Start();
                     awaitingFirstUpdate = true;
                     await foreach (var update in attempt.Client.GetStreamingResponseAsync(context, attempt.Options, stop))
                     {
@@ -441,6 +509,12 @@ public sealed partial class AgentRunner(IAgentStore store)
                     stop.ThrowIfCancellationRequested();
                     blocks = response.Finish();
                 }
+                catch (SensitiveDataMiddleware.Blocked)
+                {
+                    await attempt.Scope.ExitAsync(MiddlewareOutcome.Rejected);
+                    Fail(RunFailure.Rejected);
+                    break;
+                }
                 catch (Exception error)
                 {
                     retry = awaitingFirstUpdate && attempt.RetryOnce && !retrying &&
@@ -449,6 +523,7 @@ public sealed partial class AgentRunner(IAgentStore store)
 
                 var outcome = await attempt.Scope.ExitAsync(blocks == null
                     ? MiddlewareOutcome.Failed : MiddlewareOutcome.Succeeded);
+                trace?.End(run.ModelCalls, estimate, response.Usage, outcome);
                 if (retry && !attempt.Scope.CallbackFailed && !stop.IsCancellationRequested)
                 {
                     retrying = true;
@@ -457,12 +532,20 @@ public sealed partial class AgentRunner(IAgentStore store)
                 retrying = false;
                 if (blocks == null || outcome != MiddlewareOutcome.Succeeded)
                 {
-                    foreach (var id in response.ProposedIds)
-                        rejected.Add(new(run.Id, id, "Tool request rejected."));
+                    if (guard == null)
+                        foreach (var id in response.ProposedIds)
+                            rejected.Add(new(run.Id, id, "Tool request rejected."));
                     Fail(response.Failure);
                     break;
                 }
 
+                if (guard != null)
+                {
+                    for (int i = 0; i < blocks.Count; i++)
+                        if (blocks[i] is TextBlock text)
+                            await events.WriteAsync(new TextDelta(run.Id, text.Text) { ContentIndex = i, Usage = response.Usage }, stop);
+                    stop.ThrowIfCancellationRequested();
+                }
                 remaining -= response.Characters;
                 if (response.ProposedIds.Count == 0)
                     final = Message(MessageRole.Assistant, blocks);
@@ -477,7 +560,7 @@ public sealed partial class AgentRunner(IAgentStore store)
                     break;
                 }
                 InputClaim? batch = null;
-                if (run.ModelCalls < agent.Limits.MaxModelCalls && _store is IQueuedAgentStore queue)
+                if (turn.HostInput == null && run.ModelCalls < agent.Limits.MaxModelCalls && _store is IQueuedAgentStore queue)
                 {
                     var decision = await SteerAsync(queue);
                     if (!decision.Checked && final == null)
@@ -537,15 +620,19 @@ public sealed partial class AgentRunner(IAgentStore store)
             events.Complete();
         }
 
-        if (stop.IsCancellationRequested)
-            run = deadline.IsCancellationRequested
+        var expired = deadline.IsCancellationRequested || turn.HostExpired?.Invoke() == true;
+        if (expired || stop.IsCancellationRequested)
+            run = expired
                 ? run with { Status = RunStatus.Failed, Failure = RunFailure.Timeout }
                 : run with { Status = RunStatus.Cancelled, Failure = null };
 
         if (requested != null && run.Status == RunStatus.Completed)
         {
             if (await Handoffs.TryCommitHandoffAsync(run, lease.Revision, requested, CancellationToken.None) != null)
+            {
+                trace?.Settled(run, agent.Identity.Id, turn.Linked?.SourceTaskId ?? turn.Linked?.DetachedTaskId, turn.Wake);
                 return new(run, [.. output]) { Usage = response?.Usage, Rejections = [.. rejected], Handoff = requested };
+            }
             Fail(RunFailure.Rejected);
         }
         if (turn.Linked is { } linked)
@@ -556,11 +643,18 @@ public sealed partial class AgentRunner(IAgentStore store)
             final = null;
         if (final != null)
             output.Add(final);
+        trace?.Settled(run, agent.Identity.Id, turn.Linked?.SourceTaskId ?? turn.Linked?.DetachedTaskId, turn.Wake);
         return new(run, [.. output]) { Usage = response?.Usage, Rejections = [.. rejected], DetachedTaskId = turn.Linked?.DetachedTaskId };
 
         async ValueTask<SteeringDecision> SteerAsync(IQueuedAgentStore queue)
         {
-            ValueTask<InputClaim?> Claim() => queue.SteerAsync(run, lease.Revision, final, Modes.Steering, agent.Limits, stop);
+            async ValueTask<InputClaim?> Claim()
+            {
+                // Check after entering the tree's queue gate. A reply already in flight
+                // can settle, but retirement must leave additional input pending.
+                if (agent.LinkedOnly && !await agent.RevisionAuthorized!(stop)) return null;
+                return await queue.SteerAsync(run, lease.Revision, final, Modes.Steering, agent.Limits, stop);
+            }
             return turn.Linked is { } owner && _store is IPersistentTaskStore && owner.Tree.Root.Id == run.ThreadId
                 ? await owner.Tree.SteerAsync(Claim, final != null, stop) : new(true, await Claim());
         }
@@ -585,45 +679,59 @@ public sealed partial class AgentRunner(IAgentStore store)
         {
             var effective = blocks.ToArray();
             List<ToolPlan> plans = [];
-            bool uncertain = false, failed = false;
+            bool uncertain = false, failed = false, stalled = false;
             try
             {
-                if (turn.Linked is { } preparing && effective.OfType<ToolCallBlock>().Any(c => _linked!.IsControl(c.Name)))
+                if (turn.Linked is { } preparing && effective.OfType<ToolCallBlock>().Any(c => _linked!.IsControl(session == null ? c.Name : DeferredCalls.Target(c) ?? c.Name)))
                     await preparing.Tree.RefreshAsync(preparing);
                 for (int i = 0; i < effective.Length; i++)
                 {
                     if (effective[i] is not ToolCallBlock call)
                         continue;
-                    var plan = new ToolPlan(call, new(run.ThreadId, run.Id, call.CallId), stop);
+                    var plan = new ToolPlan(call, new(run.ThreadId, run.Id, call.CallId), stop, session, structured);
                     plans.Add(plan);
-                    if (!agent.Middleware.Tool.IsEmpty)
+                    if (session != null || !agent.Middleware.Tool.IsEmpty)
                         await plan.PrepareAsync(agent);
                     failed |= plan.Scope.Outcome == MiddlewareOutcome.Failed;
                     effective[i] = plan.Call;
                 }
                 run = run with { ToolCalls = run.ToolCalls + plans.Count };
                 await CheckpointAsync(Message(MessageRole.Assistant, effective));
+                if (session != null)
+                {
+                    var projected = new Queue<ToolCallBlock>(plans.Select(p => p.Projected));
+                    var saved = current[^1];
+                    current[^1] = new(saved.ThreadId, saved.RunId, saved.Ordinal, saved.CreatedUtc, saved.Role,
+                        effective.Select(b => b is ToolCallBlock ? projected.Dequeue() : b));
+                }
                 bool mixed = plans.Count > 1 && plans.Any(p =>
-                    turn.History != null && HandoffPolicy.IsControl(p.Call.Name) ||
-                    turn.Linked != null && _linked!.IsControl(p.Call.Name));
+                    turn.History != null && HandoffPolicy.IsControl(p.RequestedName) ||
+                    turn.Linked != null && _linked!.IsControl(p.RequestedName));
                 foreach (var plan in plans)
                 {
+                    trace?.StartTool();
                     var call = plan.Call;
                     var outcome = plan.Scope.Outcome;
                     if (turn.Linked is { } dispatching && _linked!.IsControl(call.Name))
                         await dispatching.Tree.RefreshAsync(dispatching);
-                    if (!mixed && !failed && !uncertain && !stop.IsCancellationRequested &&
-                        plan.BindForDispatch(agent) is { } prepared)
+                    if (turn.HostAllows?.Invoke(call.Name) == false)
+                        failed = true;
+                    if (!mixed && !failed && !uncertain && !stop.IsCancellationRequested && !stalled)
+                        stalled = loops?.Block(call) == true;
+                    var eligible = !mixed && !failed && !uncertain && !stop.IsCancellationRequested && !stalled;
+                    if (eligible && plan.BindForDispatch(agent) is { } prepared)
                     {
                         ToolResultBlock result;
+                        bool dispatched;
                         try
                         {
-                            result = await InvokeAsync(call, plan.Context, prepared);
+                            (result, dispatched) = await InvokeAsync(call, plan, prepared);
                         }
                         catch (DispatchStoppedException)
                         {
                             await CheckpointAsync(Message(MessageRole.Tool,
-                                [new ToolResultBlock(call.CallId, call.Name, "Stopped before execution.", true)]));
+                                [new ToolResultBlock(call.CallId, call.Name, structured ? ToolErrorMiddleware.Reject("dispatch_stopped") : "Stopped before execution.", true)]));
+                            trace?.Receipt(call, false, InvocationStatus.Rejected, "dispatch_stopped");
                             await plan.Scope.ExitAsync(MiddlewareOutcome.Rejected);
                             failed = true;
                             continue;
@@ -635,12 +743,19 @@ public sealed partial class AgentRunner(IAgentStore store)
                             turn.Linked.Control = call;
                         var ended = new ToolEnded(run.Id, call.CallId, result.Text, result.IsError);
                         await CheckpointAsync(Message(MessageRole.Tool, [result]), ended);
+                        trace?.Receipt(call, dispatched, uncertain ? InvocationStatus.Uncertain : InvocationStatus.Succeeded);
+                        session?.Observe(result, plan.Context);
+                        loops?.Observe(result);
                         outcome = uncertain ? MiddlewareOutcome.Interrupted : MiddlewareOutcome.Succeeded;
                     }
                     else
                     {
-                        var rejection = new ToolResultBlock(call.CallId, call.Name, "Tool request rejected.", true);
+                        var rejection = new ToolResultBlock(call.CallId, call.Name,
+                            stalled ? ToolErrorMiddleware.Reject("no_progress") : plan.RejectionText(), true);
+                        if (!stalled) loops?.Observe(rejection);
                         await CheckpointAsync(Message(MessageRole.Tool, [rejection]));
+                        trace?.Receipt(call, false, InvocationStatus.Rejected,
+                            stalled ? "no_progress" : eligible ? plan.RejectionCode : "skipped");
                         if (outcome == MiddlewareOutcome.Succeeded)
                             outcome = MiddlewareOutcome.Rejected;
                     }
@@ -658,11 +773,16 @@ public sealed partial class AgentRunner(IAgentStore store)
                 run = run with { Status = RunStatus.Interrupted };
             else if (failed)
                 Fail(RunFailure.Tool);
+            else if (stalled)
+                Fail(RunFailure.Limit);
         }
 
-        async ValueTask<ToolResultBlock> InvokeAsync(ToolCallBlock call, ToolContext context,
+        async ValueTask<(ToolResultBlock, bool)> InvokeAsync(ToolCallBlock call, ToolPlan plan,
             ToolDescriptor.PreparedCall prepared)
         {
+            if (turn.HostAllows?.Invoke(call.Name) == false ||
+                agent.RevisionAuthorized != null && !await agent.RevisionAuthorized(CancellationToken.None))
+                throw new DispatchStoppedException();
             lease = await _store.BeginToolAsync(run.ThreadId, run.Id, lease.Revision,
                 call.CallId, CancellationToken.None);
             var dispatch = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -673,18 +793,26 @@ public sealed partial class AgentRunner(IAgentStore store)
             try
             {
                 stop.ThrowIfCancellationRequested();
-                var value = await prepared(context, stop, dispatch);
+                // The executing checkpoint and event delivery both yielded.
+                // A denial here retains the conservative uncertainty hold.
+                if (turn.HostAllows is { } allowed &&
+                    (agent.AllowTool?.Invoke(plan.Context, call) != true || !allowed(call.Name)))
+                    throw new InvalidOperationException();
+                if (agent.RevisionAuthorized != null && !await agent.RevisionAuthorized(stop) || !plan.StillAllowed(agent))
+                    throw new UnauthorizedAccessException();
+                var value = await prepared(plan.Context, stop, dispatch);
                 stop.ThrowIfCancellationRequested();
-                return new(call.CallId, call.Name, value.GetRawText(), false, value);
+                return (new(call.CallId, call.Name, value.GetRawText(), false, value), true);
             }
             catch (Exception)
             {
-                dispatch.TrySetResult(false);
+                var dispatched = !dispatch.TrySetResult(false);
                 // Fence worker admission before checkpoint I/O or after-call
                 // middleware can delay reporting an uncertain external effect.
                 if (turn.Linked?.WorkerOwned == true)
                     Dispatch.Quarantine(run.Id);
-                return new(call.CallId, call.Name, "Tool outcome uncertain. Do not retry.", true);
+                return (new(call.CallId, call.Name, structured ? ToolErrorMiddleware.Uncertain :
+                    "Tool outcome uncertain. Do not retry.", true), dispatched);
             }
         }
 

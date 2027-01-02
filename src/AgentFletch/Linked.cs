@@ -60,6 +60,10 @@ public sealed partial class AgentRunner : ILinkedReader
 
     private async ValueTask<AgentThread> CreateRootAsync(string agentId, CancellationToken token)
     {
+        var owner = _linked!.Registry.Get(agentId).Definition;
+        if (owner.LinkedOnly != (owner.RevisionStore != null))
+            throw new InvalidOperationException("Expected a registered linked root.");
+        await owner.RequireCurrentReadScopeAsync(token);
         var tree = new LinkedTree((IDelegationTaskStore)_store, _linked!, agentId, _dispatch);
         await tree.InitializeAsync(false, token);
         RegisterRoot(tree);
@@ -80,6 +84,9 @@ public sealed partial class AgentRunner : ILinkedReader
         var root = await store.ReadAsync(rootId, token);
         if (root.LinkedRootId != rootId || root.Handoffs != null)
             throw new InvalidOperationException("Expected delegation root.");
+        // Session-bound roots are never reactivated. The store still exposes task history.
+        if (root.Thread.AgentId.StartsWith(AgentRevision.Prefix, StringComparison.Ordinal))
+            throw new InvalidOperationException("A saved agent task root is read-only after restart.");
         var tree = new LinkedTree(store, _linked, root.Thread.AgentId, _dispatch, rootId);
         await tree.InitializeAsync(true, token);
         RegisterRoot(tree);

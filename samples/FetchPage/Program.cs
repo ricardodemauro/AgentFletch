@@ -128,6 +128,82 @@ using (var denied = new FetchPage(blocked, () => { decisions++; return false; },
 }
 Check(await Read(new(data) { ConnectionFailure = true }) is { Error: "transport", Retryable: false });
 await RejectUntrustedTls(context);
+await CheckStandalone();
+Console.WriteLine("PASS: standalone route refusal, DNS pinning and cancellation (no public I/O)");
+
+static async Task CheckStandalone()
+{
+    using var request = new HttpRequestMessage(HttpMethod.Get, Metadata);
+    var peer = new DnsEndPoint("pypi.org", 443);
+    Check(!NoProxy([], new WebProxy("http://proxy.invalid", true)));
+    Check(!NoProxy(["No_Proxy"], HttpClient.DefaultProxy));
+    var first = IPAddress.Parse("151.101.0.223");
+    var second = IPAddress.Parse("2a04:4e42::223");
+    int resolutions = 0, dials = 0;
+    bool allowed = true;
+    async ValueTask<Stream> Record(IPEndPoint endpoint, CancellationToken token)
+    {
+        Check(token.CanBeCanceled && endpoint.Equals(new IPEndPoint(first, 443)));
+        ++dials;
+        await Task.Yield();
+        return Stream.Null;
+    }
+    PinnedConnection Fixture(IPAddress[] addresses, Action? duringLookup = null,
+        Func<IPEndPoint, CancellationToken, ValueTask<Stream>>? dial = null) =>
+        new(new(Metadata), () => allowed, (host, pin) => host == peer.Host && pin != "151.101.0.224",
+            (host, token) =>
+            {
+                Check(host == "pypi.org." && token.CanBeCanceled);
+                resolutions++;
+                duringLookup?.Invoke();
+                return Task.FromResult(addresses);
+            }, dial ?? Record);
+
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+    async Task Denied(PinnedConnection connection, DnsEndPoint? destination = null)
+    {
+        try
+        {
+            await connection.Open(request, destination ?? peer, deadline.Token, default);
+            throw new InvalidDataException("Expected denial");
+        }
+        catch (HttpRequestException) { }
+    }
+    await Denied(Fixture([first]), new DnsEndPoint("proxy.invalid", 443));
+    allowed = false;
+    await Denied(Fixture([first]));
+    Check(resolutions == 0);
+    allowed = true;
+    await Denied(Fixture([]));
+    await Denied(Fixture([first], () => allowed = false));
+    allowed = true;
+    foreach (var bad in new[] { "0.0.0.0", "127.0.0.1", "10.2.3.4", "100.64.0.1", "169.254.1.1", "192.0.2.1",
+        "198.18.0.1", "224.0.0.1", "255.255.255.255", "151.101.0.224", "::1", "::ffff:151.101.0.223",
+        "fe80::1", "fc00::1", "64:ff9b::1", "2001::1", "2002::1", "2001:db8::1", "2a04:4e42::223%4", "3fff::1" })
+        await Denied(Fixture([first, IPAddress.Parse(bad)]));
+    Check(dials == 0);
+    var connection = Fixture([first, second]);
+    await connection.Open(request, peer, deadline.Token, default);
+    await Denied(connection);
+    // Same origin on a fresh connection must qualify again, even after success.
+    await Denied(Fixture([IPAddress.Loopback]));
+    Check(dials == 1);
+    int failures = 0;
+    try
+    {
+        await Fixture([first, second], dial: (_, _) => { failures++; throw new IOException(); })
+            .Open(request, peer, deadline.Token, default);
+        throw new InvalidDataException();
+    }
+    catch (IOException) when (failures == 1) { }
+    try
+    {
+        await Fixture([first], deadline.Cancel).Open(request, peer, deadline.Token, default);
+        throw new InvalidDataException();
+    }
+    catch (OperationCanceledException) when (deadline.IsCancellationRequested) { }
+    Check(dials == 1);
+}
 Console.WriteLine("PASS: manual redirects, per-connection policy, cancellation and untrusted TLS rejection");
 
 static async Task RejectUntrustedTls(ToolContext context)

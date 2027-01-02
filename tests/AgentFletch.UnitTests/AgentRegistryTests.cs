@@ -113,13 +113,16 @@ public class AgentRegistryTests : IDisposable
         Assert.EndsWith("changed", new AgentRegistry([lead], global).Get("lead").Definition.Instructions);
     }
 
-    [Fact]
-    public void InvalidRestrictedSelectionNeverFallsBackOrCallsModel()
+    [Theory]
+    [InlineData("")]
+    [InlineData("base")]
+    public void InvalidRestrictedSelectionNeverFallsBackOrCallsModel(string instructions)
     {
         var global = Root("global");
         var local = Root("local");
         Skill(global, "s", "public");
-        var definition = new AgentDefinition("a", "base", _model, limits: new(maxContextBytes: 20));
+        var budget = Encoding.UTF8.GetByteCount(new AgentIdentity("a", "a").Compose(instructions + "\n\n## Skill: s\né"));
+        var definition = new AgentDefinition("a", instructions, _model, limits: new(maxContextBytes: budget));
         AgentRegistry Load(string id = "s") => new([new(definition, allowedSkills: [id], skillRoot: local)], global);
         Assert.Throws<InvalidDataException>(() => Load("S"));
         Directory.CreateDirectory(Path.Combine(local, "s"));
@@ -133,7 +136,7 @@ public class AgentRegistryTests : IDisposable
         File.WriteAllText(path, "😀");
         Assert.Throws<InvalidDataException>(() => Load());
         File.WriteAllText(path, "é");
-        Assert.Equal(20, Encoding.UTF8.GetByteCount(Load().Get("a").Definition.Instructions));
+        Assert.Equal(budget, Encoding.UTF8.GetByteCount(Load().Get("a").Definition.SystemInstructions));
         Assert.Empty(_model.Requests);
     }
 

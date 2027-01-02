@@ -168,3 +168,49 @@ The protocol adapter projects runtime messages/events into the selected Pi v1.11
 - No provider keys in source, SQLite test fixtures, API examples, telemetry or CI. Offline tests must not require network or live provider credentials.
 
 See [milestones](milestones.md) for delivery order and release gates.
+
+### Named local project reviews
+
+A configured linked or background review uses the [authenticated task panel](../web/README.md#ask-another-named-agent-to-review-the-project).
+It has a distinct root and a single execution owner in the existing Plans
+coordinator. Angular polls the filtered parent projection and submits actions
+against the observed snapshot. Ordinary Pi sessions continue to reject delegation
+roots. No child receives a catalog entry or a browser connection.
+
+The versioned root identity binds the exact workspace, actor names, fixed
+Test plan → Project brief roles and Ollama GPT-OSS 120B route. A change to
+these role or model semantics requires a new identity version. The registry
+and explicit route grant one child, zero shared history exchanges and one
+clarification. Role-specific middleware rechecks the private root and durable
+task lineage. The child can only inspect files and ask its parent. Control
+arguments, child history and tool results stay out of panel projections.
+Parent reports are untrusted model text and can quote source material.
+
+Delivery and checklist consent are separate. Only a fresh owner command
+after successful result delivery can authorize one parent checklist update.
+A claimed interrupted run or uncertain effect cannot be replayed on reopen.
+
+A separate `detached` permission selects a distinct root identity and
+the existing host-managed DelegationWorker. Only newly created or explicitly
+reopened roots enter its live runner. An inspection runner checks archived
+roots without admitting work. The worker owns delivery, including automatic
+or requested wakes. An ordinary parent message offers no tools and its stop
+signal belongs only to that admitted run. Cancellation is bound to the
+observed snapshot and exact task ID. No browser action addresses a child
+thread directly.
+
+### Named same-thread reviews
+
+The independent `handoff` permission selects the existing Reviews coordinator
+and the runner's two-switch handoff policy. The versioned root marker binds
+the workspace, exact pair and fixed roles. One conversation changes owner
+twice. Each switch consumes a new run on that thread. No worker or task
+record participates. Only the bounded brief crosses to the recipient, with
+zero shared exchanges. The provider adapter matches receipts in the active
+frame, since the same call ID can occur in different runs.
+
+The panel checks both committed transitions against their final control
+receipts, even when the recipient first invokes file tools. It shows the
+original request, transition status and returning lead's final report.
+Only a fresh owner command after that report can authorize a checklist
+write. The existing queue conflict and unclaimed continuation rules apply.

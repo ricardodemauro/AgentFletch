@@ -156,7 +156,7 @@ internal sealed class PhaseC1(string reference)
             Check(m.EnumerateObject().Count() == 2 && m.GetProperty("role").ValueEquals(role) &&
                 m.GetProperty("content").ValueEquals(content));
         }
-        Plain(0, "system", n == 2 ? Reviewer : Lead);
+        Plain(0, "system", n == 2 ? SystemText("reviewer", Reviewer) : SystemText("lead", Lead));
         if (n != 2) Plain(1, "user", Prompt);
         if (n > 1)
         {

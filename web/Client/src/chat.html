@@ -1,24 +1,39 @@
 <svg width="0" height="0" aria-hidden="true" class="defs">
-  <symbol id="bird" viewBox="0 0 40 40"><path fill="#156355" d="M2 7l34 9-19 17-2-11z"/><path fill="#41ad90" d="M2 7l34 9-21 6z"/><path fill="#9ce5c4" d="M15 22l21-6-17 10-2 7z"/><path fill="#156355" d="M21 11l7-7 8 12z"/></symbol>
   <symbol id="chat" viewBox="0 0 24 24"><path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-8l-6 3v-4q-1-1-1-3V7a3 3 0 0 1 3-3Z"/></symbol>
 </svg>
 @if (session() !== 'open') {
-  <section class="center">
-    <svg class="large"><use href="#bird"/></svg>
+  <section class="center pairing bg-white shadow-sheet">
+    <div class="emblem mx-auto grid place-items-center rounded-full bg-mist" aria-hidden="true">
+      <img class="starship large" src="starship.svg" alt="">
+    </div>
     <h1>AgentFletch</h1>
     @if (session() === 'locked') {
-      <p>Enter the code from pairing.txt in your private folder.</p>
+      <p>Enter the one-use code from pairing.txt in your private folder. Keep this code on your computer.</p>
       <input #code type="password" autocomplete="off" aria-label="Pairing code" placeholder="Pairing code" (keydown.enter)="pair(code.value)">
       <button class="primary" (click)="pair(code.value)">Open workspace</button>
     } @else { <p role="status">Opening workspace…</p> }
     <p role="alert">{{error()}}</p>
   </section>
 } @else {
+  @let signOutWarning = signOutState() === 'unconfirmed' ? 'Sign-out unconfirmed. You may still be signed in. Check your connection and try Sign out again.' : '';
+  @if (managing()) {
+    <af-agent-editor (closed)="managing.set(false)" (changed)="refreshAgents(true)" (expired)="accessEnded()" />
+  }
   @if (drawer()) { <button class="shade" aria-label="Close conversations" (click)="toggleDrawer(menu)" (keydown.escape)="toggleDrawer(menu)"></button> }
   <aside [class.show]="drawer()" (keydown.escape)="drawer() && toggleDrawer(menu)">
-    <div class="brand"><svg><use href="#bird"/></svg>AgentFletch</div>
+    <div class="brand text-ink"><img class="starship" src="starship.svg" alt="">AgentFletch</div>
     <button #newChat class="primary" (click)="select()"><span>＋</span> New chat</button>
-    <h2>Conversations</h2>
+    @if (hasSchedules()) {
+      <button (click)="managing.set(true)">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a7 6 0 0 1 14 0v1m-1-16a4 4 0 0 1 0 8m3 2q4 1 4 6"/></svg>
+        My agents
+      </button>
+      <button class="schedule-link" [attr.aria-current]="!!schedulePath()" (click)="schedules()">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 2v6m8-6v6M3 11h18m-14 5h4"/></svg>
+        Schedules
+      </button>
+    }
+    <h2 class="uppercase tracking-[.12em]">Conversations</h2>
     <nav>
       @for (thread of threads(); track thread.id) {
         <button [attr.aria-current]="thread.id === active()?.id" (click)="select(thread)">
@@ -27,32 +42,86 @@
         </button>
       } @empty { <p>Your chats will appear here.</p> }
     </nav>
-    <footer><i>O</i>Owner<button (click)="logout()">Sign out</button></footer>
+    @if (signOutWarning) { <p role="alert">{{signOutWarning}}</p> }
+    @if (sessionModel(); as cloud) {
+      @if (cloud.readSample && cloud.configured && !providerStale()) {
+        <af-read-sample [generation]="cloud.revision!" (expired)="accessEnded()" (completed)="openSample($event)" />
+      }
+      <af-ollama-settings [loopback]="loopback()" [model]="cloud.model" [configured]="cloud.configured" [revision]="cloud.revision!"
+        (changed)="providerChanged()" (expired)="accessEnded()" />
+    }
+    <footer><i>O</i>Owner
+      <button (click)="logout()" [disabled]="signOutState() === 'pending'">{{signOutState() === 'pending' ? 'Signing out…' : 'Sign out'}}</button>
+    </footer>
   </aside>
   <section class="workspace" [attr.inert]="drawer() ? '' : null">
     <header>
-      <button #menu class="mobile" aria-label="Conversations" [attr.aria-expanded]="drawer()" (click)="toggleDrawer(newChat)">☰</button>
-      @if (active()) { <b>{{agent()}}</b> }
+      <button #menu class="mobile" aria-label="Conversations" [attr.aria-expanded]="drawer()" (click)="toggleDrawer(newChat)"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h13"/></svg></button>
+      @if (schedulePath()) { <b>Schedules</b><span class="tag">Local</span> }
+      @else {
+      @if (active()) { <b>{{agentLabel()}}</b> }
       @else {
         <select aria-label="Agent" [disabled]="state() !== 'Ready'" (change)="choose($any($event.target).value)">
-          @for (name of agents(); track name) { <option [selected]="agent() === name">{{name}}</option> }
+          @if (!details()) { <option value="" disabled selected>Choose a current agent</option> }
+          @for (item of agents(); track item.agent) { <option [value]="item.agent" [selected]="agent() === item.agent">{{item.display ?? item.agent}}</option> }
         </select>
       }
-      @if (remote()) {
-        <span class="tag remote">{{target()?.provider || 'Cloud'}}{{target() ? ' · ' + target()?.label : ''}}</span>
+      @if (sessionAgent()) { <span class="tag remote">{{active()?.destination || details()?.fixedModel}}</span> } @else if (remote()) {
+        <span class="tag remote">{{target()?.provider || (loopback() ? 'Loopback' : 'Cloud')}}{{target() ? ' · ' + target()?.label : ''}}</span>
+      } @else if (projectReview() || cloudPlanner() || editing() || agent() === 'Skill Author · Ollama GPT-OSS 120B') { <span class="tag remote">Ollama · GPT-OSS 120B</span>
       } @else { <span class="tag">Local mock</span> }
       @if (!active() || active()?.kind === 'chat') { <span class="status" [class.ready]="state() === 'Ready'" role="status">{{state()}}</span> }
+      }
     </header>
+    @if (!active() && !schedulePath()) {
+      @if (details(); as profile) {
+        <details class="agent-details">
+          <summary>Agent access <span>{{availability()}}</span></summary>
+          <section aria-label="Selected agent access" aria-live="polite">
+            <dl>
+              <dt>Workspace</dt><dd>{{profile.workspace || 'None'}}</dd>
+              <dt>Skills</dt><dd>
+                @for (skill of profile.skills; track $index) {
+                  <div>{{skill.label}} · {{skill.scope}}</div>
+                } @empty { None }
+              </dd>
+              <dt>Direct</dt><dd>{{profile.direct}}</dd>
+              <dt>After skill load</dt><dd>{{profile.deferred}}</dd>
+            </dl>
+            <p>{{profile.guidance}}</p>
+          </section>
+        </details>
+      }
+    }
+    @if (signOutWarning && !drawer()) { <p class="mobile column" role="alert">{{signOutWarning}}</p> }
+    @if (providerStale()) { <p class="notice" role="alert">Ollama settings changed. Copy unsent work and reload before using Ollama.</p> }
+    @if (schedulePath()) {
+      @for (path of [schedulePath()]; track path) {
+        <af-schedules [path]="path" (open)="schedules($event)" (locked)="accessEnded()" />
+      }
+    } @else {
     @if (active() && active()?.kind !== 'chat') {
       @for (thread of [active()!]; track thread.id) {
         <af-review [linked]="thread.kind !== 'handoff'" [detached]="thread.kind === 'detached'" [id]="thread.id" [(draft)]="draft" [(uncertain)]="uncertain"
-          (mark)="mark($event)" (denied)="unavailable(thread.id)" (locked)="lock()" />
+          [(autoQuestion)]="autoQuestion" [(autoResult)]="autoResult" [(keepOpen)]="keepOpen"
+          (mark)="mark($event)" (denied)="unavailable(thread.id)" (locked)="accessEnded()" />
       }
     } @else if (panel()) {
       <main>
         <div class="center welcome">
-          <svg class="large"><use href="#bird"/></svg>
-          @if (agent() === 'Background workshop') {
+          <div class="emblem mx-auto grid place-items-center rounded-full bg-mist" aria-hidden="true">
+            <img class="starship large" src="starship.svg" alt="">
+          </div>
+          @if (details()?.kind === 'local-link') {
+            <h1>Number notes with Outline</h1>
+            <p>{{agentLabel()}} will send your notes as one linked task. Scripted locally with no prior exchanges, files or provider.</p>
+            <button class="primary" [disabled]="state() !== 'Ready'" (click)="send()">Open linked task</button>
+          } @else if (projectReview()) {
+            <h1>Review a project with two agents</h1>
+            <p>{{agentLabel()}} · Test plan and Project brief</p>
+            <p>The reviewer can search and read project files. Messages, file excerpts and results go to Ollama. Charges may apply. Saving checks requires a separate request.</p>
+            <button class="primary" [disabled]="state() !== 'Ready'" (click)="send()">New project review</button>
+          } @else if (agent() === 'Background workshop') {
             <h1>Check supplies in the background</h1>
             <p>Keep talking to Organizer while Supplies calculates your pack count. Choose when Organizer should respond.</p>
             <button class="primary" [disabled]="state() !== 'Ready'" (click)="send()">New background check</button>
@@ -81,55 +150,146 @@
               </li>
             }
           </ol>
-          <p>{{agent() === 'Cloud checklist' ? 'Ask to add, update or remove items.' : list.items.length ? 'Use Start 1 or Done 1 to update an item. Clear removes the list.' : 'List cleared. Send Plan with one item per line.'}}</p>
+          <p>{{workspace() ? 'Start with [plan] to update the list.' : cloudList() ? 'Ask to add, update or remove items.' : list.items.length ? 'Use Start 1 or Done 1 to update an item. Clear removes the list.' : 'List cleared. Send Plan with one item per line.'}}</p>
         </details>
       }
     }
-    <main>
+    <main #transcript (scroll)="trackReading(transcript)" tabindex="0" aria-label="Conversation history">
       @if (!messages().length && state() === 'Ready') {
         <div class="center welcome">
-          <svg class="large"><use href="#bird"/></svg>
-          @if (remote()) {
-            <h1>{{agent() === 'Cloud checklist' ? 'What should go on your checklist?' : agent() === 'Directory' ? 'Look up synthetic entry 7' : agent() === 'Editor' ? 'Polish a draft' : 'What can I help with?'}}</h1>
+          <div class="emblem mx-auto grid place-items-center rounded-full bg-mist" aria-hidden="true">
+            <img class="starship large" src="starship.svg" alt="">
+          </div>
+          @if (!active() && !details()) {
+            <h1>Choose a current agent</h1>
+            <p>Your selection changed or was archived. Check the agent before sending your message.</p>
+          } @else if (sessionAgent()) { <h1>Chat with {{agentLabel()}}</h1>
+          } @else if (remote()) {
+            <h1>{{hasSkill('test-plan-v1') ? 'What should we verify?' : personal() ? 'What can I help you with?' : cloudList() ? 'What should go on your checklist?' : agent() === 'Directory' ? 'Look up synthetic entry 7' : agent() === 'Editor' ? 'Polish a draft' : 'What can I help with?'}}</h1>
             @if (!active()) {
               <label class="model">Model for this conversation
                 <select aria-label="Model" [disabled]="!configured() || state() !== 'Ready'" (change)="modelId.set($any($event.target).value)">
-                  <option value="" [selected]="!modelId()" disabled>{{configured() ? 'Choose a provider and model' : 'No cloud model configured'}}</option>
+                  <option value="" [selected]="!modelId()" disabled>{{configured() ? 'Choose a provider and model' : loopback() ? 'Set up Ollama loopback' : 'No cloud model configured'}}</option>
                   @for (item of choices(); track item.id) {
-                    <option [value]="item.id" [disabled]="!item.configured" [selected]="modelId() === item.id">{{item.provider}} · {{item.label}}{{item.configured ? '' : ' (key missing)'}}</option>
+                    <option [value]="item.id" [disabled]="!item.configured" [selected]="modelId() === item.id">{{item.provider}} · {{item.label}}{{item.configured ? '' : loopback() ? ' (off)' : ' (key missing)'}}</option>
                   }
                 </select>
               </label>
-              <p>{{configured() ? 'This selection stays with the conversation. Start a new chat to change models.' : agent() === 'Cloud checklist' ? 'Configure Ollama on the host and restart, or choose the local Checklist.' : 'Configure Ollama or OpenRouter on the host and restart it, or choose a local agent.'}}</p>
+              @if (sessionModel()) {
+                @if (configured()) {
+                  <p>Select {{sessionModel()?.label}}. To test access, insert a sample, then press Send. One request, up to 1,536 completion tokens and 90 seconds. Charges may apply.</p>
+                  <button class="primary" [disabled]="!!draft() || !target()" (click)="draft.set('Reply with a short greeting.')">Insert test message</button>
+                } @else {
+                  @if (loopback()) {
+                    <p>Open Ollama loopback in the conversations menu, or choose Outline for a local demo.</p>
+                  } @else {
+                  <p>Open Ollama Cloud in the conversations menu to set a session key, or choose Outline for a local demo.</p>
+                  }
+                }
+              } @else if (hasSkill('test-plan-v1') && hasSkill('project-brief-v1') && configured()) {
+                <p>Try “<code>[plan]</code> Brief me on the README, flag open questions and save acceptance checks with expected results.”</p>
+              } @else if (hasSkill('test-plan-v1') && configured()) {
+                <p>Test plan turns documented requirements into checks with expected results. Try “<code>[plan]</code> Read the README and add acceptance checks to my checklist.”</p>
+              } @else if (hasSkill('project-brief-v1') && configured()) {
+                <p>Get a short brief with sources and open questions. Try “Read the README and explain the first steps for a new teammate.”</p>
+              } @else if (workspace() && configured()) {
+                <p>Try “Read the README and summarize setup.” To replace this chat’s checklist once, start with <code>[plan]</code> and a space.</p>
+              } @else if (personal() && configured()) {
+                <p>Ask a question or draft a message. To track next steps, ask me to add them to this chat’s checklist.</p>
+              } @else {
+              <p>{{configured() ? 'This selection stays with the conversation. Start a new chat to change models.' : cloudList() ? 'Configure Ollama on the host and restart, or choose the local Checklist.' : 'Configure Ollama or OpenRouter on the host and restart it, or choose a local agent.'}}</p>
+              }
+            }
+          } @else if (cloudPlanner()) {
+            <h1>Draft a weekly Outline schedule</h1>
+            <p>Try “Every Monday at 09:00 Europe/Lisbon, outline the supplied blockers for team review.” Or ask to list planner drafts. For details, edits or archive, include the cloud draft ID.</p>
+            <p>One request and one optional clarification before draft access or changes. Review requests expire within 90 seconds. Only approval in the review panel can change an inactive draft.</p>
+          } @else if (planning()) {
+            <h1>Plan a weekly Outline draft</h1>
+            <p>Local commands only. Start with <code>list</code> to check for existing drafts. Example for Mondays (0 Sunday to 6 Saturday)</p>
+            <p><code>create | Status | Europe/Lisbon | 09:00 | 1 | Outline blockers</code></p>
+            <p>20 minute timeout · 60 minute catch-up. Drafts stay inactive. Repeating a create command finds the same draft, even after archive. Sign out to revoke chat access.</p>
+          } @else if (agent() === 'Researcher · DDGS 9.16.1 (offline)') {
+            <h1>Check a documentation source</h1>
+            <p>This offline demo answers “What limits the number of results?” using synthetic DDGS metadata. No live lookup.</p>
+            <button [disabled]="!!draft()" (click)="draft.set('What limits the number of results?')">Insert example question</button>
+          } @else if (editing()) {
+            <h1>Review a change before saving</h1>
+            <p>Try “Create {{files()[0]}} Write a short release summary” or “Edit {{files()[0]}} Add a reminder to test offline”.
+              Use “List” to see filenames and “Read {{files()[0]}}” for a local snapshot. One request per chat. Only public notes, up to 2 KiB of plain ASCII text.</p>
+          } @else if (agent() === 'Skill Author · Ollama GPT-OSS 120B') {
+            <h1>Propose a documentation skill</h1>
+            <p>Describe the audience and documentation you need, such as “Find public API examples for testers”.
+              Your first message goes to Ollama Cloud. Use only public information.
+              Review the exact inactive draft before you decide. A follow-up makes a pending proposal stale.</p>
+          } @else if (agent() === 'Skill Author · ddgs-docs') {
+            <h1>Draft a documentation skill</h1>
+            <p>Try “Propose a skill to find public documentation” or “Propose a test plan for search challenges”.
+              This local demo previews the approved template without writing.</p>
+            <p>In a new chat, send <code>Draft ddgs-docs</code> first to create and validate one SKILL.md from the reviewed DDGS 9.16.1 template.
+              The draft stays inactive. Existing files are never replaced.</p>
+          } @else if (details()?.kind === 'reader') {
+            <h1>Local reader</h1>
+            <p>{{details()?.guidance}}</p>
+            @if (!active()) {
+              @if (details()?.workspace; as alias) {
+                <p>Use a known file in {{alias}}. Edit the example filename before sending.</p>
+                <button class="primary" [disabled]="!!draft()" (click)="insertReaderCommand('read README.md')">Insert read example</button>
+              }
+              @if (details()?.skills?.length) {
+                <button class="primary" [disabled]="!!draft()" (click)="insertReaderCommand('skill')">Insert skill command</button>
+              }
             }
           } @else if (agent() === 'Checklist') {
             <h1>Make a checklist</h1>
             <p>Start with Plan on its own line. Add one item per line, up to 20. A new plan replaces this chat’s list.</p>
           } @else {
-          <h1>{{agent() === 'Outline' ? 'Turn notes into a list' : 'Check a message'}}</h1>
-          <p>{{agent() === 'Outline' ? 'Write one idea per line. Outline numbers each one.' : 'Echo repeats your message back to you.'}}</p>
+            <h1>{{agent() === 'Outline' || details()?.kind === 'custom' ? 'Turn notes into a list' : 'Check a message'}}</h1>
+            <p>Local demo · No model or API key needed. Your conversation is saved on this computer.</p>
+            <p>{{details()?.kind === 'custom' ? details()?.guidance : agent() === 'Outline' ? 'Write one idea per line. Outline numbers each one.' : 'Echo repeats your message back to you.'}}</p>
+            @if (agent() === 'Outline' && !active()) {
+              <button class="primary example" [disabled]="!!draft()" (click)="draft.set('Choose a date\nBook the room\nInvite the team')">
+                <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM8 8h8m-8 4h8m-8 4h5"/></svg>
+                Insert example notes
+              </button>
+              <p>Edit your notes, then choose Send.</p>
+            }
           }
         </div>
       }
       <div class="column" role="log" aria-label="Messages">
         @for (message of messages(); track $index) {
-          <article [class.user]="message.role === 'user'">
-            @if (message.role === 'assistant') { <b><svg><use href="#bird"/></svg>{{agent()}}</b> }
+          <article [class.user]="message.role === 'user'" [class.reply]="message.role === 'assistant'"
+                   [attr.tabindex]="message.role === 'assistant' ? -1 : null">
+            @if (message.role === 'assistant') { <b><span class="starship" aria-hidden="true"></span>{{agentLabel()}}</b> }
             @for (block of message.content; track $index) {
               @if (block.type === 'text') {
-                @if (message.role === 'assistant') { <af-markdown [source]="block.text" /> }
+                @if (message.role === 'assistant' && !active()?.reader && !editing() && !planning()) { <af-markdown [source]="block.text" /> }
                 @else { <div>{{block.text}}</div> }
               }
             }
           </article>
         }
+        @if ((editing() || agent() === 'Skill Author · ddgs-docs' || agent() === 'Skill Author · Ollama GPT-OSS 120B') && (state() === 'Ready' || active()?.archived && state() === 'Read only') && active()) {
+          @for (thread of [active()!]; track thread.id) {
+            <af-draft-review [file]="editing()" [id]="thread.id" (written)="refreshDraft($event)" (locked)="accessEnded()" />
+          }
+        }
         @if (queue().directoryUsage; as usage) {
           @if (usage.receipts || usage.reported || !usage.complete) {
             <div class="receipt">
-              @if (agent() === 'Cloud checklist') {
-                <strong>Checklist · {{usage.receipts}} tool {{usage.receipts === 1 ? 'receipt' : 'receipts'}}</strong>
+              @if (cloudList()) {
+                <strong>{{workspace() ? 'Workspace' : 'Checklist'}} · {{usage.receipts}} tool {{usage.receipts === 1 ? 'receipt' : 'receipts'}}</strong>
               } @else {
                 <strong>Directory · {{usage.receipts}} confirmed {{usage.receipts === 1 ? 'lookup' : 'lookups'}}</strong>
+              }
+              @if (queue().workspaceReceipts?.length) {
+                <div aria-live="polite" aria-atomic="true">
+                  Recent calls
+                  @for (name of queue().workspaceReceipts; track $index) {
+                    <div>{{name}} · {{queue().workspaceOutcomes?.[$index] ?? 'Outcome unavailable'}}</div>
+                  }
+                </div>
               }
               @if (usage.reported) {
                 <span>{{usage.input}} input @if (usage.cached !== null) { ({{usage.cached}} cached) } · {{usage.output}} output tokens</span>
@@ -138,22 +298,78 @@
             </div>
           }
         }
-        @if (partial()) { <article class="stream"><b><svg><use href="#bird"/></svg>{{agent()}}</b><af-markdown [source]="partial()" [streaming]="true" /></article> }
+        @if (partial()) { <article class="stream reply" tabindex="-1"><b><span class="starship" aria-hidden="true"></span>{{agentLabel()}}</b>@if (active()?.reader || editing() || planning()) { <div>{{partial()}}</div> } @else { <af-markdown [source]="partial()" [streaming]="true" /> }</article> }
         @else if (catchingUp() && state() === 'Working') { <p>Reconnected during a reply. Waiting for the saved conversation…</p> }
         @else if (state() === 'Working') { <p>Preparing reply…</p> }
       </div>
     </main>
+    @if (readingEarlier() && (partial() || messages().at(-1)?.role === 'assistant')) {
+      <button class="latest" (click)="latestReply(transcript)"><span aria-hidden="true">↓</span>Latest reply</button>
+    }
     <div class="column bottom">
       @let busy = state() === 'Working';
       @let paused = state() === 'Paused';
       @let recovery = state() === 'Recovery';
       @let count = queue().steering.length + queue().followUp.length;
       @let blocked = !!pending() || uncertain();
-      @if (active()?.model?.configured === false) {
-        <p class="notice">Saved history only. Restore the {{target()?.provider}} key{{agent() === 'Directory' ? ' and Directory grant' : agent() === 'Cloud checklist' ? ' and checklist grant' : ''}} on the host and restart to continue this chat.</p>
+      @if (active()?.archived) {
+        @if (active()?.readSample) {
+          <p class="notice">Read-only synthetic run · {{active()?.status}}.
+            @if (active()?.status !== 'Completed') { No confirmed answer. }
+            No automatic retry.</p>
+        } @else if (sessionModel() && active()?.model) {
+          <p class="notice">Read-only Ollama history. The configuration or session changed. Start a new chat to send.</p>
+        } @else if (planning()) {
+          @if (active()?.plannerRecovery || active()?.status === 'Interrupted') {
+            <p class="notice">Interrupted planner. A draft change may already be saved. Inspect Schedules and its history before making another request.</p>
+            @if (active()?.plannerRecovery && state() === 'Read only') {
+              <button [disabled]="!!pending()" (click)="settlePlanner()">Mark interrupted without retry</button>
+              @if (error()) { <p role="alert">{{error()}}</p> }
+            }
+          } @else {
+            <p class="notice">Read-only planner history. Start a new authorized planner chat to manage drafts.</p>
+          }
+        } @else if (active()?.display) {
+          <p class="notice">Read-only history. {{active()?.destination ? 'Review the current model in My agents before starting a new chat.' : 'This agent revision is unavailable. Start a new chat with a current agent.'}}</p>
+          @if (uncertain()) {
+            <p role="alert">Delivery unconfirmed. Check saved history before sending anything again.</p>
+          }
+          @if (draft()) {
+            <label for="retired-text">{{uncertain() ? 'Local copy' : 'Unsent draft'}} · copy before leaving</label>
+            <div class="composer bg-white"><textarea id="retired-text" rows="2" readonly [value]="draft()"></textarea></div>
+          }
+        } @else {
+        <p class="notice">Read-only history. The editor grant changed. Start a new chat to use the currently approved files.</p>
+        }
+      } @else if (active()?.model?.configured === false) {
+        <p class="notice">Saved history only. Restore the {{target()?.provider}} key{{workspace() ? ' and original workspace and skill grants' : agent() === 'Directory' ? ' and Directory grant' : personal() ? ' and Personal assistant grant' : cloudList() ? ' and checklist grant' : ''}} on the host and restart to continue this chat.</p>
       } @else {
-      @if (remote() && target()) {
-        <div class="routing">Messages{{agent() === 'Directory' ? ', synthetic lookup results' : agent() === 'Cloud checklist' ? ', checklist items and changes' : ''}} and recent history go to {{target()?.provider}}{{target()?.provider === 'OpenRouter' ? ' via CoreWeave' : ''}}. Charges may apply.</div>
+      @if (cloudPlanner()) {
+        <div class="routing">Ollama receives your request, recipe and cloud draft IDs. Sharing an existing draft requires separate approval. Up to five paid calls per send. Verify changes in Schedules.</div>
+        @if ((busy || catchingUp()) && active()) {
+          @for (thread of [active()!]; track thread.id) {
+            <af-schedule-approval [id]="thread.id" (locked)="accessEnded()" />
+          }
+        }
+      } @else if (planning()) {
+        <div class="routing">Inactive drafts · list · show | ID · edit | ID | version | title | zone | HH:mm | days | instructions · archive | ID | version</div>
+      }
+      @if (editing()) {
+        <div class="routing">{{files().join(' · ')}} · Create and Edit send instructions and edit contents to Ollama Cloud.
+          Charges may apply. Public data only. Approval stays local.</div>
+      } @else if (agent() === 'Skill Author · Ollama GPT-OSS 120B') {
+        <div class="routing">First message only · Ollama Cloud · Charges may apply. Approval stays local.</div>
+      } @else if (sessionAgent()) {
+        <div class="routing">Agent details, instructions, messages and history go to {{active()?.destination || details()?.fixedModel}}.
+          {{loopback() ? 'Locality unverified. The daemon could forward data.' : 'Charges may apply.'}} No tools.</div>
+      } @else if (remote() && target()) {
+        @if (loopback()) {
+          <div class="routing">Messages, instructions and history go to 127.0.0.1:11434. Locality unverified. The daemon could forward data.</div>
+        } @else if (workspace()) {
+          <div class="routing">{{agentLabel()}} · {{target()?.label}} · Find, search and read files only. Files, messages and checklist data may go to Ollama, appear in replies and be saved locally. Charges may apply. Use <code>[plan]</code> to allow a checklist replacement.</div>
+        } @else {
+        <div class="routing">Messages{{agent() === 'Directory' ? ', synthetic lookup results' : cloudList() ? ', checklist items and changes' : ''}} and recent history go to {{target()?.provider}}{{target()?.provider === 'OpenRouter' ? ' via CoreWeave' : ''}}. Charges may apply.</div>
+        }
       }
       @if (uncertain()) {
         <div class="notice" role="alert">
@@ -195,21 +411,35 @@
       }
       @if (error()) { <p role="alert">{{error()}}</p> }
       @if (state() === 'Disconnected') { <button class="primary" (click)="reconnect()">Reconnect</button> }
-      @if (state() === 'Ready' && ['Failed','Cancelled'].includes(queue().status || '')) {
-        <p role="alert">Last run ended without a complete reply.{{remote() && queue().status === 'Failed' ? ' Check model access, limits and the connection. No fallback was used.' : ''}}</p>
+      @if (!verifying() && (paused || state() === 'Ready') && ['Failed','Cancelled'].includes(queue().status || '')) {
+        @if (queue().toolAdvice; as advice) {
+          <p role="alert">{{advice}}</p>
+        } @else if (queue().completionLimited) {
+          <p role="alert">The model reached its output limit. Check saved results before sending a smaller request. Nothing will retry automatically.</p>
+        } @else if (queue().status === 'Cancelled') {
+          <p role="alert">Last run cancelled without a complete reply. Check saved work before sending again.</p>
+        } @else {
+          <p role="alert">Last run ended without a complete reply.{{remote() ? ' Check model access, limits and the connection. No fallback was used.' : ''}}</p>
+        }
       }
-      @if (!recovery) {
-        <div class="composer">
-          <textarea rows="2" aria-label="Message" maxlength="4000" [placeholder]="'Message ' + agent() + '…'" [value]="draft()"
+      @let clarify = cloudPlanner() && queue().canClarify && !verifying() && state() === 'Ready';
+      @if (clarify) {
+        <p>{{queue().plannerReceipt}} Clarify once here. Ollama receives your first request and reply again. Include the draft ID again for an existing draft. Sending never approves a change.</p>
+      }
+      @if (cloudPlanner() && active() && (busy || messages().length) && !clarify) {
+        @if (!busy && !verifying()) { <p>{{queue().plannerReceipt}} Check Schedules for the saved state. Start a new chat for another request.</p> }
+      } @else if (!recovery) {
+        <div class="composer bg-white">
+          <textarea #composer rows="2" aria-label="Message" [attr.maxlength]="planning() ? 1024 : 4000" [placeholder]="'Message ' + agentLabel() + '…'" [value]="draft()"
             (input)="draft.set($any($event.target).value)" (keydown)="key($event)" [readOnly]="pending() === 'prompt' || pending() === 'steer' || pending() === 'follow_up' || state() === 'Connecting' || (!active() && state() !== 'Ready')"></textarea>
           @if (!busy) {
-            <button aria-label="Send" [disabled]="blocked || (remote() && !target()?.configured) || !draft().trim() || state() !== 'Ready'" (click)="send()">
+            <button aria-label="Send" [disabled]="(!active() && !details()) || blocked || (sessionAgent() && providerStale()) || (remote() && (providerStale() || !target()?.configured)) || !draft().trim() || state() !== 'Ready'" (click)="send()">
               <svg class="icon" viewBox="0 0 24 24"><path d="M12 20V4M5 11l7-7 7 7"/></svg>
             </button>
           }
         </div>
       }
-      @if (busy) {
+      @if (busy && !planning()) {
         <div class="choices">
           <button [disabled]="blocked || !draft().trim()" (click)="act('steer')">Steer<span>Next safe turn</span></button>
           <button [disabled]="blocked || !draft().trim()" (click)="act('follow_up')">Follow up<span>After this work</span></button>
@@ -221,6 +451,7 @@
       }
       }
     </div>
+    }
     }
   </section>
 }

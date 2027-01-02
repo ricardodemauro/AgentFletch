@@ -23,6 +23,7 @@ internal sealed class LinkedTurn(LinkedTree tree, ThreadSnapshot snapshot, Input
     public Guid Episode { get; } = episode;
     public bool AtQueueCap { get; } = atQueueCap;
     public CancellationTokenSource Stop { get; } = new();
+    public Guid? SourceTaskId { get; init; }
     public Guid? DetachedTaskId { get; set; }
     public object? Generation { get; init; }
     public bool WorkerOwned { get; init; }
@@ -311,7 +312,7 @@ internal sealed partial class LinkedTree
             };
             Commit(before, claim);
             var turn = new LinkedTurn(this, before, claim, effective, history, episode, atQueueCap)
-            { Generation = currentGeneration, WorkerOwned = generation != null };
+            { Generation = currentGeneration, WorkerOwned = generation != null, SourceTaskId = item?.TaskId };
             _active.Add(id, turn);
             return turn;
         }

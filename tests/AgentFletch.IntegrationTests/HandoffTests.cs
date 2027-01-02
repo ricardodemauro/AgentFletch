@@ -162,11 +162,11 @@ public sealed class HandoffTests : IDisposable
         Assert.Equal(ends[0].RunId, ends[1].Result.Run.ContinuationOf);
         Assert.Equal(ends[1].RunId, ends[2].Result.Run.ContinuationOf);
         var request = Assert.Single(reviewer.Requests);
-        Assert.Equal(["private-b", "first", "one", "second", "two", "Handoff brief\n" + state.Runs[^2].Input], Text(request));
+        Assert.Equal([b.SystemInstructions, "first", "one", "second", "two", "Handoff brief\n" + state.Runs[^2].Input], Text(request));
         Assert.Equal([Pop], Tools(request));
         Assert.Equal([Push], Tools(lead.Requests[^1]));
         Assert.Contains("findings", Text(lead.Requests[^1])[^1]);
-        Assert.DoesNotContain("private-b", Text(lead.Requests[^1]));
+        Assert.All(lead.Requests, r => Assert.Equal(a.SystemInstructions, Assert.Single(r.Messages, m => m.Role == ChatRole.System).Text));
         Assert.Empty(await Read(runner.ResumeHandoffAsync(id, ends[0].RunId, Token)));
         await Assert.ThrowsAsync<InvalidOperationException>(() => new AgentRunner(store).RunAsync(a, id, "bypass", Token));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -234,7 +234,7 @@ public sealed class HandoffTests : IDisposable
         Assert.Equal(RunFailure.Rejected, denied.Run.Failure);
         Assert.Empty(reviewer.Requests);
         await runner.RunAsync(b, id, "real prompt", Token);
-        Assert.Equal(["real prompt"], Text(Assert.Single(reviewer.Requests)));
+        Assert.Equal([b.SystemInstructions, "real prompt"], Text(Assert.Single(reviewer.Requests)));
     }
 
     [Theory(Timeout = 30000)]
@@ -325,7 +325,7 @@ public sealed class HandoffTests : IDisposable
         var enlarged = new AgentRunner(reopened, registry, [new("a", "b", 8, 8)]);
         await Read(enlarged.ResumeHandoffAsync(id, source, Token));
         var texts = Text(Assert.Single(reviewer.Requests));
-        Assert.Equal(2 * (requested ?? 1) + 1, texts.Length);
+        Assert.Equal(2 * (requested ?? 1) + 2, texts.Length);
         Assert.Equal(requested == 2, texts.Contains("first"));
         Assert.Equal(requested != 0, texts.Contains("second"));
     }
@@ -389,7 +389,7 @@ public sealed class HandoffTests : IDisposable
         Assert.Null(cancelled.Handoffs!.Pending);
         Assert.Empty(await Read(runner.ResumeHandoffAsync(id, source, Token)));
         await runner.RunAsync(b, id, "later", Token);
-        Assert.Equal(["later"], Text(Assert.Single(reviewer.Requests)));
+        Assert.Equal([b.SystemInstructions, "later"], Text(Assert.Single(reviewer.Requests)));
     }
 
     [Theory(Timeout = 30000)]
@@ -563,7 +563,7 @@ public sealed class HandoffTests : IDisposable
         await runner.RunAsync(a, id, "secret", Token);
         await runner.RunAsync(a, id, "transfer", Token);
         var request = Assert.Single(reviewer.Requests);
-        Assert.Equal(["one", "first", "two", "second"], Text(request)[..^1]);
+        Assert.Equal([new AgentIdentity("b", "b").Compose(""), "one", "first", "two", "second"], Text(request)[..^1]);
         Assert.Equal([Pop], Tools(request));
     }
 
@@ -639,7 +639,7 @@ public sealed class HandoffTests : IDisposable
         Assert.Equal("pending", Assert.Single(snapshot.PendingInputs).Text);
         using var client = new ScriptedChatClient(Say("next"));
         await Read(new AgentRunner(store).DrainAsync(new("a", "", client), id, Token));
-        Assert.Equal(["original", "pending"], Text(Assert.Single(client.Requests)));
+        Assert.Equal([new AgentIdentity("a", "a").Compose(""), "original", "pending"], Text(Assert.Single(client.Requests)));
     }
 
     [Fact]
@@ -717,8 +717,8 @@ public sealed class HandoffTests : IDisposable
         await runner.RunAsync(a, id, "go", Token);
         await runner.RunAsync(b, id, "specialist private", Token);
         await runner.RunAsync(a, id, "again", Token);
-        Assert.Equal(["initial", "first"], Text(reviewer.Requests[0])[..^1]);
-        Assert.Equal(["initial", "first"], Text(reviewer.Requests[^1])[..^1]);
+        Assert.Equal([new AgentIdentity("b", "b").Compose(""), "initial", "first"], Text(reviewer.Requests[0])[..^1]);
+        Assert.Equal([new AgentIdentity("b", "b").Compose(""), "initial", "first"], Text(reviewer.Requests[^1])[..^1]);
     }
 
     [Theory(Timeout = 30000)]

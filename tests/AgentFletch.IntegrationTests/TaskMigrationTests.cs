@@ -11,6 +11,8 @@ public sealed partial class LinkedTests
     [Theory]
     [InlineData("20261225210336_InitialStore")]
     [InlineData("20261226022036_Handoffs")]
+    [InlineData("20261226215831_DelegationTasks")]
+    [InlineData("20261231133002_ScheduleTimeout")]
     public async Task MigrationKeepsActiveLegacyLeaseAndQueue(string migration)
     {
         var dir = Directory.CreateTempSubdirectory();

@@ -1,0 +1,142 @@
+<dialog #modal aria-labelledby="agent-title" (cancel)="cancel($event)">
+  <div class="row">
+    <h2 id="agent-title" tabindex="-1">{{review() ? 'Review permissions' : confirming() ? 'Archive agent?' : editing() ? (saved() ? 'Agent details' : 'Create agent') : 'My agents'}}</h2>
+    @if (!editing()) { <button (click)="close()" [disabled]="busy()">Close</button> }
+  </div>
+  <p role="status">{{busy() ? 'Working…' : notice()}}</p>
+  @if (error()) { <p role="alert" tabindex="-1">{{error()}}</p> }
+  @if (!editing()) {
+    <p>Manage your custom agents here. Built-in agents are available in chat and cannot be edited.</p>
+    <div class="row">
+      <button class="save" [disabled]="busy() || !available()" (click)="edit()">Create agent</button>
+      <button [disabled]="busy()" (click)="list()">Reload list</button>
+    </div>
+    @if (!available() && !busy() && !error()) { <p>Outline is disabled. You can inspect or archive existing agents.</p> }
+    @for (agent of agents(); track agent.id) {
+      <button class="entry" [disabled]="busy()" (click)="edit(agent.id)">
+        <span>{{agent.name}}{{agent.retired ? ' · Access ended' : ''}}</span><span>r{{agent.revision}} · {{agent.id.slice(0,8)}}</span>
+        @if (!agent.retired && (agent.alias || agent.skill)) {
+          <small>Local reader · {{describe(agent)}}</small>
+        }
+      </button>
+    } @empty {
+      @if (!busy() && !error()) { <p>No saved agents yet.</p> }
+    }
+  } @else if (review(); as proposal) {
+    <p>{{draft().name}} · {{saved() ? 'replacing revision ' + saved()!.agent.revision : 'new agent'}}</p>
+    <p>Current access<br>{{describe(saved()?.agent)}}</p>
+    @if (proposal.link; as assignment) {
+      <section>Linked task · {{assignment.target}}<br>Export {{assignment.generation}}</section>
+      <p>One assignment per chat. Only the notes you submit and a fixed numbering brief go to the local scripted target. No prior exchanges, files, other agents or provider. The target has no tools and cannot delegate.</p>
+      <p>Saved instructions are ignored. Notes and results remain in local history. Editing, removal, sign-out, expiry or restart ends access. Review expires in two minutes.</p>
+    } @else if (proposal.provider; as route) {
+      <section>Send to {{route.destination}}<pre>{{draft().instructions}}</pre></section>
+      <p>When you send, the agent name, ID, instructions, messages and recent chat history go to
+        {{route.loopback ? '127.0.0.1:11434. Locality unverified. The daemon could forward data to the cloud.' : 'Ollama Cloud. Its privacy policy applies.'}}
+        Usage metadata may be recorded and charges may apply. Chat history stays on this device too.</p>
+      <p>No tools. Saving sends no request to the model. Access ends on replacement, revocation, sign-out, expiry or restart. Review expires in two minutes.</p>
+    } @else {
+    <section>Requested access<br>{{describe(proposal)}}</section>
+    <p>Only for this paired session. Sign-out, expiry or restart ends access. File previews and recipes shown in chat stay in local history.</p>
+    <p>No writes, external requests or automatic tasks. Review expires after two minutes.</p>
+    }
+    <div class="row">
+      <button id="back-to-agent" [disabled]="busy()" (click)="back()">Back to edit</button>
+      <button class="save" [disabled]="busy()" (click)="save()">Approve and save</button>
+    </div>
+  } @else if (confirming()) {
+    <p>Archive {{saved()!.agent.name}} · revision {{saved()!.agent.revision}} · {{saved()!.agent.id.slice(0,8)}}?</p>
+    <p>This is permanent. Previous chats remain readable, but you cannot send more messages to this agent.</p>
+    <div class="row">
+      <button id="keep-agent" [disabled]="busy()" (click)="confirm(false)">Keep agent</button>
+      <button class="archive" [disabled]="busy()" (click)="save('archive')">Confirm archive</button>
+    </div>
+  } @else {
+    @if (saved(); as original) {
+      <p>Revision {{original.agent.revision}} · {{original.agent.id.slice(0,8)}}{{original.agent.archived ? ' · Archived' : ''}}</p>
+    }
+    @if (saved()?.agent?.destination) { <p>Saved model · {{saved()?.agent?.destination}}</p> }
+    @if (saved()?.agent?.linked) { <p>Saved target · Outline. Choose Local Outline to remove delegation.</p> }
+    @if (assignment(); as task) {
+      <p>Linked {{task.target}} · Scripted numbering only. No prior exchanges, files or network. Ignores saved instructions.</p>
+    } @else if (selected(); as route) {
+      <p>{{route.destination}} · Paired session only. No tools, files or skills. Review before saving.</p>
+    } @else if (access().alias || access().skill) {
+      <p class="hint">Local reader · Scripted commands only. Ignores saved instructions. No network or writes.</p>
+    } @else if (profile()) {
+    <p class="hint">Local Outline · {{available() ? 'No key' : 'Disabled'}}<br>Numbers lines deterministically. It ignores saved instructions. No files, tools, skills or network.</p>
+    }
+    @if (saved()?.agent?.retired) { <p>Access ended. Review a new selection to start new chats.</p> }
+    @if (conflict()) {
+      <section>
+        <p role="alert">This agent changed. Your draft is still below. Nothing was overwritten.</p>
+        @if (latest(); as current) {
+          <h3 id="comparison" tabindex="-1">Saved revision {{current.agent.revision}}{{current.agent.archived ? ' · Archived' : ''}}</h3>
+          <p>{{current.agent.name}} · {{describe(current.agent)}}</p><pre>{{current.instructions}}</pre>
+          @if (!current.agent.archived) { <button (click)="reload()">Reload saved version and keep draft for reference</button> }
+        } @else { <button id="compare" [disabled]="busy()" (click)="compare()">Review current version</button> }
+      </section>
+    }
+    @if (previous(); as copy) {
+      <section><h3>Previous draft · copy any changes you want to keep</h3>
+        <p>{{copy.name}}</p><p>{{describe(copy)}}</p><pre>{{copy.instructions}}</pre>
+      </section>
+    }
+    @let frozen = busy() || !available() || saved()?.agent?.archived || conflict() || uncertain();
+    <form (submit)="$event.preventDefault(); save()" autocomplete="off">
+      <label for="agent-name">Name</label>
+      <input #name id="agent-name" [value]="draft().name" [readOnly]="!!frozen" required maxlength="64"
+        aria-describedby="name-rule" (input)="draft.set({name:name.value, instructions:draft().instructions})">
+      <p id="name-rule">Up to 64 letters, digits, spaces, hyphens or underscores. No leading or trailing spaces.</p>
+      <label for="agent-instructions">Instructions</label>
+      <textarea #instructions id="agent-instructions" rows="5" [value]="draft().instructions" [readOnly]="!!frozen"
+        aria-describedby="instruction-rule" spellcheck="false" maxlength="8192"
+        (input)="draft.set({name:draft().name, instructions:instructions.value})"></textarea>
+      <p id="instruction-rule">Stored locally, up to 8192 UTF-8 bytes. Leave out secrets.</p>
+      @if ((link() || provider() || saved()?.agent?.destination || saved()?.agent?.linked) && !saved()?.agent?.alias && !saved()?.agent?.skill && !(saved()?.agent?.retired && !saved()?.agent?.destination && !saved()?.agent?.linked)) {
+        <label for="saved-model">Agent model</label>
+        <select id="saved-model" [disabled]="!!frozen || !!access().alias || !!access().skill" (change)="profile.set($any($event.target).value)">
+          @if (!profile()) { <option value="" disabled selected>Choose a model</option> }
+          <option value="outline-v1" [selected]="profile()==='outline-v1'">{{access().alias || access().skill ? 'Local reader' : 'Local Outline'}}</option>
+          @if (!saved()?.agent?.destination && link(); as task) {
+            <option [value]="task.profileId" [selected]="profile()===task.profileId">Linked task · {{task.target}}</option>
+          }
+          @if (!saved()?.agent?.linked && provider(); as route) {
+            <option [value]="route.profileId" [selected]="profile()===route.profileId">{{route.destination}}</option>
+          }
+        </select>
+      }
+      @if (!saved()?.agent?.destination && !selected() && !assignment() && !saved()?.agent?.linked && menu(); as options) {
+        <fieldset [disabled]="!!frozen">
+          <legend>Session permissions</legend>
+          <label><input type="checkbox" [checked]="!!access().alias"
+            (change)="access.set({alias:$any($event.target).checked ? options.alias : '',skill:access().skill})"> Read files in {{options.alias}}</label>
+          @if (options.skills.length) {
+            <label for="recipe">Instruction-only recipe</label>
+            <select id="recipe" (change)="access.set({alias:access().alias,skill:$any($event.target).value})">
+              <option value="" [selected]="!access().skill">None</option>
+              @for (skill of options.skills; track skill) { <option [value]="skill" [selected]="access().skill===skill">{{skill}}</option> }
+            </select>
+          }
+          <p>Use <code>read README.md</code> with a known filename. Files cannot be listed.</p>
+          @if (options.skills.length) {
+            <p>Send <code>skill</code> to view the recipe. Recipes never grant file access.</p>
+          }
+          <p>Clear permissions to return to Outline. Reader access cannot be combined with a provider or linked task.</p>
+        </fieldset>
+      } @else if (!menu() && !saved() && !selected() && !assignment()) {
+        <p>This host offers no workspace or recipe for new agents.</p>
+      }
+      @if (saved() && !saved()?.agent?.archived) { <p>Saving a revision makes earlier chats read-only.</p> }
+      <div class="row">
+        <button type="button" [disabled]="busy()" (click)="list()">{{dirty() || previous() ? 'Discard draft' : 'Back to agents'}}</button>
+        @if (!frozen && canRemoveReader()) {
+          <button class="save" type="button" (click)="save('removeReader')">Remove reader access and save as Local Outline</button>
+        } @else if (!frozen) { <button class="save" type="submit" [disabled]="!dirty() || !profile()">{{assignment() || selected() || access().alias || access().skill ? 'Review permissions' : saved()?.agent?.linked ? 'Remove delegation and save' : saved() ? 'Save changes' : 'Save agent'}}</button> }
+      </div>
+    </form>
+    @if (saved() && !saved()?.agent?.archived && !dirty() && !conflict() && !uncertain()) {
+      <button id="archive-agent" class="archive" [disabled]="busy()" (click)="confirm(true)">Archive agent</button>
+    }
+  }
+</dialog>

@@ -33,12 +33,12 @@ internal sealed class ModelAttempt(AgentDefinition agent, CancellationToken stop
                     return false;
             }
         }
-        if (temperature != null || agent.ToolRegistry.Count != 0)
+        var declarations = agent.Declarations.ToArray();
+        if (temperature != null || declarations.Length != 0)
             Options = new()
             {
                 Temperature = temperature,
-                Tools = agent.ToolRegistry.Count == 0 ? null :
-                    [.. agent.ToolRegistry.Values.Select(tool => tool.Declaration)]
+                Tools = declarations.Length == 0 ? null : [.. declarations]
             };
         return true;
     }

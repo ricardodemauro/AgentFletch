@@ -92,16 +92,16 @@ public class QueueTests : IDisposable
         var store = await OpenAsync();
         var runner = new AgentRunner(store);
         var id = (await runner.CreateThreadAsync("id", Token)).Id;
-        var agent = new AgentDefinition("id", "é", model, limits: new(maxContextBytes: 6));
+        var agent = new AgentDefinition("id", "é", model, limits: new(maxContextBytes: 4 + Encoding.UTF8.GetByteCount(new AgentIdentity("id", "id").Compose("é"))));
         var overflow = await runner.RunAsync(agent, id, "😀x", Token);
         Assert.Equal(RunFailure.ContextLimit, overflow.Run.Failure);
         Assert.Empty(model.Requests);
         await runner.RunAsync(agent, id, "😀", Token);
-        Assert.Equal(["é", "😀"], Transcript(Assert.Single(model.Requests)));
+        Assert.Equal([agent.SystemInstructions, "😀"], Transcript(Assert.Single(model.Requests)));
         var denied = new AgentDefinition("id", "rules", model, middleware: new(run: [(_, _, _) => default]));
         Assert.Equal(RunFailure.Rejected, (await runner.RunAsync(denied, id, "excluded", Token)).Run.Failure);
         await runner.RunAsync(new("id", "rules", model), id, "new", Token);
-        Assert.Equal(["rules", "😀", "reply", "new"], Transcript(model.Requests[1]));
+        Assert.Equal([denied.SystemInstructions, "😀", "reply", "new"], Transcript(model.Requests[1]));
         Assert.Equal(6, (await (await OpenAsync()).ReadAsync(id, Token)).Messages.Length);
     }
 
@@ -118,11 +118,11 @@ public class QueueTests : IDisposable
         await runner.RunAsync(agent, id, "ask", Token);
         var tool = agent.ToolRegistry["echo"].Declaration;
         int exact = Encoding.UTF8.GetByteCount(tool.Name + tool.Description + tool.JsonSchema.GetRawText() +
-            "s" + "ask" + "a" + "echo" + "{\"input\":\"a\"}" + "a" + "\"a\"" + "done" + "new");
+            agent.SystemInstructions + "ask" + "a" + "echo" + "{\"input\":\"a\"}" + "a" + "\"a\"" + "done" + "new");
         var latest = new AgentDefinition("id", "s", model, agent.Tools, limits: new(maxContextBytes: exact + adjustment));
         await new AgentRunner(await OpenAsync()).RunAsync(latest, id, "new", Token);
-        Assert.Equal(adjustment == 0 ? ["s", "ask", "call a", "result a", "done", "new"] :
-            new[] { "s", "new" }, Transcript(model.Requests[3]));
+        Assert.Equal(adjustment == 0 ? [agent.SystemInstructions, "ask", "call a", "result a", "done", "new"] :
+            new[] { agent.SystemInstructions, "new" }, Transcript(model.Requests[3]));
         var snapshot = await (await OpenAsync()).ReadAsync(id, Token);
         Assert.Equal(8, snapshot.Messages.Length);
         Assert.Equal(InvocationStatus.Succeeded, Assert.Single(snapshot.Invocations).Status);
@@ -137,7 +137,7 @@ public class QueueTests : IDisposable
         var id = (await runner.CreateThreadAsync("id", Token)).Id;
         var agent = new AgentDefinition("id", "", model, [new Echo()]);
         var tool = agent.ToolRegistry["echo"].Declaration;
-        var bytes = Encoding.UTF8.GetByteCount(tool.Name + tool.Description + tool.JsonSchema.GetRawText() + "ask");
+        var bytes = Encoding.UTF8.GetByteCount(tool.Name + tool.Description + tool.JsonSchema.GetRawText() + agent.SystemInstructions + "ask");
         var result = await runner.RunAsync(new("id", "", model, agent.Tools, new(maxContextBytes: bytes)), id, "ask", Token);
         Assert.Equal(RunFailure.ContextLimit, result.Run.Failure);
         Assert.Single(model.Requests);
@@ -185,7 +185,7 @@ public class QueueTests : IDisposable
         Assert.Equal(mode == QueueMode.All ? 2 : 3, events.OfType<RunEnded>().Count());
         Assert.All(events.OfType<RunEnded>(), e => Assert.Equal(RunStatus.Completed, e.Result.Run.Status));
         Assert.Equal(mode == QueueMode.All ? 2 : 4, events.OfType<QueueChanged>().Count());
-        var expected = new List<string> { "rules", "ask" };
+        var expected = new List<string> { agent.SystemInstructions, "ask" };
         var batches = mode == QueueMode.All ? new[] { "s1 s2", "f1 f2" } : ["s1", "s2", "f1", "f2"];
         Assert.Equal(batches.Length + 1, model.Requests.Length);
         for (int i = 0; i <= batches.Length; i++)
@@ -245,7 +245,7 @@ public class QueueTests : IDisposable
         Assert.Single(model.Requests);
         Assert.Equal(5, (await other.ReadAsync(id, Token)).Messages.Length);
         await runner.RunAsync(agent, id, "safe", Token);
-        Assert.Equal(["s", "ask", "call x", "result x", "safe"], Transcript(model.Requests[1]));
+        Assert.Equal([agent.SystemInstructions, "ask", "call x", "result x", "safe"], Transcript(model.Requests[1]));
     }
 
     [Theory(Timeout = 30000)]
@@ -288,8 +288,29 @@ public class QueueTests : IDisposable
         await Assert.ThrowsAsync<InvalidOperationException>(() => runner.RunAsync(agent, id, "skip", Token));
         var resumed = await new AgentRunner(other).DrainAsync(agent, id, Token).ToListAsync(Token);
         Assert.Equal(RunStatus.Completed, Assert.Single(resumed.OfType<RunEnded>()).Result.Run.Status);
-        Assert.Equal(["ask", "first", "later"], Transcript(model.Requests[1]));
+        Assert.Equal([agent.SystemInstructions, "ask", "first", "later"], Transcript(model.Requests[1]));
         Assert.Empty(await runner.DrainAsync(agent, id, Token).ToListAsync(Token));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SingleCommandDoesNotQueueCompetingInputs(bool durable)
+    {
+        var (owner, other) = await StoresAsync(durable);
+        var runner = new AgentRunner(owner);
+        using var model = new ScriptedChatClient(Answer("done"));
+        var agent = new AgentDefinition("id", "", model, limits: new(maxQueuedInputs: 0));
+        var id = (await runner.CreateThreadAsync("id", Token)).Id;
+        await using var events = runner.StreamAsync(agent, id, "original", Token).GetAsyncEnumerator(Token);
+        Assert.True(await events.MoveNextAsync());
+        foreach (var kind in new[] { QueuedInputKind.Steering, QueuedInputKind.FollowUp })
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                new AgentRunner(other).EnqueueAsync(agent, id, kind, "replace", null, Token).AsTask());
+        while (await events.MoveNextAsync()) { }
+        var state = await owner.ReadAsync(id, Token);
+        Assert.Empty(state.PendingInputs);
+        Assert.Equal(RunStatus.Completed, Assert.Single(state.Runs).Status);
     }
 
     [Theory]
@@ -421,7 +442,7 @@ public class QueueTests : IDisposable
         Assert.Empty(state.PendingInputs);
         if (cleared.IsEmpty)
         {
-            Assert.Equal(["ask", "one", "race"], Transcript(model.Requests[1]));
+            Assert.Equal([agent.SystemInstructions, "ask", "one", "race"], Transcript(model.Requests[1]));
             Assert.Equal(4, state.Messages.Length);
         }
         else

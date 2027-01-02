@@ -1,7 +1,8 @@
 using AgentFletch;
+using AgentFletch.Tools.Todo;
 using static Plans;
 
-internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnapshot? child, bool detached)
+internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnapshot? child, bool detached, ReviewEdge? edge = null, CompletionStops? stops = null, string? localOwner = null)
 {
     private LinkedState Tree => state.Tree;
     private LinkedTask? Assignment => Tree.Tasks.SingleOrDefault();
@@ -23,8 +24,17 @@ internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnaps
     public string Snapshot => $"{state.Version}-{TaskId:N}-{Conversations.Snapshot(root)}-{(child == null ? "" : Conversations.Snapshot(child))}";
     public ThreadSnapshot? Abandoned => Busy ? root : child?.Thread.ActiveRunId != null ? child : null;
 
+    public bool RequiresReview => Running || Tree.Paused || Interrupted;
+    public bool CanSave => CanNote && Delivered && Assignment?.Status == DelegationStatus.Completed &&
+        !Running && !root.Runs.Any(ReviewEdge.Consent);
+
     public Recovery Decision(IEnumerable<TaskRunObservation> holds)
     {
+        if (edge != null)
+            return holds.Any() || Abandoned != null || Interrupted || !detached && (Tree.Paused || Tree.Eligible.IsEmpty)
+                ? new("Interrupted or held review. Inspect saved steps and reconcile uncertain effects. No work will replay.")
+                : detached ? new("Resume to enable background work under the saved wake settings. Paused work stays paused.", "reopen")
+                : new("An unclaimed delivery is pending. Resume the review to continue.", "reopen");
         var actors = holds.Select(h => h.ThreadId == root.Thread.Id ? Owner :
             h.ThreadId == child?.Thread.Id ? Child : throw new InvalidDataException()).Distinct().ToArray();
         if (Abandoned is { } journal)
@@ -108,6 +118,10 @@ internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnaps
                 run.DeliveryId != item.DeliveryId || run.Status != receipt.Status)
                 throw new InvalidDataException();
         }
+        if (localOwner != null)
+            return Local(snapshot, blocked);
+        if (edge != null)
+            return ProjectReview(edge, blocked, held, snapshot, recovery);
         foreach (var run in root.Runs)
         {
             if (run.DeliveryId == null)
@@ -164,14 +178,7 @@ internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnaps
             recovery,
             phase,
             owner = Owner,
-            background = detached ? new
-            {
-                wake = blocked ? null : WakeAction,
-                requested = Requested,
-                question = state.Wake.Clarification,
-                completion = state.Wake.Completion,
-                held
-            } : null,
+            background = Background(blocked, held),
             steps,
             queued = Queued,
             canQueue = !blocked && CanQueue,
@@ -187,8 +194,133 @@ internal sealed class PlanView(ThreadSnapshot root, TaskState state, ThreadSnaps
         };
     }
 
-    private static bool Succeeded(ThreadSnapshot journal, Guid run, string? call, string name) =>
-        journal.Invocations.SingleOrDefault(i => i.RunId == run) is { Status: InvocationStatus.Succeeded } item &&
+    private object? Background(bool blocked, bool held) => detached ? new
+    {
+        wake = blocked ? null : WakeAction,
+        requested = Requested,
+        question = state.Wake.Clarification,
+        completion = state.Wake.Completion,
+        held
+    } : null;
+
+    private object ProjectReview(ReviewEdge route, bool blocked, bool held, string snapshot, Recovery? recovery)
+    {
+        if (Assignment?.ContinueParent == true || Queued != null || root.Runs.Count(ReviewEdge.Consent) > 1 ||
+            !detached && root.Runs.Count(r => r.DeliveryId == null) > 2 ||
+            root.Invocations.Any(i => i.Call.Name == TodoTool.ToolName && !root.Runs.Skip(1).Any(r =>
+                r.Id == i.RunId && ReviewEdge.Consent(r))) ||
+            child?.Invocations.Any(i => !(route.Hybrid && ReviewStage.Auxiliary(i) && i.Call.Name != "list_agents") && !WorkspaceProfile.Reader(i.Call.Name) && i.Call.Name != "ask_parent") == true ||
+            root.Invocations.Any(i => !(route.Hybrid && ReviewStage.Auxiliary(i)) && i.Call.Name != route.AssignmentTool && i.Call.Name is not ("answer_child" or TodoTool.ToolName)))
+            throw new InvalidDataException();
+        var steps = new List<ReviewStep>();
+        var question = Tree.Receipts.SingleOrDefault(r => r.Delivery.Kind == DeliveryKind.Question);
+        var answer = Tree.Receipts.SingleOrDefault(r => r.Delivery.Kind == DeliveryKind.Answer);
+        if (question != null && (child == null || !child.Invocations.Any(i => i.Call.Name == "ask_parent" &&
+            i.Status == InvocationStatus.Succeeded && Tree.Receipts.Any(r =>
+                r.Delivery.Kind == DeliveryKind.Start && r.RunId == i.RunId && r.Status == RunStatus.Completed))))
+            throw new InvalidDataException();
+        if (answer != null && (question?.Delivery.QuestionId == null ||
+            question.Delivery.QuestionId != answer.Delivery.QuestionId ||
+            !Succeeded(root, question.RunId, null, "answer_child")))
+            throw new InvalidDataException();
+        foreach (var run in root.Runs)
+        {
+            var delivery = Tree.Receipts.SingleOrDefault(r => r.RunId == run.Id)?.Delivery;
+            if (delivery?.Kind == DeliveryKind.Question)
+            {
+                steps.Add(new(route.Child, $"Asked {route.Parent} for clarification", null, null));
+                steps.Add(new(route.Parent, answer != null ? $"Answered {route.Child}" : run.Status.ToString(), null, null,
+                    stops?.Matches(run) == true, stops?.ToolAdvice(run)));
+                continue;
+            }
+            if (delivery != null && (delivery.Kind != DeliveryKind.Result || delivery.Outcome != Assignment?.Outcome))
+                throw new InvalidDataException();
+            string? report = null;
+            var note = detached && delivery == null && run != root.Runs[0] && !ReviewEdge.Consent(run);
+            if (run.Status == RunStatus.Completed && (note || delivery != null && Assignment?.Status == DelegationStatus.Completed))
+            {
+                var last = root.Messages.Last(m => m.RunId == run.Id);
+                if (last.Role != MessageRole.Assistant || last.Content is not [TextBlock text]) throw new InvalidDataException();
+                report = text.Text;
+            }
+            steps.Add(new(route.Parent, run.Id == Assignment?.Link.ParentRunId ? $"Assigned to {route.Child}" :
+                report != null ? note ? "Replied" : "Received findings" : run.Status.ToString(), delivery == null ? run.Input : null, report,
+                stops?.Matches(run) == true, stops?.ToolAdvice(run)));
+        }
+        // Receipts have already been bound to this assignment, destination and run.
+        if (child?.Runs.LastOrDefault() is { } failed && stops?.ToolAdvice(failed) is { } advice &&
+            Tree.Receipts.Any(r => r.RunId == failed.Id && r.Delivery.ToThreadId == child.Thread.Id))
+            steps.Add(new(route.Child, "Failed", null, null, ToolAdvice: advice));
+        blocked |= Interrupted || !detached && Tree.Paused;
+        return new
+        {
+            snapshot,
+            recovery,
+            owner = route.Parent,
+            reviewer = route.Child,
+            steps,
+            taskId = TaskId,
+            status = Assignment?.Status.ToString(),
+            delivered = Delivered,
+            phase = blocked ? "Blocked" : CanDrain ? "Paused" : Running ? "Working" : "Ready",
+            canCancel = !blocked && CanCancel,
+            background = Background(blocked, held),
+            canAbort = !blocked && detached && CanAbort,
+            canDrain = !blocked && detached && CanDrain,
+            canNote = !blocked && (detached ? CanNote : CanSave),
+            canSave = !blocked && CanSave,
+            checklist = TodoTool.Read(root)
+        };
+    }
+
+    private object Local(string snapshot, bool retired)
+    {
+        var initial = root.Runs.FirstOrDefault();
+        if (root.Runs.Length > 2 || child?.Runs.Length > 1 ||
+            initial != null && !initial.Input.StartsWith(OwnerLink.Input, StringComparison.Ordinal) ||
+            Assignment != null && (Assignment.Brief.RelevantContext != initial!.Input[OwnerLink.Input.Length..] ||
+                !root.Invocations.Any(i => i.RunId == initial.Id && i.Call.Name == "load_skill" && i.Status == InvocationStatus.Succeeded)))
+            throw new InvalidDataException();
+        var start = Tree.Receipts.SingleOrDefault(r => r.Delivery.Kind == DeliveryKind.Start);
+        var result = Tree.Receipts.SingleOrDefault(r => r.Delivery.Kind == DeliveryKind.Result);
+        var steps = new List<ReviewStep>();
+        if (initial != null)
+            steps.Add(new(localOwner!, Assignment == null ? initial.Status.ToString() : "Assigned via delegation-v1",
+                initial.Input[OwnerLink.Input.Length..], null));
+        if (start != null)
+            steps.Add(new(OwnerLink.Target, start.Status.ToString(), null, null));
+        string? report = null;
+        if (Delivered && Assignment?.Outcome is { Status: DelegationStatus.Completed, Text: { } text })
+        {
+            if (start?.Status != RunStatus.Completed || result?.Delivery.Outcome != Assignment.Outcome)
+                throw new InvalidDataException();
+            CheckReply(child!.Messages.Where(m => m.RunId == start.RunId), text);
+            CheckReply(root.Messages.Where(m => m.RunId == result.RunId), text);
+            report = text;
+        }
+        if (result != null)
+            steps.Add(new(localOwner!, report == null ? "No confirmed result" : "Received outline", null, report));
+        return new
+        {
+            snapshot,
+            owner = localOwner,
+            local = true,
+            retired,
+            steps,
+            taskId = TaskId,
+            childThread = child?.Thread.Id,
+            parentRun = initial?.Id,
+            childRun = start?.RunId,
+            resultRun = result?.RunId,
+            delivered = report != null,
+            status = Assignment?.Status.ToString(),
+            canStart = Empty && !retired,
+            phase = retired ? "Read only" : Interrupted ? "Blocked" : Running ? "Working" : "Ready"
+        };
+    }
+
+    private bool Succeeded(ThreadSnapshot journal, Guid run, string? call, string name) =>
+        journal.Invocations.SingleOrDefault(i => i.RunId == run && !((edge?.Hybrid == true || localOwner != null) && ReviewStage.Auxiliary(i))) is { Status: InvocationStatus.Succeeded } item &&
         item.Call.Name == name && (call == null || item.Call.CallId == call);
 
     private static void CheckReply(IEnumerable<AgentMessage> messages, string expected)

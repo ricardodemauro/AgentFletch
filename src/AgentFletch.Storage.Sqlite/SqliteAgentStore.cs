@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace AgentFletch.Storage.Sqlite;
 
@@ -33,22 +34,32 @@ public sealed partial class SqliteAgentStore : IHandoffStore
     }
 
     /// <summary>Open or migrate agentfletch.db in a private application-controlled local directory.</summary>
-    public static async Task<SqliteAgentStore> OpenAsync(string directory, CancellationToken cancellationToken = default)
+    public static Task<SqliteAgentStore> OpenAsync(string directory, CancellationToken cancellationToken = default)
+        => OpenCoreAsync(directory, false, cancellationToken);
+
+    /// <summary>Require an initialized local store before applying any pending migrations.</summary>
+    public static Task<SqliteAgentStore> OpenExistingAsync(string directory, CancellationToken cancellationToken = default)
+        => OpenCoreAsync(directory, true, cancellationToken);
+
+    private static async Task<SqliteAgentStore> OpenCoreAsync(string directory, bool existing, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(directory);
         cancellationToken.ThrowIfCancellationRequested();
         directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
         const UnixFileMode fileMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        if (OperatingSystem.IsWindows())
-            Directory.CreateDirectory(directory);
-        else
-            Directory.CreateDirectory(directory, fileMode | UnixFileMode.UserExecute);
+        if (!existing)
+        {
+            if (OperatingSystem.IsWindows())
+                Directory.CreateDirectory(directory);
+            else
+                Directory.CreateDirectory(directory, fileMode | UnixFileMode.UserExecute);
+        }
         CheckPrivate(directory, fileMode | UnixFileMode.UserExecute);
 
         var file = Path.Combine(directory, "agentfletch.db");
         if (new FileInfo(file).LinkTarget != null)
             throw new UnauthorizedAccessException("Database links are not supported.");
-        if (!File.Exists(file))
+        if (!existing && !File.Exists(file))
         {
             var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
             if (!OperatingSystem.IsWindows())
@@ -59,7 +70,7 @@ public sealed partial class SqliteAgentStore : IHandoffStore
         CheckPrivate(file, fileMode);
         var store = new SqliteAgentStore(directory, file);
         using var db = new ConversationDb(store._options);
-        await MigrateAsync(db, cancellationToken);
+        await MigrateAsync(db, existing, cancellationToken);
         return store;
     }
 
@@ -80,10 +91,15 @@ public sealed partial class SqliteAgentStore : IHandoffStore
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(agentId);
         using var db = new ConversationDb(_options);
+        using var transaction = agentId.StartsWith(AgentRevision.Prefix, StringComparison.Ordinal)
+            ? await db.Database.BeginTransactionAsync(cancellationToken) : null;
+        if (transaction != null && marked) throw new InvalidOperationException("Ordinary chat required.");
+        await RequireCurrentAsync(db, agentId, cancellationToken);
         var now = DateTimeOffset.UtcNow;
         var row = new ThreadRow { Id = Guid.NewGuid(), AgentId = agentId, RootId = marked ? agentId : null, CreatedUtc = now, UpdatedUtc = now };
         db.Threads.Add(row);
         await db.SaveChangesAsync(cancellationToken);
+        if (transaction != null) await transaction.CommitAsync(cancellationToken);
         return row.Snapshot();
     }
 
@@ -192,6 +208,7 @@ public sealed partial class SqliteAgentStore : IHandoffStore
     {
         using var db = new ConversationDb(_options);
         using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await RequireInteractiveAsync(db, threadId, cancellationToken);
         var thread = await FindAsync(db, threadId, cancellationToken);
         if (await db.TaskMembers.AnyAsync(m => m.Thread == threadId, cancellationToken))
             throw new InvalidOperationException("Delegation admission required.");
@@ -231,9 +248,21 @@ public sealed partial class SqliteAgentStore : IHandoffStore
             inputs = [new(thread.Id, run.Id, ordinal, DateTimeOffset.UtcNow,
                 MessageRole.User, [new TextBlock(run.Input)])];
         }
-        thread.ActiveRunId = run!.Id;
-        thread.Revision = checked(expectedRevision + 1);
-        thread.UpdatedUtc = inputs.IsEmpty ? DateTimeOffset.UtcNow : inputs[0].CreatedUtc;
+        return await CommitStartAsync(db, transaction, thread, run!, inputs, remaining,
+            inputs.IsEmpty ? DateTimeOffset.UtcNow : inputs[0].CreatedUtc, cancellationToken);
+    }
+
+    // The caller holds the write transaction and has checked ownership, revision
+    // and eligibility. Any staged admission receipt shares this lease commit.
+    internal async ValueTask<InputClaim> CommitStartAsync(ConversationDb db, IDbContextTransaction transaction,
+        ThreadRow thread, Run run, ImmutableArray<AgentMessage> inputs, ImmutableArray<QueuedInput> remaining,
+        DateTimeOffset started, CancellationToken cancellationToken)
+    {
+        var threadId = thread.Id;
+        await RequireCurrentAsync(db, thread.AgentId, cancellationToken);
+        thread.ActiveRunId = run.Id;
+        thread.Revision = checked(thread.Revision + 1);
+        thread.UpdatedUtc = started;
         db.Runs.Add(new RunRow
         {
             Id = run.Id,
@@ -292,7 +321,9 @@ public sealed partial class SqliteAgentStore : IHandoffStore
     {
         using var db = new ConversationDb(_options);
         using var transaction = await db.Database.BeginTransactionAsync(token);
+        await RequireInteractiveAsync(db, threadId, token);
         var thread = await FindAsync(db, threadId, token);
+        await RequireCurrentAsync(db, thread.AgentId, token);
         if (thread.AgentId != agentId || thread.ActiveRunId == null)
             throw new InvalidOperationException("Expected an active thread for this agent.");
         var last = await db.QueuedInputs.Where(i => i.ThreadId == threadId).MaxAsync(i => (long?)i.Position, token);
@@ -324,6 +355,7 @@ public sealed partial class SqliteAgentStore : IHandoffStore
     {
         using var db = new ConversationDb(_options);
         using var transaction = await db.Database.BeginTransactionAsync(token);
+        await RequireInteractiveAsync(db, threadId, token);
         var thread = await FindAsync(db, threadId, token);
         var rows = await Pending(db, threadId).ToListAsync(token);
         ImmutableArray<QueuedInput> snapshot = [.. rows.Select(i => i.Snapshot())];

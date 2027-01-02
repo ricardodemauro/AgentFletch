@@ -1,0 +1,192 @@
+using System.Text.Json;
+
+// One paired owner's in-memory credential. Never put a key into a catalog entry,
+// persistent binding, settings response, exception or long-lived dispatcher.
+internal sealed class SessionOllama(bool loopback)
+{
+    internal bool Loopback { get; } = loopback;
+    private LoopbackOllama.Installed? local;
+    internal string SavedRoute => Loopback ? LoopbackOllama.Route : Route;
+    private string SelectedRoute => local?.Route ?? SavedRoute;
+    internal const string Route = "v1/session-ollama/gpt-oss:120b";
+    internal const string Model = "gpt-oss:120b";
+    private readonly object gate = new();
+    private readonly HashSet<Guid> threads = [];
+    private Guid revision = Guid.NewGuid();
+    private string? key;
+    private CancellationToken session;
+    private CancellationTokenSource? lease;
+
+    internal static bool Managed(string binding) =>
+        binding is Models.Assistant + "/" + Route or Models.Editor + "/" + Route or
+            Models.Assistant + "/" + LoopbackOllama.Route or Models.Editor + "/" + LoopbackOllama.Route or
+            Models.Assistant + "/" + LoopbackOllama.LargerRoute or Models.Editor + "/" + LoopbackOllama.LargerRoute;
+
+    internal object Catalog(List<ModelOption> options, bool sample = false)
+    {
+        lock (gate)
+        {
+            var option = options.Single(m => m.Id == SelectedRoute);
+            if (sample && local?.Route == LoopbackOllama.Route) return new { option.Id, option.Provider, option.Model, option.Label, configured = Active, revision, readSample = true };
+            return new { option.Id, option.Provider, option.Model, option.Label, configured = Active, revision };
+        }
+    }
+
+    private bool Active => (Loopback ? local != null : key != null) && !session.IsCancellationRequested;
+
+    internal bool Allows(Guid thread)
+    {
+        lock (gate) return Active && threads.Contains(thread);
+    }
+
+    internal bool CanBind(Guid? expected, CancellationToken owner, string? route = null)
+    {
+        lock (gate) return expected == revision && owner == session && Active &&
+            SelectedRoute == (route ?? SavedRoute);
+    }
+
+    internal Guid? Eligible(CancellationToken owner)
+    {
+        lock (gate) return CanBind(revision, owner) ? revision : null;
+    }
+
+    internal LoopbackOllama.Installed? LocalSelection(Guid expected, CancellationToken owner)
+    {
+        lock (gate) return Loopback && CanBind(expected, owner) ? local : null;
+    }
+
+    internal CancellationToken Grant(Guid expected, CancellationToken owner)
+    {
+        lock (gate) return CanBind(expected, owner) ? lease!.Token : new CancellationToken(true);
+    }
+
+    internal bool Bind(Guid thread, Guid? expected, CancellationToken owner, string? route = null)
+    {
+        lock (gate)
+            return CanBind(expected, owner, route) && threads.Add(thread);
+    }
+
+    internal CancellationToken Lifetime(Guid thread)
+    {
+        lock (gate) return Allows(thread) ? lease!.Token : new CancellationToken(true);
+    }
+
+    internal void Clear()
+    {
+        lock (gate)
+        {
+            var previous = lease;
+            key = null;
+            local = null;
+            lease = null;
+            threads.Clear();
+            revision = Guid.NewGuid();
+            if (previous != null) _ = previous.CancelAsync();
+        }
+    }
+
+    internal async Task<IResult> Change(HttpContext context, Owner owner)
+    {
+        if (!context.Request.HasJsonContentType()) return Results.BadRequest();
+        try
+        {
+            using var body = await JsonDocument.ParseAsync(context.Request.Body,
+                new() { AllowDuplicateProperties = false, MaxDepth = 1 }, context.RequestAborted);
+            var root = body.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("revision", out var version) || version.ValueKind != JsonValueKind.String ||
+                !version.TryGetGuid(out var expected) || !root.TryGetProperty("action", out var action))
+                return Results.BadRequest();
+
+            string? replacement = null;
+            LoopbackOllama.Installed? selection = null;
+            var inspect = action.ValueEquals("inspect");
+            if (Loopback && (inspect || action.ValueEquals("enable")))
+            {
+                if (root.EnumerateObject().Count() != (inspect ? 2 : 5)) return Results.BadRequest();
+                if (!inspect)
+                {
+                    var routeId = root.GetProperty("route").GetString();
+                    var digest = root.GetProperty("digest").GetString();
+                    if (routeId is not (LoopbackOllama.Route or LoopbackOllama.LargerRoute) ||
+                        digest is not { Length: 64 } || !digest.All(char.IsAsciiHexDigitLower) ||
+                        root.GetProperty("consent").ValueKind != JsonValueKind.True) return Results.BadRequest();
+                    selection = new(routeId, routeId == LoopbackOllama.Route ? LoopbackOllama.Model : LoopbackOllama.Larger, digest);
+                }
+                if (!owner.Authorized(context, out var current)) return Results.Unauthorized();
+                lock (gate) if (expected != revision) return Results.Conflict();
+                using var check = CancellationTokenSource.CreateLinkedTokenSource(current, context.RequestAborted);
+                var installed = await LoopbackOllama.Inventory(check.Token);
+                if (installed == null) return Results.UnprocessableEntity();
+                lock (gate)
+                {
+                    if (check.IsCancellationRequested) return Results.Unauthorized();
+                    if (expected != revision) return Results.Conflict();
+                    if (inspect) return Results.Ok(installed);
+                    if (!installed.Contains(selection!)) return Results.UnprocessableEntity();
+                }
+            }
+            else if (action.ValueEquals("enable"))
+            {
+                if (root.EnumerateObject().Count() != 5 || !root.TryGetProperty("route", out var route) ||
+                    !route.ValueEquals(Route) || !root.TryGetProperty("consent", out var consent) ||
+                    consent.ValueKind != JsonValueKind.True || !root.TryGetProperty("key", out var value) ||
+                    value.ValueKind != JsonValueKind.String || value.GetString() is not { Length: >= 16 and <= 512 } secret ||
+                    !secret.All(c => char.IsAsciiLetterOrDigit(c) || "-._~+/=".Contains(c)))
+                    return Results.BadRequest();
+                replacement = secret;
+            }
+            else if (!action.ValueEquals("remove") || root.EnumerateObject().Count() != 2)
+                return Results.BadRequest();
+
+            // Body upload can race logout. Reset rotates revision even when no key was set.
+            if (!owner.Authorized(context, out var lifetime)) return Results.Unauthorized();
+            lock (gate)
+            {
+                if (lifetime.IsCancellationRequested || context.RequestAborted.IsCancellationRequested)
+                    return Results.Unauthorized();
+                if (expected != revision) return Results.Conflict();
+                Clear();
+                if (replacement != null || selection != null)
+                {
+                    lease = new();
+                    session = lifetime;
+                    key = replacement;
+                    local = selection;
+                }
+                return Results.NoContent();
+            }
+        }
+        catch (KeyNotFoundException) { return Results.BadRequest(); }
+        catch (JsonException) { return Results.BadRequest(); }
+        catch (InvalidOperationException) { return Results.BadRequest(); }
+    }
+
+    internal ProviderClient? Client(Guid thread, ModelOption option, SemaphoreSlim slots,
+        Func<HttpMessageHandler> transport, Action<CompletionStop> stopped, CancellationToken definition = default)
+    {
+        lock (gate)
+        {
+            if (!Allows(thread) || option.Id != SelectedRoute) return null;
+            var token = lease!.Token;
+            return new ProviderClient(option, key, slots, () => new Fence(this, thread, token, definition, Loopback ? ProviderClient.Transport(true) : transport()),
+                onStop: stopped, revocation: definition.CanBeCanceled ? definition : token, loopbackDigest: local?.Digest);
+        }
+    }
+
+    // Revalidate at the actual transport handoff, including after waiting for a slot.
+    private sealed class Fence(SessionOllama settings, Guid thread, CancellationToken lease, CancellationToken definition,
+        HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            lock (settings.gate)
+            {
+                definition.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
+                if (settings.Lifetime(thread) != lease) throw new OperationCanceledException();
+                return base.SendAsync(request, token);
+            }
+        }
+    }
+}

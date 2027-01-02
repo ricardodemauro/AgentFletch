@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 
-internal sealed class Owner(string directory)
+internal sealed class Owner(string directory, bool local, SessionOllama? ollama = null)
 {
     private const string Cookie = "__Host-Fletch";
     private const string Xsrf = "__Host-XSRF-TOKEN";
@@ -11,6 +11,8 @@ internal sealed class Owner(string directory)
     private string? _code;
     private string? _session;
     private CancellationTokenSource? _expiry;
+    private static readonly TimeSpan Lifetime = TimeSpan.FromHours(8);
+    private long _paired;
 
     public void Reset()
     {
@@ -43,7 +45,12 @@ internal sealed class Owner(string directory)
     public IResult Bootstrap(HttpContext context)
     {
         context.Response.Cookies.Append(Xsrf, _xsrf, Options(false));
-        return Results.Ok(new { authenticated = Authorized(context, out _) });
+        lock (_gate)
+        {
+            var authenticated = Authorized(context, out _);
+            var remainingMs = authenticated ? Math.Max(0, (Lifetime - System.Diagnostics.Stopwatch.GetElapsedTime(_paired)).TotalMilliseconds) : 0;
+            return Results.Ok(new { authenticated, schedules = local, remainingMs });
+        }
     }
 
     public IResult Pair(HttpContext context, PairRequest request)
@@ -55,7 +62,9 @@ internal sealed class Owner(string directory)
             File.Delete(_path);
             _code = null;
             _session = RandomNumberGenerator.GetHexString(64);
-            _expiry = new CancellationTokenSource(TimeSpan.FromHours(8));
+            _paired = System.Diagnostics.Stopwatch.GetTimestamp();
+            _expiry = new CancellationTokenSource(Lifetime);
+            if (ollama != null) _expiry.Token.Register(ollama.Clear);
             context.Response.Cookies.Append(Cookie, _session, Options(true));
             return Results.NoContent();
         }

@@ -1,4 +1,10 @@
+using AgentFletch;
 using AgentFletch.FileSystemConsumer;
 
-await EditingTask.VerifyAsync(CancellationToken.None);
-Console.WriteLine("PASS scoped filesystem edit, change note and exact diff");
+var project = Directory.CreateTempSubdirectory();
+try
+{
+    await EditingTask.VerifyAsync(project, new InMemoryAgentStore(), CancellationToken.None);
+    Console.WriteLine("PASS scoped filesystem edit, change note and exact diff");
+}
+finally { project.Delete(true); }

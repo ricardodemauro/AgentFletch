@@ -3,6 +3,91 @@
 This version identifies a disposable verification build for [#16](https://github.com/ricardodemauro/AgentFletch/issues/16).
 No public release, tag, package publication or deployment is part of this process.
 
+## Private browser demo
+
+For Windows and WSL, see the [evaluation and outstanding gates](windows-evaluation.md).
+
+Build the framework-dependent Linux x86-64 demo from **committed HEAD**.
+Use a trusted clean checkout, a normal user, a trusted private home with
+at least 1 GiB of temporary space and room for two archives, Bash, Git, Python 3, GNU tar,
+coreutils and gzip. Match SDK 10.0.405, Node 24.22.3 and npm 11.19.1. Angular
+22.3.4 and CLI 22.3.2 are pinned by the client lock. Keep the same compiler,
+native tools and platform for comparisons.
+
+Start with the existing approved caches. A cache miss stops the build. To prepare
+empty caches, only with registry access approved, first export
+`DOTNET_CLI_TELEMETRY_OPTOUT=1` and `NG_CLI_ANALYTICS=false`, then run
+`(cd web/Client && npm ci --ignore-scripts)` and
+`dotnet restore web/Host --locked-mode -warnaserror -p:NuGetAuditMode=all`.
+The offline build is separate from current advisory checks. Use absolute paths
+for custom `npm_config_cache` and `NUGET_PACKAGES` directories.
+
+From the checkout root, use a new private destination for each build. Run the
+block in a subshell. The browser check needs Chromium, Playwright, NSS certutil
+and a free port 7246. Without them omit `--chromium` for the HTTP smoke only.
+
+```bash
+(
+  set -eu
+  umask 077
+  export DOTNET_CLI_TELEMETRY_OPTOUT=1 NG_CLI_ANALYTICS=false
+  candidate=$(mktemp -d)
+  echo "Private working directory $candidate"
+  for copy in first second; do
+    bash scripts/private-demo.sh "$candidate/$copy"
+    (cd "$candidate/$copy" && sha256sum -c SHA256SUMS)
+  done
+  cmp "$candidate/first/SHA256SUMS" "$candidate/second/SHA256SUMS"
+  cmp "$candidate/first/"*.tar.gz "$candidate/second/"*.tar.gz
+  mkdir "$candidate/demo"
+  tar -xzf "$candidate/first/"*.tar.gz -C "$candidate/demo"
+  test "$(cat "$candidate/demo/COMMIT")" = "$(git rev-parse HEAD)"
+  python3 web/tests/demo.py "$candidate/demo" --chromium
+)
+```
+
+The [builder](../scripts/private-demo.sh) uses fresh Git exports, strips ambient
+provider settings, maps debug paths and checks license notices against the
+published dependency inventory. Tar ordering, ownership, timestamps and gzip
+headers are normalized. Inspect contents before retaining the archive. A matching
+checksum detects changes but cannot authenticate the sender. Never include owner
+data. Keep only a verified archive and its checksum privately. After the process
+exits, discard only your disposable working directory.
+
+The [first-tester worksheet](first-tester.md) ships as `FIRST-TESTER.md` beside
+[START-HERE.md](../web/Demo/START-HERE.md). End users need the .NET 10 SDK with
+ASP.NET Core and normal browser trust for their own localhost certificate. The
+automated check trusts a temporary certificate only in a disposable profile and
+restores a stopped backup. This does not establish a cold desktop install. The
+[developer publish path](../web/README.md#run-the-published-app) and NuGet
+quickstarts below remain separate. No upload, distribution or invitation here.
+
+### One local fact across two approvals
+
+For a **mock-only** check, run `python3 web/tests/local_fact.py PUBLISH_DIRECTORY`
+from the checkout with the same Linux browser prerequisites. Both 7246 and
+11434 must be free on a dedicated test machine. Leave any real daemon out of
+this exercise. The test owns the loopback receiver before starting the app.
+
+1. Prepare the disposable reader export. The only file is a synthetic README.
+   Approve a saved Source agent for the manual reader without a recipe. Read
+   once, verify the Tuesday fact on line 1, sign out and stop the launcher.
+2. Start the separate loopback launcher. Check the mock inventory, select
+   `llama3.2:1b`, confirm its digest and approve a tool-free Verifier agent.
+   The test acts as the owner, carrying only the checked line and its source
+   into a new question. The receiver rejects tool declarations, unexpected
+   conversation turns and the second line. A scripted answer cites line 1.
+3. During a second inventory check, remove model access in another tab.
+   No second chat request may arrive. Restart each mode separately and check
+   both histories are read-only, with one successful read across both stores.
+
+This tests the owner-mediated workflow and the dispatch boundary. The
+reader's grant covers its isolated export, while the model has no filesystem
+grant. A single agent with model and file access would need a separately
+reviewed file-specific grant. The mock proves neither real answer quality
+nor local inference. Keep the [loopback safeguards](../web/Demo/START-HERE.md#optional-ollama-loopback-session)
+for any separate real test.
+
 ## Run the quickstarts
 
 Use Linux, Python 3 and .NET SDK 10.0.405 with the .NET 10 and ASP.NET Core shared frameworks.
@@ -16,10 +101,14 @@ python3 scripts/verify-packages.py
 
 The [verification script](../scripts/verify-packages.py) packs Release libraries into an empty temporary
 feed and creates independent console projects with dotnet new. It copies only sample and
-fixture sources and trusted sample skills. Each project uses exact package references, a private temporary NuGet cache and
+fixture sources and trusted sample skills. Each project uses exact package references and
 source mapping that reserves AgentFletch* for the feed. The script compares installed nupkgs byte
 for byte with the feed, checks resolved assets, builds, verifies formatting and runs each program.
-It deletes the feed, consumers and databases on exit. Any failed assertion exits nonzero.
+FileSystem, SkillCreator and Delegation each restore into a fresh private package cache.
+The other projects share a temporary cache and restore one at a time. After Fixture passes,
+Delegation runs alongside the skill and retrieval samples, so their logs can interleave.
+Both paths must pass before the terminal check. The script deletes the feed, consumers and
+databases on exit. Any failed assertion exits nonzero.
 
 1. **Standalone C#** prints `Hello from C#`. [Program](../samples/Standalone/Program.cs) constructs
    a definition, a runner and a thread with a caller-owned [EchoClient](../samples/AgentFletch.Stdio/EchoClient.cs).

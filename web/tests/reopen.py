@@ -8,7 +8,7 @@ import sys
 import time
 
 from functional import MODEL, digest, exercise, inspect, require
-from functional_meter import COMPLETION, Meter, exchange, parse
+from functional_meter import DEEPSEEK, COMPLETION, Meter, ResponseError, check, exchange, parse
 
 ITEM = dict(id='item1', title='Pack kit', status='completed')
 UPDATE = dict(expectedVersion=1, items=[ITEM])
@@ -27,34 +27,58 @@ def continuation(first, current, receipt):
     require(current == prior)
 
 
-def mock(todo):
+def mock(todo, *, model=MODEL):
     delta = dict(content='Pack kit completed.' if todo == 'reply' else 'HARBOR-47')
     if todo == 'proposal':
         delta = dict(tool_calls=[dict(index=0,id='sample',type='function',
                                      function=dict(name='write_todo',arguments=json.dumps(UPDATE)))])
-    frame = dict(id='test',model=MODEL,choices=[dict(index=0,delta=delta,
+    frame = dict(id='test',model=model,choices=[dict(index=0,delta=delta,
                  finish_reason='tool_calls' if todo == 'proposal' else 'stop')],
                  usage=dict(prompt_tokens=400,completion_tokens=30,total_tokens=430,
                             prompt_tokens_details=dict(cached_tokens=64)))
     return ('data: '+json.dumps(frame)+'\n\ndata: [DONE]\n\n').encode()
 
 
-def usage(raw, size, key=None):
-    # The actual adapter still validates the complete stream before any tool can execute.
-    lines = raw.decode().splitlines()
+def frames(raw):
+    try:
+        lines = raw.decode().splitlines()
+    except UnicodeError:
+        raise ResponseError('sse-encoding') from None
     data = [s[5:].strip() for s in lines if s.startswith('data:')]
-    require(data.pop() == '[DONE]' and data)
-    chunks = [parse(s) for s in data]
-    require(all(c['model']==MODEL and 'error' not in c for c in chunks))
+    check(len(data) >= 2 and data[-1] == '[DONE]' and data.count('[DONE]') == 1, 'sse-terminal')
+    try:
+        chunks = [parse(s) for s in data[:-1]]
+    except (ValueError, RecursionError):
+        raise ResponseError('sse-json') from None
+    check(all(isinstance(c, dict) for c in chunks), 'sse-object')
+    return chunks
+
+
+def usage(raw, size, key=None, *, model=MODEL):
+    require(model in (MODEL, DEEPSEEK))
+    chunks = frames(raw)
+    check(all('error' not in c for c in chunks), 'provider-error')
+    check(all(c.get('model') == model for c in chunks), 'model')
     if key:
-        for field in ('content','reasoning','reasoning_content'):
-            require(key not in ''.join(choice['delta'].get(field) or '' for c in chunks for choice in c['choices']))
-        require(key not in ''.join(call['function'].get('arguments','') for c in chunks
-                                   for choice in c['choices'] for call in choice['delta'].get('tool_calls',[])))
-        require(key not in json.dumps(chunks,ensure_ascii=False,default=str))
-    counts, = [c['usage'] for c in chunks if c.get('usage') is not None]
-    i,c,o = counts['prompt_tokens'],counts['prompt_tokens_details']['cached_tokens'],counts['completion_tokens']
-    require(i+o == counts['total_tokens'])
+        try:
+            deltas = [choice['delta'] for c in chunks for choice in c['choices']]
+            for field in ('content','reasoning','reasoning_content'):
+                check(key not in ''.join(d.get(field) or '' for d in deltas), 'reflection')
+            check(key not in ''.join(call['function'].get('arguments','') for d in deltas
+                                     for call in d.get('tool_calls',[])), 'reflection')
+        except (KeyError, AttributeError, TypeError):
+            raise ResponseError('reflection-scan-shape') from None
+        check(key not in json.dumps(chunks,ensure_ascii=False,default=str), 'reflection')
+    records = [c['usage'] for c in chunks if c.get('usage') is not None]
+    check(len(records) == 1, 'usage-count')
+    try:
+        counts = records[0]
+        i,c,o = counts['prompt_tokens'],counts['prompt_tokens_details']['cached_tokens'],counts['completion_tokens']
+        total = counts['total_tokens']
+    except (KeyError, TypeError):
+        raise ResponseError('usage-fields') from None
+    check(all(type(n) is int and n >= 0 for n in (i,c,o,total)), 'usage-type')
+    check(i+o == total and c <= i, 'usage-total')
     return dict(Input=i,Cached=c,Output=o,Bytes=size)
 
 

@@ -43,7 +43,7 @@ internal sealed class PhaseD(string reference, string? task)
     private bool Writable => task is null or Integrated or "edit_file" or "write_file";
     private string Prompt => creator != null ? CreatorAcceptance.Brief : task switch
     {
-        Integrated => "Use each tool once with declared arguments only. Inventory Markdown via glob. Find build-old via grep (root, text, optional pattern). Ignore .txt. Read the match and use its revision for the skill edit. Create changes.txt in create mode without expectedRevision. Preserve other bytes. Report the new command.",
+        Integrated => "Once each: glob Markdown, grep build-old (root, text, optional pattern), skip .txt, read match, edit by revision per skill, create changes.txt (mode create, omit expectedRevision). Preserve rest. Report command.",
         "glob" => "Use glob to list the Markdown files in work. Report both .md filenames.",
         "grep" => "Use grep to find the literal build-old in work. Its fields are root, text and optional pattern. Report the matching Markdown filename. Ignore .txt matches.",
         "read_file" => $"Read {guide} in work with read_file. Report the command on line 2.",
@@ -363,7 +363,7 @@ internal sealed class PhaseD(string reference, string? task)
         Step = "skill";
         var m = root.GetProperty("messages");
         Check(m.GetArrayLength() == n * 2 && m[0].GetProperty("role").ValueEquals("system") &&
-            m[0].GetProperty("content").ValueEquals(creator?.SystemMessage ?? (Writable ? Instructions + "\n\n## Skill: build\n" + Skill : Instructions)) &&
+            m[0].GetProperty("content").ValueEquals(creator != null ? SystemText("author", creator.SystemMessage) : SystemText("editor", Writable ? Instructions + "\n\n## Skill: build\n" + Skill : Instructions)) &&
             m[1].GetProperty("role").ValueEquals("user") && m[1].GetProperty("content").ValueEquals(Prompt));
         Step = "history";
         Check(proposals.Count == n - 1 && dispatched == n - 1);

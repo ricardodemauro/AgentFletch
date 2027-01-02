@@ -52,6 +52,9 @@ public sealed class AgentRegistration
         Workspace = workspace;
     }
 
+    internal bool PinnedLink { get; init; }
+    internal bool PinnedReadScope { get; init; }
+    public SkillMenu? OnDemand { get; init; }
     public AgentDefinition Definition { get; }
     public ImmutableArray<string> AllowedTargets { get; }
     public ImmutableArray<string> AllowedSkills { get; }

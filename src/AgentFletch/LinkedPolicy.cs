@@ -126,7 +126,7 @@ internal sealed class LinkedPolicy
                 tools.Add(new ControlTool<DetachInput>(Detach,
                     "Start an independent task. Routes: " + JsonSerializer.Serialize(targets, Json)));
         }
-        if (mayAsk)
+        if (mayAsk && !owner.LinkedOnly)
             tools.Add(new ControlTool<AskInput>(Ask, "Ask your parent a blocking question."));
         if (mayAnswer)
             tools.Add(new ControlTool<AnswerInput>(Answer, "Reply to one open child question by task and question ID."));

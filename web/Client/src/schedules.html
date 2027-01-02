@@ -1,0 +1,272 @@
+<main class="agenda" aria-label="Schedule workspace">
+  @if (id || creating()) {
+    <button class="back" (click)="creating() ? creating.set(false) : open.emit('/schedules')">← All schedules</button>
+  }
+  @if (error()) { <p role="alert">{{error()}}</p> }
+  @if (busy()) { <p role="status">Updating…</p> }
+  @if (catalog(); as catalog) {
+    @if (executions(); as page) {
+      <div class="bar">
+        <h1>Run history</h1>
+        <button (click)="executions.set(null)">{{id ? 'Back to schedule' : 'Back to list'}}</button>
+      </div>
+      <p>{{detail()?.draft?.title || 'All schedules'}} · Scripted runs only. Draft changes and skipped times appear on each schedule.</p>
+      <fieldset [disabled]="busy()">
+        <label>Agent ID<input maxlength="128" placeholder="All agents" #agent></label>
+        <label>Admission date (UTC)<input type="date" #day></label>
+        <label>Cause<select #cause>
+          <option value="">All causes</option><option value="manual">Manual</option><option value="planned">Scheduled</option>
+        </select></label>
+        <label>Outcome on this page<select [value]="outcome()" (change)="outcome.set($any($event.target).value)">
+          <option value="">All outcomes</option>
+          @for (status of outcomes; track status) { <option [value]="status[0]">{{status[1]}}</option> }
+        </select></label>
+        <button class="primary" (click)="search(agent.value, day.value, cause.value)">Search runs</button>
+      </fieldset>
+      <p>{{criteria.agent || 'All agents'}} · {{criteria.day || 'All dates'}} · {{criteria.manual == null ? 'All causes' : criteria.manual ? 'Manual' : 'Scheduled'}}</p>
+      @for (item of visibleRuns(); track item.run.run) {
+        <div class="entry">
+          <div>{{item.title}} · {{item.agent}} · {{status(item.run)}}
+            @if (item.run.effectHold) { <small>Tool effect unresolved · Later runs blocked</small> }
+            <small>{{item.manual ? 'Requested' : 'Planned'}} {{item.planned | date:'medium':'UTC'}} UTC</small>
+            <small>Admitted {{item.run.admitted | date:'medium':'UTC'}} UTC · Revision {{item.run.revision}}</small>
+          </div>
+          <a [href]="'/schedules/'+item.schedule+'/runs/'+item.run.run">View run</a>
+        </div>
+      } @empty { <p>{{page.rows.length ? 'No matching outcome on this page.' : 'No admitted runs found.'}}</p> }
+      <div class="actions">
+        @if (older) { <button [disabled]="busy()" (click)="browse()">Latest runs</button> }
+        @if (page.before) { <button [disabled]="busy()" (click)="browse(page.before)">Older runs</button> }
+      </div>
+    } @else if (!id && !creating()) {
+      <div class="bar">
+        <h1 class="mr-auto">Your schedules</h1>
+        <button [disabled]="busy()" (click)="search()">Run history</button>
+        <button class="primary" (click)="creating.set(true)">＋ New schedule</button>
+      </div>
+      @if (catalog.scripts) {
+        <p>Local schedules · Scripted agents only. Each schedule needs its own grant and explicit start.</p>
+      } @else { <p>Planning only. The operator has not enabled local schedules.</p> }
+      <div class="cards">
+        @for (row of catalog.rows; track row.id) {
+          <button class="card" (click)="open.emit('/schedules/' + row.id)">
+            <span>{{row.title}}<small>{{row.agent}} · {{row.interval ? 'Every ' + row.interval + ' min · UTC' : weekdays(row.days) + ' · ' + row.time + ' ' + row.zone}}</small>
+              @if (row.next) { <small>Planned slot · {{row.next | date:'medium':'UTC'}} UTC</small> }
+              @if (row.last) { <small>Last run · {{status(row.last)}}{{row.last.effectHold ? ' · Effect unresolved' : ''}}</small> }
+            </span>
+            <span class="tag">{{row.state === 'Paused' ? 'Draft' : row.state}}</span> →
+          </button>
+        } @empty { <div class="mt-8 flex flex-col items-center rounded-2xl border border-solid border-rule bg-white px-5 py-10 text-center shadow-sheet">
+          <svg class="calendar" aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+            <rect x="4" y="8" width="36" height="34" rx="6" fill="var(--color-mist)"/>
+            <path d="M4 18h36M14 4v8m16-8v8M12 26h3m5 0h3m-11 7h3"/>
+            <circle cx="35" cy="34" r="11" fill="white"/><path d="M35 28v6l4 2"/>
+          </svg>
+          <h2>No schedules yet</h2>
+          <p class="max-w-xs">Choose an agent and preview its next five times to create your first draft.</p>
+        </div> }
+      </div>
+      <div class="bar">
+        @if (offset) { <button (click)="load(offset-20)">Previous</button> }
+        @if (catalog.more) { <button (click)="load(offset+20)">Next</button> }
+      </div>
+    } @else if (runId) {
+      @if (run(); as r) {
+        <button class="back" (click)="open.emit('/schedules/' + id)">← {{detail()?.draft?.title}} · History</button>
+        <div class="bar"><h1>Run details</h1><button (click)="load()">Refresh</button></div>
+        <p>Local script · {{detail()?.draft?.agent}} · Revision {{r.revision}}</p>
+        <div class="outcome">
+          <strong>{{status(r)}}</strong>
+          @if (r.effectHold) { <p role="alert">Tool effect unresolved · Later runs blocked</p> }
+          @if (r.effectHold || r.status === 'TimeoutPending' || r.status === 'RecoveryRequired') {
+            <p>Review the operation before taking further action. Do not replay it.</p>
+          }
+        </div>
+        @if (r.briefing) {
+          <section aria-label="Saved result"><h2>Result for this run</h2><p>{{r.briefing}}</p></section>
+        }
+        <dl>
+          <dt>Admitted</dt><dd>{{r.admitted | date:'medium':'UTC'}} UTC</dd>
+          <dt>Configured timeout</dt><dd>{{minutes(r,r.deadline)}}</dd>
+          <dt>Effective timeout</dt><dd>{{minutes(r,r.effectiveDeadline)}}</dd>
+          <dt>Model calls</dt><dd>{{r.modelCalls}}</dd>
+          <dt>Token usage</dt><dd>Not recorded</dd>
+          <dt>Tool requests</dt><dd>{{r.toolCalls}}</dd>
+          <dt>Thread</dt><dd>{{r.thread}}</dd><dt>Occurrence</dt><dd>{{r.occurrence}}</dd>
+          <dt>Run</dt><dd>{{r.run}}</dd>
+        </dl>
+      }
+    } @else if (creating() || detail()) {
+      @let s = detail();
+      <div class="bar">
+        <h1>{{s ? s.draft.title : 'New schedule'}}</h1>
+        @if (s) { <span class="tag">{{s.state}} · Revision {{s.revision}}</span> }
+      </div>
+      @if (s?.script; as policy) {
+        <section class="outcome" aria-label="Script authorization">
+          @if (policy.blocked) {
+            <p role="alert">A previous process stopped before settlement. This schedule is blocked. Review history and revoke any remaining grant. No work will replay automatically.</p>
+          }
+          <strong>Local script · {{s?.draft?.agent}} · Revision {{s?.revision}}</strong>
+          <small>Server time {{policy.now | date:'medium':'UTC'}} UTC</small>
+          <p>{{policy.reserved}} of {{policy.limit}} runs reserved · Estimated provider cost $0 (local only).
+            Cancellation uses a reservation. Manual and scheduled runs · One scripted call per run · No tools or network.
+            Signing out leaves the grant in place. Revocation stops new work. Pause leaves active runs alone.</p>
+          <div class="actions">
+            @if (policy.permit) {
+              <strong>{{policy.reserved >= policy.limit ? 'Limit reached · Grant ends' : policy.valid ? 'Granted until' : 'Expired'}} {{policy.expires | date:'medium':'UTC'}} UTC</strong>
+              @if (!policy.valid) { <span>Revoke before granting access again.</span> }
+              <button [disabled]="busy()" (click)="script('revoke')">Revoke grant</button>
+              @if (!policy.blocked && s?.state === 'Paused' && policy.valid) {
+                <button [disabled]="busy() || dirty()" (click)="script('resume')">Enable schedule</button>
+              }
+              @if (s?.state === 'Planning') {
+                <button [disabled]="busy()" (click)="script('pause')">Pause schedule</button>
+                <button [disabled]="busy() || draftConflict() || !policy.valid" (click)="script('run')">Run now</button>
+              }
+            } @else if (!policy.blocked && s?.state === 'Paused') {
+              <label>Grant minutes<input type="number" min="1" max="1440" [value]="grantMinutes" (input)="grantMinutes=+$any($event.target).value"></label>
+              <button [disabled]="busy() || dirty() || grantMinutes<1 || grantMinutes>1440" (click)="script('approve')">Grant scripted access</button>
+            }
+            <button [disabled]="busy() || dirty()" (click)="history()">Refresh status</button>
+          </div>
+        </section>
+      } @else if (s?.rehearsal) {
+        <p>Synthetic rehearsal · Fixed clock and scripted agent. No automatic runs. Pausing leaves a held run open.</p>
+        <div class="actions">
+          @if (s?.state === 'Paused') {
+            <button [disabled]="busy()" (click)="change('sample/resume')">Resume rehearsal</button>
+          } @else if (s?.state === 'Planning') {
+            <button [disabled]="busy()" (click)="change('sample/pause')">Pause rehearsal</button>
+            <button [disabled]="busy()" (click)="change('sample/run')">Run sample</button>
+            <button [disabled]="busy()" (click)="change('sample/hold')">Hold sample</button>
+          }
+        </div>
+      } @else {
+        @if (catalog.scripts) { <p>Save a paused schedule first. Editing removes its grant.</p> }
+        @else { <p>Planning only · No automatic runs, catch-up or Run now.</p> }
+      }
+      @if (draftConflict()) {
+        <p #conflictNotice role="alert" tabindex="-1">The schedule may have changed in another tab. This copy is read-only. Copy any unsaved changes before leaving.</p>
+        <a [href]="'/schedules/' + id" target="_blank" rel="noopener noreferrer">Open current schedule in a new tab</a>
+        <label>Unsaved title<input readonly [value]="draft.title"></label>
+        <label>Unsaved instructions<textarea readonly rows="4" [value]="draft.instruction"></textarea></label>
+        @if (elapsed) {
+          <p>From {{draft.anchor}} UTC · Every {{draft.interval}} minutes</p>
+        } @else {
+          <p>{{weekdays(draft.days)}} · {{draft.time}} {{draft.zone}} · Missing time: {{draft.gap}} · Repeated time: {{draft.repeat}}</p>
+        }
+        <p>Timeout {{draft.timeout}} min · Catch-up {{draft.catchUp}} min</p>
+      } @else if (creating() || (s?.available && s?.state === 'Paused')) {
+        @if (s && dirty()) { <p role="status">Unsaved draft · {{preview() ? 'Review times before saving.' : 'Preview times before saving.'}}</p> }
+        <fieldset [disabled]="busy()" (input)="changed()" (change)="changed()">
+          <label>Title<input maxlength="128" [value]="draft.title" (input)="draft.title=$any($event.target).value" placeholder="Morning briefing"></label>
+          <label>Assigned agent
+            <select [disabled]="!!id" (change)="draft.agent=$any($event.target).value">
+              @for (a of catalog.agents; track a.id) { <option [value]="a.id" [selected]="a.id===draft.agent">{{a.id}} · Local mock</option> }
+            </select>
+          </label>
+          <label class="wide">Instructions<input maxlength="4000" [value]="draft.instruction" (input)="draft.instruction=$any($event.target).value" placeholder="Describe the task"></label>
+          <label>Repeat<select (change)="elapsed=$any($event.target).value==='elapsed'; draft.interval=elapsed?60:0">
+            <option value="wall" [selected]="!elapsed">Weekly or daily</option>
+            <option value="elapsed" [selected]="elapsed">Fixed interval</option>
+          </select></label>
+          <label>Timeout (minutes)<input type="number" min="1" max="1440" [value]="draft.timeout" (input)="draft.timeout=+$any($event.target).value"></label>
+          <label class="wide">Offline catch-up (minutes)
+            <input type="number" min="0" max="1440" [value]="draft.catchUp" (input)="draft.catchUp=+$any($event.target).value">
+            <small>Only the latest missed time within this window. 0 disables catch-up. Maximum 1440.</small>
+          </label>
+          @if (!elapsed) {
+            <label>Local time<input type="time" [value]="draft.time" (input)="draft.time=$any($event.target).value"></label>
+            <label>Time zone<select (change)="draft.zone=$any($event.target).value">
+              @for (zone of catalog.zones; track zone) { <option [selected]="zone===draft.zone">{{zone}}</option> }
+            </select></label>
+            <div class="wide days" role="group" aria-label="Weekdays">
+              @for (name of days; track name; let i=$index) {
+                <button [attr.aria-pressed]="draft.days.includes(i)" (click)="toggle(i)">{{name}}</button>
+              }
+            </div>
+            <label>Missing clock time<select (change)="draft.gap=$any($event.target).value">
+              <option value="skip" [selected]="draft.gap==='skip'">Skip this day</option>
+              <option value="shift" [selected]="draft.gap==='shift'">First valid minute</option>
+            </select></label>
+            <label>Repeated clock time<select (change)="draft.repeat=$any($event.target).value">
+              <option value="earlier" [selected]="draft.repeat==='earlier'">First occurrence</option>
+              <option value="later" [selected]="draft.repeat==='later'">Second occurrence</option>
+            </select></label>
+          } @else {
+            <label>First time (UTC)<input type="datetime-local" [value]="draft.anchor" (input)="draft.anchor=$any($event.target).value"></label>
+            <label>Every (minutes)<input type="number" min="1" max="525600" [value]="draft.interval" (input)="draft.interval=+$any($event.target).value"></label>
+          }
+        </fieldset>
+        <div class="actions">
+          <button (click)="check()" [disabled]="busy()">Preview times</button>
+          <button class="primary" (click)="save()" [disabled]="busy() || !dirty() || !preview() || !draft.title.trim() || !draft.instruction.trim()">Save draft</button>
+        </div>
+        @if (preview(); as preview) {
+          <section class="times" aria-label="Next five">
+            <h2>Next five · {{draft.interval ? 'UTC' : draft.zone}}</h2>
+            <p>Preview only. Effective timeout {{preview.effective}} min, limited by the agent and schedule.</p>
+            @for (slot of preview.slots; track slot.utc) {
+              <div>
+                @if (slot.intended) {
+                  @if (slot.adjustment === 'Shifted') { <small>Clock change · Requested {{slot.intended}} → first valid minute</small> }
+                  @if (slot.adjustment === 'Earlier') { <small>Repeated time · Earlier occurrence only</small> }
+                  @if (slot.adjustment === 'Later') { <small>Repeated time · Later occurrence only</small> }
+                  {{slot.local}} · {{draft.zone}}
+                  <small>{{slot.utc}} UTC</small>
+                } @else { {{slot.utc}} UTC }
+              </div>
+            }
+          </section>
+        }
+      } @else if (s) {
+        <p>{{s.draft.agent}} · {{s.draft.instruction}}</p>
+        @if (!s.available && !s.rehearsal) { <p>Read-only · The agent or saved profile is unavailable in this mode. Create a new draft to use a permitted agent.</p> }
+        @else if (s.state === 'Pending') { <button (click)="change('confirm')">Finish saving draft</button> }
+      }
+      @if (s) {
+        <div class="bar"><h2>History</h2>
+          <button [disabled]="busy() || dirty()" (click)="search()">Find runs</button>
+          <select aria-label="History filter" (change)="filter.set($any($event.target).value)">
+            <option>All</option><option>Runs</option><option>Changes</option>
+          </select>
+        </div>
+        <p>Thread {{s.threadId}}</p>
+        @for (entry of s.history; track entry.version) {
+          @if (filter()==='All' || (filter()==='Runs')===!!entry.runId) {
+            <div class="entry">
+              <div>{{labels[entry.action] || entry.action}}
+                @if (entry.run) { · {{status(entry.run)}}{{entry.run.effectHold ? ' · Effect unresolved' : ''}} }
+                @if (entry.briefing) { <p>{{entry.briefing}}</p> }
+                @if (s.script && entry.run?.status === 'Running' && entry.runId) {
+                  <button [disabled]="busy()" (click)="script('cancel', entry.runId)">Cancel this run</button>
+                }
+                @if (s.rehearsal && entry.run?.status === 'Running' && entry.runId) {
+                  <button [disabled]="busy()" (click)="change('sample/cancel', entry.runId)">Cancel sample</button>
+                }
+                <small>Revision {{entry.revision}} · Recorded {{entry.recorded | date:'medium':'UTC'}} UTC</small>
+                @for (slot of entry.slots; track $index) {
+                  <small>{{slot.state === 'Admitted' ? 'Original slot' : slot.state === 'Superseded' ? 'Replaced by a newer slot' : slot.state}} · {{slot.resolved | date:'medium':'UTC'}} UTC</small>
+                }
+                @if (entry.misses; as missed) {
+                  <small>Skipped slots from {{missed.from | date:'medium':'UTC'}} UTC
+                    {{missed.includeEnd ? 'through' : 'up to but excluding'}} {{missed.until | date:'medium':'UTC'}} UTC</small>
+                }
+              </div>
+              @if (entry.runId) { <a [href]="'/schedules/'+id+'/runs/'+entry.runId">View run</a> }
+            </div>
+          }
+        }
+        <div class="actions">
+          @if (s.earlier) { <button [disabled]="dirty()" (click)="history(s.earlier)">Older entries</button> }
+          <button [disabled]="dirty()" (click)="history()">Latest entries</button>
+          @if (!s.script && s.available && s.state === 'Planning') { <button (click)="change('pause')">Pause planning</button> }
+          @if (s.available && s.state === 'Paused') {
+            <button [disabled]="dirty()" (click)="archive() ? change('archive') : archive.set(true)">{{archive() ? 'Confirm archive' : 'Archive'}}</button>
+          }
+        </div>
+      }
+    }
+  }
+</main>

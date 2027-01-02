@@ -56,3 +56,47 @@ https://github.com/ericsink/SQLitePCL.raw
 The lib.e_sqlite3 package supplies the native SQLite builds under runtimes/.
 The Apache-2.0 entry records the package declaration. SQLite itself is
 described separately at https://sqlite.org/copyright.html.
+
+Apache-2.0 (see ../TimerNotices for the timing adapter and dependency notices)
+Copyright Marko Lahma
+https://github.com/quartznet/quartznet/tree/v4.10.1
+
+* Quartz/4.10.1
+
+Apache-2.0 (Apache-2.0.txt and OpenTelemetry-Notices.txt)
+Copyright The OpenTelemetry Authors
+https://github.com/open-telemetry/opentelemetry-dotnet/tree/2563321301c8ddaed308a00add77ecfaaa341bf5
+
+* OpenTelemetry/1.22.0
+* OpenTelemetry.Api/1.22.0
+* OpenTelemetry.Api.ProviderBuilderExtensions/1.22.0
+
+MIT (Runtime-MIT.txt and DiagnosticSource-Notices.txt)
+© Microsoft Corporation. All rights reserved.
+https://github.com/dotnet/dotnet/tree/297acf930fb0f5c07fd4e51d78e521b4ad2e5d1f
+
+* System.Diagnostics.DiagnosticSource/11.0.0
+
+Tailwind CSS 4.3.5 (compiled styles)
+
+MIT License
+
+Copyright (c) Tailwind Labs, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

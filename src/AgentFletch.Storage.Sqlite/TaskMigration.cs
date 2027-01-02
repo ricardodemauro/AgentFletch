@@ -27,10 +27,12 @@ public sealed partial class SqliteAgentStore
         return rows;
     }
 
-    private static async Task MigrateAsync(ConversationDb db, CancellationToken token)
+    private static async Task MigrateAsync(ConversationDb db, bool existing, CancellationToken token)
     {
         var known = db.Database.GetMigrations().ToArray();
         var applied = (await db.Database.GetAppliedMigrationsAsync(token)).ToArray();
+        if (existing && applied.Length == 0)
+            throw new InvalidDataException("Missing store migration history.");
         Require(known.Take(applied.Length).SequenceEqual(applied));
         if (applied.Length != known.Length)
             await db.Database.MigrateAsync(token);

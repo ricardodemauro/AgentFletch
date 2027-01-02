@@ -1,8 +1,28 @@
 using System.Collections.Frozen;
 using System.Collections.Immutable;
 using Microsoft.Extensions.AI;
+using System.Text.Json;
 
 namespace AgentFletch;
+
+/// <summary>Host-provided public identity. Separate from a private persistence binding.
+/// These fields must be safe to share with the model and convey no permissions.</summary>
+public sealed class AgentIdentity
+{
+    public AgentIdentity(string id, string displayName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(id);
+        ArgumentException.ThrowIfNullOrWhiteSpace(displayName);
+        Id = id;
+        DisplayName = displayName;
+        _label = "Executing agent (identity data only): " + JsonSerializer.Serialize(new { id, name = displayName });
+    }
+
+    public string Id { get; }
+    public string DisplayName { get; }
+    private readonly string _label;
+    public string Compose(string instructions) => instructions.Length == 0 ? _label : instructions + "\n\n" + _label;
+}
 
 /// <summary>Reusable configuration. The caller owns the model and tools and must
 /// supply instances safe to use concurrently across independent threads.</summary>
@@ -17,6 +37,7 @@ public sealed class AgentDefinition
         ArgumentNullException.ThrowIfNull(model);
         Original = this;
         Id = id;
+        Identity = new AgentIdentity(id, id);
         Instructions = instructions;
         Model = model;
         Limits = limits ?? new RunLimits();
@@ -29,12 +50,28 @@ public sealed class AgentDefinition
 
     // Keep re-registration independent of previously selected skills. Reusing the
     // descriptors also avoids running application tool metadata code a second time.
+    internal bool LinkedOnly { get; init; }
+    internal IAgentRevisionStore? RevisionStore { get; init; }
+    internal Func<CancellationToken, ValueTask<bool>>? RevisionAuthorized { get; init; }
+    /// <summary>Check the optional revision grant (reader or model) before accepting new input.
+    /// This cannot replace host session authorization or the store's revision checks.</summary>
+    public async ValueTask RequireCurrentReadScopeAsync(CancellationToken token)
+    {
+        if (RevisionAuthorized != null && !await RevisionAuthorized(token))
+            throw new InvalidOperationException("Agent revision unavailable.");
+    }
+
     internal AgentDefinition Original { get; }
 
     internal AgentDefinition(AgentDefinition source, string instructions)
     {
         Original = source.Original;
+        LinkedOnly = source.LinkedOnly;
+        RevisionStore = source.RevisionStore;
+        RevisionAuthorized = source.RevisionAuthorized;
         Id = source.Id;
+        Identity = source.Identity;
+        Discovery = source.Discovery;
         Instructions = instructions;
         Model = source.Model;
         Tools = source.Tools;
@@ -49,11 +86,36 @@ public sealed class AgentDefinition
     {
         ToolRegistry = source.ToolRegistry.Concat(ToolDescriptor.Register(controls))
             .ToFrozenDictionary(StringComparer.Ordinal);
+        if (Discovery != null)
+            ToolRegistry = WithDiscovery(ToolRegistry.Where(k => !SkillDiscovery.IsDiscovery(k.Key))
+                .ToFrozenDictionary(StringComparer.Ordinal), Discovery);
         AllowTool = authorize;
     }
 
+    internal AgentDefinition(AgentDefinition source, SkillDiscovery discovery)
+        : this(source, source.Instructions.Length == 0 ? SkillDiscovery.Guidance : source.Instructions + "\n\n" + SkillDiscovery.Guidance)
+    {
+        if (source.ToolRegistry.ContainsKey("call_tool"))
+            throw new ArgumentException("Reserved proxy name.");
+        Discovery = discovery;
+        ToolRegistry = WithDiscovery(source.ToolRegistry, discovery);
+    }
+
+    private static FrozenDictionary<string, ToolDescriptor> WithDiscovery(
+        FrozenDictionary<string, ToolDescriptor> registry, SkillDiscovery discovery) =>
+        registry.Concat(ToolDescriptor.Register(discovery.Tools(registry))).ToFrozenDictionary(StringComparer.Ordinal);
+
+    internal SkillDiscovery? Discovery { get; }
+    internal IEnumerable<AIFunctionDeclaration> Declarations => Discovery == null
+        ? ToolRegistry.Values.Where(t => !t.DeferredOnly).Select(t => t.Declaration)
+        : ToolRegistry.Values.Where(t => !t.DeferredOnly).Select(t => t.Declaration)
+            .Where(t => SkillDiscovery.Direct(t.Name) || SkillDiscovery.IsDiscovery(t.Name))
+            .OrderBy(t => t.Name, StringComparer.Ordinal).Append(SkillDiscovery.Proxy);
+
     public string Id { get; }
+    public AgentIdentity Identity { get; init => field = value ?? throw new ArgumentNullException(nameof(value)); }
     public string Instructions { get; }
+    public string SystemInstructions => Identity.Compose(Instructions);
     public IChatClient Model { get; }
     public ImmutableArray<ITool> Tools { get; }
     public FrozenDictionary<string, ToolDescriptor> ToolRegistry { get; }
@@ -77,7 +139,7 @@ public sealed class RunLimits
         MaxContextBytes = maxContextBytes;
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxInputBytes);
         MaxInputBytes = maxInputBytes;
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxQueuedInputs);
+        ArgumentOutOfRangeException.ThrowIfNegative(maxQueuedInputs);
         MaxQueuedInputs = maxQueuedInputs;
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxQueueBytes);
         MaxQueueBytes = maxQueueBytes;

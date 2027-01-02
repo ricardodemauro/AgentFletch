@@ -116,7 +116,7 @@ internal sealed class PhaseC2(string reference)
         step = "projection";
         var m = root.GetProperty("messages");
         bool child = n is 2 or 4;
-        Check(m[0].GetProperty("role").ValueEquals("system") && m[0].GetProperty("content").ValueEquals(child ? Child : Parent));
+        Check(m[0].GetProperty("role").ValueEquals("system") && m[0].GetProperty("content").ValueEquals(child ? SystemText("reviewer", Child) : SystemText("lead", Parent)));
         if (!child) Check(m[1].GetProperty("role").ValueEquals("user") && m[1].GetProperty("content").ValueEquals(Prompt));
         if (n == 1) { Check(m.GetArrayLength() == 2); return; }
         Check(m.GetArrayLength() == (n switch { 2 => 2, 3 => 5, 4 => 4, _ => 8 }));

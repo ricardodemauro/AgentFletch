@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace AgentFletch.Tools.FileSystem;
 
@@ -13,6 +14,7 @@ internal static class Linux
         [FieldOffset(16)] public uint Links;
         [FieldOffset(20)] public uint Owner;
         [FieldOffset(28)] public ushort Mode;
+        [FieldOffset(32)] public ulong Inode;
         [FieldOffset(40)] public long Size;
         [FieldOffset(144)] public ulong Mount;
     }
@@ -64,6 +66,48 @@ internal static class Linux
         bool replaceable = !directory && info.Owner == geteuid() &&
             ((UnixFileMode)info.Mode & (owner | special)) == owner;
         return new(path, info.Mount, directory, info.Size, replaceable);
+    }
+
+    [DllImport("libc", SetLastError = true)]
+    private static extern int open(string path, int flags);
+
+    [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
+    private static extern int Describe(SafeFileHandle fd, string path, int flags, uint mask, out Stat info);
+
+    // Only for the Linux x64 single-file prototype. Keep a descriptor alive so
+    // removing and recreating the name cannot recycle the approved inode.
+    internal static SafeFileHandle OpenPrivate(string path)
+    {
+        const int noFollow = 0x20000, nonBlocking = 0x800, closeOnExec = 0x80000;
+        if (!OperatingSystem.IsLinux() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
+            throw new PlatformNotSupportedException();
+        var fd = open(path, noFollow | nonBlocking | closeOnExec);
+        return fd < 0 ? throw new Rejected("denied") : new SafeFileHandle(fd, ownsHandle: true);
+    }
+
+    internal static ulong PrivateRoot(string path)
+    {
+        var mount = Scope.ValidateRoot(path);
+        if (statx(Current, path, NoFollow | NoAutomount, Fields, out var dir) != 0 ||
+            (dir.Mask & Fields) != Fields || dir.Mount != mount ||
+            dir.Owner != geteuid() || dir.Mode != 0x41C0) // directory, 0700
+            throw new Rejected("denied");
+        return mount;
+    }
+
+    internal static int PrivateSize(SafeFileHandle file, string path, ulong mount)
+    {
+        const int emptyPath = 0x1000;
+        const uint fields = Fields | 0x100; // STATX_INO
+        if (Describe(file, "", emptyPath, fields, out var held) != 0 ||
+            statx(Current, path, NoFollow | NoAutomount, fields, out var named) != 0 ||
+            (held.Mask & named.Mask & fields) != fields || held.Inode != named.Inode ||
+            held.Mount != mount || named.Mount != mount || held.Size != named.Size ||
+            held.Mode != 0x8180 || held.Mode != named.Mode || // regular, 0600
+            held.Owner != geteuid() || held.Owner != named.Owner || held.Links != 1 || named.Links != 1 ||
+            held.Size is < 1 or > 1024)
+            throw new Rejected("denied");
+        return (int)held.Size;
     }
 
     // No fallback to copy or truncation. EEXIST with RENAME_NOREPLACE is definitive.

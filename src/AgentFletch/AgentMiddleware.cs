@@ -9,6 +9,8 @@ public sealed class RunContext(Guid threadId, Guid runId, string input)
 {
     public Guid ThreadId { get; } = threadId;
     public Guid RunId { get; } = runId;
+    /// <summary>Host input carries no interactive user consent.</summary>
+    public bool IsHostInitiated { get; internal init; }
     public Guid? DeliveryId { get; init; }
     public Guid? ContinuationOf { get; init; }
     public string Input { get; } = input;
@@ -37,6 +39,15 @@ public sealed class AgentMiddleware(IEnumerable<RunMiddleware>? run = null,
 {
     public ImmutableArray<RunMiddleware> Run { get; } = Snapshot(run);
     public ImmutableArray<ModelMiddleware> Model { get; } = Snapshot(model);
+    public RunTelemetryMiddleware? Telemetry { get; init; }
+    public SensitiveDataMiddleware? SensitiveData { get; init; }
+    public ToolPolicyMiddleware? ToolPolicy { get; init; }
+    public ToolErrorMiddleware? ToolErrors { get; init; }
+    public LoopDetectionMiddleware? LoopDetection { get; init; }
+    public ContextBudgetMiddleware? ContextBudget { get; init; }
+    public ConversationSummaryMiddleware? ConversationSummary { get; init; }
+    public ClearOldToolResultsMiddleware? ClearOldToolResults { get; init; }
+    public ToolResultLimitMiddleware? ToolResultLimit { get; init; }
     public ImmutableArray<ToolMiddleware> Tool { get; } = Snapshot(tool);
 
     private static ImmutableArray<T> Snapshot<T>(IEnumerable<T>? source) where T : Delegate

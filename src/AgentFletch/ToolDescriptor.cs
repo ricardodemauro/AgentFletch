@@ -32,7 +32,7 @@ public sealed class ToolDescriptor
         Converters = { new ArgumentValueConverter() }
     };
 
-    private sealed class Function(string name, string description, JsonElement schema) : AIFunctionDeclaration
+    internal sealed class Function(string name, string description, JsonElement schema) : AIFunctionDeclaration
     {
         public override string Name => name;
         public override string Description => description;
@@ -50,6 +50,7 @@ public sealed class ToolDescriptor
     }
 
     public AIFunctionDeclaration Declaration { get; }
+    internal bool DeferredOnly { get; private init; }
 
     /// <summary>Validate a complete JSON arguments object and execute once. Output conversion
     /// can fail after execution. Never retry automatically.</summary>
@@ -106,7 +107,7 @@ public sealed class ToolDescriptor
         var contract = ToolSchema.Create(input);
         ToolSchema.CheckOutput(output);
         var declaration = new Function(name, tool.Description, contract.Schema);
-        return new ToolDescriptor(declaration, PrepareCall);
+        return new ToolDescriptor(declaration, PrepareCall) { DeferredOnly = instance is IDeferredTool };
 
         PreparedCall PrepareCall(string arguments)
         {
