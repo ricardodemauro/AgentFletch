@@ -132,7 +132,7 @@ internal sealed class Scope
         return grant;
     }
 
-    private static ulong ValidateRoot(string root)
+    internal static ulong ValidateRoot(string root)
     {
         string path = "/";
         ulong mount = 0;
