@@ -75,3 +75,40 @@ The sole deferred operation is a blocking linked assignment after a fresh delega
 Accepted for [one optional Outline export](../../web/README.md#saved-agent-delegation). A general target picker would risk inheriting unrelated registrations or sharing history. The host instead binds the exact alias and startup generation with the existing two-minute single-use owner ticket and expected revision. A separate host lifetime retires the target at shutdown. The parent loses access on session or revision retirement. Neither recipe discovery nor reopening the catalog grants permission.
 
 The fixed scripts send up to 400 characters of notes in a numbering brief, using the existing linked task panel and proxy. No queue or second assignment is offered. The historical view follows the parent ledger to the child and requires matching completed deliveries and messages before showing a returned result. Reopening never attaches a runner to retired work. This trades free-form delegation for a bounded, inspectable data flow. [Published checks](../../web/tests/owner_link.py) cover forged selections, competing edits, return correlation, removal and restart.
+
+### One synthetic file and one model run · internal experiment only
+
+The [single-read boundary](../../src/AgentFletch.Tools.FileSystem/SingleRead.cs)
+is internal, with a scripted client and inventory in [SQLite integration tests](../../tests/AgentFletch.IntegrationTests/SingleReadTests.cs).
+No API, web profile or network transport selects it. The existing reader grants
+a directory and the session provider rejects tool options. Joining those grants
+would expose more than the owner reviewed.
+
+A trusted host would prepare a distinct revision, an isolated stable Linux x64
+export and an independently known synthetic digest. Only one printable ASCII
+line with a final LF in README.md (up to 1024 bytes) is eligible. The host
+must exclude concurrent writers, untrusted ancestors and mount changes.
+The open descriptor prevents reuse of the approved inode. Check the named
+file against the held mount and inode, require owner-only modes and a single
+link, then hash the same bounded bytes used for the result. Integrity checks
+may reread the file. Only one typed invocation may disclose it.
+
+Approval consumes the exact in-memory review once, including on cancellation
+or failure. The two-minute lifetime starts at preparation. A fresh thread
+uses the ordinary runner, no queued inputs, a 90-second maximum and at most
+two model calls. Continuation requires the matching successful read receipt.
+A completed text turn alone proves no read. The client, model identity and
+session are trusted host inputs. Tests simulate current inventory and approval,
+not daemon verification or human consent. History can retain the plaintext
+result. Never restore the pin, approval or pending work from history.
+
+**Before web activation** bind an expiring, single-use owner ticket to that
+live pin, the exact session, revision, model generation, tag and digest,
+question and instructions. Show the exact synthetic line and both digests.
+Explain that the question and instructions go to the fixed loopback endpoint
+and a read may send the full file there. The daemon could forward data.
+Require explicit consent, a cloud-disabled daemon and blocked external egress.
+A separate tool-capable adapter must allow only this schema, reject redirects,
+check authority again at the actual send after any asynchronous wait and
+preserve paired receipts. Test cancellation, revocation and read-only reopen
+through the published browser before exposing this option. No cloud fallback.
