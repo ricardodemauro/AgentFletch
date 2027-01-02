@@ -7,6 +7,7 @@ fail() { printf '%s\n' "$1" >&2; exit 1; }
 folder=.agentfletch-demo
 case "${1:-}" in
     '') [[ $# == 0 ]] || fail 'Unexpected argument.' ;;
+    --prepare-workspaces) [[ $# == 1 ]] || fail 'Unexpected argument.' ;;
     --gemini|--ollama|--loopback|--prepare-reader)
         [[ $# == 1 ]] || fail 'Unexpected argument.'
         folder=.agentfletch-${1#--}
@@ -19,7 +20,7 @@ case "${1:-}" in
 esac
 [[ $EUID != 0 && ${HOME:-} == /* && -d $HOME && -O $HOME ]] ||
     fail 'Use your normal account and a private local home directory.'
-if [[ $folder == AgentFletch-Reader ]]; then
+if [[ $folder == AgentFletch-Reader || ${1:-} == --prepare-workspaces ]]; then
     [[ $(realpath -e -- "$HOME") == "$HOME" && $HOME != */.* && $(stat -c %a -- "$HOME") =~ ^[0-7]?[0-7][0145][0145]$ ]] || fail 'Use an owner-controlled home without hidden directories, links or shared write access.'
 fi
 unset CDPATH
@@ -34,6 +35,24 @@ clean=(env -i HOME="$HOME" PATH="$PATH" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOL
     fail 'The .NET 10 SDK is required. See START-HERE.md.'
 "${clean[@]}" dotnet dev-certs https --check --quiet >/dev/null ||
     fail 'No usable development certificate. Follow the HTTPS step in START-HERE.md.'
+
+if [[ ${1:-} == --prepare-workspaces ]]; then
+    exports="$HOME/AgentFletch-Exports"
+    mkdir -m 700 -- "$exports" || fail 'Use a fresh export. No existing folder will be reused.'
+    mkdir -m 700 -- "$exports/guide" "$exports/notice"
+    read -r uuid < /proc/sys/kernel/random/uuid
+    (
+        set -C
+        printf 'The demo opens on Tuesday.\n' > "$exports/guide/README.md"
+        printf 'The demo closes on Friday.\n' > "$exports/notice/README.md"
+        cd -- "$exports"
+        guide=$(sha256sum guide/README.md)
+        notice=$(sha256sum notice/README.md)
+        printf '%s\nguide:%s\nnotice:%s\n' "${uuid//-/}" "${guide%% *}" "${notice%% *}" > index-v1
+    )
+    echo 'Prepared guide and notice in ~/AgentFletch-Exports. Start ./start-demo normally and open Settings → Workspaces.'
+    exit 0
+fi
 
 data="$HOME/$folder"
 marker="$data/.demo-v1"

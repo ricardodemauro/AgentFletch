@@ -30,7 +30,8 @@
         @empty { <p>No recipes offered.</p> }
       } @else {
         @if (offer.oneFile) {
-          <p>Read only manual/README.md in export <code>{{offer.exportId}}</code>. No directory browsing, writes or skills.</p>
+          <p>Choose one file per agent in export <code>{{offer.exportId}}</code>. No directory browsing, writes or skills.</p>
+          @for (alias of offer.aliases; track alias) { <p>{{alias}}/README.md</p> }
           <p>Choose a compatible model in Providers. Create a new agent with reviewed reads in Manage agents.
             Approve the local preview, then decide whether to send that exact line. Archive the agent to revoke access.</p>
         } @else {
@@ -50,6 +51,9 @@
       }
     } @else {
       <p>No {{skills ? 'recipes' : 'folders'}} offered for saved agents in this launch. A separate operator-approved reader export is required.</p>
+      @if (!skills) {
+        <p>For reviewed reads in the native Linux demo, stop the app, run <code>./start-demo --prepare-workspaces</code> once, then run <code>./start-demo</code>. Each file still requires assignment and approval.</p>
+      }
       <details>
         <summary>Try the Linux reader demo</summary>
         <p>The native Linux package has a separate offline workspace with its own agents and history. It cannot be added to a provider session or started inside the Docker app.</p>
@@ -65,7 +69,7 @@
   </section>
   <h2>Current assignments</h2>
   @if (!skills) {
-    @for (label of reviewed(); track $index) { <section>{{label}} · manual/README.md · review required per run</section> }
+    @for (label of reviewed(); track $index) { <section>{{label}} · review required per run</section> }
   }
   @for (item of assignments(); track item.agent) {
     <section>

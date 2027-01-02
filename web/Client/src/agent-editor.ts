@@ -3,7 +3,7 @@ import { afterNextRender, Component, DestroyRef, ElementRef, inject, Injector, i
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 
-interface Menu { oneFile?: boolean; exportId?: string; alias: string; skills: string[]; generation: string }
+interface Menu { aliases?:string[]; oneFile?: boolean; exportId?: string; alias: string; skills: string[]; generation: string }
 interface Access { alias: string; skill: string }
 interface Link { profileId: string; generation: string; target: string }
 interface Provider { profileId: string; destination: string; generation: string; loopback: boolean; reviewedRead: boolean }
@@ -71,7 +71,7 @@ export class AgentEditor {
 
   describe(value?: (Access & {destination?: string}) | Summary) {
     if (value && 'profileId' in value && value.profileId === this.once) {
-      return value.retired ? 'Reviewed README · access ended' : 'One reviewed read · manual/README.md';
+      return value.retired ? 'Reviewed README · access ended' : 'One reviewed read · ' + value.alias + '/README.md';
     }
     if (value && 'linked' in value && value.linked) return 'Linked Outline';
     return value?.destination || [value?.alias && 'Read files in ' + value.alias,

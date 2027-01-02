@@ -6,6 +6,7 @@ using AgentFletch.Tools.FileSystem;
 // Only a paired, explicitly consenting owner can exchange this exact review.
 internal sealed class ReadTicket : IDisposable
 {
+    private readonly ReviewedExport? _registry;
     private readonly Models? _models;
     private readonly Guid? _workspace;
     private readonly CancellationToken _assignment;
@@ -27,7 +28,7 @@ internal sealed class ReadTicket : IDisposable
 
     internal ReadTicket(Owner owner, HttpContext request, SessionProvider settings, SqliteAgentStore store,
         AgentRevision row, string root, TimeProvider clock, string question, string? expectedText,
-        DateTimeOffset? expiresUtc = null, Models? models = null, Guid? workspace = null, CancellationToken assignment = default)
+        DateTimeOffset? expiresUtc = null, Models? models = null, Guid? workspace = null, CancellationToken assignment = default, ReviewedExport? registry = null)
     {
         if (!owner.MutationAllowed(request.Request) || !owner.Authorized(request, out _session) ||
             settings.Eligible(_session, out var route) is not { } generation ||
@@ -39,6 +40,7 @@ internal sealed class ReadTicket : IDisposable
         _models = models;
         _workspace = workspace;
         _assignment = assignment;
+        _registry = registry;
         _lease = settings.Grant(generation, _session);
         _target = ReviewedReader.Destination.For(route);
         var local = settings.LocalSelection(generation, _session);
@@ -93,7 +95,7 @@ internal sealed class ReadTicket : IDisposable
             Pending.Model.HostedRoute != null || (await LoopbackOllama.Inventory(ct))?.Contains(
                 new(LoopbackOllama.Route, Pending.Model.Tag, Pending.Model.Digest!)) == true;
 
-        bool Active() => !_lease.IsCancellationRequested && !_session.IsCancellationRequested &&
+        bool Active() => _registry?.Current() != false && !_lease.IsCancellationRequested && !_session.IsCancellationRequested &&
             !_assignment.IsCancellationRequested && _settings.CanBind(Pending.Model.Generation, _session, _target.Route) &&
             (Pending.Model.HostedRoute != null || _settings.LocalSelection(Pending.Model.Generation, _session) is { } local &&
                 local.Model == Pending.Model.Tag && local.Digest == Pending.Model.Digest);

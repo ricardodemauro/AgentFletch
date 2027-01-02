@@ -6,11 +6,6 @@ using System.Text.Json;
 // Dedicated, immutable operator export. Never derived from named agent grants.
 internal sealed class OwnerExport
 {
-    internal string? ReviewRoot { get; }
-
-    internal static OwnerExport OneFile(string directory, string revision) =>
-        new(directory, "manual:" + revision + ":", true);
-
     public string Alias { get; }
     public string[] Skills { get; }
     public Guid Generation { get; } = Guid.NewGuid();
@@ -20,7 +15,7 @@ internal sealed class OwnerExport
         Environment.GetEnvironmentVariable("AGENTFLETCH_OWNER_EXPORT") is string config
             ? new(directory, config) : null;
 
-    private OwnerExport(string directory, string config, bool oneFile = false)
+    private OwnerExport(string directory, string config)
     {
         if (!OperatingSystem.IsLinux() || config.Split(':') is not [var alias, var revision, var recipes] ||
             !Guid.TryParseExact(revision, "N", out var id) || id == Guid.Empty || id.ToString("N") != revision)
@@ -32,12 +27,6 @@ internal sealed class OwnerExport
         _ = new AgentReadScope(alias, ["read_file"], Skills);
         parent = Path.Join(directory, "owner-exports", revision);
         var workspace = new AgentWorkspace(Path.Join(parent, Alias));
-        if (oneFile)
-        {
-            ReviewRoot = workspace.Root!;
-            Linux.PrivateRoot(ReviewRoot);
-            return;
-        }
         _ = FileSystemTools.Create(workspace, [new("project", workspace.Root!)], RevisionReaders.Limits);
         _ = WorkspaceAgents.Roots(Skills);
     }
