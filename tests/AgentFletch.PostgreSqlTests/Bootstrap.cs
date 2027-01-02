@@ -79,6 +79,7 @@ internal sealed class Bootstrap(string socket, string cluster)
             GRANT USAGE ON SCHEMA af TO af_app;
             GRANT SELECT ON af."Migrations" TO af_app;
             GRANT SELECT, INSERT, UPDATE ON af."Threads", af."Runs" TO af_app;
+            GRANT SELECT, INSERT ON af."Messages", af."ToolInvocations" TO af_app;
             """);
         var fingerprint = await InspectAsync(db);
         await tx.CommitAsync();
