@@ -203,48 +203,18 @@ public sealed partial class SqliteAgentStore : IHandoffStore
     {
         using var db = new ConversationDb(_options);
         using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        await RequireInteractiveAsync(db, threadId, cancellationToken);
-        var thread = await FindAsync(db, threadId, cancellationToken);
-        if (await db.TaskMembers.AnyAsync(m => m.Thread == threadId, cancellationToken))
-            throw new InvalidOperationException("Delegation admission required.");
+        var thread = await InteractiveLedger.OrdinaryAsync(db, threadId, cancellationToken);
         if (source.HasValue)
         {
             run = HandoffHistory.Start(await SnapshotAsync(db, thread, cancellationToken), source.Value);
-            if (run == null)
-                return null;
+            if (run == null) return null;
+            InteractiveLedger.CheckIdle(thread, expectedRevision);
+            return await CommitStartAsync(db, transaction, thread, run, [], [], DateTimeOffset.UtcNow, cancellationToken);
         }
-        else if (thread.RootId != null && await db.Handoffs.AnyAsync(h =>
-            h.ThreadId == threadId && !db.Runs.Any(r => r.ContinuationOf == h.RunId), cancellationToken))
-            throw new InvalidOperationException("Reserved continuation.");
-        if (thread.Revision != expectedRevision || thread.ActiveRunId != null)
-            throw new InvalidOperationException("Stale revision or busy thread.");
-
-        var ordinal = await NextOrdinalAsync(db, thread.Id, cancellationToken);
-        ImmutableArray<AgentMessage> inputs;
-        ImmutableArray<QueuedInput> remaining = [];
-        if (source.HasValue)
-        {
-            inputs = [];
-        }
-        else if (run == null)
-        {
-            var batch = Claim(db, threadId, modes!, false, limits!, out remaining);
-            if (batch.IsEmpty)
-                return null;
-            run = new(Guid.NewGuid(), threadId, batch[0].Text, RunStatus.Running);
-            inputs = InputQueue.Messages(batch, run, ordinal);
-        }
-        else
-        {
-            if (await Pending(db, threadId).AnyAsync(cancellationToken) ||
-                await db.Runs.AnyAsync(r => r.Id == run.Id, cancellationToken))
-                throw new InvalidOperationException("Pending inputs or reused run ID.");
-            run = run with { Status = RunStatus.Running };
-            inputs = [new(thread.Id, run.Id, ordinal, DateTimeOffset.UtcNow,
-                MessageRole.User, [new TextBlock(run.Input)])];
-        }
-        return await CommitStartAsync(db, transaction, thread, run!, inputs, remaining,
-            inputs.IsEmpty ? DateTimeOffset.UtcNow : inputs[0].CreatedUtc, cancellationToken);
+        var admission = await InteractiveLedger.PrepareAsync(db, thread, expectedRevision, run, modes, limits, cancellationToken);
+        if (admission == null) return null;
+        return await CommitStartAsync(db, transaction, thread, admission.Run, admission.Inputs, admission.Remaining,
+            admission.Inputs[0].CreatedUtc, cancellationToken);
     }
 
     // The caller holds the write transaction and has checked ownership, revision
@@ -253,25 +223,7 @@ public sealed partial class SqliteAgentStore : IHandoffStore
         ThreadRow thread, Run run, ImmutableArray<AgentMessage> inputs, ImmutableArray<QueuedInput> remaining,
         DateTimeOffset started, CancellationToken cancellationToken)
     {
-        var threadId = thread.Id;
-        await RequireCurrentAsync(db, thread.AgentId, cancellationToken);
-        thread.ActiveRunId = run.Id;
-        thread.Revision = checked(thread.Revision + 1);
-        thread.UpdatedUtc = started;
-        db.Runs.Add(new RunRow
-        {
-            Id = run.Id,
-            ThreadId = thread.Id,
-            Position = checked((await db.Runs.Where(r => r.ThreadId == threadId)
-                .MaxAsync(r => (long?)r.Position, cancellationToken) ?? -1) + 1),
-            ContinuationOf = run.ContinuationOf,
-            Input = run.Input,
-            Status = RunStatus.Running,
-            Revision = thread.Revision,
-            StartedUtc = thread.UpdatedUtc
-        });
-        db.Messages.AddRange(inputs.Select(Transcript.Write));
-        await db.SaveChangesAsync(cancellationToken);
+        await InteractiveLedger.SaveStartAsync(db, thread, run, inputs, started, cancellationToken);
         var handle = Acquire(run.Id);
         if (!_owners.TryAdd(run.Id, handle))
         {
@@ -292,21 +244,6 @@ public sealed partial class SqliteAgentStore : IHandoffStore
         return new(thread.Snapshot(), run, inputs, remaining);
     }
 
-    private static IOrderedQueryable<InputRow> Pending(ConversationDb db, Guid threadId) =>
-        db.QueuedInputs.Where(i => i.ThreadId == threadId && i.State == "Pending").OrderBy(i => i.Position);
-
-    private static ImmutableArray<QueuedInput> Claim(ConversationDb db, Guid threadId, QueueModes modes,
-        bool steeringOnly, RunLimits limits, out ImmutableArray<QueuedInput> remaining)
-    {
-        var rows = Pending(db, threadId).ToList();
-        var batch = InputQueue.Select([.. rows.Select(i => i.Snapshot())], modes, steeringOnly, limits);
-        var positions = batch.Select(i => i.Position).ToHashSet();
-        foreach (var row in rows.Where(i => positions.Contains(i.Position)))
-            row.State = "Claimed";
-        remaining = [.. rows.Where(i => i.State == "Pending").Select(i => i.Snapshot())];
-        return batch;
-    }
-
     public ValueTask<QueuedInput> EnqueueAsync(Guid threadId, string agentId, QueuedInputKind kind,
         string text, string? commandId, RunLimits limits, CancellationToken token) =>
         EnqueueAsync(threadId, agentId, kind, text, commandId, limits, null, token);
@@ -316,27 +253,9 @@ public sealed partial class SqliteAgentStore : IHandoffStore
     {
         using var db = new ConversationDb(_options);
         using var transaction = await db.Database.BeginTransactionAsync(token);
-        await RequireInteractiveAsync(db, threadId, token);
-        var thread = await FindAsync(db, threadId, token);
-        await RequireCurrentAsync(db, thread.AgentId, token);
-        if (thread.AgentId != agentId || thread.ActiveRunId == null)
-            throw new InvalidOperationException("Expected an active thread for this agent.");
-        var last = await db.QueuedInputs.Where(i => i.ThreadId == threadId).MaxAsync(i => (long?)i.Position, token);
-        var item = new QueuedInput(checked((last ?? -1) + 1), kind, text, commandId);
-        var pending = await Pending(db, threadId).ToListAsync(token);
-        ImmutableArray<QueuedInput> snapshot = [.. pending.Select(i => i.Snapshot())];
-        condition?.Check(thread.Snapshot(), snapshot);
-        InputQueue.CheckAppend(snapshot, item, limits);
-        var stamp = await MarkQueueAsync(db, thread.Snapshot(), "Enqueue", new { snapshot, item }, token);
-        db.QueuedInputs.Add(new InputRow
-        {
-            ThreadId = threadId,
-            Position = item.Position,
-            Kind = kind,
-            Text = text,
-            CommandId = commandId,
-            State = "Pending"
-        });
+        var (thread, snapshot, item) = await InteractiveLedger.PrepareEnqueueAsync(db, threadId, agentId, kind,
+            text, commandId, limits, condition, token);
+        var stamp = await MarkQueueAsync(db, thread, "Enqueue", new { snapshot, item }, token);
         await db.SaveChangesAsync(token);
         token.ThrowIfCancellationRequested();
         await CommitCheckpointAsync(transaction, stamp);
@@ -350,14 +269,8 @@ public sealed partial class SqliteAgentStore : IHandoffStore
     {
         using var db = new ConversationDb(_options);
         using var transaction = await db.Database.BeginTransactionAsync(token);
-        await RequireInteractiveAsync(db, threadId, token);
-        var thread = await FindAsync(db, threadId, token);
-        var rows = await Pending(db, threadId).ToListAsync(token);
-        ImmutableArray<QueuedInput> snapshot = [.. rows.Select(i => i.Snapshot())];
-        condition?.Check(thread.Snapshot(), snapshot);
-        var stamp = await MarkQueueAsync(db, thread.Snapshot(), "Clear", snapshot, token);
-        foreach (var row in rows)
-            row.State = "Cleared";
+        var (thread, snapshot) = await InteractiveLedger.PrepareClearAsync(db, threadId, condition, token);
+        var stamp = await MarkQueueAsync(db, thread, "Clear", snapshot, token);
         await db.SaveChangesAsync(token);
         token.ThrowIfCancellationRequested();
         await CommitCheckpointAsync(transaction, stamp);
@@ -371,7 +284,7 @@ public sealed partial class SqliteAgentStore : IHandoffStore
         ImmutableArray<QueuedInput> remaining = [];
         var lease = await UpdateAsync(run.ThreadId, run.Id, revision, false, (db, row, calls, ordinal) =>
         {
-            var batch = Claim(db, run.ThreadId, new(mode), true, limits, out remaining);
+            var batch = InteractiveLedger.Claim(db, run.ThreadId, new(mode), true, limits, out remaining);
             if (batch.IsEmpty)
                 return;
             InputQueue.CheckBoundary(run, final, calls.Any(c => c.Result == null));
@@ -381,9 +294,6 @@ public sealed partial class SqliteAgentStore : IHandoffStore
         }, token, () => inputs.IsEmpty);
         return inputs.IsEmpty ? null : new(lease, run, inputs, remaining);
     }
-
-    private static Task<long> NextOrdinalAsync(ConversationDb db, Guid threadId, CancellationToken token) =>
-        db.Messages.LongCountAsync(m => m.ThreadId == threadId, token);
 
     public ValueTask<AgentThread> BeginToolAsync(Guid threadId, Guid runId, long expectedRevision,
         string callId, CancellationToken cancellationToken) =>
@@ -491,7 +401,7 @@ public sealed partial class SqliteAgentStore : IHandoffStore
                 RemainingQueuedRuns = change.RemainingQueuedRuns
             });
         }
-        update(db, row, calls, await NextOrdinalAsync(db, threadId, token));
+        update(db, row, calls, await InteractiveLedger.NextOrdinalAsync(db, threadId, token));
         if (unchanged?.Invoke() == true)
             return thread.Snapshot();
         thread.Revision = row.Revision = checked(revision + 1);

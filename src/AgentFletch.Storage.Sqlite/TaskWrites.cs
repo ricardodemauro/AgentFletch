@@ -326,7 +326,7 @@ public sealed partial class SqliteAgentStore : IPersistentTaskStore
         if (change.Expected is { } expected)
         {
             var thread = await FindAsync(db, expected.Thread.Id, token);
-            var pending = await Pending(db, thread.Id).ToListAsync(token);
+            var pending = await InteractiveLedger.Pending(db, thread.Id).ToListAsync(token);
             if (thread.Snapshot() != expected.Thread || !pending.Select(x => x.Snapshot()).SequenceEqual(expected.PendingInputs) ||
                 !await db.TaskMembers.AnyAsync(x => x.Root == root && x.Thread == thread.Id, token))
                 return false;

@@ -40,6 +40,11 @@ public sealed class ConversationSchemaTests
             var cluster = Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_SYSTEM") ?? "";
             var store = new Bootstrap(root, cluster);
             var mode = Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_MODE");
+            if (mode == "compete")
+            {
+                await InteractiveRace.CompeteAsync(store, Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_STAMP") ?? "");
+                return;
+            }
             if (mode is "mismatch" or "server")
             {
                 await VerifyTls(root, cluster, mode, Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_STAMP") ?? "");
@@ -57,6 +62,7 @@ public sealed class ConversationSchemaTests
                 await OwnerPages.CheckAsync((owner, cursor) => PageAsync(store, expected, owner, cursor));
                 await CheckpointRace.ReopenAsync(reopened);
                 await RevisionRace.ReopenAsync(reopened);
+                await InteractiveRace.ReopenAsync(reopened);
                 await CheckDrift(store, expected);
                 return;
             }
@@ -190,5 +196,6 @@ public sealed class ConversationSchemaTests
         await OwnerPages.RetireAsync(setup, staleWriter);
         await OwnershipProbe.ExerciseAsync(store, stamp);
         await RevisionRace.ExerciseAsync(store, stamp);
+        await InteractiveRace.SeedAsync(store, stamp);
     }
 }

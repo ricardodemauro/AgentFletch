@@ -43,6 +43,18 @@ exercise() {
 }
 exercise provision
 [[ -s $root/stamp ]]
+# Two independent processes contend for one observed idle thread. No build or shared test output.
+compete() {
+    AGENTFLETCH_TEST_CLUSTER="$root" AGENTFLETCH_TEST_SYSTEM="$system" AGENTFLETCH_TEST_MODE=compete \
+        AGENTFLETCH_TEST_STAMP="$(< "$root/stamp")" \
+        dotnet tests/AgentFletch.PostgreSqlTests/bin/Debug/net10.0/AgentFletch.PostgreSqlTests.dll
+}
+compete & left=$!
+compete & right=$!
+failed=0
+wait "$left" || failed=1
+wait "$right" || failed=1
+[[ $failed == 0 ]]
 # Separate, one-day test identities. No trust store changes or production certificates.
 ca() {
     openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$1" \
@@ -75,5 +87,5 @@ CONF
     exercise "$identity" "$(< "$root/stamp")"
 done
 exercise reopen "$(< "$root/stamp")"
-result=$(admin -d fletch -c 'SELECT count(*) FROM af."Runs" r JOIN af."Threads" t ON r."Id" = t."ActiveRunId" AND r."ThreadId" = t."Id" WHERE t."Revision" = 1')
+result=$(admin -d fletch -c 'SELECT count(*) FROM af."Runs" r JOIN af."Threads" t ON r."Id" = t."ActiveRunId" AND r."ThreadId" = t."Id" WHERE t."Revision" = 1 AND t."AgentId" <> $$QueueProbe$$')
 [[ $result == 1 ]]
