@@ -1,3 +1,4 @@
+using System.Data.Common;
 using AgentFletch.Scheduling;
 using AgentFletch.Scheduling.Sqlite;
 using AgentFletch.Storage.Sqlite;
@@ -80,10 +81,10 @@ public sealed partial class ScheduleLedgerTests
             var observer = await await Task.WhenAny(tasks).WaitAsync(TimeSpan.FromSeconds(20), Token);
             Assert.Null(observer.Execution);
             key = new(terms, wake.Occurrence, observer.Receipt.RunId!.Value);
-            await Assert.ThrowsAsync<InvalidOperationException>(() => key.MarkAsync(store, now, Token));
-            await Assert.ThrowsAsync<InvalidOperationException>(() => key.MarkAsync(owner, now.AddMinutes(20), Token));
-            await key.MarkAsync(owner, now, Token);
-            await Assert.ThrowsAsync<InvalidOperationException>(() => key.MarkAsync(owner, now, Token));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => key.MarkAsync(store, new Clock(now), Token));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => key.MarkAsync(owner, new Clock(now.AddMinutes(20)), Token));
+            await key.MarkAsync(owner, new Clock(now), Token);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => key.MarkAsync(owner, new Clock(now), Token));
         }
         finally { gate.Release(); }
         var admissions = await Task.WhenAll(tasks);
@@ -94,18 +95,20 @@ public sealed partial class ScheduleLedgerTests
         var reopened = await Open();
         Assert.True(await key.SettleAsync(reopened, debit, Token));
         await Assert.ThrowsAsync<InvalidOperationException>(() => key.SettleAsync(reopened, debit with { MicroUsd = 0 }, Token));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => key.MarkAsync(reopened, now, Token));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => key.MarkAsync(reopened, new Clock(now), Token));
 
         var manual = await ManualAsync(ledger, now);
         var widened = terms with { Budget = terms.Budget with { TotalMicroUsd = long.MaxValue } };
         await Assert.ThrowsAsync<InvalidOperationException>(() => ReserveAsync(reopened, manual, registry, widened, now));
         var second = await ReserveAsync(reopened, manual, registry, terms, now);
         var last = new ReservationKey(terms, manual.Occurrence, second.Receipt.RunId!.Value);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => last.MarkAsync(reopened, now.AddMinutes(20), Token));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => last.MarkAsync(reopened, new Clock(now.AddMinutes(20)), Token));
         await last.CancelUnsentAsync(reopened, Token);
         var exhausted = await ManualAsync(ledger, now);
         await Assert.ThrowsAsync<InvalidOperationException>(() => ReserveAsync(reopened, exhausted, registry, terms, now));
         using var db = reopened.OpenContext();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            (key with { Occurrence = last.Occurrence }).ObserveAsync(db, Token));
         Assert.Equal(100, (await key.ObserveAsync(db, Token)).Debit);
         var unsent = await last.ObserveAsync(db, Token);
         Assert.Equal(2, unsent.Ordinal);
@@ -128,13 +131,58 @@ public sealed partial class ScheduleLedgerTests
         var run = first.Receipt.RunId!.Value;
         var key = new ReservationKey(terms, wake.Occurrence, run);
         var reopened = await Open();
-        await Assert.ThrowsAsync<InvalidOperationException>(() => key.MarkAsync(reopened, Start, Token));
-        await Assert.ThrowsAsync<InvalidOperationException>(() => (key with { Run = Guid.NewGuid() }).MarkAsync(reopened, Start, Token));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => key.MarkAsync(reopened, new Clock(Start), Token));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => (key with { Run = Guid.NewGuid() }).MarkAsync(reopened, new Clock(Start), Token));
         await Assert.ThrowsAsync<InvalidOperationException>(() => (key with { Terms = TermsFor(wake) }).CancelUnsentAsync(reopened, Token));
         using var db = reopened.OpenContext();
         Assert.Equal("Reserved", (await key.ObserveAsync(db, Token)).State);
         Assert.Null((await ReserveAsync(reopened, wake, registry, terms, Start)).Execution);
         Assert.Empty(model.Requests);
+    }
+
+    // Stop after SQLite commits the terminal checkpoint but before the store
+    // receives the acknowledgment and removes the process-local lease handle.
+    private sealed class TerminalCommit(ManualResetEventSlim release) : DbTransactionInterceptor
+    {
+        internal readonly TaskCompletionSource<Guid> Committed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override void TransactionCommitted(DbTransaction transaction, TransactionEndEventData eventData)
+        {
+            if (eventData.Context is ConversationDb db &&
+                db.Runs.Local.SingleOrDefault(r => r.Status == RunStatus.Completed) is { } run)
+            {
+                Committed.TrySetResult(run.Id);
+                if (!release.Wait(TimeSpan.FromSeconds(20))) throw new TimeoutException();
+            }
+        }
+    }
+
+    [Fact]
+    public async Task TerminalCommitFencesMarkerEvenBeforeLeaseCleanup()
+    {
+        var store = await Open();
+        var ledger = new SqliteScheduleLedger(store);
+        await Plan(ledger, Daily);
+        var wake = await ManualAsync(ledger, Start);
+        var terms = TermsFor(wake);
+        using var release = new ManualResetEventSlim();
+        var barrier = new TerminalCommit(release);
+        var owner = new SqliteAgentStore(new SqliteAgentStore(store, barrier), new StageReservation(terms, 800, false));
+        using var model = new ScriptedChatClient(Reply("local"));
+        var registry = Registry(model);
+        var task = Task.Run(() => new SqliteScheduleLedger(owner)
+            .AdmitAsync(wake, registry, Grant(wake, registry), new Clock(Start), Token), Token);
+        try
+        {
+            var run = await barrier.Committed.Task.WaitAsync(TimeSpan.FromSeconds(20), Token);
+            Assert.True(owner.OwnsRun(run));
+            var key = new ReservationKey(terms, wake.Occurrence, run);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => key.MarkAsync(owner, new Clock(Start), Token));
+            using var db = store.OpenContext();
+            Assert.Equal("Reserved", (await key.ObserveAsync(db, Token)).State);
+        }
+        finally { release.Set(); }
+        Assert.Equal(RunStatus.Completed, (await task).Execution!.Run.Status);
     }
 
     [Theory]
@@ -158,8 +206,8 @@ public sealed partial class ScheduleLedgerTests
             await gate.Entered.WaitAsync(TimeSpan.FromSeconds(20), Token);
             var run = (await store.ReadAsync(wake.Root.ThreadId, Token)).Thread.ActiveRunId!.Value;
             key = new(terms, wake.Occurrence, run);
-            await Assert.ThrowsAsync<InvalidOperationException>(() => key.MarkAsync(owner, terms.Expires, Token));
-            await key.MarkAsync(owner, Start, Token);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => key.MarkAsync(owner, new Clock(terms.Expires), Token));
+            await key.MarkAsync(owner, new Clock(Start), Token);
         }
         finally { gate.Release(); }
         await task;

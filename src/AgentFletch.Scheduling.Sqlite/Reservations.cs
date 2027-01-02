@@ -90,8 +90,8 @@ internal sealed record ReservationKey(ReservationTerms Terms, Guid Occurrence, G
     }
 
     // Accounting transitions only. No polling or replay from a persisted state.
-    internal Task MarkAsync(SqliteAgentStore store, DateTimeOffset now, CancellationToken token) =>
-        ChangeAsync(store, "Marked", now, null, token);
+    internal Task MarkAsync(SqliteAgentStore store, TimeProvider clock, CancellationToken token) =>
+        ChangeAsync(store, "Marked", clock, null, token);
 
     internal Task CancelUnsentAsync(SqliteAgentStore store, CancellationToken token) =>
         ChangeAsync(store, "Unsent", default, null, token);
@@ -99,7 +99,7 @@ internal sealed record ReservationKey(ReservationTerms Terms, Guid Occurrence, G
     internal Task<bool> SettleAsync(SqliteAgentStore store, Debit? observed, CancellationToken token) =>
         ChangeAsync(store, "Settled", default, observed, token);
 
-    private async Task<bool> ChangeAsync(SqliteAgentStore store, string next, DateTimeOffset now,
+    private async Task<bool> ChangeAsync(SqliteAgentStore store, string next, TimeProvider? clock,
         Debit? observed, CancellationToken token)
     {
         using var db = store.OpenContext();
@@ -128,10 +128,15 @@ internal sealed record ReservationKey(ReservationTerms Terms, Guid Occurrence, G
             {
                 var change = await db.ScheduleChanges.SingleAsync(c => c.Schedule == row.Schedule && c.Version == row.Version, token);
                 if (!store.OwnsRun(Run) ||
+                    !await db.Threads.AnyAsync(t => t.Id == Terms.Root.ThreadId && t.ActiveRunId == Run, token) ||
+                    !await db.Runs.AnyAsync(r => r.Id == Run && r.ThreadId == Terms.Root.ThreadId && r.Status == RunStatus.Running, token) ||
                     !await db.Schedules.AnyAsync(s => s.Id == row.Schedule && s.Revision == Terms.Revision &&
                         s.Owner == Terms.Address.Owner && s.State != "Archived", token) ||
-                    await db.ScheduleTimeouts.AnyAsync(t => t.RunId == Run, token) ||
-                    now < change.Recorded || now >= Terms.End || now >= Terms.Expires ||
+                    await db.ScheduleTimeouts.AnyAsync(t => t.RunId == Run, token))
+                    throw new InvalidOperationException("Inactive reservation.");
+                // Sample after acquiring the SQLite writer lock, not before a potentially long wait.
+                var now = (clock ?? throw new InvalidOperationException()).GetUtcNow();
+                if (now < change.Recorded || now >= Terms.End || now >= Terms.Expires ||
                     JsonSerializer.Deserialize<ScheduleReceipt>(change.Receipt)?.EffectiveDeadline is not { } limit || now >= limit)
                     throw new InvalidOperationException("Expired reservation.");
             }
