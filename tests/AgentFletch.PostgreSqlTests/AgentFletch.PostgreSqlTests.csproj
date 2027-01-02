@@ -6,8 +6,12 @@
   <ItemGroup>
     <EmbeddedResource Include="Migrations/Conversations.sql" LogicalName="Conversations.sql" />
     <Compile Include="../../src/AgentFletch.Storage.Sqlite/RevisionLedger.cs" Link="RevisionLedger.cs" />
+    <Compile Include="../../src/AgentFletch.Storage.Sqlite/TaskRelations.cs" Link="TaskRelations.cs" />
+    <Compile Include="../../src/AgentFletch.Storage.Sqlite/LedgerView.cs" Link="LedgerView.cs" />
     <Compile Include="../../src/AgentFletch.Storage.Sqlite/InteractiveLedger.cs" Link="InteractiveLedger.cs" />
     <Compile Include="../../src/AgentFletch.Storage.Sqlite/Transcript.cs" Link="Transcript.cs" />
+    <Compile Include="../AgentFletch.TaskFixture/ProjectionVector.cs" Link="ProjectionVector.cs" />
+    <EmbeddedResource Include="Migrations/Delivery.sql" LogicalName="Delivery.sql" />
     <EmbeddedResource Include="Migrations/Owners.sql" LogicalName="Owners.sql" />
     <EmbeddedResource Include="Migrations/Revisions.sql" LogicalName="Revisions.sql" />
     <EmbeddedResource Include="Migrations/History.sql" LogicalName="History.sql" />

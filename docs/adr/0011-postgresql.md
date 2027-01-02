@@ -137,7 +137,7 @@ dispatches are fenced.
 | Saved agents | [Shared EF predicates and inserts](../../src/AgentFletch.Storage.Sqlite/RevisionLedger.cs), append-only application privileges and [competing connections](../../tests/AgentFletch.PostgreSqlTests/RevisionRace.cs) | Also fence run start, enqueue, task creation and task admission under the same writer lock. Loading a selection never restores authority. |
 | Conversation and queue | Value vectors and isolated stale row update | Compare public store transcripts, checkpoints, queue preconditions, clear and claim across competing processes. Require the same winning revision and no partial claims. |
 | Host and recovery | Writer barrier and simulated uncertain result | Lose the dedicated connection during work, stop stale dispatch and completion, require process exit and explicit epoch takeover. Interrupt COMMIT, reconcile the exact stamp via an independent connection after the barrier. Recover once, preserve uncertain holds across restart and count effects without retry. |
-| Tasks | Root and run ownership rows only | Exercise real runner and workers with linked and detached children. Race nonce replacement, cancellation, clarification and completion. Reopen with one correlated answer and delivery or an explicit hold. |
+| Tasks | Shared task projection on synthetic linked and detached histories | Exercise real runner and workers with linked and detached children. Race nonce replacement, cancellation, clarification and completion. Reopen with one correlated answer and delivery or an explicit hold. |
 | Schedules | Read-only owner pages | Compare occurrence CAS, grant expiry, reservations, missed slots, cancellation and Quartz projection rebuild after restart. Reject duplicate admission. |
 | Operator path | Separate development database volume | Verify private backup and isolated restore of database plus matching local state. Pair and chat over HTTPS/WSS on native and Compose hosts, prove selected provider, history and no replay. Never fall back to another database. |
 
@@ -223,3 +223,26 @@ This establishes outcomes when a process cannot consume the reply. It says
 nothing about whether bytes reached a socket. It does not implement general
 queue idempotency, operation-stamp recovery for task checkpoints, or an
 operational provider. No external action runs in either case.
+
+### Task history projection
+
+The sixth fixture migration adds tasks, frozen pairs, questions, answers,
+deliveries and receipts. Both providers now use the same EF relationships,
+[thread snapshot and task validation](../../src/AgentFletch.Storage.Sqlite/LedgerView.cs).
+SQLite retains its deferred read transaction and original migration history.
+PostgreSQL uses repeatable reads, native booleans, null-safe outcome checks
+and quoted partial indexes. The application role may only read the new tables.
+
+The private server check first runs scripted linked clarification and detached
+worker completion through AgentRunner on **fresh SQLite**. The test generator
+cannot select an existing database or a provider. A bounded synthetic fixture
+contains both public task views and the supporting rows. Only the provisioning
+role seeds them in the disposable database. Compare each reconstructed public
+view, including its ordered receipt identities, before and after restart. Reject
+inconsistent outcomes, a pending delivery with a consumed receipt and attempts
+to modify authorization through the read role.
+
+This is a projection test, not a database transfer feature. PostgreSQL does
+not yet execute either workflow. Next prove concurrent task changes, nonce
+replacement, receipt consumption, worker wake and cancellation through the
+actual store transaction and recovery boundaries before scheduling parity.

@@ -16,7 +16,7 @@ public sealed class ConversationSchemaTests
         var sql = db.Database.GenerateCreateScript();
         static IEnumerable<string> Commands(string ddl) =>
             ddl.ReplaceLineEndings("\n").Trim().Split("\n\n\n").Order(StringComparer.Ordinal);
-        Assert.Equal(Commands(Conversations.Sql).Concat(Commands(History.Sql)).Concat(Commands(Ownership.Sql)).Concat(Commands(Revisions.Sql)).Concat(Commands(Owners.Sql)).Order(StringComparer.Ordinal), Commands(sql));
+        Assert.Equal(Commands(Conversations.Sql).Concat(Commands(History.Sql)).Concat(Commands(Ownership.Sql)).Concat(Commands(Revisions.Sql)).Concat(Commands(Owners.Sql)).Concat(Commands(Delivery.Sql)).Order(StringComparer.Ordinal), Commands(sql));
         var script = Bootstrap.Script(db);
         Assert.Contains(Conversations.Id, script);
         Assert.Contains("af.\"Migrations\"", script);
@@ -40,6 +40,12 @@ public sealed class ConversationSchemaTests
             var cluster = Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_SYSTEM") ?? "";
             var store = new Bootstrap(root, cluster);
             var mode = Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_MODE");
+            if (mode is "seed-deliveries" or "read-deliveries")
+            {
+                await DeliveryProjection.ExerciseAsync(store, root, mode == "seed-deliveries",
+                    Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_STAMP") ?? "");
+                return;
+            }
             if (mode is "prepare" or "reject" or "confirm" or "absent" or "proof")
             {
                 await QueueOutcome.CheckAsync(store, Environment.GetEnvironmentVariable("AGENTFLETCH_TEST_STAMP") ?? "", mode);
