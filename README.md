@@ -10,6 +10,8 @@ Follow the [illustrated no-key walkthrough](docs/first-run.md). See the [private
 
 Keep private trial notes in the [offline worksheet](docs/first-tester.md). See [feedback and changes](CONTRIBUTING.md) and [security guidance](SECURITY.md) before sharing anything.
 
+For a local container build, see [Docker Compose](docs/docker.md). Use a trusted checkout and a private Docker engine.
+
 Have a private Linux x86-64 web publish folder? Follow [Start here](web/Demo/START-HERE.md) and run `./start-demo` for an offline conversation. No public download is available. Developers can [build and verify a private demo](docs/local-candidate.md#private-browser-demo).
 
 See the [V3 local scheduling walkthrough](docs/v3-handoff.md) for draft planning and isolated scripted runs.

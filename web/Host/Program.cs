@@ -5,12 +5,17 @@ using AgentFletch.WebSockets;
 
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("ProviderFixture")]
 
+#if LOCAL_CONTAINER
+return await LocalContainer.Run(args);
+#else
 await WebEntry.Run(args, ProviderClient.Transport);
+#endif
 
 internal static class WebEntry
 {
     internal static async Task Run(string[] args, Func<HttpMessageHandler> transport, TimeSpan? workspaceFixtureTimeout = null, ResearchSample? research = null, IScheduleSample? sample = null, TimeProvider? scheduleClock = null,
-        Func<WebApplication, Owner, SessionOllama, SqliteAgentStore, Models, Conversations, Task>? readSample = null)
+        Func<WebApplication, Owner, SessionOllama, SqliteAgentStore, Models, Conversations, Task>? readSample = null,
+        System.Security.Cryptography.X509Certificates.X509Certificate2? containerCertificate = null)
     {
         SessionOllama? ollama = null;
         if (args is ["--ollama" or "--loopback", _, ..])
@@ -71,7 +76,11 @@ internal static class WebEntry
         {
             options.AddServerHeader = false;
             options.Limits.MaxRequestBodySize = 1024;
-            options.Listen(IPAddress.Loopback, port, listener => listener.UseHttps());
+            if (containerCertificate == null)
+                options.Listen(IPAddress.Loopback, port, listener => listener.UseHttps());
+            else
+                options.Listen(File.Exists("/.dockerenv") ? IPAddress.Any : IPAddress.Loopback, port,
+                    listener => listener.UseHttps(containerCertificate));
         });
         var app = builder.Build();
         var stopping = app.Lifetime.ApplicationStopping;
