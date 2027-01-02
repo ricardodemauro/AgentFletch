@@ -1,0 +1,57 @@
+# Separate database laboratory. Does not start or configure the SQLite app.
+services:
+  postgres:
+    profiles: [database]
+    image: postgres:18.7-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0
+    networks: [private]
+    environment:
+      POSTGRES_USER: af_bootstrap
+      POSTGRES_DB: fletch
+      POSTGRES_PASSWORD_FILE: /run/secrets/bootstrap
+      POSTGRES_INITDB_ARGS: --auth-local=scram-sha-256 --auth-host=reject
+    secrets: [bootstrap]
+    volumes:
+      - pgdata:/var/lib/postgresql
+    configs:
+      - source: roles
+        target: /docker-entrypoint-initdb.d/01-roles.sql
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        test "$$(wc -c < /run/secrets/bootstrap)" = 65
+        LC_ALL=C grep -Eq '^[0-9a-f]{64}$$' /run/secrets/bootstrap
+        exec docker-entrypoint.sh postgres -c listen_addresses=
+    healthcheck:
+      # Exclude the init script's temporary postmaster. Check both auth and bootstrap.
+      test:
+        - CMD-SHELL
+        - |
+          test "$$(head -1 "$$PGDATA/postmaster.pid")" = 1 &&
+          PGPASSWORD="$$(cat /run/secrets/bootstrap)" psql -XAtw -U af_bootstrap -d fletch \
+            -c "SELECT 1 FROM pg_roles WHERE rolname='af_app' AND NOT rolcanlogin AND NOT rolsuper" | grep -qx 1
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 10s
+    stop_grace_period: 60s
+
+networks:
+  private:
+    internal: true
+volumes:
+  pgdata:
+secrets:
+  bootstrap:
+    file: ${AF_PG_PASSWORD_FILE:?Set AF_PG_PASSWORD_FILE to the private bootstrap secret path}
+configs:
+  roles:
+    content: |
+      BEGIN;
+      REVOKE ALL ON DATABASE fletch FROM PUBLIC;
+      REVOKE ALL ON SCHEMA public FROM PUBLIC;
+      CREATE ROLE af_ddl NOLOGIN;
+      CREATE ROLE af_app NOLOGIN;
+      GRANT CONNECT ON DATABASE fletch TO af_app;
+      GRANT CONNECT, CREATE ON DATABASE fletch TO af_ddl;
+      COMMIT;
