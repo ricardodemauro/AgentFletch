@@ -46,10 +46,15 @@ internal sealed class ReadBrowser(string home, string scenario)
             using var doc = JsonDocument.Parse(await request.Content!.ReadAsByteArrayAsync(token));
             var body = doc.RootElement;
             var messages = body.GetProperty("contents");
+            var system = body.GetProperty("systemInstruction").GetProperty("parts").EnumerateArray().Single().GetProperty("text").GetString()!;
+            using var identity = JsonDocument.Parse(system[system.IndexOf('{')..]);
+            var id = identity.RootElement.GetProperty("id").GetString();
+            var name = identity.RootElement.GetProperty("name").GetString();
             var second = messages.GetArrayLength() == 3;
             if (messages.GetArrayLength() is not (1 or 3) ||
                 !messages[0].GetProperty("parts")[0].GetProperty("text").ValueEquals(SingleReadCheck.Question) ||
-                !body.GetProperty("systemInstruction").GetProperty("parts")[0].GetProperty("text").GetString()!.EndsWith(SingleReadCheck.Instructions, StringComparison.Ordinal) ||
+                !Guid.TryParseExact(id, "N", out var agent) || name is not ("Notebook" or "Manual reader") ||
+                system != new AgentIdentity(agent.ToString("N"), name).Compose(SingleReadCheck.Instructions) ||
                 second == body.TryGetProperty("tools", out var groups) ||
                 body.GetProperty("generationConfig").GetProperty("maxOutputTokens").GetInt32() != 512)
                 throw new InvalidDataException();

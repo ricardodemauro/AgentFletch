@@ -205,7 +205,11 @@ def exercise(site, env, driver):
                                              'return m.scrollWidth <= m.clientWidth;', 'args': []})
                 click(dialog + '//input[@type="checkbox"]')
                 click(send + '[not(@disabled)]')
-                element(result)
+                try:
+                    element(result)
+                except Exception:
+                    print('Reviewed read reached mock transports:', log().count('google request'), log().count('sample request'))
+                    raise
                 element('//span[@role="status" and text()="Read only"]')
                 path = call('/url').removeprefix(site.origin)
                 assert path.startswith('/t/')
