@@ -1,3 +1,4 @@
+import { CodeBlock } from './code-block';
 import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, input } from '@angular/core';
 import { Lexer, type Token } from 'marked';
@@ -20,9 +21,12 @@ function parse(source: string): Token[] | null {
   const lines = source.split(/\r\n?|\n/);
   if (lines.length > 512 || lines.some(line => line.split('|').length > 66)) return null;
   let remaining = 2048;
+  let diagrams = 0;
   function bounded(tokens: Token[], depth: number): boolean {
     if (depth > 16 || (remaining -= tokens.length) < 0) return false;
     for (const token of tokens) {
+      if (token.type === 'code' && token.lang?.trim().toLowerCase() === 'svg' && ++diagrams > 2)
+        Object.assign(token, {limited:true});
       if (token.type === 'table') {
         for (const row of [token.header, ...token.rows]) {
           if ((remaining -= row.length) < 0) return false;
@@ -45,7 +49,7 @@ function parse(source: string): Token[] | null {
 
 @Component({
   selector: 'af-markdown',
-  imports: [NgTemplateOutlet],
+  imports: [NgTemplateOutlet, CodeBlock],
   templateUrl: './markdown.html'
 })
 export class Markdown {

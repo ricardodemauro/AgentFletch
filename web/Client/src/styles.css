@@ -341,3 +341,13 @@ af-ollama-settings input[type=password] { margin-top:6px }
   @keyframes arrive { from { opacity:.4; transform:translateY(4px) } }
   @keyframes drawer { from { transform:translateX(-12px); opacity:.65 } }
 }
+
+af-code { display:block; margin:.85em 0; border:1px solid var(--color-rule); border-radius:12px; background:white; overflow:hidden }
+af-code .code-bar { display:flex; align-items:center; flex-wrap:wrap; gap:2px; padding:.25rem .55rem; background:#edf4f1; color:#30534e; font-size:.8rem }
+af-code .code-bar span { margin-right:auto; font-weight:500; padding-inline:.25rem }
+af-code .code-bar button { font-size:inherit; padding:.3rem .4rem; min-height:34px; background:transparent; border:none; color:#075e51 }
+af-code .code-bar button:hover { background:#daebe5 }
+af-code canvas { display:block; max-width:100%; height:auto; max-height:420px; object-fit:contain; margin:auto }
+af-code .code-note,af-code [role=status]:not(:empty) { padding:.45rem .85rem; font-size:.85rem; color:#465855 }
+af-markdown af-code pre { margin:0; border:none; border-radius:0; white-space:pre; outline-offset:-3px }
+af-markdown af-code :is(pre,code) { background:#f7f9f8; color:#223e42 }
