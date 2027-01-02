@@ -50,24 +50,16 @@ image digest and preserve the corresponding secret separately. Keep the
 original project stopped until you select the authoritative copy.
 
 ```bash
-db stop || exit 1
 backup=$(mktemp -d "$HOME/.fletch-snapshot.XXXXXXXX") || exit 1
-db run --rm --no-deps -T --entrypoint sh postgres -ec '
-  cd /var/lib/postgresql
-  test -f 18/docker/PG_VERSION && test ! -e 18/docker/postmaster.pid
-  tar -cf - 18' > "$backup/database.tar" || exit 1
-(cd "$backup" && sha256sum database.tar > SHA256SUMS && sha256sum -c SHA256SUMS) || exit 1
+bash scripts/postgres-snapshot.sh backup fletch-db "$backup" || exit 1
+bash scripts/postgres-snapshot.sh restore fletch-db-restored "$backup" || exit 1
 restore() { docker compose -p fletch-db-restored -f compose.postgres.yaml --profile database "$@"; }
-restore run --rm --no-deps -T --entrypoint sh postgres -ec '
-  cd /var/lib/postgresql
-  test -z "$(ls -A)"
-  tar -xpf -' < "$backup/database.tar" || exit 1
 restore up --wait
 restore ps
 restore stop
 ```
 
-Use only your own verified archive. Check a known record before relying on
+Use only your own verified archive. The checksum detects corruption, not tampering. Run the helper with the original secret path exported. The helper stops the source and leaves the restored destination stopped. Check a known record before relying on
 the restore. Stop rather than overwrite an occupied destination. Never remove
 volumes during normal teardown or point a different major version at this one.
 

@@ -53,3 +53,15 @@ SELECT count(*) FROM smoke.marker WHERE id=42
 SQL
 ) == $'SET\n1' ]]
 echo 'PostgreSQL 18.7 private socket, role restrictions and named volume recreation passed.'
+mkdir -m 700 "$private/backup"
+bash scripts/postgres-snapshot.sh backup "$project" "$private/backup"
+project="$project-restored"
+bash scripts/postgres-snapshot.sh restore "$project" "$private/backup"
+if bash scripts/postgres-snapshot.sh restore "$project" "$private/backup"; then
+    echo 'Restore must reject occupied volumes.' >&2
+    exit 1
+fi
+db up --wait --wait-timeout 100
+check
+[[ $(query <<<'SELECT id FROM smoke.marker') == 42 ]]
+echo 'Stopped backup, occupied-volume refusal and isolated restore passed.'
