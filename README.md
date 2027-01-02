@@ -6,6 +6,8 @@ A lightweight, C#-first framework for building AI agents. The [streaming runner 
 
 ## Try the local candidate
 
+See the [private preview readiness matrix](docs/preview-readiness.md) for verified workflows and open gates.
+
 Have a private Linux x86-64 web publish folder? Follow [Start here](web/Demo/START-HERE.md) and run `./start-demo` for an offline conversation. No public download is available. Developers can [build and verify a private demo](docs/local-candidate.md#private-browser-demo).
 
 See the [V3 local scheduling walkthrough](docs/v3-handoff.md) for draft planning and isolated scripted runs.
