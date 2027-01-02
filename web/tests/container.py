@@ -40,6 +40,9 @@ def smoke():
             get('/api/session', 403, 'POST', code, origin=False)
             get('/api/session', 403, 'POST', code, xsrf=False)
             get('/api/session', 204, 'POST', code)
+            model, = json.loads(get('/api/models'))
+            assert not model['configured'] and not model['workspace']['allowLocal']
+            get('/api/provider', 400, 'POST', dict(action='inspect', revision=model['revision']))
             if first:
                 thread = json.loads(get('/api/threads', 200, 'POST', {'agentId': 'Outline'}))['id']
             get('/ws/' + thread, 403, upgrade=True, origin=False)

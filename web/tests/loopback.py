@@ -64,19 +64,24 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(('data: ' + json.dumps(data) + '\n\ndata: [DONE]\n\n').encode())
 
 
-def api(site, server):
-    with site.running(ollama='loopback'):
+def api(site, server, mode='loopback'):
+    endpoint = '/api/provider' if mode == 'workspace' else '/api/ollama'
+    with site.running(ollama=mode):
         call = site.request
         call('/api/session', 204, 'POST', {'code': site.code()})
         item, = json.loads(call('/api/models'))
-        assert item['id'] == ROUTE and not item['configured']
+        assert not item['configured']
+        if mode == 'workspace':
+            assert item['workspace']['allowLocal'] and not item['workspace']['preferred']
+        else:
+            assert item['id'] == ROUTE
         inspect = dict(revision=item['revision'], action='inspect')
-        call('/api/ollama', 403, 'POST', inspect, origin=False)
-        call('/api/ollama', 403, 'POST', inspect, xsrf=False)
+        call(endpoint, 403, 'POST', inspect, origin=False)
+        call(endpoint, 403, 'POST', inspect, xsrf=False)
         body = dict(revision=item['revision'], route=ROUTE, digest=TAG['digest'], consent=True, action='enable')
         for patch in [dict(key='private-sentinel'), dict(route=ROUTE+'-cloud'), dict(consent=False),
                       dict(digest='A'*64), dict(digest=None), dict(route=OTHER+'/../')]:
-            call('/api/ollama', 400, 'POST', {**body, **patch})
+            call(endpoint, 400, 'POST', {**body, **patch})
         assert not server.paths
         for tags in [None, [], [dict(TAG, name=MODEL.upper())], [TAG, dict(TAG, name='library/'+MODEL)],
                      [dict(SECOND, remote_host='private-sentinel')], [dict(TAG, details=dict(TAG['details'], parent_model='cloud'))],
@@ -84,28 +89,28 @@ def api(site, server):
                      [dict(TAG, remote_model='private-sentinel')], [dict(TAG, remote_host='private-sentinel')],
                      [dict(TAG, upstream=True)], [dict(TAG, details={})], [dict(TAG, digest=None)]]:
             server.tags = tags
-            call('/api/ollama', 422, 'POST', inspect)
+            call(endpoint, 422, 'POST', inspect)
         assert json.loads(call('/api/models')) == [item]
         server.tags = [TAG, SECOND, dict(TAG, name='private-sentinel', model='private-sentinel')]
-        assert json.loads(call('/api/ollama', 200, 'POST', inspect)) == [
+        assert json.loads(call(endpoint, 200, 'POST', inspect)) == [
             dict(route=ROUTE, model=MODEL, digest=TAG['digest']), dict(route=OTHER, model=LARGER, digest=SECOND['digest'])]
-        call('/api/ollama', 422, 'POST', dict(body, digest=SECOND['digest']))
-        call('/api/ollama', 204, 'POST', body)
+        call(endpoint, 422, 'POST', dict(body, digest=SECOND['digest']))
+        call(endpoint, 204, 'POST', body)
         active, = json.loads(call('/api/models'))
         assert active['configured'] and active['id'] == ROUTE
-        call('/api/ollama', 422, 'POST', dict(body, revision=active['revision'], route=OTHER))
+        call(endpoint, 422, 'POST', dict(body, revision=active['revision'], route=OTHER))
         assert json.loads(call('/api/models')) == [active]
-        call('/api/ollama', 204, 'POST', dict(body, revision=active['revision'], route=OTHER, digest=SECOND['digest']))
+        call(endpoint, 204, 'POST', dict(body, revision=active['revision'], route=OTHER, digest=SECOND['digest']))
         new, = json.loads(call('/api/models'))
         assert new['configured'] and new['id'] == OTHER and new['revision'] != active['revision']
         assert json.loads(call('/api/definitions'))['provider'] is None
         count = len(server.paths)
-        call('/api/ollama', 409, 'POST', body)
+        call(endpoint, 409, 'POST', body)
         call('/api/threads', 409, 'POST', dict(agentId='Editor', modelId=ROUTE, providerRevision=new['revision']))
         call('/api/session', 204, 'DELETE')
-        call('/api/ollama', 401, 'POST', inspect)
+        call(endpoint, 401, 'POST', inspect)
         call('/api/session', 204, 'POST', {'code': site.code()})
-        call('/api/ollama', 409, 'POST', dict(body, revision=new['revision']))
+        call(endpoint, 409, 'POST', dict(body, revision=new['revision']))
         assert len(server.paths) == count and set(server.paths) == {'/api/tags'}
         server.paths.clear()
 
@@ -237,5 +242,7 @@ if __name__ == '__main__':
         api(owner, fake)
         if sys.argv[2:] == ['--chromium']:
             browser_check(owner, fake)
+        fake.paths.clear()
+        api(Site(sys.argv[1], Path(temp) / 'workspace'), fake, 'workspace')
         fake.shutdown()
         assert not fake.bad

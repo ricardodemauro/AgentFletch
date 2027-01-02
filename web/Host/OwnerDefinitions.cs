@@ -32,7 +32,7 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
         if (!enabled || models.Session is not { } provider || provider.Eligible(session, out var route) is not Guid revision)
             return null;
         var profile = route switch { Gemini.LiteRoute => Lite, Gemini.FastRoute => Fast, LoopbackOllama.Route => Loop, SessionProvider.Route => Cloud, _ => throw new InvalidOperationException() };
-        return new(profile, Destination(profile)!, revision, provider.Loopback);
+        return new(profile, Destination(profile)!, revision, profile == Loop);
     }
     private readonly SemaphoreSlim writes = new(1, 1);
     private readonly bool enabled = Environment.GetEnvironmentVariable("AGENTFLETCH_OWNER_AGENTS") switch
@@ -83,7 +83,7 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
                     Conversations.CatalogAgent(directory, context.Run.ThreadId) == row.Binding
                         ? models.Acquire(context, option, access.Token) : null, CancellationToken.None, models.SessionTelemetry(option));
             var definition = new AgentRegistry([registration]).Get(row.Binding).Definition;
-            var remote = new PiDispatcher(store, definition, new PiModel(provider.Google ? "google-generative-ai" : "openai-completions", option.Provider, option.Model));
+            var remote = new PiDispatcher(store, definition, new PiModel(option.Provider == "Google" ? "google-generative-ai" : "openai-completions", option.Provider, option.Model));
             models.Bindings.Add(row.Binding, new(row.Binding, row.Binding, null, remote, DefinitionId: row.Id,
                 Display: Display(row), Lifetime: access, ProviderRevision: choice.Generation, Destination: choice.Destination));
             return;

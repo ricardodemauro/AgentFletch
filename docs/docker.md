@@ -38,15 +38,9 @@ Enter it in the pairing screen. Choose **Outline**, insert the example notes and
 
 ## Optional provider
 
-Only if you want Ollama Cloud, create a separate local override file outside the checkout with these contents.
+On current main, no Compose override is required. Open **Settings** after pairing and choose Ollama Cloud or Google Gemini. Read the disclosure and approve one provider and model. Your key stays in the host process until replacement, removal, sign-out, expiry or restart. Only the model preference survives. **Test connection…** prepares a real chat. **Send** shares chat content with the selected provider and may incur charges. No live provider is required for the smoke test.
 
-```yaml
-services:
-  app:
-    command: ["--ollama"]
-```
-
-Run `docker compose -f compose.yaml -f /absolute/path/to/override.yaml up --wait` in the same project. Pair and review the provider disclosure in the app before configuring a session. Selected chat data goes to the provider and may incur charges. Session keys clear on revocation, sign-out, expiry or restart. Stored history remains local. To return to no-key mode run `docker compose -f compose.yaml up --wait`. No live provider is required for the smoke test.
+Older provider-specific commands remain available. The preview.1 tag predates unified Settings. Do not put keys in Compose files or environment variables.
 
 Container loopback is the container itself. Host Ollama and sibling daemons are unsupported. Do not substitute a host gateway, proxy or arbitrary URL. There is no OpenRouter configuration in this mode.
 

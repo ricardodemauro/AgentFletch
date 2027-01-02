@@ -2,7 +2,7 @@
 
 **Bring your own LLM. Keep your own data.**
 
-Start here to see how conversations work without an account, model or API key. Outline and Echo are local examples. Outline numbers your notes and Echo repeats a message. This demo does not use a language model.
+Start here to see how conversations work without an account, model or API key. Outline and Echo are local examples. Outline numbers your notes and Echo repeats a message. Neither uses a language model.
 
 ## Before you start
 
@@ -74,7 +74,18 @@ In a terminal in the publish folder run
 3. Choose **Outline** in the agent selector. Click **Insert example notes**, edit a line, then click **Send**. Look for a numbered list in the same order. Inserting the example alone sends nothing.
 4. Reload to check the saved conversation. On a small screen use **Conversations** to find saved chats. Choose **New chat** to try Echo.
 
-AgentFletch collects no analytics, uploads no crash reports and sends no demo prompts to a provider. No cloud keys, optional workspace permissions, diagnostic switches or schedule execution settings are inherited by this launch. Schedules are for planning only. Cloud options may appear unavailable. In a separately configured provider session, the selected provider receives model inputs, which can include instructions, conversation history and tool results. That provider's retention and billing policies apply. Do not enter secrets.
+AgentFletch collects no analytics and uploads no crash reports. It ignores inherited provider keys. Schedules are planning only.
+
+## Connect a model from Settings
+
+Skip setup for the offline demo. To connect later, open **Settings** in the sidebar or phone conversations menu. No restart or launch option is needed.
+
+1. Choose **Google Gemini**, **Ollama Cloud** or **Ollama loopback**. See the provider sections below for terms and limitations. Review the destination, model and data shared before approval. Only check installed models against your own trusted daemon. It could forward requests.
+2. Copy drafts before saving. Saving reloads the tab and sets the default for new Assistant and Editor conversations. Only the model choice persists. Session keys are never displayed again. Setting a key does not verify access or tier.
+3. **Test connection…** prepares a saved Assistant chat. Review the sample before **Send**. Sending shares instructions, agent identity, message and recent history. Charges may apply. Alternatively open **My agents** and approve a separate tool-free definition for an eligible current model.
+4. Open the active provider to replace or remove it. Sign-out, expiry and restart also end access. Old provider chats stay read-only, even if you reconnect. Check history and usage before repeating an interrupted send.
+
+The separate launch commands below still work for their original folders. They do not migrate history or grant tools to this workspace.
 
 ## Stop, restore or start fresh
 

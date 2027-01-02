@@ -10,10 +10,10 @@ interface Installed { route: string; model: string; digest: string }
     <button (click)="settings.showModal()">
       <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>
       {{google() ? 'Google Gemini' : loopback() ? 'Ollama loopback' : 'Ollama Cloud'}} · {{configured() && loopback() ? 'On' : configured() ? 'Key set' : 'Set up'}}</button>
-    <dialog #settings aria-labelledby="cloud-title" (close)="clearKey(); reset(); consent.checked = false"
+    <dialog #settings [attr.aria-label]="google() ? 'Google Gemini' : loopback() ? 'Ollama loopback' : 'Ollama Cloud'" (close)="clearKey(); reset(); consent.checked = false"
         (cancel)="saving() && $event.preventDefault()">
       @if (loopback()) {
-        <h2 id="cloud-title">Ollama loopback</h2>
+        <h2>Ollama loopback</h2>
         <p>Locality unverified. Use only your trusted Ollama daemon with cloud disabled and outbound traffic blocked.
           AgentFletch cannot verify those settings. A daemon could forward data and incur charges.</p>
         <p>Checking reads the tag list at 127.0.0.1:11434 without a key, download or inference.
@@ -43,7 +43,7 @@ interface Installed { route: string; model: string; digest: string }
         }
       } @else {
       @if (google(); as models) {
-        <h2 id="cloud-title">Google Gemini Developer API</h2>
+        <h2>Google Gemini Developer API</h2>
         <p>Assistant, Editor and separately approved saved agents send messages, recent history,
           agent name, ID and instructions to generativelanguage.googleapis.com. Text only. No tools.</p>
         <p>For eligible adults in supported regions using Gemini professionally. Paid service required
@@ -71,7 +71,7 @@ interface Installed { route: string; model: string; digest: string }
           </select>
         </label>
       } @else {
-      <h2 id="cloud-title">Ollama Cloud · GPT-OSS 120B</h2>
+      <h2>Ollama Cloud · GPT-OSS 120B</h2>
       <p>Bring your own LLM. Keep your own data.</p>
       <p>AgentFletch saves chats on this computer and collects no analytics. Assistant, Editor and
         separately approved saved agents can use this cloud session. Sending shares your message,
@@ -91,6 +91,11 @@ interface Installed { route: string; model: string; digest: string }
         <input #secret type="password" maxlength="512" autocomplete="off" autocapitalize="off" spellcheck="false">
       </label>
       }
+      @if (unified()) {
+        <p>This becomes the default for new Assistant and Editor chats. Only the model choice survives restart.
+          Saving replaces any active connection and makes its chats read-only. Already sent requests may still be billed.
+          Saving reloads this tab. Copy unsent drafts first.</p>
+      }
       <label><input #consent type="checkbox" [disabled]="saving() || (!!google() && !selected()) || (loopback() && !choice())"> {{google() ? 'I agree to Google’s terms and allow sends to my selected Gemini model for this session.' : loopback() ? 'I checked cloud is disabled and approve this exact tag and digest for this session.' : 'I allow sends to Ollama Cloud with GPT-OSS 120B for this session.'}}</label>
       <p role="alert">{{problem()}}</p>
       <button class="primary" [disabled]="saving() || (!!google() && !selected()) || (loopback() && !choice())" (click)="change(true, consent.checked)">
@@ -101,6 +106,7 @@ interface Installed { route: string; model: string; digest: string }
   `
 })
 export class OllamaSettings {
+  unified = input(false);
   google = input<{id:string; label:string; model:string}[]>();
   selected = signal('');
   loopback = input.required<boolean>();
@@ -138,7 +144,7 @@ export class OllamaSettings {
     this.reset();
     this.saving.set(true);
     try {
-      this.installed.set(await firstValueFrom(this.http.post<Installed[]>('/api/ollama',
+      this.installed.set(await firstValueFrom(this.http.post<Installed[]>(this.unified() ? '/api/provider' : '/api/ollama',
         {revision: this.revision(), action: 'inspect'}, {timeout: 10000})));
     } catch (error) {
       if (error instanceof HttpErrorResponse && error.status === 401) this.expired.emit();
@@ -163,7 +169,7 @@ export class OllamaSettings {
       : {revision, action: 'remove'};
     this.clearKey();
     try {
-      await firstValueFrom(this.http.post(this.google() ? '/api/gemini' : '/api/ollama', body, {timeout: 10000}));
+      await firstValueFrom(this.http.post(this.unified() ? '/api/provider' : this.google() ? '/api/gemini' : '/api/ollama', body, {timeout: 10000}));
       this.changed.emit();
     } catch (error) {
       if (error instanceof HttpErrorResponse && error.status === 401) this.expired.emit();

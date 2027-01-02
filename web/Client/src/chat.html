@@ -47,8 +47,15 @@
       @if (cloud.readSample && cloud.configured && !providerStale()) {
         <af-read-sample [generation]="cloud.revision!" (expired)="accessEnded()" (completed)="openSample($event)" />
       }
+      @if (cloud.workspace) {
+        <button (click)="settings()" [attr.aria-current]="settingsOpen() ? 'page' : null">
+          <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>
+          Settings
+        </button>
+      } @else {
       <af-ollama-settings [google]="cloud.choices" [loopback]="loopback()" [model]="cloud.model" [configured]="cloud.configured" [revision]="cloud.revision!"
         (changed)="providerChanged()" (expired)="accessEnded()" />
+      }
     }
     <footer><i>O</i>Owner
       <button (click)="logout()" [disabled]="signOutState() === 'pending'">{{signOutState() === 'pending' ? 'Signing out…' : 'Sign out'}}</button>
@@ -57,7 +64,8 @@
   <section class="workspace" [attr.inert]="drawer() ? '' : null">
     <header>
       <button #menu class="mobile" aria-label="Conversations" [attr.aria-expanded]="drawer()" (click)="toggleDrawer(newChat)"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h13"/></svg></button>
-      @if (schedulePath()) { <b>Schedules</b><span class="tag">Local</span> }
+      @if (settingsOpen()) { <b>Settings</b><span class="tag">Providers</span> }
+      @else if (schedulePath()) { <b>Schedules</b><span class="tag">Local</span> }
       @else {
       @if (active()) { <b>{{agentLabel()}}</b> }
       @else {
@@ -73,7 +81,7 @@
       @if (!active() || active()?.kind === 'chat') { <span class="status" [class.ready]="state() === 'Ready'" role="status">{{state()}}</span> }
       }
     </header>
-    @if (!active() && !schedulePath()) {
+    @if (!active() && !schedulePath() && !settingsOpen()) {
       @if (details(); as profile) {
         <details class="agent-details">
           <summary>Agent access <span>{{availability()}}</span></summary>
@@ -94,8 +102,42 @@
       }
     }
     @if (signOutWarning && !drawer()) { <p class="mobile column" role="alert">{{signOutWarning}}</p> }
-    @if (providerStale()) { <p class="notice" role="alert">{{sessionModel()?.choices ? 'Gemini' : 'Ollama'}} settings changed. Copy unsent work and reload before using {{sessionModel()?.choices ? 'Gemini' : 'Ollama'}}.</p> }
-    @if (schedulePath()) {
+    @if (providerStale()) { <p class="notice" role="alert">{{sessionModel()?.workspace ? 'Provider' : sessionModel()?.choices ? 'Gemini' : 'Ollama'}} settings changed. Copy unsent work and reload before using {{sessionModel()?.workspace ? 'Provider' : sessionModel()?.choices ? 'Gemini' : 'Ollama'}}.</p> }
+    @if (settingsOpen()) {
+      <main tabindex="0" aria-label="Provider preferences">
+        @if (sessionModel(); as current) {
+          @if (current.workspace; as config) {
+            <div class="providers">
+              <h1>Model providers</h1>
+              <p>Outline works offline without a key. Choose one connection for new Assistant and Editor chats. Saved agents need separate approval.</p>
+              <section>
+                @if (config.preferred) {
+                  <h2>{{current.provider}} · {{current.label}}</h2>
+                  @if (providerStale()) { <p>Connection changed. Reload to continue.</p> }
+                  @else if (current.configured) {
+                    <p>{{loopback() ? 'Tag approved · Locality unverified' : 'Key set · Access and billing tier unverified'}}</p>
+                    <p>Prepare a sample in a new Assistant chat. Only Send makes a request. Up to 1,536 completion tokens and 90 seconds. Charges may apply.</p>
+                    <button class="primary" (click)="prepareTest()">Test connection…</button>
+                  } @else { <p>Last choice only. Reconnect for this session.</p> }
+                } @else {
+                  <h2>Offline</h2><p>No provider connected. AgentFletch collects no analytics.</p>
+                }
+              </section>
+              <h2>Connections</h2>
+              <p>Keys stay in host memory for this session. Switching replaces the current connection. Previous chats stay readable.</p>
+              @if (!providerStale()) {
+                <af-ollama-settings [unified]="true" [loopback]="false" [model]="current.model" [configured]="current.configured && !loopback() && current.provider === 'Ollama'" [revision]="current.revision!" (changed)="providerChanged()" (expired)="accessEnded()" />
+                <af-ollama-settings [unified]="true" [google]="config.google" [loopback]="false" [model]="current.model" [configured]="current.configured && current.provider === 'Google'" [revision]="current.revision!" (changed)="providerChanged()" (expired)="accessEnded()" />
+                @if (config.allowLocal) {
+                  <af-ollama-settings [unified]="true" [loopback]="true" [model]="current.model" [configured]="current.configured && loopback()" [revision]="current.revision!" (changed)="providerChanged()" (expired)="accessEnded()" />
+                } @else { <p>Host loopback is unavailable inside Docker.</p> }
+              }
+              <button (click)="select()">Back to chat</button>
+            </div>
+          }
+        }
+      </main>
+    } @else if (schedulePath()) {
       @for (path of [schedulePath()]; track path) {
         <af-schedules [path]="path" (open)="schedules($event)" (locked)="accessEnded()" />
       }
@@ -160,6 +202,11 @@
           <div class="emblem mx-auto grid place-items-center rounded-full bg-mist" aria-hidden="true">
             <img class="starship large" src="starship.svg" alt="">
           </div>
+          @if (sessionModel()?.workspace && !skipSetup() && !threads().length && !remote() && !sessionModel()?.configured) {
+            <p>Start with a deterministic local demo or connect your own model.</p>
+            <button (click)="settings()">Set up a provider</button>
+            <button (click)="skipSetup.set(true)">Skip for now</button>
+          }
           @if (!active() && !details()) {
             <h1>Choose a current agent</h1>
             <p>Your selection changed or was archived. Check the agent before sending your message.</p>
@@ -180,7 +227,9 @@
                   <p>Select {{sessionModel()?.label}}. To test access, insert a sample, then press Send. One request, up to 1,536 completion tokens and 90 seconds. Charges may apply.</p>
                   <button class="primary" [disabled]="!!draft() || !target()" (click)="draft.set('Reply with a short greeting.')">Insert test message</button>
                 } @else {
-                  @if (loopback()) {
+                  @if (sessionModel()?.workspace) {
+                    <button (click)="settings()">Connect a provider in Settings</button>
+                  } @else if (loopback()) {
                     <p>Open Ollama loopback in the conversations menu, or choose Outline for a local demo.</p>
                   } @else {
                   <p>Open {{sessionModel()?.choices ? 'Google Gemini' : 'Ollama Cloud'}} in the conversations menu to set a session key, or choose Outline for a local demo.</p>
@@ -318,7 +367,7 @@
             @if (active()?.status !== 'Completed') { No confirmed answer. }
             No automatic retry.</p>
         } @else if (sessionModel() && active()?.model) {
-          <p class="notice">Read-only {{sessionModel()?.choices ? 'Gemini' : 'Ollama'}} history. The configuration or session changed. Start a new chat to send.</p>
+          <p class="notice">Read-only {{sessionModel()?.workspace ? 'Provider' : sessionModel()?.choices ? 'Gemini' : 'Ollama'}} history. The configuration or session changed. Start a new chat to send.</p>
         } @else if (planning()) {
           @if (active()?.plannerRecovery || active()?.status === 'Interrupted') {
             <p class="notice">Interrupted planner. A draft change may already be saved. Inspect Schedules and its history before making another request.</p>

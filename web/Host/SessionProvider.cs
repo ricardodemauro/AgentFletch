@@ -2,14 +2,56 @@ using System.Text.Json;
 
 // One paired owner's in-memory credential. Never put a key into a catalog entry,
 // persistent binding, settings response, exception or long-lived dispatcher.
-internal sealed class SessionProvider(bool loopback, bool google = false)
+internal sealed class SessionProvider(bool loopback, bool google = false, string? preference = null, bool container = false)
 {
-    internal bool Google { get; } = google;
-    private string googleRoute = Gemini.LiteRoute;
-    internal bool Loopback { get; } = loopback;
+    internal bool Unified => preference != null;
+    internal bool SupportsLocal => loopback || Unified && !container;
+    internal bool SupportsGoogle => google || Unified;
+    internal bool SupportsCloud => Unified || (!google && !loopback);
+    private string? preferred = Restore(preference, container);
+    internal bool Google => SavedRoute is Gemini.LiteRoute or Gemini.FastRoute;
+    internal bool Loopback => SavedRoute == LoopbackOllama.Route;
+    private static string? Restore(string? path, bool container)
+    {
+        if (path == null || !File.Exists(path)) return null;
+        if (new FileInfo(path) is { LinkTarget: not null } or { Length: > 80 }) return null;
+        return File.ReadAllText(path) switch
+        {
+            Gemini.LiteRoute => Gemini.LiteRoute,
+            Gemini.FastRoute => Gemini.FastRoute,
+            Route => Route,
+            LoopbackOllama.Route when !container => LoopbackOllama.Route,
+            LoopbackOllama.LargerRoute when !container => LoopbackOllama.LargerRoute,
+            _ => null
+        };
+    }
+
+    // Only a route constant, never credentials, grants, digests or model responses.
+    private void Remember(string? route)
+    {
+        if (preference == null) return;
+        var temporary = preference + "." + Guid.NewGuid().ToString("N");
+        using (var writer = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        {
+            writer.Write(System.Text.Encoding.ASCII.GetBytes(route ?? ""));
+            writer.Flush(true);
+        }
+        File.Move(temporary, preference, true);
+    }
     private LoopbackOllama.Installed? local;
-    internal string SavedRoute { get { lock (gate) return Google ? googleRoute : Loopback ? LoopbackOllama.Route : Route; } }
-    private string SelectedRoute => local?.Route ?? SavedRoute;
+    internal string SavedRoute
+    {
+        get
+        {
+            lock (gate) return preferred switch
+            {
+                LoopbackOllama.LargerRoute => LoopbackOllama.Route,
+                null => google ? Gemini.LiteRoute : loopback ? LoopbackOllama.Route : Route,
+                _ => preferred
+            };
+        }
+    }
+    private string SelectedRoute => local?.Route ?? preferred ?? SavedRoute;
     internal const string Route = "v1/session-ollama/gpt-oss:120b";
     internal const string Model = "gpt-oss:120b";
     private readonly object gate = new();
@@ -31,6 +73,16 @@ internal sealed class SessionProvider(bool loopback, bool google = false)
         lock (gate)
         {
             var option = options.Single(m => m.Id == SelectedRoute);
+            if (Unified) return new
+            {
+                option.Id,
+                option.Provider,
+                option.Model,
+                option.Label,
+                configured = Active,
+                revision,
+                workspace = new { allowLocal = SupportsLocal, preferred, google = options.Where(o => o.Provider == "Google").Select(o => new { o.Id, o.Label, o.Model }) }
+            };
             if (Google) return new
             {
                 option.Id,
@@ -92,6 +144,7 @@ internal sealed class SessionProvider(bool loopback, bool google = false)
             var previous = lease;
             key = null;
             local = null;
+            if (!Unified) preferred = null;
             lease = null;
             threads.Clear();
             revision = Guid.NewGuid();
@@ -115,7 +168,9 @@ internal sealed class SessionProvider(bool loopback, bool google = false)
             string? replacement = null;
             LoopbackOllama.Installed? selection = null;
             var inspect = action.ValueEquals("inspect");
-            if (Loopback && (inspect || action.ValueEquals("enable")))
+            var enable = action.ValueEquals("enable");
+            var requested = enable ? root.GetProperty("route").GetString() : null;
+            if (SupportsLocal && (inspect || requested is LoopbackOllama.Route or LoopbackOllama.LargerRoute))
             {
                 if (root.EnumerateObject().Count() != (inspect ? 2 : 5)) return Results.BadRequest();
                 if (!inspect)
@@ -140,10 +195,15 @@ internal sealed class SessionProvider(bool loopback, bool google = false)
                     if (!installed.Contains(selection!)) return Results.UnprocessableEntity();
                 }
             }
-            else if (action.ValueEquals("enable"))
+            else if (enable)
             {
-                if (root.EnumerateObject().Count() != 5 || !root.TryGetProperty("route", out var route) ||
-                    (Google ? route.GetString() is not (Gemini.LiteRoute or Gemini.FastRoute) : !route.ValueEquals(Route)) || !root.TryGetProperty("consent", out var consent) ||
+                var allowed = requested switch
+                {
+                    Gemini.LiteRoute or Gemini.FastRoute => SupportsGoogle,
+                    Route => SupportsCloud,
+                    _ => false
+                };
+                if (!allowed || root.EnumerateObject().Count() != 5 || !root.TryGetProperty("consent", out var consent) ||
                     consent.ValueKind != JsonValueKind.True || !root.TryGetProperty("key", out var value) ||
                     value.ValueKind != JsonValueKind.String || value.GetString() is not { Length: >= 16 and <= 512 } secret ||
                     !secret.All(c => char.IsAsciiLetterOrDigit(c) || "-._~+/=".Contains(c)))
@@ -160,13 +220,24 @@ internal sealed class SessionProvider(bool loopback, bool google = false)
                 if (lifetime.IsCancellationRequested || context.RequestAborted.IsCancellationRequested)
                     return Results.Unauthorized();
                 if (expected != revision) return Results.Conflict();
+                if (Unified)
+                {
+                    try { Remember(requested); }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                    {
+                        // A failure to clear the preference must never leave the old key active on removal.
+                        if (!enable) Clear();
+                        return Results.Problem(statusCode: 503);
+                    }
+                }
                 Clear();
+                preferred = requested;
                 if (replacement != null || selection != null)
                 {
                     lease = new();
                     session = lifetime;
                     key = replacement;
-                    if (Google) googleRoute = root.GetProperty("route").GetString()!;
+
                     local = selection;
                 }
                 return Results.NoContent();
@@ -186,7 +257,8 @@ internal sealed class SessionProvider(bool loopback, bool google = false)
             var token = lease!.Token;
             if (Google) return new Gemini(option, key!, slots, () => new Fence(this, thread, token, definition, transport()),
                 definition.CanBeCanceled ? definition : token);
-            return new ProviderClient(option, key, slots, () => new Fence(this, thread, token, definition, Loopback ? ProviderClient.Transport(true) : transport()),
+            var localOnly = Loopback;
+            return new ProviderClient(option, key, slots, () => new Fence(this, thread, token, definition, localOnly ? ProviderClient.Transport(true) : transport()),
                 onStop: stopped, revocation: definition.CanBeCanceled ? definition : token, loopbackDigest: local?.Digest);
         }
     }
