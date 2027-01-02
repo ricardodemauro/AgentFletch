@@ -96,14 +96,14 @@ internal sealed class Bootstrap(string socket, string cluster, Transport transpo
         await db.Database.ExecuteSqlRawAsync(Script(db));
         await db.Database.ExecuteSqlRawAsync("""
             GRANT USAGE ON SCHEMA af TO af_app;
-            GRANT SELECT, INSERT ON af."AgentRevisions" TO af_app;
+            GRANT SELECT, INSERT ON af."OwnerJournal", af."AgentRevisions" TO af_app;
             GRANT SELECT ON af."Migrations" TO af_app;
             GRANT SELECT, INSERT, UPDATE ON af."Threads", af."Runs" TO af_app;
             GRANT SELECT, INSERT ON af."Messages", af."ToolInvocations" TO af_app;
             GRANT SELECT, UPDATE ("Id") ON af."WriterBarrier" TO af_app;
             GRANT SELECT, INSERT ON af."TaskCommits", af."TaskMembers" TO af_app;
             GRANT SELECT, INSERT, UPDATE ON af."TaskRuns", af."TaskRoots" TO af_app;
-            GRANT UPDATE ("Status") ON af."ToolInvocations" TO af_app;
+            GRANT UPDATE ("Status", "StartedUtc") ON af."ToolInvocations" TO af_app;
             GRANT SELECT, INSERT, UPDATE ("State") ON af."QueuedInputs" TO af_app;
             GRANT SELECT ("ThreadId", "RunId") ON af."Handoffs" TO af_app;
             GRANT SELECT ("Id", "Owner", "ThreadId") ON af."Schedules" TO af_app;
@@ -141,7 +141,7 @@ internal sealed class Bootstrap(string socket, string cluster, Transport transpo
         var history = await db.Database.SqlQueryRaw<string>("""
             SELECT "MigrationId" AS "Value" FROM af."Migrations" ORDER BY "MigrationId"
             """).ToListAsync();
-        if (history is not [Conversations.Id, History.Id, Ownership.Id, Revisions.Id]) throw new InvalidDataException("Unexpected migration history.");
+        if (history is not [Conversations.Id, History.Id, Ownership.Id, Revisions.Id, Owners.Id]) throw new InvalidDataException("Unexpected migration history.");
         var rows = await db.Database.SqlQueryRaw<string>("""
             WITH objects AS (SELECT * FROM pg_class WHERE relnamespace = 'af'::regnamespace),
             evidence AS (

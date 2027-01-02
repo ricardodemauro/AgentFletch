@@ -172,3 +172,36 @@ This leaves real dispatch fencing, committed steering with its checkpoint,
 task-root queue stamps, arbitrary command identifier encoding (including NUL),
 process loss and commit acknowledgement loss open. An active run in this
 fixture is a row to inspect on restart, never a signal to retry work.
+
+### Owner loss and inspection gate
+
+The [private server scenario](../../tests/AgentFletch.PostgreSqlTests/OwnerScenario.cs)
+uses one installation file and one reserved run per test. The fifth migration
+adds an append-only journal. It binds the local installation ID to a sequence,
+fresh owner nonce and separate run ID. An empty journal permits first acquisition.
+A dirty journal permits only explicit inspection of the exact interrupted entry.
+The [session](../../tests/AgentFletch.PostgreSqlTests/OwnerSession.cs) holds
+the file exclusively and takes one advisory lock on its unpooled connection.
+Every governed write checks the exact granted lock and latest entry after
+the writer barrier and before commit. Failure cancels the owner permanently.
+Disposal releases handles without granting a successor dispatch authority.
+
+Two independent processes check both locks. The server restarts after an
+acknowledged synthetic execution and before commit of a queued input. While
+the former process still holds the file, the database lock becomes available
+but local takeover must fail. After process exit, inspection marks the single
+executing invocation uncertain and appends a non-executing entry atomically.
+A later restart checks that the queue change rolled back and the effect count
+is still one. The fixture uses shared interactive admission, a synthetic call
+and a counted local effect. It does not finish a runner transcript, monitor
+idle connections, or test a dropped COMMIT acknowledgement. The caller
+must check ownership before dispatch. An external effect cannot be fenced
+atomically by a database lock.
+
+Keep the production selector disabled. Before restore acceptance, stop and
+back up a matched store and directory with a pending occurrence. Resume the
+source for one synthetic effect. Restore the earlier pair into an isolated
+inspection instance and cross the due slot with readable history, zero claims
+and zero model or tool calls. Require exclusive operator reconciliation of
+effects since the backup and a separate explicit activation. Neither a copied
+installation ID nor an advisory lock coordinates independent databases.

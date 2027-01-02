@@ -55,6 +55,25 @@ failed=0
 wait "$left" || failed=1
 wait "$right" || failed=1
 [[ $failed == 0 ]]
+# Stop the private cluster while a live owner holds an uncommitted checkpoint.
+owner() {
+    AGENTFLETCH_TEST_CLUSTER="$root" AGENTFLETCH_TEST_SYSTEM="$system" AGENTFLETCH_TEST_MODE="$1" \
+        AGENTFLETCH_TEST_STAMP="$(< "$root/stamp")" \
+        dotnet tests/AgentFletch.PostgreSqlTests/bin/Debug/net10.0/AgentFletch.PostgreSqlTests.dll
+}
+owner hold & holder=$!
+for tick in {1..300}; do
+    [[ -f $root/staged ]] && break
+    kill -0 "$holder"
+    sleep 0.1
+done
+[[ -f $root/staged ]]
+owner contend
+control restart -m fast
+owner orphan
+touch "$root/disconnected"
+wait "$holder"
+owner inspect
 # Separate, one-day test identities. No trust store changes or production certificates.
 ca() {
     openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$1" \
@@ -86,6 +105,7 @@ CONF
     control restart -m fast
     exercise "$identity" "$(< "$root/stamp")"
 done
+owner check-hold
 exercise reopen "$(< "$root/stamp")"
 result=$(admin -d fletch -c 'SELECT count(*) FROM af."Runs" r JOIN af."Threads" t ON r."Id" = t."ActiveRunId" AND r."ThreadId" = t."Id" WHERE t."Revision" = 1 AND t."AgentId" <> $$QueueProbe$$')
 [[ $result == 1 ]]
