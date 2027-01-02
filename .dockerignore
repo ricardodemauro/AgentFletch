@@ -50,6 +50,7 @@
 !web/Client/package-lock.json
 !web/Client/tsconfig.json
 !web/Client/angular.json
+!web/Client/.postcssrc.json
 !web/Client/src/*.ts
 !web/Client/src/*.html
 !web/Client/src/*.css

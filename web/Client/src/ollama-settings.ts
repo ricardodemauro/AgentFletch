@@ -7,7 +7,9 @@ interface Installed { route: string; model: string; digest: string }
 @Component({
   selector: 'af-ollama-settings',
   template: `
-    <button (click)="settings.showModal()">{{loopback() ? 'Ollama loopback' : 'Ollama Cloud'}} · {{configured() && loopback() ? 'On' : configured() ? 'Key set' : 'Set up'}}</button>
+    <button (click)="settings.showModal()">
+      <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>
+      {{loopback() ? 'Ollama loopback' : 'Ollama Cloud'}} · {{configured() && loopback() ? 'On' : configured() ? 'Key set' : 'Set up'}}</button>
     <dialog #settings aria-labelledby="cloud-title" (close)="clearKey(); reset(); consent.checked = false"
         (cancel)="saving() && $event.preventDefault()">
       @if (loopback()) {

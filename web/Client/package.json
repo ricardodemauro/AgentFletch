@@ -2,8 +2,12 @@
   "name": "agentfletch-client",
   "private": true,
   "version": "0.0.0",
-  "engines": { "node": "24.22.3" },
-  "scripts": { "build": "ng build" },
+  "engines": {
+    "node": "24.22.3"
+  },
+  "scripts": {
+    "build": "ng build"
+  },
   "dependencies": {
     "@angular/common": "22.3.4",
     "@angular/compiler": "22.3.4",
@@ -17,6 +21,8 @@
     "@angular/build": "22.3.2",
     "@angular/cli": "22.3.2",
     "@angular/compiler-cli": "22.3.4",
+    "@tailwindcss/postcss": "4.3.5",
+    "tailwindcss": "4.3.5",
     "typescript": "6.0.3"
   }
 }

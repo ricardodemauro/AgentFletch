@@ -40,7 +40,7 @@
       </div>
     } @else if (!id && !creating()) {
       <div class="bar">
-        <h1>Your schedules</h1>
+        <h1 class="mr-auto">Your schedules</h1>
         <button [disabled]="busy()" (click)="search()">Run history</button>
         <button class="primary" (click)="creating.set(true)">＋ New schedule</button>
       </div>
@@ -56,7 +56,15 @@
             </span>
             <span class="tag">{{row.state === 'Paused' ? 'Draft' : row.state}}</span> →
           </button>
-        } @empty { <p>Choose an agent and preview its next five times to create your first draft.</p> }
+        } @empty { <div class="mt-8 flex flex-col items-center rounded-2xl border border-solid border-rule bg-white px-5 py-10 text-center shadow-sheet">
+          <svg class="calendar" aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+            <rect x="4" y="8" width="36" height="34" rx="6" fill="var(--color-mist)"/>
+            <path d="M4 18h36M14 4v8m16-8v8M12 26h3m5 0h3m-11 7h3"/>
+            <circle cx="35" cy="34" r="11" fill="white"/><path d="M35 28v6l4 2"/>
+          </svg>
+          <h2>No schedules yet</h2>
+          <p class="max-w-xs">Choose an agent and preview its next five times to create your first draft.</p>
+        </div> }
       </div>
       <div class="bar">
         @if (offset) { <button (click)="load(offset-20)">Previous</button> }
