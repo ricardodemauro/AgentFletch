@@ -145,7 +145,7 @@ class Site:
                 origin=True, xsrf=True, upgrade=False, host=None, extra=None, before_body=None):
         # Disposable local dev certificate only. Never follow redirects.
         client = http.client.HTTPSConnection('localhost', self.port, timeout=8,
-                                             context=ssl._create_unverified_context())
+                                             context=getattr(self, 'tls', None) or ssl._create_unverified_context())
         headers = {'Content-Type': 'application/json'}
         if extra:
             headers.update(extra)

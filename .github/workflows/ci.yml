@@ -68,3 +68,5 @@ jobs:
       - run: python3 web/tests/ollama_setup.py "$RUNNER_TEMP/web"
       - run: python3 web/tests/loopback.py "$RUNNER_TEMP/web"
       - run: python3 web/tests/read_sample.py "$RUNNER_TEMP/web" "$RUNNER_TEMP/fixture"
+      - name: Verify private Docker build, pairing and restart
+        run: python3 web/tests/container.py
