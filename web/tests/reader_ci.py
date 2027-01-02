@@ -170,6 +170,17 @@ def exercise(site, env, driver):
             click('//button[normalize-space()="Review permissions" and not(@disabled)]')
             element('//section[contains(., "manual/README.md")]')
             click('//button[normalize-space()="Approve and save" and not(@disabled)]')
+            element('//input[@aria-label="README question"]')
+            call('/url', {'url': site.origin + '/'})
+            click('//select[@aria-label="Agent" and not(@disabled)]/option[@value="Outline"]')
+            composer = '//textarea[@aria-label="Message" and not(@readonly)]'
+            enter(composer, 'Original conversation\ue007')
+            element('//article[contains(., "Original conversation")]')
+            element('//span[@role="status" and text()="Ready"]')
+            original = call('/url')
+            assert original.startswith(site.origin + '/t/')
+            enter(composer, 'Local unsent draft')
+            click('//aside/button[contains(., "My agents")]')
             for mobile in (False, True):
                 if mobile:
                     call('/url', {'url': site.origin + '/settings/providers'})
@@ -198,6 +209,11 @@ def exercise(site, env, driver):
                 element('//span[@role="status" and text()="Read only"]')
                 path = call('/url').removeprefix(site.origin)
                 assert path.startswith('/t/')
+                if not mobile:
+                    call('/back', {})
+                    element('//article[contains(., "Original conversation")]')
+                    assert call('/url') == original
+                    assert call(element(composer) + '/property/value') == 'Local unsent draft'
             assert log().count('google request') == log().count('sample request') == 2
         with read_sample.running(site, 'owner') as log:
             pair(path)
@@ -205,7 +221,7 @@ def exercise(site, env, driver):
             element('//span[@role="status" and text()="Read only"]')
             assert 'sample request' not in log() and 'google request' not in log()
         with sqlite3.connect(site.data / 'agentfletch.db') as db:
-            assert db.execute('SELECT count(*) FROM Runs').fetchone() == (2,)
+            assert db.execute('SELECT count(*) FROM Runs').fetchone() == (3,)
             assert db.execute('SELECT Name, Status FROM ToolInvocations').fetchall() == [('read_file', 3)] * 2
         assert source.read_text() == read_sample.FACT + '\n'
     call('', method='DELETE')

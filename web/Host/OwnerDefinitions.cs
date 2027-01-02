@@ -27,14 +27,14 @@ internal sealed class OwnerDefinitions(SqliteAgentStore store, Models models, Ow
 
     private readonly OwnerLink? link = OwnerLink.Configure();
 
-    private sealed record Choice(string ProfileId, string Destination, Guid Generation, bool Loopback);
+    private sealed record Choice(string ProfileId, string Destination, Guid Generation, bool Loopback, bool ReviewedRead);
 
     private Choice? Eligible(CancellationToken session)
     {
         if (!enabled || models.Session is not { } provider || provider.Eligible(session, out var route) is not Guid revision)
             return null;
         var profile = route switch { Gemini.LiteRoute => Lite, Gemini.FastRoute => Fast, LoopbackOllama.Route => Loop, SessionProvider.Route => Cloud, _ => throw new InvalidOperationException() };
-        return new(profile, Destination(profile)!, revision, profile == Loop);
+        return new(profile, Destination(profile)!, revision, profile == Loop, ReviewedReader.Destination.For(route).Functions);
     }
     private readonly SemaphoreSlim writes = new(1, 1);
     private readonly bool enabled = Environment.GetEnvironmentVariable("AGENTFLETCH_OWNER_AGENTS") switch

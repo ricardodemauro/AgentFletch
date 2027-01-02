@@ -398,15 +398,21 @@ class Chat {
   }
 
   async openSample(id: string) {
+    const fromAgents = this.managing();
     const gen = this.generation;
     try {
       await this.refresh(gen);
-      if (gen !== this.generation) return;
+      if (gen !== this.generation || fromAgents !== this.managing() ||
+          (fromAgents && location.pathname !== '/agents')) return;
       const thread = this.threads().find(t => t.id === id && t.readSample && t.archived);
       if (thread) {
         this.rememberNewDraft();
-        this.managing.set(false);
-        this.select(thread);
+        if (fromAgents) {
+          this.returnPath = undefined;
+          this.managing.set(false);
+          history.replaceState(null, '', '/t/' + thread.id);
+        }
+        this.select(thread, !fromAgents);
         return;
       }
     } catch { if (gen !== this.generation) return; }

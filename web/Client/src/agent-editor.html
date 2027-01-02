@@ -37,7 +37,7 @@
       </button>
       @if (agent.profileId === once && !agent.retired && menu()?.oneFile) {
         @if (provider(); as target) {
-          @if (!stale() && (target.loopback || target.destination.startsWith('Google'))) {
+          @if (!stale() && target.reviewedRead) {
             <af-read-sample [agent]="{id:agent.id,binding:agent.binding,name:agent.name,workspace:menu()!.generation,destination:target.destination}"
               [generation]="target.generation" (completed)="result.emit($event)" (expired)="expired.emit()" />
           } @else { <p>Reload after switching providers. Ollama Cloud chat cannot use this tool.</p> }
