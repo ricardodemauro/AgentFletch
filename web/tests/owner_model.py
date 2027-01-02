@@ -79,6 +79,40 @@ def run(site, fixture, browser):
             state(page, 'Ready')
             assert count() == index + 1
         link = phone.url
+        # Duplicating a provider-bound definition must create a new, unprivileged draft.
+        editor(phone).fill('Keep my message')
+        button(phone, 'Conversations').click()
+        button(phone, 'My agents').click()
+        expect(phone).to_have_url(site.origin + '/agents')
+        sheet = phone.get_by_role('dialog')
+        sheet.locator('.entry').filter(has_text='Beta').click()
+        button(phone, 'Duplicate agent').press('Enter')
+        name = phone.get_by_label('Name', exact=True)
+        expect(name).to_be_focused()
+        expect(name).to_have_value('Copy of Beta')
+        expect(phone.get_by_label('Instructions', exact=True)).to_have_value('Beta guide')
+        expect(phone.get_by_label('Agent model')).to_have_value('outline-v1')
+        phone.go_back()
+        expect(sheet).to_contain_text('Choose Discard draft')
+        expect(name).to_have_value('Copy of Beta')
+        button(phone, 'Save agent').click()
+        expect(sheet).to_contain_text('Saved.')
+        listing = phone.request.get(site.origin + '/api/definitions').json()['agents']
+        clone, = [a for a in listing if a['name'] == 'Copy of Beta']
+        source, = [a for a in listing if a['name'] == 'Beta']
+        assert clone['id'] != source['id'] and clone['profileId'] == 'outline-v1'
+        assert not any(clone[k] for k in ('skill', 'alias', 'linked', 'destination'))
+        assert source['destination'] and source['revision'] == 1
+        sheet.locator('.entry').filter(has_text='Copy of Beta').click()
+        button(phone, 'Archive agent').click()
+        button(phone, 'Confirm archive').click()
+        expect(sheet).to_contain_text('Archived.')
+        phone.go_back()
+        expect(phone).to_have_url(link)
+        button(phone, 'My agents').press('Escape')
+        expect(editor(phone)).to_have_value('Keep my message')
+        editor(phone).fill('')
+        assert count() == 2
         # Two editors open the same revision. The losing tab retains its exact unsent draft.
         editor(desktop).fill('Local draft only')
         other = context.new_page()
