@@ -3,8 +3,10 @@
   <symbol id="chat" viewBox="0 0 24 24"><path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-8l-6 3v-4q-1-1-1-3V7a3 3 0 0 1 3-3Z"/></symbol>
 </svg>
 @if (session() !== 'open') {
-  <section class="center">
-    <svg class="large"><use href="#bird"/></svg>
+  <section class="center pairing bg-white shadow-sheet">
+    <div class="emblem mx-auto grid place-items-center rounded-full bg-mist" aria-hidden="true">
+      <svg class="large"><use href="#bird"/></svg>
+    </div>
     <h1>AgentFletch</h1>
     @if (session() === 'locked') {
       <p>Enter the one-use code from pairing.txt in your private folder. Keep this code on your computer.</p>
@@ -20,16 +22,19 @@
   }
   @if (drawer()) { <button class="shade" aria-label="Close conversations" (click)="toggleDrawer(menu)" (keydown.escape)="toggleDrawer(menu)"></button> }
   <aside [class.show]="drawer()" (keydown.escape)="drawer() && toggleDrawer(menu)">
-    <div class="brand"><svg><use href="#bird"/></svg>AgentFletch</div>
+    <div class="brand text-ink"><svg><use href="#bird"/></svg>AgentFletch</div>
     <button #newChat class="primary" (click)="select()"><span>＋</span> New chat</button>
     @if (hasSchedules()) {
-      <button (click)="managing.set(true)">My agents</button>
+      <button (click)="managing.set(true)">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a7 6 0 0 1 14 0v1m-1-16a4 4 0 0 1 0 8m3 2q4 1 4 6"/></svg>
+        My agents
+      </button>
       <button class="schedule-link" [attr.aria-current]="!!schedulePath()" (click)="schedules()">
         <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 2v6m8-6v6M3 11h18m-14 5h4"/></svg>
         Schedules
       </button>
     }
-    <h2>Conversations</h2>
+    <h2 class="uppercase tracking-[.12em]">Conversations</h2>
     <nav>
       @for (thread of threads(); track thread.id) {
         <button [attr.aria-current]="thread.id === active()?.id" (click)="select(thread)">
@@ -52,7 +57,7 @@
   </aside>
   <section class="workspace" [attr.inert]="drawer() ? '' : null">
     <header>
-      <button #menu class="mobile" aria-label="Conversations" [attr.aria-expanded]="drawer()" (click)="toggleDrawer(newChat)">☰</button>
+      <button #menu class="mobile" aria-label="Conversations" [attr.aria-expanded]="drawer()" (click)="toggleDrawer(newChat)"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h13"/></svg></button>
       @if (schedulePath()) { <b>Schedules</b><span class="tag">Local</span> }
       @else {
       @if (active()) { <b>{{agentLabel()}}</b> }
@@ -105,7 +110,9 @@
     } @else if (panel()) {
       <main>
         <div class="center welcome">
-          <svg class="large"><use href="#bird"/></svg>
+          <div class="emblem mx-auto grid place-items-center rounded-full bg-mist" aria-hidden="true">
+            <svg class="large"><use href="#bird"/></svg>
+          </div>
           @if (details()?.kind === 'local-link') {
             <h1>Number notes with Outline</h1>
             <p>{{agentLabel()}} will send your notes as one linked task. Scripted locally with no prior exchanges, files or provider.</p>
@@ -151,7 +158,9 @@
     <main #transcript (scroll)="trackReading(transcript)" tabindex="0" aria-label="Conversation history">
       @if (!messages().length && state() === 'Ready') {
         <div class="center welcome">
-          <svg class="large"><use href="#bird"/></svg>
+          <div class="emblem mx-auto grid place-items-center rounded-full bg-mist" aria-hidden="true">
+            <svg class="large"><use href="#bird"/></svg>
+          </div>
           @if (!active() && !details()) {
             <h1>Choose a current agent</h1>
             <p>Your selection changed or was archived. Check the agent before sending your message.</p>
@@ -240,7 +249,10 @@
             <p>Local demo · No model or API key needed. Your conversation is saved on this computer.</p>
             <p>{{details()?.kind === 'custom' ? details()?.guidance : agent() === 'Outline' ? 'Write one idea per line. Outline numbers each one.' : 'Echo repeats your message back to you.'}}</p>
             @if (agent() === 'Outline' && !active()) {
-              <button class="primary" [disabled]="!!draft()" (click)="draft.set('Choose a date\nBook the room\nInvite the team')">Insert example notes</button>
+              <button class="primary example" [disabled]="!!draft()" (click)="draft.set('Choose a date\nBook the room\nInvite the team')">
+                <svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM8 8h8m-8 4h8m-8 4h5"/></svg>
+                Insert example notes
+              </button>
               <p>Edit your notes, then choose Send.</p>
             }
           }
@@ -325,7 +337,7 @@
           }
           @if (draft()) {
             <label for="retired-text">{{uncertain() ? 'Local copy' : 'Unsent draft'}} · copy before leaving</label>
-            <div class="composer"><textarea id="retired-text" rows="2" readonly [value]="draft()"></textarea></div>
+            <div class="composer bg-white"><textarea id="retired-text" rows="2" readonly [value]="draft()"></textarea></div>
           }
         } @else {
         <p class="notice">Read-only history. The editor grant changed. Start a new chat to use the currently approved files.</p>
@@ -418,7 +430,7 @@
       @if (cloudPlanner() && active() && (busy || messages().length) && !clarify) {
         @if (!busy && !verifying()) { <p>{{queue().plannerReceipt}} Check Schedules for the saved state. Start a new chat for another request.</p> }
       } @else if (!recovery) {
-        <div class="composer">
+        <div class="composer bg-white">
           <textarea #composer rows="2" aria-label="Message" [attr.maxlength]="planning() ? 1024 : 4000" [placeholder]="'Message ' + agentLabel() + '…'" [value]="draft()"
             (input)="draft.set($any($event.target).value)" (keydown)="key($event)" [readOnly]="pending() === 'prompt' || pending() === 'steer' || pending() === 'follow_up' || state() === 'Connecting' || (!active() && state() !== 'Ready')"></textarea>
           @if (!busy) {

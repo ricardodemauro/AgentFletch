@@ -1508,3 +1508,17 @@ with build, request and file hashes, managed proxy fingerprint, model and UTC ho
 Only the isolated transport adds streamed usage reporting. It admits one frozen GPT-OSS 120B
 request and buffers until reconciliation. Keep any comparison and account data private.
 Never invoke the paid mode in CI or retry an uncertain exchange.
+
+## Jade on paper
+
+The chat, drawer, dialogs and schedule views share the `@theme` tokens at the top of
+[styles.css](Client/src/styles.css). Use paper and ink for reading, jade for focus
+and primary actions, mist for selection and rule for separators. Reserve the
+system serif for display headings. Keep dense controls in the system sans.
+
+Angular builds Tailwind CSS 4.3.5 locally via its locked PostCSS plugin. There is
+no CDN, downloaded font or Preflight reset. Use literal utility names in the
+adjacent HTML and TypeScript templates. Keep Markdown, narrow-screen layout and
+interaction states in the shared stylesheet. Keep motion short and optional.
+Check keyboard focus, reduced motion and wide code/tables inside a 320px chat
+with the published browser suite before changing those rules.
